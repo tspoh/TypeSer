@@ -1,6 +1,6 @@
 # create-typeser
 
-The wizard installs the matching TypeSer version as a normal dependency. The release-candidate command is `npm create typeser@next my-app -- --with-demo` after the `next` tag has been published. `--platform-version` accepts an exact version or npm tag. Use `--platform` for a local archive.
+The wizard installs the matching TypeSer version as a normal dependency. To create an application with the Warehouse demo from npm, run `npm create typeser my-app -- --with-demo`. `--platform-version` accepts an exact version or npm tag. Use `--platform` for a local archive.
 
 ## Try the unpublished packages
 
@@ -9,11 +9,11 @@ Run `npm run pack:create` in the TypeSer checkout. If you also need a platform a
 In a separate npm project, install the local initializer once. The following example assumes that this project and the TypeSer checkout are siblings.
 
 ~~~sh
-npm install --no-save ../TypeSer/.local/npm-release/create-typeser-2.0.0-rc.1.tgz
-npm create typeser ../my-typeser-app -- --with-demo --platform ../TypeSer/.local/npm-release/typeser-2.0.0-rc.1.tgz
+npm install --no-save ../TypeSer/.local/npm-release/create-typeser-2.0.0.tgz
+npm create typeser ../my-typeser-app -- --with-demo --platform ../TypeSer/.local/npm-release/typeser-2.0.0.tgz
 ~~~
 
-Use the unversioned initializer name for the local test. After public release, `npm create typeser@latest` will select the published initializer. Omit the directory to enter it at the prompt. Pass a local archive with `--platform`. Without that flag the wizard downloads the matching platform version from npm.
+Use the unversioned initializer name for the local test. From npm, `npm create typeser` (or `npm create typeser@latest`) selects the published initializer. Omit the directory to enter it at the prompt. Pass a local archive with `--platform`. Without that flag the wizard downloads the matching platform version from npm.
 
 On Windows PowerShell use `npm.cmd` to forward the arguments after `--`. Choose a configuration identifier and whether to connect the Warehouse demo, or supply `--with-demo` / `--no-demo`. The optional demo uses the copy in the platform dependency and its own PostgreSQL schema. QR and MCP modules are included with it.
 

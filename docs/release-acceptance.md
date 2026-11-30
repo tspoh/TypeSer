@@ -1,6 +1,6 @@
 # Release acceptance
 
-## TypeSer 2.0.0-rc.1
+## TypeSer 2.0.0
 
 | Surface | Reproducible acceptance check |
 | --- | --- |
@@ -8,18 +8,19 @@
 | Empty consumer | Choose a configuration name and a new database. Start `npm run dev`, edit the blank Home, run typecheck, Save to TS, Save Sites and Save to PG. Restart and verify the edit. |
 | Connected demo | Repeat with `--with-demo`. Verify independent schema versions and routes for the workspace, portal and integration site. Verify the package can be upgraded while the consumer's configuration stays intact. |
 | Warehouse | Load the large pack in a disposable workspace, inspect balances and documents, compare guest and authenticated visibility, print an invoice and open its XLSX in an independent spreadsheet application. |
-| Distribution | Check the RC tag in a new Windows and Unix environment, then inspect production assets at the configured public origins without a session. Record the checksum and release revision. |
+| Distribution | Check the published package in a new Windows and Unix environment, then inspect production assets at the configured public origins without a session. Record the checksum and release revision. |
 
-### Local RC results, November 29–30, 2026
+### Release acceptance results, November 29–30, 2026
 
 | Check | Observed result |
 | --- | --- |
 | Fresh install on Windows x64 with PostgreSQL 18.6 | The initializer created the named application and published its schema. With the demo enabled, it also published `demo_typeser` and built the workspace, warehouse portal and integration site. The package upgrade test loaded the application's own Java extension. |
-| Registry install on Windows x64 and Linux x64 | Starting with an empty npm cache on each system, `npm create typeser@next storefront -- --with-demo` fetched both RC archives from a local registry, pinned the dependency to `2.0.0-rc.1`, and initialized both PostgreSQL schemas. |
+| Local registry install on Windows x64 and Linux x64 | Starting with an empty npm cache on each system, `npm create typeser@next storefront -- --with-demo` fetched both RC archives from a local registry, pinned the dependency to `2.0.0-rc.1`, and initialized both PostgreSQL schemas. |
+| Public npm install (`@next` RC on Windows x64) | Starting from an empty npm cache against `registry.npmjs.org`, `npm create typeser@next my-app -- --with-demo` installed `typeser@2.0.0-rc.1` in 38 s with 0 vulnerabilities (`npm audit --omit=dev`), committed first Save to PG for both `my_app` and `demo_typeser`, passed `typecheck` and `build`, served all four dev sites with HTTP 200, and shut down cleanly. |
 | Warehouse large pack | 20 item kinds, 3,600 generated SKUs and 10,000 movement documents containing 74,984 lines across five movement warehouses. Another 6,300 documents set minimum stock. The posted lines reconciled with the register. Rolled oats had 71 kg in North and 20 kg in South. |
 | PostgreSQL schema changes | A table and a column renamed together retained the table OID, row UUID and field value. Switching SKU property hierarchy on and off retained the original row references and installed the new presentation function. A dependent unmanaged column stopped a shadow rebuild. |
 | Production clients | The initial JavaScript and CSS measured 297,846 bytes gzip for the blank app and 364,645 bytes for the demo workspace. The site compiler checks covered the workspace, warehouse portal and integration site. |
-| Automated suites | 3,918 runtime assertions across 17 fixtures. Maven reported 1,534 tests, one skipped, zero errors and zero failures. |
+| Automated suites | 3,918 runtime assertions across 17 fixtures. Maven reported 1,536 tests, zero skipped, zero errors and zero failures. |
 | Guest browser and export | Chromium opened the landing page, Home, stock report, portal and receipt preview. The downloaded workbook contained both product lines, a total of 124, 17 merged ranges and two images. LibreOffice Calc 7.4 rendered the receipt on one A4 page with its logo, QR code, total and signature lines. The landing page fit both 1440- and 390-pixel viewports. |
 
-The public `next` and `latest` installations and the live public domains have separate release checks. [Release procedure](https://github.com/tspoh/TypeSer/blob/main/CONTRIBUTING.md#prepare-the-npm-release) · [Current scope](limitations.md)
+Public `latest` publication and post-release verification follow the [release procedure](https://github.com/tspoh/TypeSer/blob/main/CONTRIBUTING.md#prepare-the-npm-release). [Current scope](limitations.md)

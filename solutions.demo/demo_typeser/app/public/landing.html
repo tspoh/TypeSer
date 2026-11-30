@@ -264,9 +264,9 @@
         <h2 id="setup-title">Run TypeSer locally</h2>
         <div class="walkthrough">
           <div><h3>Create a workspace</h3><p>The initializer asks for a configuration name, Java and PostgreSQL paths and a database password. Choose <strong>Include the TypeSer demo (demo_typeser)?</strong> to run the warehouse alongside your own application.</p>
-          <pre><code>npm create typeser@next my-app -- --with-demo
+          <pre><code>npm create typeser my-app -- --with-demo
 cd my-app
-npm run dev</code></pre><p>The registry command becomes available with the release candidate. <a href="https://github.com/tspoh/TypeSer/tree/main/packages/create-typeser">Test the local archives before release</a>.</p></div>
+npm run dev</code></pre><p>On Windows PowerShell use <code>npm.cmd</code> to forward arguments after <code>--</code>. <a href="https://github.com/tspoh/TypeSer/tree/main/packages/create-typeser">Initializer options and local archives</a>.</p></div>
           <div><h3>Run from a contributor checkout</h3><pre><code>npm ci
 npm run build:host
 java -jar dist/typeser-host.jar --spring.profiles.active=dev</code></pre><p>Prepare a development database first. In a second terminal run <code>node scripts/typeser.mjs start dev --group demo_typeser</code>. <a href="https://github.com/tspoh/TypeSer/blob/main/docs/operations.md">Database setup and first publication</a>.</p></div>

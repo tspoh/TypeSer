@@ -63,7 +63,7 @@ The local V2 archive installs TypeScript, Java sources, bootstrap and runtime SQ
 To prepare a release archive, run `npm ci` and `npm run pack:release` in the platform checkout with Maven and a JDK that supports Java 25. In the application directory, install the resulting file and inspect the registered target. The example uses a local archive and a registry with a Spring profile named `dev`. [Prepare a platform release](https://github.com/tspoh/TypeSer/blob/main/CONTRIBUTING.md#prepare-the-npm-release)
 
 ```sh
-npm install ../TypeSer/.local/npm-release/typeser-2.0.0-rc.1.tgz
+npm install ../TypeSer/.local/npm-release/typeser-2.0.0.tgz
 npm exec -- typeser host dev --dry-run
 ```
 

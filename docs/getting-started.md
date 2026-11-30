@@ -4,10 +4,10 @@ Build a small receiving application. A receipt names a supplier. The same refere
 
 ## Start the workspace
 
-With the release candidate available on npm, use the following commands. To test an unpublished build, install the two local archives as described in the [initializer guide](https://github.com/tspoh/TypeSer/tree/main/packages/create-typeser).
+Create a new workspace from npm with the following commands. To test an unpublished build, install the two local archives as described in the [initializer guide](https://github.com/tspoh/TypeSer/tree/main/packages/create-typeser).
 
 ~~~sh
-npm create typeser@next my-app -- --with-demo
+npm create typeser my-app -- --with-demo
 cd my-app
 npm run dev
 ~~~

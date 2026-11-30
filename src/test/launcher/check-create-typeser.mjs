@@ -169,8 +169,11 @@ async function check() {
         mkdirSync(oldClient);
         writeFileSync(path.join(oldClient, 'package.json'), JSON.stringify({name: 'previous-client', private: true}));
         run(oldClient, ['install', '--no-save', '--no-audit', '--no-fund', previous[0]]);
-        const answers = [path.resolve(app, state.javaHome), path.resolve(app, state.pgBin), '', '', '', '', password, ''].join('\n');
-        assert.match(run(oldClient, ['create', 'typeser', '../Existing app', '--', '--platform', previous[1]], answers), /First Save to PG committed/);
+        const oldInit = json(path.join(oldClient, 'node_modules/create-typeser/package.json')).version;
+        const modern = Number(oldInit.split('.')[0]) >= 2;
+        const answers = [...(modern ? [''] : []), path.resolve(app, state.javaHome), path.resolve(app, state.pgBin), '', '', '', '', password, ''].join('\n');
+        const oldCreate = ['create', 'typeser', '../Existing app', '--', '--platform', previous[1], ...(modern ? ['--no-demo'] : [])];
+        assert.match(run(oldClient, oldCreate, answers), /First Save to PG committed/);
         const oldState = json(path.join(legacy, '.local/create-typeser.json'));
         const version = () => json(path.join(legacy, 'node_modules/typeser/package.json')).version;
         const from = version();
@@ -190,7 +193,7 @@ async function check() {
             ref = sql("UPDATE existing_app.app_user SET description$ = 'Before upgrade' WHERE description$ = '1@localhost' RETURNING ref$");
             assert.match(ref, /^[0-9a-f-]{36}$/);
         });
-        const sources = ['md.tsx', 'java/pom.xml', 'typeser-apps.json'];
+        const sources = [modern ? path.join('solutions', oldState.schema, 'md.tsx') : 'md.tsx', 'java/pom.xml', 'typeser-apps.json'];
         const originals = sources.map(file => readFileSync(path.join(legacy, file), 'utf8'));
         run(legacy, ['install', '--no-audit', '--no-fund', archive]);
         assert.notEqual(version(), from);

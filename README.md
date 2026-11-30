@@ -12,10 +12,10 @@ The Rolled oats SKU belongs to the Pantry folder. Its `kind$` field is a `Ref<de
 
 ## Quick start
 
-The initializer creates your application, sets up a local Java host and PostgreSQL database and can connect the Warehouse demo from the same platform package. When the release candidate is available under the npm `next` tag, run:
+The initializer creates your application, sets up a local Java host and PostgreSQL database and can connect the Warehouse demo from the same platform package:
 
 ~~~sh
-npm create typeser@next my-app -- --with-demo
+npm create typeser my-app -- --with-demo
 cd my-app
 npm run dev
 ~~~
