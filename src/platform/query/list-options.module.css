@@ -1,0 +1,50 @@
+/* Give an auto-sized window a starting size. Resizing the window then sizes its content. */
+section:has(> [data-form-content] > [data-form-host] > .pages) {
+    inline-size: min(55rem, 100vw);
+    block-size: min(35rem, 88dvh);
+}
+section:has(> [data-form-content] > [data-form-host] > .values) {
+    inline-size: min(29rem, 100vw);
+    block-size: min(25rem, 80dvh);
+}
+.pages { flex: 1 1 auto; min-width: 0; min-height: 0; container-type: inline-size; }
+.page { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; padding: .5rem; gap: .25rem; overflow: auto; }
+.split {
+    display: grid;
+    grid-template-columns: minmax(8rem, 24%) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    flex: 1;
+    align-items: stretch;
+    gap: .45rem;
+    min-width: 0;
+    min-height: 0;
+}
+.pane { display: flex; flex-direction: column; gap: .38rem; min-width: 0; min-height: 0; }
+.pane + .pane { padding-inline-start: .45rem; border-inline-start: 1px dotted var(--v-border-color); }
+.grid, .available, .values { flex: 1 1 0; align-self: stretch; min-width: 0; min-height: 0; }
+.grid [aria-label="Page navigation"], .available [aria-label="Page navigation"], .values [aria-label="Page navigation"] { display: none; }
+.cell { margin: 0; padding: 0; border: 0; min-width: 0; width: 100%; font: inherit; }
+.cell select, .cell input, .editor select, .editor input, .reference, .operandMode {
+    box-sizing: border-box; min-width: 0; max-width: 100%; width: 100%;
+    color: inherit; background: transparent; border: 1px solid transparent; font: inherit;
+}
+.cell :is(select,input,button):focus-visible, .editor :focus-visible { outline: 1px solid var(--v-focus-color); outline-offset: -1px; }
+.cell :is(select,input,button):hover, .editor :hover { border-color: var(--v-border-color); }
+.cell input[type="checkbox"] { width: auto; margin: 0; vertical-align: middle; }
+.cell select option, .editor select option { background: Canvas; color: CanvasText; }
+.editor, .operand, .range { display: flex; align-items: center; gap: .15rem; min-width: 0; }
+.editor { flex: 1 1 0; }
+.reference { text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.reference span { float: inline-end; }
+.operandMode { flex: 0 0 1.35rem; text-align: center; cursor: pointer; }
+.grid tr[aria-selected="true"] { outline: 1px solid var(--v-focus-color); outline-offset: -1px; }
+.footer { flex: none; }
+.footer > div { justify-content: flex-end; }
+@container (max-width: 36rem) {
+    .split { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 2fr); gap: .3rem; }
+    .pane + .pane { padding-inline-start: 0; border: 0; }
+}
+
+.ruleDetails { min-width: 0; margin: .5rem; padding: .5rem; }
+.ruleDetails label { display: flex; gap: .5rem; align-items: center; margin-block: .35rem; }
+.ruleDetails input:not([type="checkbox"]), .ruleDetails select { min-width: 0; flex: 1; font: inherit; }

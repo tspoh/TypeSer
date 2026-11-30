@@ -1,0 +1,106 @@
+// auto imports here:
+/*<<MD*/
+import {md_form, sys_include_in_interface} from "typeser";
+import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "typeser/types";
+import type {FForm, Sys_ui_event} from "typeser/ui";
+import {Decoration} from "typeser/ui/decoration";
+import {demo_subsystems, app_user, app_web_socket, configuration, demo_attachment, demo_attachment_file, demo_attachment_name, demo_attachment_owner, demo_feat_capacity, demo_feat_decimal, demo_feat_entry_kind, demo_feat_ledger_input, demo_feat_ledger_result, demo_feat_release, demo_feat_service_policy, demo_feat_tariff, demo_feat_time, demo_feat_ui_action, demo_feat_ui_date, demo_feat_ui_hours, demo_feat_ui_inspection, demo_feat_ui_link, demo_feat_ui_month, demo_feat_ui_review, demo_feat_ui_step, demo_feat_work_entry, demo_feat_work_line, demo_feat_workstream, demo_feature_ticket, demo_field_code, demo_field_markdown, demo_field_notes, demo_field_short_text, demo_field_value, demo_link_input, demo_link_result, demo_practice_settings, demo_print_batch, demo_print_document, demo_print_line, demo_print_request, demo_request, demo_request_state, demo_sku, demo_sku_kind, demo_sku_kind_property, demo_sku_minimum, demo_sku_property, demo_sku_property_value, demo_sku_stock, demo_sku_value, demo_stock_access, demo_stock_balance_input, demo_stock_balance_result, demo_stock_balance_row, demo_stock_document, demo_stock_document$audit, demo_stock_document$expense, demo_stock_document$minimum, demo_stock_document$print, demo_stock_document$receipt, demo_stock_document$transfer, demo_stock_kind, demo_stock_line, demo_stock_pack_input, demo_stock_pack_result, demo_stock_pack_size, demo_stock_quantity, demo_uom, demo_warehouse, low_stock, sku_stock_template, trigger} from "../md";
+import {sys_ui_f_button, sys_ui_f_field_label, sys_ui_f_group_command_bar} from "src/platform/ui/model/ui-items";
+import type {Ref} from "typeser/ref";
+/*MD>>*/
+// custom imports here:
+import {formCommand$} from "typeser/commands";
+import {callCustomTrigger$} from "src/platform/runtime/custom-trigger-runtime";
+import {operationResponseError$} from "src/platform/runtime/operation-messages";
+
+
+// auto code here:
+/*<<MD*/
+export type Form = typeof demo_stock_setup
+export class demo_stock_setup extends md_form {
+    declare static readonly render_form_$: typeof FormJSX
+    static spec_$: any = {
+        static$: () => ({render_form_$: FormJSX} as const satisfies SpecStatic<Form>),
+        staticFieldValues$: () => ({route_path$: "warehouse-setup", include_in_interface$: sys_include_in_interface.yes$, sub_system$: demo_subsystems.warehouse$, navigation_text$: "Resumable batch RPC, 3,600 SKUs, 16,300 documents, advisory locks", code$: 3471, description$: "Initial setup"} as const satisfies SpecStaticValues<Form>),
+    } as const satisfies MdModelClassSpec<Form>
+}
+/*MD>>*/
+
+// custom code here:
+function FormJSX(form$: FForm<Form>) {
+    const {Form$, createMaterializedItems_$} = form$
+    const {Guide$, Status$} = createMaterializedItems_$(sys_ui_f_field_label)
+    const {Access$, Feedback$} = createMaterializedItems_$(Decoration)
+    const {Actions$} = createMaterializedItems_$(sys_ui_f_group_command_bar)
+    const {Small$, Large$, Rebuild$, Pause$, Refresh$} = createMaterializedItems_$(sys_ui_f_button)
+    let busy$ = false
+    let loading$ = false
+    let pause$ = false
+    let progress$: demo_stock_pack_result | undefined
+
+    const complete$ = (large$: boolean) => !!progress$ && (large$
+        ? progress$.large_kinds$ === 20 && progress$.documents$ >= 10000 && progress$.minimum_documents$ >= 6300
+        : progress$.small_kinds$ === 20 && progress$.documents$ >= 40 && progress$.minimum_documents$ >= 105)
+    const render$ = () => {
+        Small$.enabled$ = !busy$ && !!progress$?.can_load$ && progress$.large_kinds$ === 0 && !complete$(false)
+        Large$.enabled$ = !busy$ && !!progress$?.can_load$ && !complete$(true)
+        Rebuild$.enabled$ = !busy$ && !!progress$?.can_load$ && complete$(progress$.large_kinds$ > 0)
+        Pause$.visible$ = loading$
+        Pause$.enabled$ = !pause$
+        Refresh$.enabled$ = !busy$
+        if (!progress$) return
+        const skus$ = 3 * progress$.small_kinds$ + 177 * progress$.large_kinds$
+        Status$.title$ = `**Loaded from packs**  \n${skus$.toLocaleString("en-US")} SKUs · ${progress$.documents$.toLocaleString("en-US")} movement documents · ${progress$.minimum_documents$.toLocaleString("en-US")} minimum stock documents`
+        Access$.title$ = progress$.can_load$ ? "" : "Loading requires catalog and document edit rights for all warehouses."
+    }
+    const run$ = async (size$?: demo_stock_pack_size, restart$ = false) => {
+        if (busy$) return
+        busy$ = true
+        loading$ = !!size$
+        pause$ = false
+        render$()
+        Feedback$.title$ = size$ ? "Loading…" : "Checking pack status…"
+        try {
+            const input$ = demo_stock_pack_input.adjust_value$(size$ ? {pack$: demo_stock_pack_size.getRef$(size$.ref_guid_$), restart_minimums$: restart$} : {})
+            do {
+                const reply$ = await callCustomTrigger$(size$ ? trigger.demo_stock_pack_load$ : trigger.demo_stock_pack_status$, input$)
+                if (form$.lifetime_signal_$.aborted) return
+                if (!reply$.ok) throw operationResponseError$({msg: reply$.msg}, "Could not read or load the warehouse pack.")
+                progress$ = reply$.data
+                render$()
+                input$.restart_minimums$ = false
+                const done$ = complete$(size$ === demo_stock_pack_size.large$)
+                if (!size$ || done$) { Feedback$.title$ = size$ ? "Pack loaded." : ""; break }
+                Feedback$.title$ = pause$ ? "Paused. Select the pack again to continue." : "Loading…"
+            } while (!pause$ && !form$.lifetime_signal_$.aborted)
+        } catch (error$) {
+            Feedback$.title$ = error$ instanceof Error ? error$.message : String(error$)
+        } finally {
+            busy$ = false
+            loading$ = false
+            if (!form$.lifetime_signal_$.aborted) render$()
+        }
+    }
+    void run$()
+    return <Form$>
+        <Guide$ markdown$ title$={[
+            "## Load a warehouse pack",
+            "**Small pack** · 20 kinds, 60 SKUs, 40 movement documents across five public warehouses and 105 minimum stock documents.",
+            "**Large pack** · 3,600 SKUs, 10,000 movement documents and 6,300 minimum stock documents. Each has 5–10 lines.",
+            "[Minimum stock levels](/minimum-stock-levels) covers 75% of pack SKUs at each of seven warehouses over three reviews. Zero means purchase on demand. A blank means no threshold.",
+            "**Rebuild pack minimums** reposts the generated documents and replaces edits to their thresholds.",
+            "Audits close earlier movement dates. Select a pack to resume or upgrade.",
+            "Define a characteristic in [Item properties](/item-properties), assign it in [Properties by item kind](/item-kind-properties), then enter the value on the SKU.",
+            "[Browse items](/items) · [Open SKU stock](/sku-stock) · [View stock movements](/stock-movements)",
+        ].join("\n\n")}/>
+        <Status$ markdown$/>
+        <Actions$ auto_fill$={false} hide_all_actions$>
+            <Small$ command$={formCommand$("Load small pack", () => run$(demo_stock_pack_size.small$))}/>
+            <Large$ command$={formCommand$("Load large pack", () => run$(demo_stock_pack_size.large$))}/>
+            <Rebuild$ command$={formCommand$("Rebuild pack minimums", () => run$(progress$?.large_kinds$ ? demo_stock_pack_size.large$ : demo_stock_pack_size.small$, true))}/>
+            <Pause$ command$={formCommand$("Pause", () => { pause$ = true; render$() })}/>
+            <Refresh$ command$={formCommand$("Refresh status", () => run$())}/>
+        </Actions$>
+        <Feedback$/><Access$/>
+    </Form$>
+}

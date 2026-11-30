@@ -1,0 +1,20 @@
+.panel { display: grid; align-content: start; gap: .8rem; padding: .6rem; max-width: 92vw; min-width: min(36rem, 80vw); }
+.panel p, .panel h3 { margin: 0; }
+.panel h3 { font-size: 1em; margin-bottom: .5rem; }
+.controls, .repair { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.repair { margin-top: .65rem; }
+.panel button, .panel select { font: inherit; color: inherit; background: transparent; border: 1px solid currentColor; border-radius: .25rem; padding: .25rem .5rem; }
+.panel select option { color: CanvasText; background: Canvas; }
+.panel button:enabled, .panel summary, .panel label { cursor: pointer; }
+.panel button:disabled { opacity: .5; }
+.panel details { padding: .25rem 0; }
+.panel details > div { padding: .15rem .8rem; }
+.tableScroll { overflow: auto; max-height: 52vh; }
+.panel table { border-collapse: collapse; width: 100%; }
+.panel td, .panel th { text-align: start; vertical-align: top; padding: .3rem .6rem; border-bottom: 1px solid color-mix(in srgb, currentColor 22%, transparent); }
+.panel td button, .conflict button { border: 0; text-align: start; text-decoration: underline; }
+.panes { display: grid; grid-template-columns: minmax(13rem, 1fr) minmax(20rem, 2fr); gap: 1rem; }
+.panes > section { min-width: 0; }
+.conflict { display: grid; padding: .25rem; }
+.panel [data-selected=true] { background-color: color-mix(in srgb, currentColor 13%, transparent); }
+@media (max-width: 720px) { .panes { grid-template-columns: 1fr; } .panel { min-width: 0; } }

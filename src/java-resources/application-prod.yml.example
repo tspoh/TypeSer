@@ -1,0 +1,40 @@
+# Inactive runtime profile example; .yml.example is neither loaded nor packaged.
+# This file does not create or activate prod and is not a ready-to-run environment.
+# The current typeser-demo-apps.json contains dev only. A future selected profile needs
+# corresponding registry environment/application target entries and separately prepared settings.
+# A prepared registry must map prod as its runtimeProfile.
+# In a checkout, typeser.project-root selects the public and attached application registries.
+# TYPESER_APPS_FILE optionally selects an explicit standalone deployment manifest.
+# Database and secret values have no defaults. Keep local storage under ignored .local.
+# Local authoring controllers are excluded by existing qa/prod guards; DevTools restart is disabled.
+# Runtime does not provision configuration schemas; startup/shared infrastructure is a separate operation.
+
+server:
+  address: "127.0.0.1"
+spring:
+  config:
+    activate:
+      on-profile: "prod"
+  devtools:
+    restart:
+      enabled: false
+  datasource:
+    url: "${TYPESER_DATABASE_URL}"
+    username: "${TYPESER_DATABASE_USER}"
+    password: "${TYPESER_DATABASE_PASSWORD}"
+  jpa:
+    hibernate:
+      ddl-auto: "none"
+    open-in-view: false
+  sql:
+    init:
+      mode: "never"
+file-cache:
+  directory: "${TYPESER_LOCAL_DIR}/file-cache"
+auth:
+  deploy-secret: "${TYPESER_DEPLOY_TOKEN}"
+pg-gateway:
+  enabled: false
+r1:
+  apps:
+    file: "${TYPESER_APPS_FILE:}"

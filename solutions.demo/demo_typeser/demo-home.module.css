@@ -1,0 +1,80 @@
+.home {
+    --home-link: light-dark(#204da1, #a8c8ff);
+    box-sizing: border-box;
+    inline-size: 100%;
+    max-inline-size: 70rem;
+    margin-inline: auto;
+    padding: clamp(1rem, 4vw, 3rem);
+    gap: 1rem;
+}
+
+.header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: .5rem 1.5rem;
+}
+
+.header > * { min-inline-size: 0; max-inline-size: 100%; }
+
+.header h1 {
+    overflow-wrap: break-word;
+    white-space: normal;
+    margin: 0;
+    font-size: clamp(1.5rem, 5.8vw, 2.75rem);
+    letter-spacing: -.035em;
+}
+
+.sections {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));
+    gap: 1rem;
+    margin-block-start: .5rem;
+}
+
+.section {
+    min-inline-size: 0;
+    padding: clamp(1rem, 2vw, 1.5rem);
+    border: var(--v-border);
+    border-radius: .65rem;
+    background: var(--v-bg);
+}
+
+.section h2 {
+    margin-block: 0 .65rem;
+    font-size: 1.25rem;
+}
+
+.home :is(a, button.integration) {
+    color: var(--home-link);
+    text-decoration: underline;
+    text-underline-offset: .18em;
+}
+
+button.integration {
+    padding: .3rem .65rem;
+    border: var(--v-border);
+    border-radius: .3rem;
+    background: var(--v-button-bg);
+    font: inherit;
+    cursor: pointer;
+}
+
+.home :is(a, button.integration):focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 3px;
+}
+
+.localSetup { display: inline-block; margin-block-start: .75rem; }
+.header a { font-weight: 500; }
+.header a[target="_blank"]::after { content: " ↗" / ""; }
+
+.sections ul {
+    display: grid;
+    gap: .45rem;
+    padding-inline-start: 1.2rem;
+}
+
+.sections li { line-height: 1.45; }
+.sections a { overflow-wrap: anywhere; }

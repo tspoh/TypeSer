@@ -1,0 +1,145 @@
+:where(.groupTabs) {
+    display: flex;
+    min-width: 0;
+    min-height: 0;
+    flex-direction: column;
+    overflow: hidden;
+    background-color: var(--v-bg-base);
+}
+
+:where(.groupTabs[data-only-tabs]) {
+    height: auto;
+    flex: 0 0 auto;
+}
+
+.tabList {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: flex-end;
+    gap: 0;
+    padding: 0;
+    background: linear-gradient(var(--v-border-color), var(--v-border-color)) bottom / 100% 1px no-repeat;
+}
+
+.tabList.tabList > div {
+    align-items: stretch;
+    gap: 0;
+    margin-bottom: 0;
+}
+
+.tabList > button,
+.tabList > div > button {
+    height: auto;
+}
+
+.tabList > div > .tab,
+.tabList > .tab {
+    height: auto;
+    padding: var(--form-tab-padding, 0.6rem 1rem);
+    border: var(--v-border);
+    border-radius: 0.45rem 0.45rem 0 0;
+    color: color-mix(in oklab, var(--v-text-color), transparent 24%);
+    background-color: var(--v-bg);
+}
+
+.tabTitle {
+    position: relative;
+}
+
+.tabLabel {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.tabModified {
+    position: absolute;
+    inset-inline-start: -0.7rem;
+}
+
+.tabList > div > .tab:hover:not(:disabled),
+.tabList > .tab:hover:not(:disabled) {
+    color: var(--v-text-color);
+    background-color: color-mix(in oklab, var(--v-bg-active), var(--v-bg-base) 78%);
+}
+
+.tabList > div > .tab[data-active],
+.tabList > .tab[data-active],
+.tabList > div > .tab[data-default],
+.tabList > .tab[data-default] {
+    position: relative;
+    border-color: var(--v-border-color);
+    border-bottom-color: var(--v-bg-base);
+    color: var(--v-text-color);
+    background-color: var(--v-bg-base);
+    font-weight: 600;
+}
+
+.tab:focus-visible {
+    z-index: 1;
+    outline: 2px solid var(--v-bg-active);
+    outline-offset: -2px;
+}
+
+.tabList > button:not(.tab) {
+    align-self: stretch;
+    height: auto;
+    padding: var(--form-tab-padding, 0.6rem 1rem);
+    padding-block: 0;
+    border-color: transparent;
+    border-bottom-color: var(--v-border-color);
+    border-radius: 0.45rem 0.45rem 0 0;
+    background-color: transparent;
+}
+
+.tabList > button:not(.tab):hover:not(:disabled),
+.tabList > button:not(.tab)[data-open] {
+    border-color: var(--v-border-color);
+    background-color: color-mix(in oklab, var(--v-bg-active), var(--v-bg-base) 78%);
+}
+
+.panels {
+    display: grid;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 0;
+}
+.tabContent {
+    grid-area: 1 / 1;
+    display: flex;
+    box-sizing: border-box;
+    min-width: 0;
+    min-height: 0;
+    flex: 1;
+    overflow: hidden;
+    border: var(--v-border);
+    border-top: 0;
+    border-radius: 0 0 0.45rem 0.45rem;
+    background-color: var(--v-bg-base);
+}
+
+.tabContent[aria-hidden="true"] {
+    visibility: hidden;
+    pointer-events: none;
+}
+
+.tabContent:focus-visible {
+    outline: 2px solid var(--v-bg-active);
+    outline-offset: -2px;
+}
+
+:where(.tabPanelBody) {
+    display: flex;
+    min-width: 0;
+    min-height: 0;
+    flex: 1;
+    flex-direction: column;
+    overflow: auto;
+}
+
+@media (max-width: 760px) {
+    .groupTabs > .tabList { flex-wrap: nowrap; }
+    .tabList.tabList > div { flex-basis: 0; }
+}

@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Merged with Spring Boot's default console/file configuration. -->
+<Configuration>
+    <Appenders>
+        <Console name="TomcatConsole" target="SYSTEM_OUT" follow="true">
+            <PatternLayout pattern="${sys:CONSOLE_LOG_PATTERN}" charset="${sys:CONSOLE_LOG_CHARSET}">
+                <!-- Only TLS handshake bytes rejected as an HTTP method lose their stack trace. -->
+                <replace
+                        regex="(?s)Error parsing HTTP request header.*?java\.lang\.IllegalArgumentException: Invalid character found in method name \[0x160x03.*"
+                        replacement="HTTPS received on HTTP port; request rejected&#10;"/>
+            </PatternLayout>
+            <ThresholdFilter level="${sys:CONSOLE_LOG_THRESHOLD:-TRACE}"/>
+        </Console>
+        <SystemPropertyArbiter propertyName="LOG_FILE">
+            <RollingFile name="TomcatFile" fileName="${sys:LOG_FILE}"
+                         filePattern="${sys:LOG_PATH}/$${date:yyyy-MM}/app-%d{yyyy-MM-dd-HH}-%i.log.gz">
+                <PatternLayout pattern="${sys:FILE_LOG_PATTERN}" charset="${sys:FILE_LOG_CHARSET}">
+                    <replace
+                            regex="(?s)Error parsing HTTP request header.*?java\.lang\.IllegalArgumentException: Invalid character found in method name \[0x160x03.*"
+                            replacement="HTTPS received on HTTP port; request rejected&#10;"/>
+                </PatternLayout>
+                <ThresholdFilter level="${sys:FILE_LOG_THRESHOLD:-TRACE}"/>
+                <Policies><SizeBasedTriggeringPolicy size="10 MB"/></Policies>
+            </RollingFile>
+        </SystemPropertyArbiter>
+    </Appenders>
+    <Loggers>
+        <Logger name="org.apache.coyote.http11.Http11Processor" additivity="false">
+            <AppenderRef ref="TomcatConsole"/>
+            <SystemPropertyArbiter propertyName="LOG_FILE">
+                <AppenderRef ref="TomcatFile"/>
+            </SystemPropertyArbiter>
+        </Logger>
+    </Loggers>
+</Configuration>

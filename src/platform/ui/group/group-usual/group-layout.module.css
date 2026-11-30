@@ -1,0 +1,20 @@
+.group {
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+}
+.group[hidden], .content[hidden] { display: none; }
+.content { box-sizing: border-box; min-width: 0; min-height: 0; flex: 1 1 auto; }
+.group[data-separation="weak"] { --group-separation-inset: .5rem; border-inline-start: 1px solid var(--v-border-color); padding-inline-start: .5rem; }
+.group[data-separation="normal"] { border-block-start: 1px solid var(--v-border-color); padding-block-start: .35rem; }
+.group[data-separation="strong"] { --group-separation-inset: .5rem; border: var(--v-border); border-radius: .35rem; padding: .5rem; }
+.group[data-indent] { padding-inline-start: calc(1rem + var(--group-separation-inset, 0px)); }
+.title { align-self: flex-start; margin: 0 0 .25rem; font: inherit; font-weight: 600; }
+button.title { cursor: pointer; color: inherit; background: transparent; border: 0; padding-inline: 0; }
+button.title:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+@media (pointer: coarse) { button.title { min-height: 2.75rem; } }
+button.title::before { content: "▸"; display: inline-block; margin-inline-end: .4em; }
+button.title[aria-expanded="true"]::before { transform: rotate(90deg); }
+.popup { max-inline-size: min(90vw, 60rem); max-block-size: 85vh; overflow: auto; padding: .75rem; color: var(--v-text-color); background: var(--v-bg-base); border: var(--v-border); }

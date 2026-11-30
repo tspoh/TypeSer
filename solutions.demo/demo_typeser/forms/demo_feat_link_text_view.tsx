@@ -1,0 +1,154 @@
+// auto imports here:
+/*<<MD*/
+import {attr_dynamic_view, attr_scalar, md_form, sys_include_in_interface, sys_string} from "typeser";
+import {app_site, demo_sku, demo_sku_kind, demo_subsystems, demo_uom} from "../md";
+import {Decoration} from "typeser/ui/decoration";
+import {sys_ui_f_button, sys_ui_f_field, sys_ui_f_field_input, sys_ui_f_group_command_bar} from "src/platform/ui/model/ui-items";
+import type {FForm, Sys_ui_event} from "typeser/ui";
+import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "typeser/types";
+import type {DynamicViewResultRow} from "typeser/query/dynamic-view";
+import {md_dynamic_view, q_view_text_command} from "typeser/query/dynamic-view";
+import {sys_ui_f_dynamic_view} from "src/platform/query/dynamic-view-ui";
+import type {Ref} from "typeser/ref";
+import {effectiveDynamicViewGrouping$} from "src/platform/query/dynamic-view-settings-context";
+import {keyNames$} from "typeser/key-names";
+import {ui_enum_table_representation} from "src/platform/ui/model/ui-enums";
+/*MD>>*/
+// custom imports here:
+
+
+
+
+import {formCommand$} from "typeser/commands"
+import {featureGuide$} from "../feature-guide";
+
+
+// auto code here:
+/*<<MD*/
+function sku_rows$() {
+    return {
+        ref$: "00000000-0000-0000-0000-000109cbffec",
+        main_table$: demo_sku,
+        custom_query$: true,
+        key_fields$: [],
+        settings$: [],
+        data_parameters$: [],
+        fields$: [{field$: {field$: keyNames$.ref$ as "ref$", logical_id$: 1}}, {field$: {field$: keyNames$.item_name$ as "item_name$", logical_id$: 2, source_field$: keyNames$.description$ as "description$"}}, {field$: {field$: keyNames$.sku_code$ as "sku_code$", logical_id$: 3, source_field$: keyNames$.code$ as "code$"}}, {field$: {field$: keyNames$.kind_name$ as "kind_name$", logical_id$: 4, source_type$: demo_sku_kind, source_field$: keyNames$.description$ as "description$"}}, {field$: {field$: keyNames$.unit_name$ as "unit_name$", logical_id$: 5, source_type$: demo_uom, source_field$: keyNames$.description$ as "description$"}}],
+        ...__IS_DEV__?{
+            query_text$: /* language=SQL */
+            `SELECT s.ref$, s.description$ AS item_name$, s.code$ AS sku_code$,
+       k.description$ AS kind_name$, u.description$ AS unit_name$
+FROM demo_sku s
+LEFT JOIN demo_sku_kind k ON k.ref$ = s.kind$
+LEFT JOIN demo_uom u ON u.ref$ = s.uom$
+WHERE NOT s.is_group$`
+        }:undefined,
+    } as const
+}
+
+export type Form = typeof demo_feat_link_text_view
+export class demo_feat_link_text_view extends md_form {
+    declare sku_rows$: md_dynamic_view<DynamicViewResultRow<ReturnType<typeof sku_rows$>>>
+    declare prompt$: string
+    declare static readonly render_form_$: typeof FormJSX
+    static spec_$: any = {
+        static$: () => ({render_form_$: FormJSX} as const satisfies SpecStatic<Form>),
+        staticFieldValues$: () => ({route_path$: "feature-text-view", include_in_interface$: sys_include_in_interface.yes$, sub_system$: demo_subsystems.views$, sites$: [app_site.app$], navigation_text$: "BeforeView hook, natural language list commands, clarifications, HTTP hooks", code$: 2507, description$: "Text-to-View AI"} as const satisfies SpecStaticValues<Form>),
+        instanceFields$: () => ({sku_rows$: {role: attr_dynamic_view, type: sku_rows$, code$: 1}, prompt$: {role: attr_scalar, type: sys_string, code$: 2}} as const satisfies SpecFields<Form>),
+    } as const satisfies MdModelClassSpec<Form>
+}
+/*MD>>*/
+
+// custom code here:
+function FormJSX(form$: FForm<Form>) {
+    const {Form$, createMaterializedItems_$, path_$} = form$
+    const {Instructions$, WorkspaceTour$, Feedback$, Summary$} = createMaterializedItems_$(Decoration)
+    const {Actions$} = createMaterializedItems_$(sys_ui_f_group_command_bar)
+    const {Apply$, Restart$, Ingredients$, Group$, Highlight$, Ask$, Decline$, Clear$} = createMaterializedItems_$(sys_ui_f_button)
+    const {Items$} = createMaterializedItems_$(sys_ui_f_dynamic_view<typeof form$.sku_rows$>)
+    const {Prompt$} = createMaterializedItems_$(sys_ui_f_field_input)
+    const {ItemName$, Code$, Kind$, Unit$} = createMaterializedItems_$(sys_ui_f_field)
+    form$.prompt$ = "Item names descending"
+    let busy$ = false
+    let revision$ = 0
+    let question$: {original$: string; text$: string; id$: string} | undefined
+    const restart$ = () => {
+        if (question$) form$.prompt$ = question$.original$
+        question$ = undefined
+        Feedback$.title$ = ""
+        Prompt$.title$ = "List instruction"
+        Restart$.visible$ = false
+    }
+    Restart$.visible$ = false
+    const apply$ = async () => {
+        if (busy$) return
+        const typed$ = form$.prompt$, pending$ = question$
+        if (!typed$.trim()) { Feedback$.title$ = pending$?.text$ ?? "Enter an instruction."; return }
+        const prompt$ = pending$?.original$ ?? typed$
+        busy$ = true
+        Actions$.enabled$ = false
+        try {
+            const reply$ = await Items$.send_text_$(q_view_text_command.adjust_value$({
+                text$: prompt$, operation_id$: crypto.randomUUID(), revision$: revision$,
+                ...(pending$ && {original_text$: prompt$, question$: pending$.text$, reply$: typed$, clarification_id$: pending$.id$}),
+            }), form$.lifetime_signal_$, () => form$.prompt$ === typed$ && question$ === pending$)
+            if (!reply$) return
+            revision$ = reply$.revision$
+            if (reply$.clarification_id$) {
+                question$ = {original$: prompt$, text$: reply$.question$, id$: reply$.clarification_id$}
+                form$.prompt$ = ""
+                Prompt$.title$ = "Your reply"
+                Restart$.visible$ = true
+            } else restart$()
+            Feedback$.title$ = reply$.question$ || reply$.summary$
+            const settings$ = form$.sku_rows$.settings$.firstRow
+            Summary$.title$ = "Current settings · filters " + (settings$?.filter$?.items$.length ?? 0) +
+                " · groups " + effectiveDynamicViewGrouping$(form$.sku_rows$).length +
+                " · sort fields " + (settings$?.order$?.items$.length ?? 0) +
+                " · appearance rules " + (settings$?.conditional_appearance$?.items$.length ?? 0)
+        } finally {
+            busy$ = false
+            if (!form$.lifetime_signal_$.aborted) Actions$.enabled$ = true
+        }
+    }
+    const preset$ = (phrase$: string) => formCommand$(phrase$, async () => {
+        if (busy$) return
+        restart$()
+        form$.prompt$ = phrase$
+        await apply$()
+    })
+    return <Form$>
+        {featureGuide$(form$, {
+            source$: "triggers/feature_text-before_view.sql",
+            proves$: "Turn a warehouse question into bounded settings on the SKU list and inspect what changed.",
+            steps$: [
+                "Run **Ingredients sorted by code**, then **Group by item kind**.",
+                "Reset the view and run **Highlight boxes in yellow**. Compare the highlighted items and rule count.",
+                "Run **Order item names**, answer **descending**, then try **Delete all items**.",
+            ],
+            excerpt$: "link_text_view",
+            contract$: "PostgreSQL validates the proposed settings against the projected fields. These presets use the local planner and require no external key.",
+        })}
+        <Instructions$ title$="Choose a preset or type an instruction. Settings combine. Reset the view before highlighting boxed items across all kinds. When asked for a direction, type descending and apply."/>
+        <WorkspaceTour$ title$="Play the AI Workspace tour on Showroom ↗"
+            link$={"https://showroom.click/show-ai-workspace?reading_pause_ms=0&tour=ai&play=playing"} target$="_blank" rel$="noopener"/>
+        <Prompt$ data_path$={path_$.prompt$} title$="List instruction" width$={42} horizontal_stretch$/>
+        <Actions$ auto_fill$={false}>
+            <Apply$ command$={formCommand$("Apply instruction", apply$)}/>
+            <Ingredients$ command$={preset$("Ingredients sorted by code")}/>
+            <Group$ command$={preset$("Group by item kind")}/>
+            <Highlight$ command$={preset$("Highlight boxes in yellow")}/>
+            <Ask$ command$={preset$("Order item names")}/>
+            <Decline$ command$={preset$("Delete all items")}/>
+            <Clear$ command$={preset$("Reset view")}/>
+            <Restart$ command$={formCommand$("New instruction", restart$)}/>
+        </Actions$>
+        <Feedback$/><Summary$ title$="Current settings · filters 0 · groups 0 · sort fields 0 · appearance rules 0"/>
+        <Items$ data_path$={path_$.sku_rows$} representation$={ui_enum_table_representation.list$} automatic_object_commands$={false} read_only$ horizontal_stretch$ vertical_stretch$>
+            <ItemName$ data_path$={Items$.rowPath_$.item_name$} title$="Item"/>
+            <Code$ data_path$={Items$.rowPath_$.sku_code$} title$="SKU code"/>
+            <Kind$ data_path$={Items$.rowPath_$.kind_name$} title$="Item kind"/>
+            <Unit$ data_path$={Items$.rowPath_$.unit_name$} title$="Unit"/>
+        </Items$>
+    </Form$>
+}

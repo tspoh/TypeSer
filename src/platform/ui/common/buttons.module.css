@@ -1,0 +1,251 @@
+.dropdownMenu {
+    position: fixed;
+    box-sizing: border-box;
+    z-index: 10000;
+    display: grid;
+    grid-template-columns: auto max-content max-content auto;
+    border: var(--v-border);
+    border-radius: 0.25rem;
+    background-color: var(--v-bg-base);
+    box-shadow: 0 1rem 1rem light-dark(rgb(36 50 71 / 14%), rgb(0 0 0 / 35%));
+}
+
+.dropdownMenu > button {
+    position: relative;
+    display: grid;
+    align-items: center;
+    text-align: left;
+    grid-template-columns: subgrid;
+    grid-column: 1 / -1;
+    gap: 0.5rem;
+    padding: 0.25rem 0.4rem;
+    border: 0;
+    border-radius: 0;
+    color: inherit;
+    background: transparent;
+}
+
+.dropdownMenu .shortcut {
+    grid-column: 3;
+    justify-self: end;
+    font: inherit;
+    opacity: .68;
+    white-space: nowrap;
+}
+.dropdownMenu .shortcut:not(:empty) { padding-inline-start: .75em; }
+.dropdownMenu .menuLabel { grid-column: 2; }
+
+.dropdownMenu > button:hover,
+.dropdownMenu > button[data-open] {
+    background-color: var(--v-bg-active);
+}
+
+.dropdownMenu > button:focus-visible {
+    outline: 2px solid var(--v-button-default-border);
+    outline-offset: -2px;
+    background-color: var(--v-bg-active);
+}
+
+.dropdownMenu > button svg,
+.menu > button svg,
+.menu > div > button svg,
+.compactGroup > button svg {
+    width: 1.2em;
+    height: 1.2em;
+    flex: none;
+}
+
+.dropdownMenu > div {
+    border-bottom: 1px solid var(--v-border-color);
+    grid-column: 1 / -1;
+}
+
+.menu {
+    display: flex;
+    min-width: 0;
+    max-width: 100%;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 0.25rem;
+}
+
+.toolbar {
+    display: flex;
+    align-items: center;
+    gap: .25rem;
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    min-width: 0;
+    max-width: 100%;
+    overflow: visible;
+}
+
+.toolbar:empty {
+    display: none;
+}
+
+.searchTools {
+    display: flex;
+    align-items: center;
+    gap: .25rem;
+    min-width: 0;
+    max-width: 100%;
+}
+
+.menu > button.allActionsTrigger {
+    flex: 0 1 auto;
+    min-width: calc(1.2em + 0.8rem + 2px);
+    max-width: 100%;
+}
+
+.menu > button.forcedDefault {
+    min-width: 0;
+    flex: 0 1 auto;
+    overflow: hidden;
+    white-space: nowrap;
+}
+
+.allActionsCaption {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.menu > div {
+    display: flex;
+    min-width: 0;
+    flex: 1 1 10rem;
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+    /* The strip exposes one row. Hidden actions use the registered overflow menu;
+       scrolling this strip would feed a changed row position back into default placement. */
+    overflow: clip;
+    margin-bottom: 0.25rem;
+}
+
+.menu > div > div {
+    width: 0.5rem;
+}
+
+.compactGroup {
+    display: inline-flex;
+    align-items: stretch;
+    flex: none;
+}
+
+.menu .compactGroup > button {
+    padding-inline: .3rem;
+    gap: .25rem;
+}
+.compactGroup > button:not(:first-of-type) { border-start-start-radius: 0; border-end-start-radius: 0; margin-inline-start: -1px; }
+.compactGroup > button:not(:last-of-type) { border-start-end-radius: 0; border-end-end-radius: 0; }
+.compactGroup > button:focus-visible { z-index: 1; outline-offset: -2px; }
+.compactGroup > button[aria-pressed="true"] { background-color: var(--v-bg-active); }
+
+.formButton,
+.menu > button,
+.menu > div > button,
+.compactGroup > button {
+    position: relative;
+    display: flex;
+    box-sizing: border-box;
+    height: 1.75rem;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0 0.4rem;
+    border: 1px solid var(--v-border-color);
+    border-radius: 0.25rem;
+    line-height: 1;
+    color: inherit;
+    background-color: var(--v-button-bg);
+}
+
+.formButton { justify-content: center; }
+.formButton:focus-visible { outline: 2px solid var(--v-focus-color); outline-offset: -2px; }
+
+.closeLabel {
+    padding-right: 0.75rem;
+}
+
+.checkSlot {
+    display: inline-flex;
+    width: 1.2em;
+    min-width: 1.2em;
+    justify-content: center;
+    flex: none;
+}
+
+.closeAction {
+    position: absolute;
+    top: 0.15rem;
+    right: 0.15rem;
+    display: grid;
+    width: 1rem;
+    height: 1rem;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    line-height: 1;
+}
+
+.closeAction:hover {
+    color: light-dark(#7c1010, #ffb4b4);
+    background: light-dark(#f2caca, #642929);
+}
+
+.formButton:hover:not(:disabled),
+.menu > button:hover:not(:disabled),
+.menu > div > button:hover:not(:disabled),
+.compactGroup > button:hover:not(:disabled) {
+    background-color: var(--v-button-hover-bg);
+}
+
+.formButton[data-default],
+.menu button[data-default] {
+    border-color: var(--v-button-default-border);
+    background-color: var(--v-button-default-bg);
+}
+
+.dropdownMenu > button[data-default] {
+    background-color: var(--v-button-default-bg);
+    font-weight: 600;
+}
+
+.formButton[data-default]:hover:not(:disabled),
+.menu button[data-default]:hover:not(:disabled) {
+    background-color: var(--v-button-default-hover-bg);
+}
+
+.formButton:disabled,
+.menu button:disabled,
+.menu button[data-default]:disabled,
+.dropdownMenu > button:disabled {
+    color: light-dark(#727780, #8b919b);
+    background-color: light-dark(#e4e6e9, #292c31);
+    cursor: default;
+}
+
+.pictureImage {
+    position: relative;
+    display: inline-grid;
+    width: 1.8rem;
+    height: 1.8rem;
+    flex: none;
+    overflow: hidden;
+    place-items: center;
+    border-radius: 50%;
+}
+
+.pictureImage > svg,
+.pictureImage > img {
+    width: 100%;
+    height: 100%;
+    grid-area: 1 / 1;
+}
+
+.pictureImage > img {
+    display: block;
+    object-fit: cover;
+}

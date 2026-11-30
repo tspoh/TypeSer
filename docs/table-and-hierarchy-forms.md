@@ -1,0 +1,81 @@
+# Table and hierarchy forms
+
+## Edit table rows and show totals
+
+The Warehouse document form binds its table to the document's typed line collection. A column can display text in the footer or subscribe to a form data path. `totals_$` exposes a sum for each numeric field. Adding, removing or changing a line updates the total, including values changed by form code. The footer shares the columns' widths and stays visible during scrolling. [Warehouse document source](../solutions.demo/demo_typeser/forms/demo_stock_document$form_object.tsx)
+
+```tsx
+import {ui_enum_column_edit_mode} from "typeser/ui-enums"
+import {sys_ui_f_field_input, sys_ui_f_table_view} from "typeser/ui-items"
+
+const {Lines$} = createMaterializedItems_$(sys_ui_f_table_view<typeof form$.lines$>)
+const {Sku$, Quantity$} = createMaterializedItems_$(sys_ui_f_field_input)
+return <Lines$ data_path$={form$.path_$.lines$} footer$>
+    <Sku$ title$="SKU" data_path$={Lines$.rowPath_$.sku$}
+        edit_mode$={ui_enum_column_edit_mode.enter_on_input$} footer_text$="Total"/>
+    <Quantity$ title$="Quantity" data_path$={Lines$.rowPath_$.quantity$}
+        edit_mode$={ui_enum_column_edit_mode.directly$}
+        footer_data_path$={form$.path_$.lines$.totals_$.quantity$}/>
+</Lines$>
+```
+
+| Column `edit_mode$` | What starts editing on desktop |
+| --- | --- |
+| `enter$` | Double-click the cell, press Enter or press F2. Typing in the selected cell starts a table search when enabled. |
+| `enter_on_input$` | The same actions work. Typing a character also starts editing and replaces the selected value with that character. |
+| `directly$` | Selecting the cell starts the editor. Numbers use the field's precision, dates use its date editor, and references keep their choices and validation. |
+
+With cell selection (`row_selection_mode$={ui_enum_table_row_selection_mode.cell$}`) you can also use these commands with the default input mode. The grid respects read-only fields, form permissions and `change_row_set$`. On a narrow screen, a coarse pointer or a row containing nested data, **Add row** and **Edit row** open the row form.
+
+**Enter and Tab.** Enter accepts an existing row in the first two modes. In a new row or a `directly$` cell, Enter advances to the next eligible field, skipping `skip_on_input$` fields. Tab and Shift+Tab also visit those fields and leave the table at its boundary. Outside the table, set the form's `enter_key_behavior$` to `ui_enum_enter_key_behavior_type.control_navigation$` to advance to the next control or `default_button$` to activate its default button.
+
+**Row lifecycle.** Insert starts a new row and F9 copies the selected row. Escape discards a pending field edit first. Cancelling a new row removes it. On an existing row, values already accepted in other cells are kept. The table delivers these events in editing order.
+
+| Event | When it runs |
+| --- | --- |
+| `on_before_add_row$`, `on_before_row_change$` | The handler can veto entry into a new row. |
+| `on_start_edit$` | The event carries `new_row$` and `clone$`. |
+| `on_change$` | The committed field fires first, followed by the table. |
+| `on_before_edit_end$` | The handler can validate completion or cancellation. |
+| `on_edit_end$` | The row has left edit mode. |
+
+ Actual scrolling also requests departure. If both completion and cancellation are refused, the row remains editable while the viewport scrolls. Read `current_item$`, `current_data$` and `editing_$?.()` inside a handler.
+
+Enable `auto_insert_new_row$` for continuous entry. Leaving an untouched new line in this mode removes the empty draft. Set `auto_add_incomplete$` to start a line when an empty table receives focus. Add and Insert append to a document's tabular section. An in-memory table can set `row_input_mode$` to position the inserted row in the list. In a direct editor, Ctrl+Home/End moves to the first/last row and Page Up/Down moves through the grid. Press Insert with the grid focused to start a new line. Alt+Shift+Delete invokes row deletion. For the footer, `footer_height$` counts row units. Individual columns support `footer_picture$`, `footer_font$`, `footer_back_color$`, `footer_text_color$` and `footer_horizontal_align$`.
+
+At 100% form scale, an editable row reserves at least 29 CSS pixels. The editor fills the cell up to its border, including the buttons, even after a column resize. Numeric values stay right-aligned and vertically centered. The text has 8 pixels of padding on either side and the editor has no outer margin.
+
+## Hierarchical catalogs and characteristic plans
+
+The automatic list can start grouped by one or more fields. In the catalog's `static$` specification, return the typed field descriptors from `default_list_group_fields_$`. For example, `demo_sku_kind_property` returns `[demo_sku_kind_property.fields_$.owner$]` to group assignments by **Item kind**. A saved grouping takes precedence on the next visit. **All actions → Reset settings** restores the configured grouping and column settings for that list.
+
+A standard `parent$` field gives each row an optional parent. Add the standard Boolean `is_group$` to distinguish folders from items. A saved row keeps its kind for its entire lifetime. In a folder hierarchy the parent must be an existing folder. In either tree a row cannot be its own ancestor.
+
+An application attribute or table section belongs to items by default. Set `use_for$` on the field declaration to allow folders. For example, a folder may carry a department prefix while both kinds have notes.
+
+```ts
+prefix$: {role: attr_scalar, type: sys_string100, code$: 21,
+    use_for$: sys_attribute_use.for_folder$},
+notes$: {role: attr_scalar, type: sys_string100, code$: 22,
+    use_for$: sys_attribute_use.for_folder_and_item$},
+```
+
+The automatic editor, Copy and mandatory checks use the fields and sections applicable to the row. PostgreSQL stores SQL `NULL` in every inapplicable field, including table sections, file versions and a characteristic plan folder’s standard value type. An applicable field keeps its usual empty value. For example, an SKU without a kind stores the typed empty reference, whereas an SKU folder stores `NULL` in the same column.
+
+When writing a folder from SQL, leave item-only fields unset. The object write API checks applicability after write handlers have run. Supplying a value for the wrong kind, even an empty reference or an empty array, returns a field-specific error. A characteristic plan always clears its standard value type on a folder. In TypeScript, reading a folder’s item-only table section gives an empty collection. Reading it and then saving the folder does not add that section to the write request. An explicitly authored form can display a control for the opposite kind. Its input returns to empty after saving the form.
+
+Give an item-only or folder-only field `optional$: 1` in a presentation template so the other kind retains its caption. Give an image source and its generated variant the same `use_for$` scope.
+
+Set the owning form's `main_folder_form$` or `main_folder_choice_form$` flag to supply a dedicated folder card or folder-only picker. Item cards use `main_object_form$`. Item and mixed pickers use `main_choice_form$`. Each missing role falls back to its standard editor or list. Opening a saved reference directly uses its stored kind.
+
+A reference field accepts `choice_folders_and_items$` on its metadata or its form input. An explicit input setting wins. Auto selects items on ordinary references and folders on the standard parent of a folder hierarchy. In a parent picker the current object and all descendants are excluded. An ordinary reference's picker preference applies to interactive input, including a custom picker's return value. A configuration can still assign either kind programmatically.
+
+| Picker mode | Suggestions | Select on a folder | Enter or double-click on a folder |
+| --- | --- | --- | --- |
+| `items$` | Items | Disabled | Open or close the branch |
+| `folders$` | Folders | Return the folder | Return the folder |
+| `folders_and_items$` | Items and folders | Return the folder | Open or close the branch |
+
+Save to PG preserves data when widening `use_for$`. Narrowing or switching it clears fields and table rows that no longer apply. Promoting an item tree to a folder hierarchy converts referenced parents into folders and preserves links. Converting a folder hierarchy to an item tree preserves all records and links. A direct change to a flat catalog is refused while folders exist. To keep their identities and discard the links, publish the item tree first, then publish the flat catalog.
+
+On older schemas, Save to PG also repairs a `NOT NULL` column that already has item-only or folder-only metadata. It clears values on rows where the field does not apply and preserves values where it does. Repeating the publication leaves those rows intact.

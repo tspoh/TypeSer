@@ -1,0 +1,15 @@
+# Current limitations
+
+- **Installation.** The local initializer can provision a project cluster or connect to a prepared local development database. Windows x64 and Linux x64 have passed the installation scenarios in the [release acceptance report](release-acceptance.md). [Installation and supported tools](https://github.com/tspoh/TypeSer/blob/main/packages/create-typeser/README.md)
+- **Storage changes.** Save to PG publishes the current model. Existing schemas from incompatible storage revisions may require a separately planned migration. Keep a backup before applying storage changes to data you need.
+- **Registration journal.** The Java host writes observed registration events to files. An end-to-end viewer for those file events is still pending. User messages have their own response channel.
+- **Integrations.** The demo ships typed MCP operations and draft-fill playback. End-to-end acceptance with an external MCP client and live identity-provider credentials is still open.
+- **Distribution.** The platform and initializer are available as local npm archives. The project uses the Apache License 2.0. Public npm publication is pending. [Release procedure](https://github.com/tspoh/TypeSer/blob/main/CONTRIBUTING.md#prepare-the-npm-release)
+
+[Release verification](release-acceptance.md)
+
+| 2.0 scope | Later work |
+| --- | --- |
+| Programmable register queries, list settings, print previews and XLSX | General report designer and exchange plans |
+| Warehouse reference application and a blank starter | Production-ready industry configurations |
+| Shared-schema workspace, portal and integration projections | Additional independently shipped vertical solutions |

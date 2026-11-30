@@ -1,0 +1,81 @@
+// auto imports here:
+/*<<MD*/
+import {md_form, sys_include_in_interface} from "src/platform/metadata/metadata";
+import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "src/platform/types/types";
+import type {FForm, Sys_ui_event} from "src/platform/ui/contracts/types-ui";
+import type {Sys_ui_form_parameters} from "src/platform/ui/model/ui-forms";
+import {app_site, demo_request, demo_request_state} from "../md";
+import {show_ui_playback_status} from "../playback/form-playback";
+import {sys_ui_f_button, sys_ui_f_field_input, sys_ui_f_group_command_bar, sys_ui_form_command} from "src/platform/ui/model/ui-items";
+import {Decoration} from "src/platform/ui/field/decoration/Decoration";
+import type {Ref} from "src/platform/runtime/impl-ref";
+/*MD>>*/
+// custom imports here:
+
+
+
+import {createRequestDraftPlayback$} from "../playback/request-draft-playback";
+
+// auto code here:
+/*<<MD*/
+export type Form = typeof demo_request$form_object
+export class demo_request$form_object extends md_form {
+    static readonly owner$: typeof demo_request
+    declare static readonly render_form_$: typeof FormJSX
+    static spec_$: any = {
+        static$: () => ({owner$: demo_request, render_form_$: FormJSX} as const satisfies SpecStatic<Form>),
+        staticFieldValues$: () => ({include_in_interface$: sys_include_in_interface.no$, sites$: [app_site.app$], main_object_form$: true, code$: 209, description$: "Request"} as const satisfies SpecStaticValues<Form>),
+    } as const satisfies MdModelClassSpec<Form>
+}
+/*MD>>*/
+
+// custom code here:
+export interface demo_request$form_object extends demo_request {
+    parameters$: Sys_ui_form_parameters & {main$: demo_request};
+}
+
+function FormJSX(form: FForm<Form>) {
+    const {Form$, createMaterializedItems_$, path_$} = form;
+    const {CommandBar$, GuideBar$} = createMaterializedItems_$(sys_ui_f_group_command_bar);
+    const {Title$, Status$, RequestedBy$} = createMaterializedItems_$(sys_ui_f_field_input);
+    const {Ownership$, Guide$} = createMaterializedItems_$(Decoration);
+    const {FillExample$, Stop$} = createMaterializedItems_$(sys_ui_f_button);
+    const {PlaybackStatus$} = createMaterializedItems_$(show_ui_playback_status);
+    const playback$ = createRequestDraftPlayback$({
+        lifetime$: form.lifetime_signal_$,
+        editable_new_$: () => !form.Form$.read_only$ && form.parameters$.main$.ref$ === demo_request.empty_value_$,
+        title_input_$: () => Title$.interaction_$,
+        status_input_$: () => Status$.reference_interaction_$,
+        title_$: () => form.description$,
+        status_guid_$: () => form.state$.ref_guid_$,
+        example_title$: "Explore typed metadata",
+        example_status_guid$: demo_request_state.in_progress$.ref_guid_$,
+        example_status_text$: "In progress",
+        report_$: (text$, busy$, active$) => {
+            PlaybackStatus$.title$ = text$;
+            FillExample$.enabled$ = !busy$;
+            Stop$.enabled$ = active$;
+        },
+        allowed_event_$: event$ => Stop$.interaction_$?.get_targets_$().some(target$ => event$.composedPath().includes(target$.element$)) === true,
+    });
+    PlaybackStatus$.cover_props_$ = playback$.cover_props_$;
+    const showDraftGuide$ = () => {
+        const visible$ = form.parameters$.main$.ref$ === demo_request.empty_value_$ && !form.Form$.read_only$
+        Guide$.visible$ = GuideBar$.visible$ = PlaybackStatus$.visible$ = visible$
+    }
+    showDraftGuide$()
+    form.use$(path_$.ref$, Form$.path$.read_only$)(showDraftGuide$)
+    return <Form$ auto_fill_check$>
+        <CommandBar$/>
+        <Guide$ title$="Fill example replaces the title and status in a new unsaved request. Stop keeps any edits; review the draft before Save."/>
+        <GuideBar$ auto_fill$={false} hide_all_actions$>
+            <FillExample$ command$={sys_ui_form_command.adjust_value$({title$: "Fill example / Repeat", action$: () => playback$.start_$()})}/>
+            <Stop$ enabled$={false} command$={sys_ui_form_command.adjust_value$({title$: "Stop", action$: () => playback$.stop_$()})}/>
+        </GuideBar$>
+        <PlaybackStatus$ title$="Ready. Start the guide explicitly to fill an example."/>
+        <Title$ title$="Title" data_path$={path_$.description$} auto_mark_incomplete$/>
+        <Status$ title$="Status" data_path$={path_$.state$} auto_mark_incomplete$/>
+        <RequestedBy$ title$="Requested by" data_path$={path_$.requested_by$} read_only$/>
+        <Ownership$ title$="The server assigns the requester on the first save. A request keeps that owner."/>
+    </Form$>;
+}

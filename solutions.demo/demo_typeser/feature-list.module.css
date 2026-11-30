@@ -1,0 +1,19 @@
+.exercise, .observation { max-inline-size: 78ch; white-space: normal; line-height: 1.45; }
+.exercise { font-weight: 600; }
+.observation { margin-block: .25rem .8rem; }
+.records { min-block-size: 14rem; block-size: min(55vh, 32rem); }
+.totals { min-block-size: 6rem; block-size: clamp(7rem, 20vh, 12rem); }
+.output { white-space: pre-wrap; overflow-wrap: anywhere; max-inline-size: 85ch; }
+.section { display: block; margin-block: 1rem .25rem; font-weight: 700; }
+.reuseGuide { max-inline-size: 78ch; margin-block: 1rem .5rem; padding-inline-start: 1rem; border-inline-start: 2px solid currentColor; line-height: 1.5; overflow-wrap: anywhere; }
+.bug { background-color: #873411; color: white; font-weight: 650; }
+.reuseGuide pre, .reuseGuide table { display: block; max-inline-size: 100%; overflow-x: auto; }
+
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: .65rem; width: 100%; }
+.card { display: grid; align-content: start; gap: .35rem; padding: .8rem; border: var(--v-border); border-radius: .35rem; }
+.card a { font-weight: 650; }
+.related { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; margin-block: .5rem 1rem; }
+.siteTable { max-width: 100%; overflow-x: auto; margin-block: .5rem; }
+.siteTable table { border-collapse: collapse; }
+.siteTable caption { text-align: start; font-weight: 600; padding-block: .5rem; }
+.siteTable th, .siteTable td { padding: .45rem .7rem; border: var(--v-border); text-align: start; }

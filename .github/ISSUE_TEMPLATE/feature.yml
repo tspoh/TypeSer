@@ -1,0 +1,17 @@
+name: Feature request
+description: Describe an application scenario that TypeSer should support.
+body:
+  - type: textarea
+    id: scenario
+    attributes:
+      label: Application scenario
+      description: Who needs to do what, and where does the current workflow fall short?
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Expected outcome
+      description: Give an example of the form, SDK call or database behavior.
+    validations:
+      required: true

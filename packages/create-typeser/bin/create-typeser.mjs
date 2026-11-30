@@ -1,0 +1,169 @@
+#!/usr/bin/env node
+import {execFileSync} from 'node:child_process';
+import {existsSync, renameSync} from 'node:fs';
+import {createServer} from 'node:net';
+import {createRequire} from 'node:module';
+import path from 'node:path';
+import {parseArgs} from 'node:util';
+import {assignedOffsets, registryPlatform, assertAvailable, freePort, inspectArchive, physicalPath, portBase, readJson, scaffold, writeJson} from '../lib/project.mjs';
+import {questions} from '../lib/questions.mjs';
+import {detectedBin, resolveTool, selectedBin} from '../lib/tools.mjs';
+import {prepareDatabase} from '../lib/prepare-database.mjs';
+
+function dbName(value) {
+    if (!/^[a-z][a-z0-9_]{0,62}$/.test(value) || ['postgres', 'template0', 'template1'].includes(value))
+        throw new Error('Use a lowercase application database name with letters, digits and underscores.');
+    return value;
+}
+
+function dbPassword(value) {
+    if (!value.trim() || /[\0\r\n]/.test(value) || /^<[^>]+>$/.test(value))
+        throw new Error('Enter a nonblank database password on one line.');
+    return value;
+}
+
+async function newProject(ui, root, archive, options) {
+    const slug = path.basename(root).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+    const name = slug && slug !== 'typeser' ? slug : 'typeser-app';
+    const reserved = new Set(["app", "public", "information_schema", "demo_typeser", "empty_template"]);
+    let schema = name.replaceAll('-', '_');
+    if (!/^[a-z]/.test(schema) || reserved.has(schema) || schema.startsWith('pg_')) schema = 'ts_' + schema;
+    schema = await ui.ask('Configuration name (also the PostgreSQL schema)', schema.slice(0, 63), {check: value => {
+        if (!/^[a-z][a-z0-9_]{0,62}$/.test(value) || reserved.has(value) || value.startsWith('pg_'))
+            throw new Error('Use a unique lowercase identifier of 1–63 letters, digits and underscores, starting with a letter.');
+        return value;
+    }});
+    const withDemo = options['with-demo'] || (!options['no-demo'] && await ui.confirm('the TypeSer demo (demo_typeser)'));
+    const plan = {format: 1, name, schema, withDemo, base: await portBase(root, withDemo)};
+    for (const [flag, label] of [['with-qr', 'QR codes in printed documents'], ['with-mcp', 'Model Context Protocol integrations']]) {
+        plan[flag] = withDemo || (options[flag] ?? (process.stdin.isTTY ? await ui.confirm(label) : false));
+    }
+    for (const [tool, label] of [['java', 'JDK 25/26 directory'], ['postgresql', 'PostgreSQL 18+ bin directory']]) {
+        const mac = process.platform === 'darwin';
+        plan[tool] = await ui.ask(label + (mac ? ' (Homebrew or existing installation)' : ' (or install)'), detectedBin(tool) || (mac ? '' : 'install'), {check: value => selectedBin(tool, value)});
+    }
+    plan.mode = await ui.ask('Database mode (new project cluster / existing prepared database)', 'new', {check: value => {
+        if (!['new', 'existing'].includes(value)) throw new Error('Enter new or existing.');
+        return value;
+    }});
+    plan.host = plan.mode === 'new' ? '127.0.0.1' : await ui.ask('Local database host', '127.0.0.1', {check: value => {
+        if (!['localhost', '127.0.0.1', '::1'].includes(value)) throw new Error('Use a loopback address for local development.');
+        return value;
+    }});
+    plan.port = await ui.ask('PostgreSQL port', String(plan.mode === 'new' ? plan.base + 40 : 5432), {check: value => {
+        if (!/^\d+$/.test(value) || Number(value) < 1 || Number(value) > 65535) throw new Error('Enter a TCP port from 1 to 65535.');
+        const port = Number(value);
+        if (assignedOffsets(withDemo).includes(port - plan.base)) throw new Error('This port is reserved for TypeSer.');
+        return port;
+    }});
+    if (plan.mode === 'new' && !await freePort(plan.port)) throw new Error('The PostgreSQL port is already in use: ' + plan.port);
+    if (plan.mode === 'new' && process.getuid?.() === 0) throw new Error('Run as the desktop user. PostgreSQL cannot initialize a cluster as root.');
+    plan.database = await ui.ask('Database name', ['postgres', 'template0', 'template1'].includes(plan.schema) ? 'typeser_app' : plan.schema, {check: dbName});
+    plan.user = await ui.ask('Database user', plan.mode === 'new' ? 'typeser_owner' : 'postgres', {check: value => {
+        if (value.includes('\0') || value.length > 63 || value === 'r1_runtime' || value.startsWith('pg_'))
+            throw new Error('Enter a PostgreSQL login role.');
+        return value;
+    }});
+    const password = await ui.ask(plan.mode === 'new' ? 'Set the password for the new database user (hidden)' : 'Existing database password (hidden)',
+        '', {secret: true, check: dbPassword});
+    ui.close();
+    scaffold(root, archive, plan, password);
+}
+
+async function finishSetup(root, updatedPassword) {
+    const state = path.join(root, '.local/create-typeser.json');
+    const plan = readJson(state);
+    if (plan.format !== 1 || !existsSync(path.join(root, 'node_modules/typeser/bin/typeser.mjs')))
+        throw new Error('This directory is not an initialized TypeSer application.');
+    if (plan.ready) return;
+    const require = createRequire(path.join(root, 'package.json'));
+    // A setup interrupted with the previous initializer already has these helpers in the application.
+    const platform = readJson(path.join(root, 'node_modules/typeser/package.json'));
+    const runtime = platform.exports?.['./local-runtime'] ? require('typeser/local-runtime') :
+        {...require('./scripts/database.mjs'), ...require('./scripts/host.mjs')};
+    // The OS releases the setup lock even if an npm process is interrupted.
+    const lock = createServer(socket => socket.destroy());
+    await new Promise((resolve, reject) => {
+        lock.once('error', error => reject(error.code === 'EADDRINUSE'
+            ? new Error('The project setup port is busy. Close the other setup and try again.') : error));
+        lock.listen(plan.base + 39, '127.0.0.1', resolve);
+    });
+    let started, host;
+    let cancelled = false;
+    const cancel = () => { cancelled = true; };
+    const checkCancelled = () => { if (cancelled) throw new Error('Setup interrupted. Run the same command to continue.'); };
+    process.once('SIGINT', cancel);
+    process.once('SIGTERM', cancel);
+    try {
+        if (updatedPassword && plan.mode === 'existing') {
+            const file = physicalPath(path.join(root, 'secrets/dev-secrets.json'));
+            const secret = readJson(file);
+            secret.TYPESER_DATABASE_PASSWORD = updatedPassword;
+            writeJson(file + '.next', secret);
+            renameSync(file + '.next', file);
+        }
+        const javaBin = await resolveTool(root, 'java', plan.java);
+        const pgBin = await resolveTool(root, 'postgresql', plan.postgresql);
+        plan.javaHome = plan.java === 'install' && process.platform !== 'darwin' ? path.relative(root, path.dirname(javaBin)) : path.dirname(javaBin);
+        plan.pgBin = plan.postgresql === 'install' && process.platform !== 'darwin' ? path.relative(root, pgBin) : pgBin;
+        checkCancelled();
+        console.log('Checking PostgreSQL at ' + plan.host + ':' + plan.port + '/' + plan.database + '...');
+        started = prepareDatabase(root, plan, runtime);
+        if (plan.mode === 'new') {
+            console.log('Starting the Java host for the first Save to PG...');
+            host = await runtime.startHost(root, plan, readJson(path.join(root, 'typeser-apps.json')));
+            checkCancelled();
+            for (const schema of plan.withDemo ? [plan.schema, 'demo_typeser'] : [plan.schema]) {
+                if ((host.pgBySchema?.[schema] ?? host.pg) > 0) continue;
+                const cli = path.join(root, 'node_modules/typeser/bin/typeser.mjs');
+                const output = execFileSync(process.execPath, [cli, 'save-to-pg', 'dev', schema],
+                    {cwd: root, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'inherit']});
+                const outcome = JSON.parse(output);
+                if (outcome.publication_outcome !== 'committed') throw new Error('First Save to PG returned ' + outcome.publication_outcome);
+                console.log('First Save to PG committed for ' + schema + '.');
+            }
+        }
+        plan.ready = true;
+        writeJson(state + '.next', plan);
+        renameSync(state + '.next', state);
+    } finally {
+        process.off('SIGINT', cancel);
+        process.off('SIGTERM', cancel);
+        try { await host?.stop(); } finally { try { if (started) runtime.stopDatabase(root, plan); } finally { lock.close(); } }
+    }
+}
+
+async function main() {
+    const {values, positionals} = parseArgs({allowPositionals: true, options: {help: {type: 'boolean', short: 'h'}, platform: {type: 'string'}, 'platform-version': {type: 'string'}, 'with-demo': {type: 'boolean'}, 'no-demo': {type: 'boolean'}, 'with-qr': {type: 'boolean'}, 'with-mcp': {type: 'boolean'}}});
+    if (values.help) { console.log('npm create typeser [directory] -- [--platform <local-typeser.tgz> | --platform-version <version>] [--with-demo | --no-demo] [--with-qr] [--with-mcp]'); return; }
+    if ((values['with-demo'] && values['no-demo']) || (values.platform && values['platform-version'])) throw new Error('Choose one source and one demo option.');
+    if (positionals.length > 1) throw new Error('Expected one application directory. Use --help for the command.');
+    let ui;
+    let root, updatedPassword;
+    try {
+        if (!positionals[0]) ui = questions();
+        root = physicalPath(positionals[0] || await ui.ask('Application directory', 'my-typeser-app'));
+        const state = physicalPath(path.join(root, '.local/create-typeser.json'));
+        if (existsSync(state)) {
+            const plan = readJson(state);
+            if (plan.format === 1 && !plan.ready && plan.mode === 'existing') {
+                ui ??= questions();
+                updatedPassword = await ui.ask('Existing database password (hidden)', '', {secret: true, check: dbPassword});
+            }
+        } else {
+            assertAvailable(root);
+            ui ??= questions();
+            const archive = values.platform ? inspectArchive(values.platform) :
+                registryPlatform(values['platform-version'] ?? readJson(new URL('../package.json', import.meta.url)).version);
+            await newProject(ui, root, archive, values);
+        }
+    } finally { ui?.close(); }
+    try { await finishSetup(root, updatedPassword); }
+    catch (error) {
+        console.error('After correcting the issue, run npm create typeser again with the same directory: ' + root);
+        throw error;
+    }
+    console.log('\nApplication ready at ' + root + '\nOpen a terminal there and run npm run dev.');
+}
+
+main().catch(error => { console.error(error.message); process.exitCode = 1; });

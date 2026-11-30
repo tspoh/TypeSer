@@ -1,0 +1,253 @@
+{
+  "schema_version": 1,
+  "run": "FIXTURE-REG",
+  "schema": "public",
+  "time_zone": "UTC",
+  "date_input_rule": "date$ is the document's date-only standard field and is stored at UTC midnight. register_period$ is the laboratory timestamp used for recorder-owned movements; parse both canonical Z-suffixed ISO values as JavaScript Dates. Compare returned database periods after publication before using them as test boundaries.",
+  "ownership_rule": "Only document number$ values with this exact run prefix and the listed independent complete keys belong to this fixture. Existing values must be read and compared before any write; a mismatch is an error, not an update. Cleanup requires a separate explicit operation over the exact recorded identities.",
+  "symbols": {
+    "product_a": "FIXTURE-REG-A",
+    "product_b": "FIXTURE-REG-B",
+    "warehouse_1": "FIXTURE-REG-W1",
+    "warehouse_2": "FIXTURE-REG-W2",
+    "customer_1": "FIXTURE-REG-C1"
+  },
+  "documents": [
+    {
+      "id": "R1",
+      "fields": {
+        "number$": "FIXTURE-REG-R1",
+        "date$": "2026-01-31T00:00:00.000Z",
+        "register_period$": "2026-01-31T12:00:00.000Z",
+        "posted$": true,
+        "register_lab_mode$": true,
+        "register_stock_enabled$": true,
+        "register_active$": true,
+        "register_is_debit$": true,
+        "register_product$": "FIXTURE-REG-A",
+        "register_warehouse$": "FIXTURE-REG-W1",
+        "register_quantity$": "10.000",
+        "total$": "100.00",
+        "register_note$": "R1 receipt and separate control row",
+        "register_second_enabled$": true,
+        "register_second_active$": true,
+        "register_second_is_debit$": true,
+        "register_second_product$": "FIXTURE-REG-B",
+        "register_second_warehouse$": "FIXTURE-REG-W2",
+        "register_second_quantity$": "2.000",
+        "register_second_amount$": "20.00",
+        "register_second_note$": "Independent control analysis"
+      }
+    },
+    {
+      "id": "R2",
+      "fields": {
+        "number$": "FIXTURE-REG-R2",
+        "date$": "2026-02-01T00:00:00.000Z",
+        "register_period$": "2026-02-01T12:00:00.000Z",
+        "posted$": true,
+        "register_lab_mode$": true,
+        "register_stock_enabled$": true,
+        "register_active$": true,
+        "register_is_debit$": true,
+        "register_product$": "FIXTURE-REG-A",
+        "register_warehouse$": "FIXTURE-REG-W1",
+        "register_quantity$": "5.000",
+        "total$": "50.00"
+      }
+    },
+    {
+      "id": "E1",
+      "fields": {
+        "number$": "FIXTURE-REG-E1",
+        "date$": "2026-02-02T00:00:00.000Z",
+        "register_period$": "2026-02-02T12:00:00.000Z",
+        "posted$": true,
+        "register_lab_mode$": true,
+        "register_stock_enabled$": true,
+        "register_active$": true,
+        "register_is_debit$": false,
+        "register_product$": "FIXTURE-REG-A",
+        "register_warehouse$": "FIXTURE-REG-W1",
+        "register_quantity$": "4.000",
+        "total$": "40.00"
+      }
+    },
+    {
+      "id": "X1",
+      "fields": {
+        "number$": "FIXTURE-REG-X1",
+        "date$": "2026-02-03T00:00:00.000Z",
+        "register_period$": "2026-02-03T12:00:00.000Z",
+        "posted$": true,
+        "register_lab_mode$": true,
+        "register_stock_enabled$": true,
+        "register_active$": false,
+        "register_is_debit$": true,
+        "register_product$": "FIXTURE-REG-A",
+        "register_warehouse$": "FIXTURE-REG-W1",
+        "register_quantity$": "100.000",
+        "total$": "1000.00"
+      }
+    },
+    {
+      "id": "S1",
+      "fields": {
+        "number$": "FIXTURE-REG-S1",
+        "date$": "2026-01-31T00:00:00.000Z",
+        "register_period$": "2026-01-31T18:00:00.000Z",
+        "posted$": true,
+        "register_lab_mode$": true,
+        "register_sales_enabled$": true,
+        "register_active$": true,
+        "register_product$": "FIXTURE-REG-A",
+        "register_customer$": "FIXTURE-REG-C1",
+        "register_quantity$": "4.000",
+        "total$": "40.00"
+      }
+    },
+    {
+      "id": "S2",
+      "fields": {
+        "number$": "FIXTURE-REG-S2",
+        "date$": "2026-02-01T00:00:00.000Z",
+        "register_period$": "2026-02-01T18:00:00.000Z",
+        "posted$": true,
+        "register_lab_mode$": true,
+        "register_sales_enabled$": true,
+        "register_active$": true,
+        "register_product$": "FIXTURE-REG-A",
+        "register_customer$": "FIXTURE-REG-C1",
+        "register_quantity$": "3.000",
+        "total$": "30.00"
+      }
+    },
+    {
+      "id": "P1",
+      "fields": {
+        "number$": "FIXTURE-REG-P1",
+        "date$": "2026-01-31T00:00:00.000Z",
+        "register_period$": "2026-01-31T09:00:00.000Z",
+        "posted$": true,
+        "register_lab_mode$": true,
+        "register_price_second_enabled$": true,
+        "register_price_day_enabled$": true,
+        "register_price_position_enabled$": true,
+        "register_active$": true,
+        "register_product$": "FIXTURE-REG-A",
+        "register_price_kind$": "Retail",
+        "register_source$": "P1",
+        "total$": "7.25",
+        "register_second_enabled$": true,
+        "register_second_active$": true,
+        "register_second_product$": "FIXTURE-REG-B",
+        "register_second_price_kind$": "Retail",
+        "register_second_source$": "P1-B",
+        "register_second_amount$": "9.50"
+      }
+    },
+    {
+      "id": "P2",
+      "fields": {
+        "number$": "FIXTURE-REG-P2",
+        "date$": "2026-02-01T00:00:00.000Z",
+        "register_period$": "2026-02-01T09:00:00.000Z",
+        "posted$": true,
+        "register_lab_mode$": true,
+        "register_price_second_enabled$": true,
+        "register_price_day_enabled$": true,
+        "register_price_position_enabled$": true,
+        "register_active$": true,
+        "register_product$": "FIXTURE-REG-A",
+        "register_price_kind$": "Retail",
+        "register_source$": "P2",
+        "total$": "8.00",
+        "register_second_enabled$": true,
+        "register_second_active$": true,
+        "register_second_product$": "FIXTURE-REG-B",
+        "register_second_price_kind$": "Retail",
+        "register_second_source$": "P2-B",
+        "register_second_amount$": "10.00"
+      }
+    },
+    {
+      "id": "P3",
+      "fields": {
+        "number$": "FIXTURE-REG-P3",
+        "date$": "2026-02-01T00:00:00.000Z",
+        "register_period$": "2026-02-01T09:00:00.000Z",
+        "posted$": true,
+        "register_lab_mode$": true,
+        "register_price_position_enabled$": true,
+        "register_active$": true,
+        "register_product$": "FIXTURE-REG-A",
+        "total$": "8.50"
+      }
+    },
+    {
+      "id": "P4",
+      "fields": {
+        "number$": "FIXTURE-REG-P4",
+        "date$": "2026-02-02T00:00:00.000Z",
+        "register_period$": "2026-02-02T09:00:00.000Z",
+        "posted$": true,
+        "register_lab_mode$": true,
+        "register_price_second_enabled$": true,
+        "register_price_day_enabled$": true,
+        "register_price_position_enabled$": true,
+        "register_active$": false,
+        "register_product$": "FIXTURE-REG-A",
+        "register_price_kind$": "Retail",
+        "register_source$": "Inactive",
+        "total$": "99.00"
+      }
+    },
+    {
+      "id": "I1",
+      "fields": {
+        "number$": "FIXTURE-REG-I1",
+        "date$": "2026-02-05T00:00:00.000Z",
+        "register_period$": "2026-02-05T12:00:00.000Z",
+        "posted$": true,
+        "register_lab_mode$": true,
+        "register_info_enabled$": true,
+        "register_active$": true,
+        "total$": "1.25",
+        "register_note$": "First nonperiodic row",
+        "register_second_enabled$": true,
+        "register_second_info_key$": "FIXTURE-REG-I1-B",
+        "register_second_active$": false,
+        "register_second_amount$": "2.50",
+        "register_second_note$": "Inactive second row"
+      }
+    }
+  ],
+  "independent_records": [
+    {
+      "type": "register_lab_settings",
+      "product$": "FIXTURE-REG-A",
+      "warehouse$": "FIXTURE-REG-W1",
+      "price$": "12.34",
+      "quantity$": "8.000",
+      "note$": "Independent complete record"
+    },
+    {
+      "type": "test_independent_prices",
+      "product$": "fixture_product.laptop$",
+      "price_kind$": "FIXTURE-REG-Retail",
+      "price$": "7.25",
+      "currency$": "USD",
+      "note$": "Reference dimension and string resource"
+    }
+  ],
+  "expected": {
+    "stock_a_w1_current": {"quantity$": "11.000", "amount$": "110.00"},
+    "stock_a_w1_after_r1_before_r2": {"at": "2026-02-01T00:00:00.000Z", "inclusive": true, "quantity$": "10.000", "amount$": "100.00"},
+    "sales_a_c1_january": {"quantity$": "4.000", "amount$": "40.00"},
+    "sales_a_c1_february": {"quantity$": "3.000", "amount$": "30.00"},
+    "sales_a_c1_both": {"quantity$": "7.000", "amount$": "70.00"},
+    "after_r1_repost_12_120": {"quantity$": "13.000", "amount$": "130.00"},
+    "after_e1_unpost": {"quantity$": "17.000", "amount$": "170.00"},
+    "after_r2_warehouse_move": {"warehouse_1": {"quantity$": "8.000", "amount$": "80.00"}, "warehouse_2": {"quantity$": "5.000", "amount$": "50.00"}}
+  }
+}

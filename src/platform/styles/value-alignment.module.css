@@ -1,0 +1,15 @@
+/* Type defaults must lose to any author-supplied class, regardless of source order. */
+:where(.left) {
+    text-align: left;
+    --scalar-horizontal-justify: flex-start;
+}
+
+:where(.center) {
+    text-align: center;
+    --scalar-horizontal-justify: center;
+}
+
+:where(.right) {
+    text-align: right;
+    --scalar-horizontal-justify: flex-end;
+}

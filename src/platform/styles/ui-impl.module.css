@@ -1,0 +1,779 @@
+:where(.formViewport) {
+    min-width: 0;
+    min-height: 0;
+    overflow: auto;
+    background-color: var(--v-bg-base);
+}
+
+:where(.formViewport[data-form-host]) {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    height: 100%;
+}
+:where(.formViewport[data-form-host="root"]) { height: 100dvh; }
+
+:where(.field) {
+    display: grid;
+}
+
+.field[data-title-location="left"] {
+    grid-template-columns: var(--form-caption-width, max-content) minmax(0, 1fr);
+    align-items: center;
+    column-gap: 0.5rem;
+}
+
+.field:is([data-title-location="inside"], [data-title-location="border"]) {
+    padding-top: 0.5em;
+}
+
+.field:is([data-title-location="inside"], [data-title-location="border"]) .fieldControl {
+    position: relative;
+    overflow: visible;
+}
+
+.field:is([data-title-location="inside"], [data-title-location="border"]) .fieldInput {
+    border-radius: 0.35rem;
+    padding-inline-start: 0.55rem;
+}
+
+.field:is([data-title-location="inside"], [data-title-location="border"]) .fieldLabel {
+    position: absolute;
+    inset-inline-start: 0.4rem;
+    top: 0.4rem;
+    max-width: calc(100% - 0.8rem);
+    padding-inline: 0.15rem;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    pointer-events: none;
+    line-height: 1.2;
+}
+
+.field[data-title-location="border"] .fieldLabel,
+.field[data-title-location="inside"] .fieldControl:is([data-label-filled], :focus-within, :has(input:autofill)) .fieldLabel {
+    top: 0;
+    transform: translateY(-50%);
+    font-size: 0.8em;
+    background-color: var(--v-bg-base);
+}
+
+.field:is([data-title-location="inside"], [data-title-location="border"]) .fieldControl[data-invalid] .fieldLabel {
+    color: var(--v-danger);
+}
+
+:where(.fieldCheckBox) {
+    display: flex;
+    align-items: center;
+    gap: 0.45rem;
+    min-height: 1.9rem;
+    width: fit-content;
+}
+
+.fieldCheckBox input {
+    margin: 0;
+}
+
+.fieldCheckBoxCell {
+    min-height: 0;
+    width: 100%;
+    height: 100%;
+}
+
+:where(.fieldCheckBox) {
+    justify-content: var(--scalar-horizontal-justify, flex-start);
+}
+
+:where(.fieldInput) {
+    text-align: inherit;
+}
+
+:where(.fieldLabel) {
+    text-align: left;
+}
+
+.fieldCheckBoxCell input {
+    width: 1.2rem;
+    height: 1.2rem;
+}
+
+.fieldCheckBoxCell[data-editable],
+.fieldCheckBoxCell[data-editable] input {
+    cursor: pointer;
+}
+
+.fieldCheckBoxCell:not([data-direct]) input {
+    appearance: none;
+    display: grid;
+    place-content: center;
+    border: 0;
+    background: transparent;
+    pointer-events: none;
+}
+
+.fieldCheckBoxCell:not([data-direct]) input::before {
+    content: "\2713";
+    color: light-dark(#087f23, #58d26f);
+    font-weight: 700;
+    transform: scale(0);
+}
+
+.fieldCheckBoxCell:not([data-direct]) input:checked::before,
+.fieldCheckBoxCell:not([data-direct]) input:indeterminate::before {
+    transform: scale(1);
+}
+
+.fieldLabel {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: light-dark(
+        color-mix(in oklab, var(--v-text-color), transparent 24%),
+        color-mix(in oklab, var(--v-text-color), transparent 38%)
+    );
+    font-weight: 400;
+}
+
+.fieldInput {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 0.4rem 0.2rem;
+    border: 0;
+    border-radius: 0;
+    outline: none;
+    font: inherit;
+    color: inherit;
+    background-color: var(--v-bg-base);
+}
+
+:where(.fieldTextArea) {
+    height: auto;
+    min-height: calc(2 * 1.35em + 0.8rem);
+    line-height: 1.35;
+    resize: vertical;
+    font: inherit;
+}
+
+.field[data-markdown]:is([data-title-location="inside"], [data-title-location="border"]) .fieldControl {
+    padding-block-start: .45em;
+}
+
+.fieldControl:is([data-incomplete], [data-invalid]) .fieldInput {
+    background-image: repeating-linear-gradient(90deg, color-mix(in srgb, var(--v-text-color) 65%, transparent) 0 1px, transparent 1px 3px);
+    background-position: 0.55rem calc(100% - 0.22rem);
+    background-repeat: no-repeat;
+    background-size: calc(100% - 1.1rem) 1px;
+}
+
+.fieldControl[data-invalid] .fieldInput {
+    background-image: repeating-linear-gradient(90deg, var(--v-danger) 0 1px, transparent 1px 3px);
+}
+
+.fieldInput[data-native-picker]:is([type="date"], [type="time"], [type="datetime-local"], [type="month"]) {
+    padding-right: 0;
+}
+
+.fieldInput[data-native-picker]:is([type="date"], [type="time"], [type="datetime-local"], [type="month"])::-webkit-calendar-picker-indicator {
+    box-sizing: content-box;
+    width: 1.25rem;
+    height: 1.25rem;
+    margin: -0.4rem 0 -0.4rem 0.55rem;
+    padding: 0.4rem 0.3rem;
+    border-left: var(--v-border);
+    background-color: var(--v-button-bg);
+    cursor: pointer;
+}
+
+.fieldInput[data-native-picker]:is([type="date"], [type="time"], [type="datetime-local"], [type="month"])::-webkit-calendar-picker-indicator:hover {
+    background-color: var(--v-button-hover-bg);
+}
+
+.fieldInput[data-native-picker-disabled]::-webkit-calendar-picker-indicator {
+    display: none;
+}
+
+.fieldControl {
+    display: flex;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
+    overflow: hidden;
+    border: var(--v-border);
+    border-radius: 0.35rem;
+    background-color: var(--v-bg-base);
+}
+
+:where(.field[data-stretch-height]) { min-height: 0; }
+.field[data-stretch-height]:not([data-title-location]) { grid-template-rows: max-content minmax(0, 1fr); }
+.field[data-stretch-height][data-title-location="bottom"] { grid-template-rows: minmax(0, 1fr) max-content; }
+.field[data-stretch-height] .fieldControl[data-multi-line] { align-self: stretch; min-height: 0; }
+.field[data-stretch-height] .fieldTextArea { align-self: stretch; min-height: 0; }
+
+.fieldControl[data-multi-line] {
+    align-items: flex-start;
+}
+
+.fieldControl[data-multi-line] :is(.fieldButton, .fieldSpinButtons) {
+    border-bottom: var(--v-border);
+}
+
+.fieldControl[data-active] {
+    border-color: var(--v-focus-color);
+    box-shadow: var(--v-focus-shadow);
+}
+
+.fieldControl[data-active][data-invalid] {
+    border-color: var(--v-danger);
+    box-shadow: 0 0 0 1px var(--v-danger);
+}
+
+.fieldButton {
+    display: inline-grid;
+    flex: 0 0 auto;
+    place-items: center;
+    min-width: 1.85rem;
+    padding: 0.3rem;
+    border: 0;
+    border-left: var(--v-border);
+    border-radius: 0;
+    color: inherit;
+    background: var(--v-button-bg);
+    cursor: pointer;
+}
+
+.fieldButton:hover:not(:disabled) {
+    background: var(--v-button-hover-bg);
+}
+
+/* Keep the floating label outside the frame; clip backgrounds at the actual end controls. */
+.field .fieldControl > .fieldInput { border-radius: inherit; }
+.field .fieldControl[data-field-buttons] > .fieldInput {
+    border-start-end-radius: 0;
+    border-end-end-radius: 0;
+}
+.fieldControl > :is(.fieldButton, .fieldSpinButtons):not(:has(~ :is(.fieldButton, .fieldSpinButtons))) {
+    border-start-end-radius: inherit;
+    border-end-end-radius: inherit;
+}
+.fieldSpinButtons { overflow: hidden; }
+
+.fieldButton:disabled,
+.fieldSpinButton:disabled {
+    color: color-mix(in srgb, var(--v-text-color) 65%, transparent);
+    background-color: var(--v-button-bg);
+    cursor: default;
+}
+
+.fieldButton:focus-visible {
+    outline: none;
+}
+
+.fieldSpinButtons {
+    display: grid;
+    flex: 0 0 1.85rem;
+    grid-template-rows: 1fr 1fr;
+    border-left: var(--v-border);
+}
+
+.fieldSpinButton {
+    display: grid;
+    min-width: 0;
+    min-height: 0;
+    padding: 0;
+    place-items: center;
+    border: 0;
+    border-radius: 0;
+    color: inherit;
+    background: var(--v-button-bg);
+    cursor: pointer;
+}
+
+.fieldSpinButton::before {
+    content: "";
+    width: calc(12px * var(--v-grid-scale, 1));
+    height: calc(7px * var(--v-grid-scale, 1));
+    max-height: 80%;
+    background: currentColor;
+    clip-path: polygon(0 76%, 50% 0, 100% 76%, 84% 100%, 50% 48%, 16% 100%);
+}
+.fieldSpinButton + .fieldSpinButton::before { transform: rotate(180deg); }
+
+.field[data-grid-editor] {
+    box-sizing: border-box;
+    flex: 1;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    width: 100%;
+    min-width: 0;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    text-align: inherit;
+}
+.field[data-grid-editor] .fieldControl {
+    box-sizing: border-box;
+    height: 100%;
+    min-height: 0;
+    border: 0;
+    border-radius: 0;
+    box-shadow: inset 0 0 0 1px var(--v-focus-color);
+}
+.field[data-grid-editor] .fieldInput {
+    box-sizing: border-box;
+    align-self: center;
+    height: 1.2em;
+    min-height: 0;
+    margin: 0;
+    padding: 0 calc(8px * var(--v-grid-scale));
+    line-height: 1.2;
+    text-align: inherit;
+}
+.field[data-grid-editor] .fieldButton,
+.field[data-grid-editor] .fieldSpinButtons {
+    box-sizing: border-box;
+    flex: 0 0 calc(20px * var(--v-grid-scale));
+    min-width: 0;
+    padding: 0;
+}
+.field[data-grid-editor] .fieldSpinButtons {
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+    row-gap: 1px;
+    border-left: 0;
+    background-color: var(--v-border-color);
+}
+.field[data-grid-editor] .fieldSpinButton { border-inline-start: var(--v-border); }
+.field[data-grid-editor] .fieldSpinButton + .fieldSpinButton { border-top: 0; }
+
+.fieldSpinButton + .fieldSpinButton {
+    border-top: var(--v-border);
+}
+
+.fieldSpinButton:hover:not(:disabled) {
+    background: var(--v-button-hover-bg);
+}
+
+.fieldSpinButton:focus-visible {
+    outline: none;
+}
+
+.fieldInput:is(input, textarea):read-only {
+    opacity: 0.65;
+}
+
+.fieldDropList {
+    display: flex;
+    flex-direction: column;
+    position: fixed;
+    z-index: 10000;
+    overflow-x: hidden;
+    overflow-y: hidden;
+    border: 1px solid var(--v-focus-color);
+    border-top: 0;
+    border-radius: 0 0 0.25rem 0.25rem;
+    color: var(--v-text-color);
+    background: var(--v-bg-base);
+    box-shadow: var(--v-popup-shadow);
+}
+
+.fieldChoiceResults {
+    min-height: 0;
+    max-height: inherit;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-y;
+}
+
+.fieldChoiceFooter {
+    display: flex;
+    flex: none;
+    align-items: stretch;
+    justify-content: space-between;
+    gap: 2px;
+    border-block-start: var(--v-border);
+}
+.fieldChoiceFooter button {
+    flex: 1 1 auto;
+    min-height: 28px;
+    padding: 2px 4px;
+    border: 0;
+    color: var(--v-text-color);
+    background: var(--v-button-bg);
+    font: inherit;
+    cursor: pointer;
+}
+.fieldChoiceFooter button:is(:hover, :focus-visible) { color: var(--v-focus-color); }
+.fieldChoicePanel .fieldChoiceFooter button { min-height: 44px; }
+
+.fieldChoiceTrigger {
+    min-height: 44px;
+    font-size: 16px;
+    text-align: inherit;
+    cursor: pointer;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.fieldChoicePanel {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    padding: max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+    box-sizing: border-box;
+    max-width: none;
+    max-height: none;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
+    border: 0;
+    color: var(--v-text-color);
+    background: var(--v-bg-base);
+    font: inherit;
+    font-size: 16px;
+}
+
+.fieldChoicePanel[open] { display: grid; grid-template-rows: auto auto minmax(0, 1fr); gap: 4px; }
+.fieldChoicePanel::backdrop { background: light-dark(#0006, #0009); }
+.fieldChoicePanel .fieldChoiceResults { flex: 1 1 0; max-height: none; }
+.fieldChoicePanel .fieldDropListRow { box-sizing: border-box; min-height: 44px; padding-block: 6px; white-space: normal; }
+.fieldChoicePanel .fieldDropListPresentation { overflow: visible; overflow-wrap: anywhere; }
+.fieldChoiceHeader { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
+.fieldChoiceActions { display: flex; flex: 0 0 auto; gap: 4px; }
+.fieldChoiceSearchFrame { position: relative; margin-top: 4px; min-width: 0; }
+.fieldChoiceSearchLabel {
+    position: absolute;
+    top: 0;
+    inset-inline-start: 8px;
+    transform: translateY(-50%);
+    max-width: calc(100% - 16px);
+    padding-inline: 4px;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    background: var(--v-bg-base);
+    font-size: 12px;
+    line-height: 1.2;
+    pointer-events: none;
+}
+.fieldChoiceSearchFrame:focus-within .fieldChoiceSearchLabel { color: var(--v-focus-color); }
+.fieldChoiceHeader button {
+    box-sizing: border-box;
+    min-height: 44px;
+    min-width: 44px;
+    padding: 6px 8px;
+    border: var(--v-border);
+    border-radius: 6px;
+    color: inherit;
+    background: light-dark(#f8fafc, #262a31);
+    font: inherit;
+}
+.fieldChoiceSearch {
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 44px;
+    padding: 8px 10px;
+    border: var(--v-border);
+    border-radius: 6px;
+    color: inherit;
+    background: var(--v-bg-base);
+    font: inherit;
+    font-size: 16px;
+}
+.fieldChoiceSearch:focus-visible, .fieldChoicePanel button:focus-visible { outline: 2px solid var(--v-focus-color); outline-offset: 2px; }
+.fieldChoiceAnnouncement { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.fieldDropList[data-validation] {
+    border-color: var(--v-danger);
+}
+
+.fieldDropListRow,
+.fieldDropListStatus,
+.fieldDropListNotFound,
+.fieldDropListValidation,
+.fieldDropListTypeHeader {
+    box-sizing: border-box;
+    min-height: var(--choice-row-height, 1.875rem);
+    padding: 0.3rem 0.55rem;
+    line-height: 1.275rem;
+    white-space: nowrap;
+}
+
+.fieldDropListRow {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    cursor: default;
+}
+
+.fieldDropListRow[data-active] {
+    color: var(--v-row-active-color);
+    background: var(--v-row-active-bg);
+}
+
+.fieldDropListStatus,
+.fieldDropListNotFound {
+    border-bottom: var(--v-border);
+    font-style: italic;
+}
+
+.fieldDropListStatus {
+    color: var(--v-text-color);
+}
+
+.fieldDropListNotFound {
+    color: var(--v-danger);
+}
+
+.fieldDropListValidation {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    color: light-dark(#a31515, #ff8a8a);
+    background: var(--v-bg-base);
+}
+
+.fieldDropListTypeHeader {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    border-bottom: var(--v-border);
+    font-weight: 600;
+    background: light-dark(#f1f5f9, #2d333b);
+}
+
+.fieldDropListTypeSymbol {
+    display: inline-flex;
+    flex: 0 0 1.5rem;
+    justify-content: center;
+    color: light-dark(#475569, #aeb8c5);
+    font-weight: 600;
+}
+
+.fieldDropListPresentation {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.fieldDropListTypeBadge {
+    flex: 0 0 auto;
+    margin-left: auto;
+    padding: 0.05rem 0.35rem;
+    border: 1px solid currentColor;
+    border-radius: 0.3rem;
+    color: light-dark(#64748b, #aeb8c5);
+    font-size: 0.68rem;
+    font-weight: 700;
+    line-height: 1rem;
+    letter-spacing: 0.04em;
+}
+
+.fieldDropListRow[data-active] .fieldDropListTypeSymbol,
+.fieldDropListRow[data-active] .fieldDropListTypeBadge {
+    color: inherit;
+}
+
+.fieldValidationBalloon {
+    position: fixed;
+    z-index: 10020;
+    box-sizing: border-box;
+    padding: 0.55rem 0.7rem 0.7rem;
+    border: 1px solid #e5a11a;
+    border-radius: 0.45rem;
+    color: #4f3100;
+    background: #fff3bf;
+    box-shadow: 0 0.35rem 1rem color-mix(in oklab, #000, transparent 78%);
+    font-size: 0.875rem;
+}
+
+.fieldValidationBalloon::before {
+    content: "";
+    position: absolute;
+    top: -0.42rem;
+    left: 1.2rem;
+    width: 0.7rem;
+    height: 0.7rem;
+    transform: rotate(45deg);
+    border-top: 1px solid #e5a11a;
+    border-left: 1px solid #e5a11a;
+    background: inherit;
+}
+
+.fieldValidationBalloon > header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-bottom: 0.4rem;
+    color: #b42318;
+}
+
+.fieldValidationBalloonActions {
+    display: inline-flex;
+    gap: 0.12rem;
+}
+
+.fieldValidationBalloonActions button,
+.formValidationMessagesHeader button {
+    display: inline-grid;
+    place-items: center;
+    min-width: 1.45rem;
+    min-height: 1.45rem;
+    padding: 0;
+    border: 0;
+    border-radius: 0.2rem;
+    color: inherit;
+    background: transparent;
+    font: inherit;
+    font-size: 1.15rem;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.fieldValidationBalloonActions button:hover:not(:disabled),
+.formValidationMessagesHeader button:hover {
+    background: color-mix(in oklab, currentColor, transparent 88%);
+}
+
+.fieldValidationBalloonActions button:disabled {
+    opacity: 0.35;
+    cursor: default;
+}
+
+.fieldValidationBalloonActions button:focus-visible,
+.formValidationMessagesHeader button:focus-visible,
+.formValidationMessage:focus-visible {
+    outline: 2px solid var(--v-focus-color);
+    outline-offset: 1px;
+}
+
+.formValidationMessages {
+    display: grid;
+    flex: 0 0 auto;
+    min-height: 0;
+    margin-top: 1rem;
+    padding-top: 0.45rem;
+    border-top: 0.22rem solid light-dark(#159447, #42c96b);
+}
+
+.formValidationMessagesHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    min-height: 1.85rem;
+}
+
+.formValidationMessagesList {
+    display: grid;
+    overflow: auto;
+    max-height: 11rem;
+    border: var(--v-border);
+    background: var(--v-bg-base);
+}
+
+.formValidationMessage {
+    display: grid;
+    grid-template-columns: 1.25rem minmax(0, 1fr);
+    align-items: center;
+    gap: 0.2rem;
+    width: 100%;
+    min-height: 1.8rem;
+    padding: 0.25rem 0.5rem;
+    border: 0;
+    border-radius: 0;
+    color: inherit;
+    background: transparent;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.formValidationMessagesList > [role="listitem"] + [role="listitem"] {
+    border-top: var(--v-border);
+}
+
+.formValidationMessageIcon {
+    display: inline-grid;
+    place-items: center;
+    width: 1rem;
+    height: 1rem;
+    font-size: 1rem;
+}
+
+.formValidationMessageIcon[data-level="error"] {
+    color: light-dark(#d93025, #ff6b6b);
+}
+
+.formValidationMessageIcon[data-level="warning"] {
+    color: light-dark(#a86800, #f5bd38);
+}
+
+.formValidationMessageIcon[data-level="info"] {
+    color: light-dark(#0b78c2, #5eb6f2);
+}
+
+.formValidationMessageIcon[data-level="message"] {
+    color: light-dark(#50616f, #aebbc5);
+}
+
+.formValidationMessageIcon[data-level="debug"] {
+    color: light-dark(#6f42c1, #c29cff);
+}
+
+.operationMessages {
+    display: grid;
+    gap: 0.25rem;
+    min-width: 0;
+}
+
+.operationMessageLine {
+    display: grid;
+    grid-template-columns: 1.25rem minmax(0, 1fr);
+    align-items: start;
+    gap: 0.2rem;
+    min-width: 0;
+    white-space: pre-wrap;
+}
+
+.formValidationMessage[data-selected] {
+    color: #4f3100;
+    background: #ffe68c;
+}
+
+.field:is([data-title-location="left"], [data-title-location="right"]) > .fieldLabel {
+    justify-self: start;
+    width: max-content;
+}
+.field[data-title-location="right"] {
+    grid-template-columns: minmax(0, 1fr) var(--form-caption-width, max-content);
+    align-items: center;
+    column-gap: .5rem;
+}
+.field:is([data-title-location="right"], [data-title-location="bottom"]) > .fieldLabel { order: 1; }
+.field[data-title-location="none"] > .fieldLabel { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+.readOnlyNotice {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.25rem 0.6rem;
+    margin-block-end: 0.35rem;
+}
+
+.fieldCheckBox input[data-variant] { appearance: none; border: var(--v-border); background: var(--v-bg-base); border-radius: 1em; cursor: pointer; }
+.fieldCheckBox input[data-variant]::before { content: ""; display: block; block-size: 80%; aspect-ratio: 1; margin: 2% 4%; border-radius: 50%; background: currentColor; }
+.fieldCheckBox input[data-variant]:checked { background: var(--v-selection-bg, Highlight); }
+.fieldCheckBox input[data-variant]:checked::before { margin-inline-start: auto; }
+.fieldCheckBox input[data-variant="tumbler"] { border-radius: .3rem; }
+.field[data-editor-height] .fieldControl > :is(input, textarea) { box-sizing: border-box; min-height: 0; padding-block: 0; }
+.field[data-editor-height] .fieldControl > textarea { align-self: stretch; }
+
+.field[data-content-height] textarea { field-sizing: content; min-height: 1lh; height: auto; }
+.field[data-editor-height][data-markdown] { min-height: min-content; }
+.field[data-editor-height][data-markdown]:not([data-title-location]) { grid-template-rows: max-content 1fr; }
+.field[data-editor-height][data-markdown][data-title-location="bottom"] { grid-template-rows: 1fr max-content; }
+.field[data-editor-height][data-markdown] .fieldControl { align-items: stretch; overflow: clip; }
+.field[data-editor-height][data-markdown][data-stretch-height] .fieldControl:has(textarea) {
+    overflow: hidden;
+    resize: vertical;
+}

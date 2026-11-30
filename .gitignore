@@ -1,0 +1,32 @@
+# Private repositories, local work and compatibility links
+/solutions/
+/common-resources/typeser-apps.json
+/config/application-*.properties
+# Machine state
+/.local/
+/.data/
+/logs/
+/secrets/
+/.idea/
+*.iml
+/.vscode/
+**/node_modules/
+**/target/
+**/dist/
+**/coverage/
+**/.vite/
+**/.vite-cache/
+**/.file-cache/
+**/__pycache__/
+*.log
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+*.local.yml
+*.local.yaml
+*.local.json
+src/java-resources/application-dev-local.yml
+.DS_Store
+Thumbs.db
+# Keep dependency lockfiles and Maven wrapper files tracked.

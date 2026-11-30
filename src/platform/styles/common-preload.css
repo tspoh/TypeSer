@@ -1,0 +1,109 @@
+/* Box sizing */
+*, *::before, *::after {
+    box-sizing: border-box;
+}
+
+/* Remove default margins */
+body, h1, h2, h3, h4, h5, h6, p, figure, blockquote, dl, dd {
+    margin: 0;
+}
+
+a {
+    text-decoration: none;
+}
+
+:where(a) {color: light-dark(#245b90, LinkText);}
+:where(a:visited) {color: light-dark(#245b90, VisitedText);}
+
+a:hover {
+    text-decoration-line: underline;
+    text-underline-offset: 0.15em;
+    text-decoration-thickness: 0.06em;
+}
+
+body {
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+}
+
+:root {
+    font-family: -apple-system, BlinkMacSystemFont, Roboto, Oxygen,
+    Ubuntu, Cantarell, "Open Sans", "Helvetica Neue", sans-serif;
+
+    --v-bg-base: light-dark(white, #232327);
+    --v-t-bg: var(--v-bg-base);
+    --v-button-bg: light-dark(#e8edf3, #343b45);
+    --v-button-hover-bg: light-dark(#d9e4ee, #424d5b);
+    --v-button-default-bg: light-dark(#e5edf7, #123b56);
+    --v-button-default-hover-bg: light-dark(#d5e3f2, #164e6d);
+    --v-button-default-border: light-dark(#32699c, #38bdf8);
+    --v-bg: light-dark(#f1f4f7, #0f1720);
+    --v-text-color: light-dark(#243247, #dbe2ea);
+    --v-bg-active: light-dark(#dce8f5, #0969da);
+    --v-row-active-bg: light-dark(#32699c, #397f2c);
+    --v-row-active-color: #ffffff;
+    --v-bg-impotant: light-dark(#fff2c9, #717145);
+    --v-border-color: light-dark(#bac5d2, #515a64);
+    --v-border: 1px solid var(--v-border-color);
+    --v-tb: 1px solid transparent; /*var(--v-border-color);*/
+    --v-danger: light-dark(#dc2626, #f87171);
+    --v-focus-color: light-dark(#32699c, #38bdf8);
+    --v-focus-shadow: 0 0 0 0.08rem var(--v-focus-color);
+    --v-popup-shadow: 0 0.45rem 1rem light-dark(rgb(36 50 71 / 14%), rgb(0 0 0 / 45%));
+    --header-bg: light-dark(#e7edf4, color-mix(in srgb, var(--v-text-color) 20%, var(--v-bg)));
+
+    color: var(--v-text-color);
+}
+
+:is(button, input, select, textarea) {
+    font: inherit;
+}
+
+#root {
+    min-height: 0;
+    height: 100%;
+    overflow: hidden;
+    flex: 1 0;
+    display: flex;
+    flex-direction: column;
+    background-color: var(--v-bg-base);
+}
+
+@media (prefers-color-scheme: dark) {
+    html {
+        color-scheme: dark;
+    }
+
+    html:has(#themetoggle:checked), html[data-typeser-inverted-theme] {
+        color-scheme: light;
+    }
+}
+
+@media (prefers-color-scheme: light) {
+    html {
+        color-scheme: light;
+    }
+
+    html:has(#themetoggle:checked), html[data-typeser-inverted-theme] {
+        color-scheme: dark;
+    }
+}
+
+
+@media (max-height: 10rem) {
+    html:not(.embedded-widget) #root {
+        visibility: hidden;
+    }
+
+    html:not(.embedded-widget) body::before {
+        content: "Please increase window height";
+        height: 100vh;
+        font-size: 1.5rem;
+        font-weight: 600;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: red;
+    }
+}

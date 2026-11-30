@@ -1,0 +1,11 @@
+.collection {
+    height: clamp(14rem, 48vh, 26rem);
+}
+
+.list {
+    height: clamp(9rem, 22vh, 14rem);
+}
+
+.inspections {
+    --v-tb: var(--v-border);
+}

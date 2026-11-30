@@ -1,0 +1,195 @@
+{
+  "schema_version": 1,
+  "kind": "template",
+  "title": "SKU stock",
+  "styles": {
+    "head": {
+      "font": {
+        "bold": true
+      },
+      "back_color": "#DEF0EC"
+    },
+    "qty": {
+      "h_align": "right",
+      "format": {
+        "decimals": 3
+      }
+    },
+    "deficit": {
+      "text_color": "#892018",
+      "back_color": "#FFE5DA",
+      "font": {
+        "bold": true
+      }
+    },
+    "deficit_quantity": {
+      "extends": "deficit",
+      "h_align": "right",
+      "format": {
+        "decimals": 3
+      }
+    }
+  },
+  "sections": {
+    "Header": {
+      "col_widths_mm": [
+        25,
+        78,
+        19,
+        29,
+        34,
+        27
+      ],
+      "rows": [
+        {
+          "cells": [
+            {
+              "c": 1,
+              "text": "SKU code",
+              "style": "head"
+            },
+            {
+              "c": 2,
+              "text": "SKU",
+              "style": "head"
+            },
+            {
+              "c": 3,
+              "text": "UoM",
+              "style": "head"
+            },
+            {
+              "c": 4,
+              "text": "Stock",
+              "style": "head"
+            },
+            {
+              "c": 5,
+              "text": "Minimum stock",
+              "style": "head"
+            },
+            {
+              "c": 6,
+              "text": "Stock status",
+              "style": "head"
+            }
+          ]
+        }
+      ]
+    },
+    "Group": {
+      "col_widths_mm": [
+        25,
+        78,
+        19,
+        29,
+        34,
+        27
+      ],
+      "rows": [
+        {
+          "cells": [
+            {
+              "c": 1,
+              "col_span": 6,
+              "style": "head",
+              "parameter": "category"
+            }
+          ]
+        }
+      ]
+    },
+    "Row": {
+      "col_widths_mm": [
+        25,
+        78,
+        19,
+        29,
+        34,
+        27
+      ],
+      "rows": [
+        {
+          "cells": [
+            {
+              "c": 1,
+              "parameter": "code"
+            },
+            {
+              "c": 2,
+              "parameter": "sku",
+              "details_parameter": "sku",
+              "hyperlink": true
+            },
+            {
+              "c": 3,
+              "parameter": "uom"
+            },
+            {
+              "c": 4,
+              "parameter": "quantity",
+              "style": "qty"
+            },
+            {
+              "c": 5,
+              "parameter": "minimum",
+              "style": "qty"
+            },
+            {
+              "c": 6,
+              "parameter": "status"
+            }
+          ]
+        }
+      ]
+    },
+    "BelowMinimum": {
+      "col_widths_mm": [
+        25,
+        78,
+        19,
+        29,
+        34,
+        27
+      ],
+      "rows": [
+        {
+          "cells": [
+            {
+              "c": 1,
+              "parameter": "code",
+              "style": "deficit"
+            },
+            {
+              "c": 2,
+              "parameter": "sku",
+              "details_parameter": "sku",
+              "hyperlink": true,
+              "style": "deficit"
+            },
+            {
+              "c": 3,
+              "parameter": "uom",
+              "style": "deficit"
+            },
+            {
+              "c": 4,
+              "parameter": "quantity",
+              "style": "deficit_quantity"
+            },
+            {
+              "c": 5,
+              "parameter": "minimum",
+              "style": "deficit_quantity"
+            },
+            {
+              "c": 6,
+              "parameter": "status",
+              "style": "deficit"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

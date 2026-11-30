@@ -1,0 +1,141 @@
+{
+  "characteristics": [
+    "id$: 1, definition_type$: demo_sku_property, definition_key$: demo_sku_property.fields_$.ref$,",
+    "    value_register$: demo_sku_value, register_object$: demo_sku_value.fields_$.sku$,",
+    "    register_property$: demo_sku_value.fields_$.property$, register_value$: demo_sku_value.fields_$.value$,",
+    "    applicability_$: {object_kind$: demo_sku.fields_$.kind$, membership_catalog$: demo_sku_kind_property,",
+    "        membership_kind$: demo_sku_kind_property.fields_$.owner$, membership_property$: demo_sku_kind_property.fields_$.property$},",
+    "})} as const satisfies SpecStatic<Demo_sku>)"
+  ],
+  "dashboard": [
+    "const bind$ = () => {",
+    "    const warehouse$ = demo_warehouse.getRef$(Grid$.current_data$?.warehouse$?.ref_guid_$)",
+    "    Documents$.data_path$ = recordView$(demo_stock_document, {field$: demo_stock_document.fields_$.warehouse$, ref$: warehouse$})",
+    "    if (Documents$.source_$) void Documents$.refresh_$()",
+    "}",
+    "bind$()",
+    "form$.use$(Grid$.path$.current_row$)(bind$)"
+  ],
+  "grant_paths": [
+    "CREATE OR REPLACE FUNCTION demo_warehouse_visible_for(warehouse_ref uuid, subject uuid)",
+    "RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER AS $scope$",
+    "    SELECT warehouse_ref = ANY(demo_visible_warehouse_nodes_for(subject));",
+    "$scope$;",
+    "",
+    "CREATE OR REPLACE FUNCTION demo_warehouse_visible(warehouse_ref uuid)",
+    "RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER AS $scope$",
+    "    SELECT warehouse_ref = ANY(demo_visible_warehouse_nodes());"
+  ],
+  "grouping": [
+    "<Try$ title$={exercise$} class_name$={styles.exercise}/>",
+    "<Observe$ title$={observation$} class_name$={styles.observation}/>",
+    "<Commands$/>",
+    "<Records$ settings_identity$={settingsIdentity$} data_path$={view$} read_only$ class_name$={styles.records}",
+    "    representation$={tree$ ? ui_enum_table_representation.tree$ : ui_enum_table_representation.list$}",
+    "    initial_tree_view_level$={1}/>"
+  ],
+  "indexing": [
+    "const [first$, stale$] = await Promise.all([ticket$.get_object_$(), ticket$.get_object_$()])",
+    "if (!first$ || !stale$) throw new Error(\"The practice ticket is unavailable.\")",
+    "const initial$ = stale$.version$",
+    "first$.description$ = \"Storage showcase · accepted edit from v\" + initial$",
+    "await first$.write_$()",
+    "stale$.description$ = \"Storage showcase · stale edit\"",
+    "try {"
+  ],
+  "link_map": [
+    "const points$ = [",
+    "    {key$: \"berlin\", title$: \"Berlin\", latitude$: 52.52, longitude$: 13.405},",
+    "    {key$: \"paris\", title$: \"Paris\", latitude$: 48.857, longitude$: 2.352},",
+    "    {key$: \"brussels\", title$: \"Brussels\", latitude$: 50.85, longitude$: 4.352},",
+    "]",
+    "form$.selection$ = \"brussels\"",
+    "const source$: MapSource$<string> = {points_$: () => points$, selected_$: () => form$.selection$,",
+    "    select_$: key$ => { form$.selection$ = key$ }, total_$: points$.length, loaded_$: points$.length}"
+  ],
+  "link_mcp": [
+    "IF FOUND THEN",
+    "    IF receipt.original_title$ IS DISTINCT FROM btrim(input_value.text$) THEN",
+    "        CALL a_log_error(result.msg, result.failed, 'This delivery key already identifies a different title.'); RETURN;",
+    "    END IF;",
+    "    output_value.message$ := 'Already accepted: ' || receipt.request$::text;",
+    "    RETURN;",
+    "END IF;"
+  ],
+  "link_notifications": [
+    "const send$ = async () => {",
+    "    const reply$ = await callCustomTrigger$(trigger.feature_socket$, demo_link_input.adjust_value$({}))",
+    "    form$.receipt$ = reply$.ok ? reply$.data.message$ : reply$.messages$.map(m$ => m$.text$).join(\" \")",
+    "}",
+    "const status$ = () => {",
+    "    const manager$ = form$.layout_states_$.manager$ as FForm<typeof app_manager> | undefined",
+    "    Feedback$.title$ = manager$?.web_socket_connected$ ? \"WebSocket connected.\" : \"The site has not established a WebSocket connection.\""
+  ],
+  "link_text_view": [
+    "ELSIF phrase = 'ingredients sorted by code' THEN",
+    "    SELECT description$ INTO STRICT label FROM demo_sku_kind WHERE ref$ = predefined_value_$('demo_sku_kind.ingredient$');",
+    "    condition := jsonb_build_object('field', fields->'kind_name$', 'comparison', 'eq',",
+    "        'operand', jsonb_build_object('kind','constant','value',label));",
+    "    proposal.patch$ := jsonb_build_object('filter',jsonb_build_array(condition),",
+    "        'order',jsonb_build_array(jsonb_build_object('field',fields->'sku_code$','direction','asc')),",
+    "        'group',NULL,'appearance',NULL,'reset',false,'summary','Ingredients ordered by SKU code.');",
+    "    view_ctx.cache_hit := true;"
+  ],
+  "print": [
+    "header.parameters$.fill$({",
+    "    document_number: data.number$,",
+    "    date: data.date$,",
+    "    warehouse: data.warehouse_name$,",
+    "    destination: data.destination_name$,",
+    "    status: data.posted$ ? \"Posted\" : \"Draft\",",
+    "    qr_payload: shareableFormUrl$(\"/warehouse-documents\", data.document_ref$.ref_guid_$, true, false),",
+    "})",
+    "note.put$(header)"
+  ],
+  "sites": [
+    "const sites = [",
+    "    {id: 2, name: \"ERP workspace\", token: \"app$\", role: \"Managed forms, document journals and developer examples.\"},",
+    "    {id: 4, name: \"Warehouse Portal\", token: \"warehouse$\", role: \"A branded stock dashboard using the same warehouse permissions.\"},",
+    "    {id: 3, name: \"MCP integration\", token: \"integration$\", role: \"Request tools, OAuth discovery and an embedded widget.\"},",
+    "]",
+    "return <div className={styles.siteTable}><table><caption>Sites registered for this configuration</caption>"
+  ],
+  "ui_lists": [
+    "const value$ = form$.proposal$",
+    "    if (value$ instanceof demo_feat_ui_step) {",
+    "        Active$.title$ = \"Checklist step - \" + value$.summary$ + (value$.done$ ? \" (done)\" : \" (open)\")",
+    "    } else if (value$ instanceof demo_feat_ui_link) {",
+    "        Active$.title$ = value$.sku$ === demo_sku.empty_value_$ ? \"Link SKU - choose a SKU\" : \"Link SKU - \" + value$.sku$.ref_guid_$",
+    "    }",
+    "}",
+    "const edit$ = async () => {"
+  ],
+  "ui_reactive": [
+    "<CheckColumn$ visible$={Workstreams$.path$.has_current_data_$} horizontal_stretch$>",
+    "    <Acceptance$ title$=\"Acceptance checks\" data_path$={stream$.checks$} horizontal_stretch$ height_in_table_rows$={3}>",
+    "        <AcceptanceBar$/>",
+    "        <CheckName$ title$=\"Check\" data_path$={Acceptance$.rowPath_$.summary$} width$={24} horizontal_stretch$ edit_mode$={edit$}/>",
+    "        <DoneCell$ title$=\"Done\" data_path$={Acceptance$.rowPath_$.done$} width$={6} edit_mode$={ui_enum_column_edit_mode.directly$}/>",
+    "    </Acceptance$>",
+    "    <CheckDetails$ visible$={Acceptance$.path$.has_current_data_$}>",
+    "        <CheckEditor$ title$=\"Selected check\" data_path$={check$.summary$} width$={26}/>",
+    "        <DoneEditor$ title$=\"Check passed\" data_path$={check$.done$}/>"
+  ],
+  "ui_text": [
+    "form$.due$ = sample$",
+    "form$.month$ = sample$",
+    "form$.completed$ = sample$",
+    "const showValues$ = () => {",
+    "    Values$.title$ = [form$.due$, form$.month$, form$.completed$].map(value$ => value$.toISOString()).join(\" · \")",
+    "}"
+  ],
+  "work_turnovers": [
+    "const readRates$ = async () => {",
+    "    const warehouse$ = form$.warehouse$, day$ = form$.tariff_day$",
+    "    const [last$, first$] = await Promise.all([",
+    "        tariffs$.slice_last_$(day$, {warehouse$}), tariffs$.slice_first_$(day$, {warehouse$}),",
+    "    ])",
+    "    if (form$.lifetime_signal_$.aborted || warehouse$ !== form$.warehouse$ || Number(day$) !== Number(form$.tariff_day$)) return",
+    "    const display$ = (row$?: demo_feat_tariff) => row$ ? row$.period$.toISOString().slice(0, 10) + \" · \" + row$.rate$ : \"No applicable rate\""
+  ]
+}

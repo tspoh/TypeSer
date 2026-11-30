@@ -1,0 +1,17 @@
+# TypeSer
+
+> Open-source ERP platform for TypeScript and PostgreSQL. A configuration declares the objects, postings, permissions, forms and sites.
+
+## Develop an application
+
+- [Getting started](https://github.com/tspoh/TypeSer/blob/main/docs/getting-started.md): install with npm create typeser and build a first application.
+- [Documentation](https://github.com/tspoh/TypeSer/tree/main/docs): metadata, row-level security, ledgers, printing and deployment.
+- [Platform source](https://github.com/tspoh/TypeSer): Apache-2.0 licensed source.
+- [FAQ](https://github.com/tspoh/TypeSer/blob/main/docs/faq.md): architecture and release scope.
+
+## Explore the warehouse
+
+- [Interactive examples](https://typeser.com/demo-features)
+- [Stock balances](https://typeser.com/sku-stock)
+- [Printing](https://typeser.com/feature-print)
+- [Warehouse Portal](https://warehouse.typeser.com/home)

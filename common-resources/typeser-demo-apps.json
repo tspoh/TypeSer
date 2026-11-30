@@ -1,0 +1,324 @@
+{
+  "version": 1,
+  "environments": {
+    "dev": {
+      "database": "typeser",
+      "authoringProfile": "dev",
+      "authoringPort": 15002,
+      "runtimeProfile": null,
+      "runtimePort": null,
+      "rootOrigin": null
+    }
+  },
+  "schemas": {
+    "empty_template": {
+      "name": "Blank application",
+      "sourcePath": "solutions.demo/empty_template",
+      "localNumber": 2,
+      "targets": {
+        "dev": {
+          "authOrigin": "http://localhost:15211"
+        }
+      }
+    },
+    "demo_typeser": {
+      "name": "Demo application",
+      "sourcePath": "solutions.demo/demo_typeser",
+      "localNumber": 3,
+      "targets": {
+        "dev": {
+          "authOrigin": "http://localhost:15311"
+        }
+      }
+    }
+  },
+  "assets": {},
+  "applications": {
+    "empty_template.dba": {
+      "name": "Blank dba",
+      "schema": "empty_template",
+      "sourcePath": "solutions.demo/empty_template/dba",
+      "siteId": 1,
+      "requestMode": "dba",
+      "authoring": {
+        "start": true,
+        "publish": false
+      },
+      "actions": [
+        "start"
+      ],
+      "groups": [
+        "empty_template"
+      ],
+      "prepare": [],
+      "assets": {
+        "publicDir": "solutions.demo/empty_template/dba/public",
+        "shared": null
+      },
+      "targets": {
+        "dev": {
+          "entryPointId": 15200,
+          "origin": null,
+          "profiles": [
+            "dev"
+          ]
+        }
+      }
+    },
+    "empty_template.auth": {
+      "name": "Blank auth",
+      "schema": "empty_template",
+      "sourcePath": "src/auth",
+      "siteId": 1,
+      "requestMode": "auth",
+      "authoring": {
+        "start": true,
+        "publish": false
+      },
+      "actions": [
+        "start",
+        "publish"
+      ],
+      "groups": [
+        "empty_template"
+      ],
+      "prepare": [],
+      "assets": {
+        "publicDir": "src/auth/public",
+        "shared": null
+      },
+      "targets": {
+        "dev": {
+          "entryPointId": 15210,
+          "origin": null,
+          "profiles": [
+            "dev"
+          ]
+        }
+      }
+    },
+    "empty_template.app": {
+      "name": "Blank app",
+      "schema": "empty_template",
+      "sourcePath": "solutions.demo/empty_template/app",
+      "siteId": 2,
+      "requestMode": "corp",
+      "authoring": {
+        "start": true,
+        "publish": false
+      },
+      "actions": [
+        "start",
+        "publish"
+      ],
+      "groups": [
+        "empty_template"
+      ],
+      "prepare": [],
+      "assets": {
+        "publicDir": "solutions.demo/empty_template/app/public",
+        "shared": null
+      },
+      "targets": {
+        "dev": {
+          "entryPointId": 15220,
+          "origin": null,
+          "profiles": [
+            "dev"
+          ]
+        }
+      }
+    },
+    "demo_typeser.dba": {
+      "name": "Demo dba",
+      "schema": "demo_typeser",
+      "sourcePath": "solutions.demo/demo_typeser/dba",
+      "siteId": 1,
+      "requestMode": "dba",
+      "authoring": {
+        "start": true,
+        "publish": false
+      },
+      "actions": [
+        "start"
+      ],
+      "groups": [
+        "demo_typeser"
+      ],
+      "prepare": [],
+      "assets": {
+        "publicDir": "solutions.demo/demo_typeser/dba/public",
+        "shared": null
+      },
+      "targets": {
+        "dev": {
+          "entryPointId": 15300,
+          "origin": null,
+          "profiles": [
+            "dev"
+          ]
+        }
+      }
+    },
+    "demo_typeser.auth": {
+      "name": "Demo auth",
+      "schema": "demo_typeser",
+      "sourcePath": "src/auth",
+      "siteId": 1,
+      "requestMode": "auth",
+      "authoring": {
+        "start": true,
+        "publish": false
+      },
+      "actions": [
+        "start",
+        "publish"
+      ],
+      "groups": [
+        "demo_typeser"
+      ],
+      "prepare": [],
+      "assets": {
+        "publicDir": "src/auth/public",
+        "shared": null
+      },
+      "targets": {
+        "dev": {
+          "entryPointId": 15310,
+          "origin": null,
+          "profiles": [
+            "dev"
+          ]
+        }
+      }
+    },
+    "demo_typeser.app": {
+      "name": "Demo app",
+      "schema": "demo_typeser",
+      "sourcePath": "solutions.demo/demo_typeser/app",
+      "siteId": 2,
+      "requestMode": "corp",
+      "authoring": {
+        "start": true,
+        "publish": false
+      },
+      "actions": [
+        "start",
+        "publish"
+      ],
+      "groups": [
+        "demo_typeser"
+      ],
+      "prepare": [],
+      "assets": {
+        "publicDir": "solutions.demo/demo_typeser/app/public",
+        "shared": null
+      },
+      "targets": {
+        "dev": {
+          "entryPointId": 15320,
+          "origin": null,
+          "profiles": [
+            "dev"
+          ]
+        }
+      }
+    },
+    "demo_typeser.integration": {
+      "name": "Demo integration",
+      "schema": "demo_typeser",
+      "sourcePath": "solutions.demo/demo_typeser/integration",
+      "siteId": 3,
+      "requestMode": "www",
+      "authoring": {
+        "start": true,
+        "publish": false
+      },
+      "actions": [
+        "start",
+        "publish"
+      ],
+      "groups": [
+        "demo_typeser"
+      ],
+      "prepare": [],
+      "assets": {
+        "publicDir": "solutions.demo/demo_typeser/integration/public",
+        "shared": null
+      },
+      "targets": {
+        "dev": {
+          "entryPointId": 15330,
+          "origin": null,
+          "profiles": [
+            "dev"
+          ]
+        }
+      }
+    },
+    "demo_typeser.warehouse": {
+      "name": "Warehouse Portal",
+      "schema": "demo_typeser",
+      "sourcePath": "solutions.demo/demo_typeser/warehouse",
+      "siteId": 4,
+      "requestMode": "www",
+      "authoring": {
+        "start": true,
+        "publish": false
+      },
+      "actions": [
+        "start",
+        "publish"
+      ],
+      "groups": [
+        "demo_typeser"
+      ],
+      "prepare": [],
+      "assets": {
+        "publicDir": "solutions.demo/demo_typeser/warehouse/public",
+        "shared": null
+      },
+      "targets": {
+        "dev": {
+          "entryPointId": 15340,
+          "origin": null,
+          "profiles": [
+            "dev"
+          ]
+        }
+      }
+    },
+    "demo_typeser.public": {
+      "name": "Demo public workspace",
+      "schema": "demo_typeser",
+      "sourcePath": "solutions.demo/demo_typeser/app",
+      "siteId": 2,
+      "requestMode": "www",
+      "authoring": {
+        "start": true,
+        "publish": false
+      },
+      "actions": [
+        "start",
+        "publish"
+      ],
+      "groups": [
+        "demo_typeser"
+      ],
+      "prepare": [],
+      "assets": {
+        "publicDir": "solutions.demo/demo_typeser/app/public",
+        "shared": null
+      },
+      "targets": {
+        "dev": {
+          "entryPointId": 15350,
+          "origin": null,
+          "profiles": [
+            "dev"
+          ]
+        }
+      }
+    }
+  }
+}

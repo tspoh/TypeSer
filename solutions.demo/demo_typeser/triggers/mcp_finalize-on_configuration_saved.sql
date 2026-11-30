@@ -1,0 +1,5 @@
+--<<MD
+-- Trigger type: on_configuration_saved
+-- Trigger OnConfigurationSaved: mcp_finalize
+--MD>>
+-- The owning compiler assembles sys_sql_library.mcp_finalize$ here.

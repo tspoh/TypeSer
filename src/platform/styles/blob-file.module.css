@@ -1,0 +1,8 @@
+:where(.field) { display: flex; flex-direction: column; gap: .35rem; margin-block: .5rem 1rem; align-items: flex-start; }
+.file { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .75rem; min-height: 2rem; }
+.details { color: light-dark(#475569, #cbd5e1); font-size: .9rem; }
+.link { appearance: none; padding: 0; border: 0; color: light-dark(#1d4ed8, #93c5fd); background: transparent; font: inherit; text-decoration: underline; cursor: pointer; }
+.link:focus-visible, .clear:focus-visible { outline: 2px solid light-dark(#2563eb, #93c5fd); outline-offset: 2px; }
+.clear { display: inline-grid; place-items: center; width: 1.5rem; height: 1.5rem; padding: 0; border: 0; border-radius: 50%; color: light-dark(#64748b, #cbd5e1); background: transparent; font: inherit; font-size: 1.25rem; line-height: 1; cursor: pointer; }
+.clear:disabled { opacity: .4; cursor: default; }
+.error { color: light-dark(#b91c1c, #fca5a5); font-size: .85rem; }

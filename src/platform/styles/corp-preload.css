@@ -1,0 +1,40 @@
+path {
+    fill: currentColor;
+}
+
+input, textarea, select {
+    background-color: var(--v-bg-base);
+    font-size: 1rem;
+}
+
+
+button {
+    outline: none;
+    font: inherit;
+    color: inherit;
+    background-color: var(--v-button-bg);
+    border: none;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+button[data-default] {
+    background-color: color-mix(in srgb, var(--v-bg-impotant) 50%, var(--v-bg));
+    font-weight: 600;
+}
+
+button[data-open] {
+    background-color: var(--v-bg-active);
+}
+
+button:hover {
+    background-color: var(--v-bg-active);
+}
+
+button:hover[data-default] {
+    background-color: var(--v-bg-impotant);
+}
+
+
+
+

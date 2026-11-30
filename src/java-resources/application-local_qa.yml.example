@@ -1,0 +1,44 @@
+# Inactive local authoring profile example; .yml.example is neither loaded nor packaged.
+# This file does not create or activate local_qa and is not a ready-to-run environment.
+# The current typeser-demo-apps.json contains dev only. A future selected profile needs
+# corresponding registry environment/application target entries and separately prepared settings.
+# A prepared registry must map local_qa as its authoringProfile.
+# In a checkout, typeser.project-root selects the public and attached application registries.
+# TYPESER_APPS_FILE optionally selects an explicit standalone deployment manifest.
+# Database and secret values have no defaults. Keep local storage under ignored .local.
+# Existing local source-operation controllers apply; dev-only UI/source-status,
+# JS publication and Java deployment endpoints remain dev-only. No dev profile is selected here.
+# Authoring separately requires JVM -Dtypeser.project-root=<absolute-physical-checkout-path>.
+# Java reads that system property directly; this YAML cannot supply it.
+# Restart follows the existing SPRING_DEVTOOLS_RESTART_ENABLED setting (default true).
+# Local authoring startup can initialize missing schemas; this example authorizes no startup/reset.
+
+server:
+  address: "127.0.0.1"
+spring:
+  config:
+    activate:
+      on-profile: "local_qa"
+  devtools:
+    restart:
+      enabled: "${SPRING_DEVTOOLS_RESTART_ENABLED:true}"
+  datasource:
+    url: "${TYPESER_DATABASE_URL}"
+    username: "${TYPESER_DATABASE_USER}"
+    password: "${TYPESER_DATABASE_PASSWORD}"
+  jpa:
+    hibernate:
+      ddl-auto: "none"
+    open-in-view: false
+  sql:
+    init:
+      mode: "never"
+file-cache:
+  directory: "${TYPESER_LOCAL_DIR}/file-cache"
+auth:
+  deploy-secret: "${TYPESER_DEPLOY_TOKEN}"
+pg-gateway:
+  enabled: false
+r1:
+  apps:
+    file: "${TYPESER_APPS_FILE:}"

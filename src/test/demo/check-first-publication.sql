@@ -1,0 +1,23 @@
+-- Verify the initial Warehouse samples in a freshly published demo.
+BEGIN READ ONLY;
+SET LOCAL search_path = demo_typeser, pg_temp;
+DO $seed$
+BEGIN
+    IF NOT EXISTS (SELECT FROM demo_sku s JOIN demo_sku_kind_property k ON k.owner$=s.kind$
+        JOIN demo_sku_value v ON v.sku$=s.ref$ AND v.property$=k.property$
+        WHERE s.predefined_name$='oats$' AND k.predefined_name$='ingredient_life$') THEN
+        RAISE EXCEPTION 'The ingredient SKU needs its persisted shelf life';
+    END IF;
+    IF (SELECT count(*) FROM demo_stock_pack_object seed JOIN demo_attachment a ON a.ref$=seed.object_ref
+        JOIN demo_stock_document d ON d.ref$=a.owner$ JOIN a_blob b ON b.owner=a.ref$ AND b.version=a.file$
+        WHERE seed.source_key IN ('attachment/receipt','attachment/audit','attachment/transfer')
+          AND octet_length(b.data)>100 AND (substring(b.data for 4)=decode('25504446','hex') OR substring(b.data for 8)=decode('89504e470d0a1a0a','hex'))) <> 3 THEN
+        RAISE EXCEPTION 'The three warehouse samples require an owner and a readable PDF or PNG';
+    END IF;
+    IF EXISTS (SELECT FROM a_type_map WHERE type_name ~ '^demo_(project|epic|issue)($|_)') OR
+       EXISTS (SELECT FROM demo_request WHERE description$ LIKE 'Gallery QA%') OR
+       EXISTS (SELECT FROM demo_feature_ticket WHERE description$ LIKE 'Gallery QA%') THEN
+        RAISE EXCEPTION 'Unexpected data or retired metadata in the clean demo';
+    END IF;
+END $seed$;
+ROLLBACK;

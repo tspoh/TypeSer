@@ -1,0 +1,7 @@
+# LocalDevSettings reads ignored secrets/dev-secrets.json when dev is active.
+# Launch from this checkout; no additional configuration location is needed.
+# Dev startup provisions missing schemas. Do not launch against an existing environment without approval.
+spring:
+  config:
+    activate:
+      on-profile: dev

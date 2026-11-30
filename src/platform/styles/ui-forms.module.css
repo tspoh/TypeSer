@@ -1,0 +1,27 @@
+.queryBoxMenu > div {
+    justify-content: flex-end;
+}
+
+.memoryObjectProperties {
+    display: grid;
+    gap: 1rem;
+    min-width: 24rem;
+}
+
+.memoryObjectPropertiesFields {
+    display: grid;
+    gap: 0.65rem;
+    min-width: 0;
+}
+
+.collectionView {
+    width: min(64rem, calc(100vw - 4rem));
+    height: 50vh;
+    min-width: min(32rem, calc(100vw - 2rem));
+    min-height: min(20rem, calc(100vh - 5rem));
+}
+
+.aboutDetails { padding: .75rem 1rem; }
+.aboutDetails dl { display: grid; grid-template-columns: max-content 1fr; gap: .5rem 1.25rem; margin: 0; }
+.aboutDetails dd { margin: 0; overflow-wrap: anywhere; }
+.aboutDetails p { margin: 1rem 0 0; }

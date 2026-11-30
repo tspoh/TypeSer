@@ -1,0 +1,56 @@
+{
+  "format": 1,
+  "platform": "windows-x64",
+  "tools": [
+    {
+      "id": "node",
+      "version": "24.18.0",
+      "runtimeVersion": "24.18.0",
+      "directory": "node-24.18.0",
+      "archiveRoot": "node-v24.18.0-win-x64",
+      "fileName": "node-v24.18.0-win-x64.zip",
+      "url": "https://nodejs.org/dist/v24.18.0/node-v24.18.0-win-x64.zip",
+      "algorithm": "SHA256",
+      "checksum": "0ae68406b42d7725661da979b1403ec9926da205c6770827f33aac9d8f26e821",
+      "executable": "node.exe",
+      "npmVersion": "11.16.0"
+    },
+    {
+      "id": "java",
+      "version": "26.0.1+8",
+      "runtimeVersion": "26.0.1",
+      "directory": "java-26.0.1-8",
+      "archiveRoot": "jdk-26.0.1",
+      "fileName": "openjdk-26.0.1_windows-x64_bin.zip",
+      "url": "https://download.java.net/java/GA/jdk26.0.1/458fda22e4c54d5ba572ab8d2b22eb83/8/GPL/openjdk-26.0.1_windows-x64_bin.zip",
+      "algorithm": "SHA256",
+      "checksum": "b381d30647aed9ff440abed5ab61af01d8578c290cd407c57e064ebc4b0151be",
+      "executable": "bin/java.exe"
+    },
+    {
+      "id": "maven",
+      "version": "3.9.16",
+      "runtimeVersion": "3.9.16",
+      "directory": "maven-3.9.16",
+      "archiveRoot": "apache-maven-3.9.16",
+      "fileName": "apache-maven-3.9.16-bin.zip",
+      "url": "https://downloads.apache.org/maven/maven-3/3.9.16/binaries/apache-maven-3.9.16-bin.zip",
+      "algorithm": "SHA512",
+      "checksum": "ed41650d42485cfc243fad22158caf9cbb5dc408ce7a09ddb94dd42a019de929ca43065bfa450612cf12bf78b5cafa3884b96c090de326ff590448c933454af3",
+      "executable": "bin/mvn.cmd",
+      "bootstrapJar": "boot/plexus-classworlds-2.11.0.jar"
+    },
+    {
+      "id": "postgresql",
+      "version": "18.6-5",
+      "runtimeVersion": "18.6",
+      "directory": "postgresql-18.6-5",
+      "archiveRoot": "pgsql",
+      "fileName": "postgresql-18.6-5-windows-x64-binaries.zip",
+      "url": "https://get.enterprisedb.com/postgresql/postgresql-18.6-5-windows-x64-binaries.zip",
+      "algorithm": "SHA256",
+      "checksum": "e2246ba91d22345bc3d017586c09ede52d9df180b1eeb480f050445f1cad84e2",
+      "executable": "bin/postgres.exe"
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "name": "create-typeser",
+  "version": "2.0.0-rc.1",
+  "description": "Create a local TypeSer application with Java and PostgreSQL",
+  "keywords": ["create", "typeser", "erp", "typescript", "postgresql"],
+  "license": "Apache-2.0",
+  "author": {
+    "name": "Mikhail Okhin",
+    "url": "https://www.linkedin.com/in/mikhail-okhin-109129148/"
+  },
+  "homepage": "https://typeser.com",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tspoh/TypeSer.git",
+    "directory": "packages/create-typeser"
+  },
+  "type": "module",
+  "private": true,
+  "engines": {"node": ">=24"},
+  "bin": {"create-typeser": "./bin/create-typeser.mjs"},
+  "files": ["NOTICE", "bin", "lib", "scripts/toolchains/checkout.ps1", "scripts/toolchains/windows-x64.json"]
+}

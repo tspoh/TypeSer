@@ -1,0 +1,29 @@
+server:
+  address: 127.0.0.1
+spring:
+  application:
+    name: TypeSer
+  devtools:
+    restart:
+      enabled: ${SPRING_DEVTOOLS_RESTART_ENABLED:true}
+  datasource:
+    url: ${TYPESER_DATABASE_URL}
+    username: ${TYPESER_DATABASE_USER}
+    password: ${TYPESER_DATABASE_PASSWORD}
+  jpa:
+    hibernate:
+      ddl-auto: none
+    open-in-view: false
+  sql:
+    init:
+      mode: never
+file-cache:
+  directory: ${TYPESER_LOCAL_DIR}/file-cache
+auth:
+  deploy-secret: ${TYPESER_DEPLOY_TOKEN:}
+pg-gateway:
+  enabled: false
+logging:
+  log4j2:
+    config:
+      override: classpath:log4j2-tomcat.xml

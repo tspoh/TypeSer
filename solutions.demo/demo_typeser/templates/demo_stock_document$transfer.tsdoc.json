@@ -1,0 +1,287 @@
+{
+  "schema_version": 1,
+  "kind": "template",
+  "title": "Warehouse transfer note",
+  "page_settings": {
+    "paper_size": "a4",
+    "orientation": "portrait",
+    "fit_to_page": true,
+    "footer": {
+      "enabled": true,
+      "left": "TypeSer Warehouse",
+      "right": "[&Page] / [&Pages]"
+    }
+  },
+  "styles": {
+    "base": {
+      "font": {
+        "family": "Arial",
+        "size_pt": 9
+      },
+      "v_align": "center"
+    },
+    "title": {
+      "extends": "base",
+      "font": {
+        "size_pt": 16,
+        "bold": true
+      },
+      "text_color": "#17494C"
+    },
+    "head": {
+      "extends": "base",
+      "font": {
+        "bold": true
+      },
+      "back_color": "#DEF0EC",
+      "border": {
+        "bottom": "medium"
+      }
+    },
+    "body": {
+      "extends": "base",
+      "border": {
+        "bottom": {
+          "style": "thin",
+          "color": "#D0DCD9"
+        }
+      },
+      "text_placement": "wrap"
+    },
+    "quantity": {
+      "extends": "body",
+      "h_align": "right",
+      "format": {
+        "decimals": 3
+      }
+    },
+    "total": {
+      "extends": "quantity",
+      "font": {
+        "bold": true
+      }
+    },
+    "sign": {
+      "extends": "base",
+      "border": {
+        "top": "thin"
+      }
+    }
+  },
+  "sections": {
+    "Header": {
+      "col_widths_mm": [
+        17,
+        86,
+        50,
+        32
+      ],
+      "rows": [
+        {
+          "height_mm": 12,
+          "cells": [
+            {
+              "c": 2,
+              "style": "title",
+              "text": "Warehouse transfer note",
+              "col_span": 2
+            }
+          ]
+        },
+        {
+          "height_mm": 7,
+          "cells": [
+            {
+              "c": 2,
+              "style": "base",
+              "text": "No. [document_number] · [date]",
+              "contains_value": "template",
+              "col_span": 2
+            }
+          ]
+        },
+        {
+          "height_mm": 7,
+          "cells": [
+            {
+              "c": 2,
+              "style": "base",
+              "text": "From warehouse · [warehouse]",
+              "contains_value": "template",
+              "col_span": 2
+            }
+          ]
+        },
+        {
+          "height_mm": 7,
+          "cells": [
+            {
+              "c": 2,
+              "style": "base",
+              "text": "To warehouse · [destination]",
+              "contains_value": "template",
+              "col_span": 2
+            }
+          ]
+        }
+      ],
+      "drawings": [
+        {
+          "id": "logo",
+          "kind": "picture",
+          "source": "/assets/warehouse-logo.png",
+          "anchor": {
+            "top_row": 1,
+            "left_col": 1,
+            "width_mm": 12,
+            "height_mm": 12
+          }
+        },
+        {
+          "id": "document-qr",
+          "kind": "qr",
+          "parameter": "qr_payload",
+          "anchor": {
+            "top_row": 1,
+            "left_col": 4,
+            "width_mm": 21,
+            "height_mm": 21
+          }
+        }
+      ]
+    },
+    "TableHeader": {
+      "col_widths_mm": [
+        10,
+        24,
+        91,
+        22,
+        38
+      ],
+      "rows": [
+        {
+          "height_mm": 8,
+          "cells": [
+            {
+              "c": 1,
+              "style": "head",
+              "text": "#"
+            },
+            {
+              "c": 2,
+              "style": "head",
+              "text": "SKU code"
+            },
+            {
+              "c": 3,
+              "style": "head",
+              "text": "SKU"
+            },
+            {
+              "c": 4,
+              "style": "head",
+              "text": "UoM"
+            },
+            {
+              "c": 5,
+              "style": "head",
+              "text": "Quantity"
+            }
+          ]
+        }
+      ]
+    },
+    "Row": {
+      "col_widths_mm": [
+        10,
+        24,
+        91,
+        22,
+        38
+      ],
+      "rows": [
+        {
+          "height_mm": 6,
+          "cells": [
+            {
+              "c": 1,
+              "style": "body",
+              "contains_value": "parameter",
+              "parameter": "row_no"
+            },
+            {
+              "c": 2,
+              "style": "body",
+              "contains_value": "parameter",
+              "parameter": "sku_code"
+            },
+            {
+              "c": 3,
+              "style": "body",
+              "contains_value": "parameter",
+              "parameter": "sku",
+              "details_parameter": "sku",
+              "hyperlink": true
+            },
+            {
+              "c": 4,
+              "style": "body",
+              "contains_value": "parameter",
+              "parameter": "uom"
+            },
+            {
+              "c": 5,
+              "style": "quantity",
+              "contains_value": "parameter",
+              "parameter": "quantity"
+            }
+          ]
+        }
+      ]
+    },
+    "Footer": {
+      "col_widths_mm": [
+        65,
+        56,
+        64
+      ],
+      "rows": [
+        {
+          "height_mm": 10,
+          "cells": [
+            {
+              "c": 1,
+              "style": "head",
+              "text": "Total quantity"
+            },
+            {
+              "c": 3,
+              "style": "total",
+              "contains_value": "parameter",
+              "parameter": "total_quantity"
+            }
+          ]
+        },
+        {
+          "height_mm": 16,
+          "cells": []
+        },
+        {
+          "height_mm": 7,
+          "cells": [
+            {
+              "c": 1,
+              "style": "sign",
+              "text": "Dispatched by"
+            },
+            {
+              "c": 3,
+              "style": "sign",
+              "text": "Received by"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

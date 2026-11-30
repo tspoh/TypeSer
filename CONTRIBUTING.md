@@ -1,0 +1,123 @@
+# Contributing to TypeSer
+
+Find the owner of a change in the source map. Type and field identities connect application declarations, stored rows, generated site metadata and forms. Preserve existing codes and references when changing names or moving files. Edit canonical sources and regenerate derived outputs through their normal commands. [Source map](src/README.md) · [Source blocks](docs/source-authoring.md)
+
+## Check a focused change
+
+| Area | Command from the checkout root |
+| --- | --- |
+| Platform or configuration types | `npm run typecheck` |
+| Launcher and Vite types | `npm run typecheck:tooling` |
+| Registry and application paths | `node scripts/typeser.mjs check` |
+| Runtime and source authoring regression suite | `node scripts/typeser.mjs tool check-platform-review` |
+| Metadata, references, form layout and Save to TS fixtures | `node scripts/typeser.mjs tool check-runtime-fixtures` |
+| Ordinary groups, tabbed floating forms and keyboard focus in Chromium | `node src/test/runtime/forms/check-form-layout-browser.mjs` (set `CHROME_BIN` for a custom browser path) |
+| Metadata and publication model | `node src/test/demo/check-demo-model.mjs` |
+| Parser or rewrite rules for authored source blocks | `node src/test/authoring/check-source-authoring.mjs` |
+| Configuration save commands with both templates and a test API | `node scripts/typeser.mjs tool check-configuration-authoring` |
+| Application forms, styles and navigation | Exercise the changed route locally. To verify a bundle, build the affected site, e.g. `npm run build-demo` for the Warehouse demo. |
+| Java host and publication services | `mvn test` |
+
+Run `npm ci` in the checkout before the TypeScript and frontend checks. Database checks require a dedicated development target. Keep real settings, tokens, customer data and run logs out of a contribution. [Contributor database and Java host](docs/operations.md#prepare-a-development-database)
+
+The platform review runs locally with the bundled templates and installed npm dependencies. It exercises the client filter predicates with `check-filter-semantics --browser-only`. For comparison with PostgreSQL, set `TYPESER_ALLOW_DATABASE_TESTS=1`, `TYPESER_TEST_DATABASE_URL`, `TYPESER_TEST_SCHEMA` and `TYPESER_TEST_DATABASE_ROLE`, then run `node scripts/typeser.mjs tool check-filter-semantics`. Use a published test schema and a role whose sessions default to read-only.
+
+For the column-nullability probe, pass the disposable database to psql with both `-d` and `-v database=...`. On Windows, the registration probe takes `--psql` (path to `psql.exe`), `--database`, `--cluster` (PostgreSQL system identifier) and `--oid` (database OID). It checks the target before exercising registration inside transactions that roll back. [Column checks](src/test/postgres/check-column-nullability.sql) · [Registration checks](src/test/postgres/check-registration-sql.mjs)
+
+### When to run the full generator checks
+
+Run `node src/test/demo/check-demo-sites.mjs` once for the completed change when any of these conditions applies.
+
+- A shared generator rule changes what Save to TS preserves, what Save Sites emits for each site, or how the platform builds PostgreSQL metadata. Examples include rewriting imports, retaining authored methods, selecting forms for a site and generating trigger headers.
+- A configuration shows an unexplained generation failure. Examples include a second save changing files with identical inputs, a missing authored method, or a form appearing on the wrong site.
+- You change this regression suite or its reference fixtures, or the owner explicitly requests a full generator check.
+
+The command already runs `check-application-user-sites.mjs` for the full set of generator scenarios. For an ordinary change to one form or catalog using existing metadata types, regenerate its projections when required, typecheck the change and exercise the affected site. Use the same criteria for QA and PROD. A passing full run covers both environments while its source and test inputs are identical. [Configuration save commands](docs/source-authoring.md#run-from-node)
+
+### Database checks
+
+For the request and field-index checks, publish the Warehouse template in a disposable database named `request_access_verification`. Run these commands from the repository root using the fixture database owner. The access check creates two fixture users inside a transaction and rolls it back.
+
+```powershell
+psql -X -v ON_ERROR_STOP=1 -d request_access_verification -f src/test/demo/check-published-field-indexes.sql
+psql -X -v ON_ERROR_STOP=1 -d request_access_verification -f src/test/demo/check-request-access.sql
+```
+
+After the first publication, `src/test/demo/check-first-publication.sql` verifies the shelf life of Rolled oats, the three seeded warehouse attachments and their stored file signatures.
+
+With the local demo sites running and `psql` on PATH, run `node src/test/runtime/forms/check-form-layout-browser.mjs --developer-demo --demo-origin=http://localhost:15321` to exercise the feature gallery, navigation search and file permissions. The test uploads and deletes a sample attachment on the latest North inventory.
+
+For warehouse inventory, publish the template in a disposable database named `warehouse_verification`. The check posts and reverses documents, counts stock, saves SKU properties and exercises individual and group permissions in a transaction that rolls back.
+
+```powershell
+psql -X -v ON_ERROR_STOP=1 -d warehouse_verification -f src/test/demo/check-warehouse-stock.sql
+psql -X -v ON_ERROR_STOP=1 -d warehouse_verification -f src/test/postgres/check-document-string-number.sql
+```
+
+For register totals and slices, publish the Warehouse template with its initial data in a disposable database named `register_auxiliary_verification`. The SQL check rolls back its two-resource fixture and compares incremental results with a full rebuild. The Node check opens three `psql` connections to the same database using the standard libpq environment. It commits and removes its own test movements while checking concurrent postings.
+
+```sh
+psql -X -v ON_ERROR_STOP=1 -d register_auxiliary_verification -f src/test/postgres/check-register-auxiliary.sql
+psql -X -v ON_ERROR_STOP=1 -d register_auxiliary_verification -f src/test/postgres/check-compiled-stock-balance.sql
+node src/test/postgres/check-register-concurrency.mjs
+```
+
+### Catalog hierarchy regression
+
+Use a disposable local Warehouse application and its own PostgreSQL database. In the checkout run `node src/test/fixtures/install-hierarchy.mjs <disposable-project>`. In that copy, run the following from its root with the local DBA service available.
+
+```sh
+node scripts/typeser.mjs save-to-ts dev demo_typeser
+node scripts/typeser.mjs tool complete-metadata-source solutions.demo/demo_typeser/md.tsx --check
+node scripts/typeser.mjs save-sites dev demo_typeser
+node scripts/typeser.mjs save-to-pg dev demo_typeser
+npm run typecheck
+```
+
+Set `PGHOST`, `PGPORT`, `PGDATABASE` and `PGUSER` for that same local test database. The migration test requires an empty test catalog and restores its source. Run it separately from the browser test and concurrent writers. From the checkout run the following, substituting the local application URL and fixture path.
+
+```sh
+psql -Xw -v ON_ERROR_STOP=1 -f src/test/postgres/check-hierarchy.sql
+node src/test/postgres/check-hierarchy-concurrency.mjs
+node src/test/postgres/check-hierarchy-migration.mjs <disposable-project>
+node src/test/runtime/forms/check-form-layout-browser.mjs --hierarchy --demo-origin=http://localhost:<application-port>
+node src/test/runtime/forms/check-form-layout-browser.mjs --hierarchy-configurator --demo-origin=http://localhost:<dba-port>
+```
+
+## Prepare the npm release
+
+A contributor works in the public checkout and submits a pull request. A clean clone includes the blank application and the Warehouse demo. Run `npm ci` once to install the workspace links. For browser or configuration TypeScript changes, Vite uses the current sources. Rebuild the Java host after changing Java and the packaged Node tools after changing their implementation. [Application and platform sources](docs/source-authoring.md#three-ways-to-work-with-typeser)
+
+For initializer changes, build its archive with `npm run pack:create`. With a platform archive already in `.local/npm-release/`, `npm run check:create` exercises the consumer's actual `npm create` command and starts a disposable database and application. [Local installation instructions](packages/create-typeser/README.md)
+
+For a release upgrade, pass the **previous initializer and previous platform**, in that order. The example below uses the historical 0.1.x archives. Use the archive names from the release you are upgrading from. The check creates a project with that pair, writes an application record to its PostgreSQL database, installs the current platform, restarts the host and checks the same record after Save to PG.
+
+```sh
+npm run check:create -- .local/npm-release/create-typeser-0.1.0.tgz .local/npm-release/typeser-0.1.3.tgz
+```
+
+### Review and update project dependencies
+
+Before every public TypeSer release, check all project dependencies and update them to the latest stable versions compatible with the platform.
+
+- **npm packages.** From the checkout root, run `npm outdated --all` and `npm audit --include=dev --workspaces --include-workspace-root`. Cover the platform, bundled workspaces and their runtime, build and test dependencies. Update the owning manifests and refresh `package-lock.json`. For a vulnerable transitive dependency, check which package brings it in with `npm explain <name>`. Verify the updated lockfile with `npm ci` and repeat the audit. [npm outdated](https://docs.npmjs.com/cli/v11/commands/npm-outdated/) · [npm audit](https://docs.npmjs.com/cli/v11/commands/npm-audit/)
+- **Java libraries and build plugins.** Run `mvn -f src/maven/parent.xml versions:display-parent-updates` for the shared Spring Boot parent and `mvn versions:display-dependency-updates versions:display-plugin-updates` for the host. Review upstream security advisories for the versions resolved by `mvn dependency:tree`. Apply updates in the POM that manages each version and run `mvn test`. [Shared parent](src/maven/parent.xml) · [Host POM](pom.xml) · [Maven version reports](https://www.mojohaus.org/versions/versions-maven-plugin/plugin-info.html)
+- **Pinned toolchains.** Check the supported versions of Node.js and its bundled npm, the JDK, Maven and PostgreSQL. When updating a pinned download, update its URL, checksum and expected version together. [Windows toolchain manifest](scripts/toolchains/windows-x64.json)
+
+### Build and verify the release archive
+
+The maintainer runs the following command from the checkout root to prepare a local release candidate.
+
+```sh
+npm run pack:release
+```
+
+It copies npm's selected sources to a temporary directory and builds the Java host and Node tools directly there. You can package a candidate while a linked application is using the checkout's host JAR. The distribution manifest carries the package version, dependencies, binary and exports. The command writes the candidate to `.local/npm-release/` and prints its path and integrity digest.
+
+Install that tarball in a clean application and run `npm audit --omit=dev` there to check the dependency tree users receive. If the audit identifies a vulnerable dependency, apply the available fix in the platform and repeat the check with a rebuilt archive. To exercise an upgrade, run `npm run check:package -- <previous.tgz> <candidate.tgz>` from the platform checkout using the two archive paths.
+
+Once the owner approves the release, `npm publish <candidate.tgz>` uploads that same verified archive to the npm registry. The checkout command `node scripts/typeser.mjs publish <environment> ...` deploys site bundles to a TypeSer application host. [npm publish](https://docs.npmjs.com/cli/v11/commands/npm-publish/) · [Site deployment](docs/operations.md#git-revisions-for-a-site-publication)
+
+## Describe a change
+
+Include the expected and actual behavior, a minimal example in one of the bundled templates, the relevant tool versions and the commands you ran. For a publication issue, say which operation failed and whether PostgreSQL had already reported success. For a form issue, include the control or typed path, the last edit and the command used to save. [Release verification](docs/release-acceptance.md)

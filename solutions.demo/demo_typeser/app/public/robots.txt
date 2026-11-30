@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /dba/
+Disallow: /*?*token=
+Disallow: /*?*by_user=
+Sitemap: https://typeser.com/sitemap.xml

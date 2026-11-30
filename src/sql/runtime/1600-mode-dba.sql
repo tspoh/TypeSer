@@ -1,0 +1,2292 @@
+-- Publication prepares query shapes entirely inside the PG DBA entry point. Only parameter tokens
+-- are substituted; authored literals, identifiers and comments remain intact.
+CREATE OR REPLACE FUNCTION a_dynamic_query_shape_sql(query_text text)
+RETURNS text LANGUAGE plpgsql STABLE STRICT AS $query_shape$
+DECLARE
+    result_sql text := '';
+    source_length integer := length(query_text);
+    cursor_pos integer := 1;
+    token_start integer;
+    token_end integer;
+    comment_depth integer;
+    closing_offset integer;
+    ch text;
+    quote_char text;
+    delimiter text;
+    parameter_number text;
+    escape_string boolean;
+    quote_closed boolean;
+    lookahead_pos integer;
+    continuation_newline boolean;
+BEGIN
+    WHILE cursor_pos <= source_length LOOP
+        token_start := cursor_pos;
+        ch := substr(query_text,cursor_pos,1);
+        escape_string := false;
+        IF substr(query_text,cursor_pos,2) = '--' THEN
+            cursor_pos := cursor_pos + 2;
+            WHILE cursor_pos <= source_length AND substr(query_text,cursor_pos,1) NOT IN (chr(10),chr(13)) LOOP
+                cursor_pos := cursor_pos + 1;
+            END LOOP;
+        ELSIF substr(query_text,cursor_pos,2) = '/*' THEN
+            comment_depth := 1;
+            cursor_pos := cursor_pos + 2;
+            WHILE cursor_pos <= source_length AND comment_depth > 0 LOOP
+                IF substr(query_text,cursor_pos,2) = '/*' THEN
+                    comment_depth := comment_depth + 1; cursor_pos := cursor_pos + 2;
+                ELSIF substr(query_text,cursor_pos,2) = '*/' THEN
+                    comment_depth := comment_depth - 1; cursor_pos := cursor_pos + 2;
+                ELSE cursor_pos := cursor_pos + 1;
+                END IF;
+            END LOOP;
+            IF comment_depth <> 0 THEN RAISE EXCEPTION 'Unterminated custom-query comment'; END IF;
+        ELSE
+            -- PostgreSQL unquoted identifiers may contain dollars, including a
+            -- trailing $1/$2. Consume the whole identifier before parameters.
+            IF ch ~ '^[A-Za-z_]$' OR ascii(ch) >= 128 THEN
+                cursor_pos := cursor_pos + 1;
+                WHILE cursor_pos <= source_length LOOP
+                    ch := substr(query_text,cursor_pos,1);
+                    EXIT WHEN NOT (ch ~ '^[A-Za-z0-9_$]$' OR ascii(ch) >= 128);
+                    cursor_pos := cursor_pos + 1;
+                END LOOP;
+                escape_string := lower(substr(query_text,token_start,cursor_pos-token_start)) = 'e'
+                    AND substr(query_text,cursor_pos,1) = '''';
+                IF NOT escape_string THEN
+                    result_sql := result_sql || substr(query_text,token_start,cursor_pos-token_start);
+                    CONTINUE;
+                END IF;
+                ch := '''';
+            END IF;
+            IF ch IN ('''','"') THEN
+                quote_char := ch;
+                escape_string := quote_char = '''' AND
+                    (escape_string OR current_setting('standard_conforming_strings') = 'off');
+                quote_closed := false;
+                cursor_pos := cursor_pos + 1;
+                WHILE cursor_pos <= source_length LOOP
+                    ch := substr(query_text,cursor_pos,1);
+                    IF escape_string AND ch = chr(92) THEN
+                        cursor_pos := cursor_pos + 2;
+                    ELSIF ch = quote_char THEN
+                        cursor_pos := cursor_pos + 1;
+                        IF substr(query_text,cursor_pos,1) = quote_char THEN
+                            cursor_pos := cursor_pos + 1;
+                        ELSE
+                            -- PostgreSQL continues a quoted string across newline
+                            -- whitespace/line comments, retaining its E-string mode.
+                            lookahead_pos := cursor_pos;
+                            continuation_newline := false;
+                            IF quote_char = '''' THEN
+                                WHILE lookahead_pos <= source_length LOOP
+                                    ch := substr(query_text,lookahead_pos,1);
+                                    IF ch IN (' ',chr(9),chr(10),chr(13),chr(12),chr(11)) THEN
+                                        continuation_newline := continuation_newline OR ch IN (chr(10),chr(13));
+                                        lookahead_pos := lookahead_pos + 1;
+                                    ELSIF substr(query_text,lookahead_pos,2) = '--' THEN
+                                        lookahead_pos := lookahead_pos + 2;
+                                        WHILE lookahead_pos <= source_length AND substr(query_text,lookahead_pos,1) NOT IN (chr(10),chr(13)) LOOP
+                                            lookahead_pos := lookahead_pos + 1;
+                                        END LOOP;
+                                    ELSE EXIT;
+                                    END IF;
+                                END LOOP;
+                            END IF;
+                            IF continuation_newline AND substr(query_text,lookahead_pos,1) = '''' THEN
+                                cursor_pos := lookahead_pos + 1;
+                            ELSE quote_closed := true; EXIT;
+                            END IF;
+                        END IF;
+                    ELSE cursor_pos := cursor_pos + 1;
+                    END IF;
+                END LOOP;
+                IF NOT quote_closed THEN RAISE EXCEPTION 'Unterminated custom-query quoted token'; END IF;
+            ELSIF ch = '$' THEN
+                delimiter := NULL;
+                token_end := cursor_pos + 1;
+                ch := substr(query_text,token_end,1);
+                IF ch ~ '^[A-Za-z_]$' OR ascii(ch) >= 128 THEN
+                    token_end := token_end + 1;
+                    WHILE token_end <= source_length LOOP
+                        ch := substr(query_text,token_end,1);
+                        EXIT WHEN NOT (ch ~ '^[A-Za-z0-9_]$' OR ascii(ch) >= 128);
+                        token_end := token_end + 1;
+                    END LOOP;
+                END IF;
+                IF substr(query_text,token_end,1) = '$' THEN
+                    delimiter := substr(query_text,cursor_pos,token_end-cursor_pos+1);
+                END IF;
+                IF delimiter IS NOT NULL THEN
+                    closing_offset := strpos(substr(query_text,token_end+1),delimiter);
+                    IF closing_offset = 0 THEN RAISE EXCEPTION 'Unterminated custom-query dollar-quoted string'; END IF;
+                    cursor_pos := token_end + closing_offset + length(delimiter);
+                ELSIF substr(query_text,cursor_pos+1,1) ~ '^[0-9]$' THEN
+                    token_end := cursor_pos + 1;
+                    WHILE substr(query_text,token_end,1) ~ '^[0-9]$' LOOP token_end := token_end + 1; END LOOP;
+                    ch := substr(query_text,token_end,1);
+                    IF ch ~ '^[A-Za-z_]$' OR ascii(ch) >= 128 THEN
+                        RAISE EXCEPTION 'Invalid custom-query parameter token';
+                    END IF;
+                    parameter_number := ltrim(substr(query_text,cursor_pos+1,token_end-cursor_pos-1),'0');
+                    IF parameter_number = '1' THEN result_sql := result_sql || 'NULL::uuid';
+                    ELSIF parameter_number = '2' THEN result_sql := result_sql || '''{}''::jsonb';
+                    ELSE RAISE EXCEPTION 'Unsupported custom-query parameter: $%', parameter_number;
+                    END IF;
+                    cursor_pos := token_end;
+                    CONTINUE;
+                ELSE cursor_pos := cursor_pos + 1;
+                END IF;
+            ELSE cursor_pos := cursor_pos + 1;
+            END IF;
+        END IF;
+        result_sql := result_sql || substr(query_text,token_start,cursor_pos-token_start);
+    END LOOP;
+    RETURN result_sql;
+END;
+$query_shape$;
+REVOKE ALL ON FUNCTION a_dynamic_query_shape_sql(text) FROM PUBLIC;
+
+-- Read only the outer SELECT's TargetEntry metadata from PostgreSQL's own
+-- nodeToString tree, never infer lineage by parsing authored SQL. These are the
+-- resorigtbl/resorigcol values used by PostgreSQL RowDescription itself.
+CREATE OR REPLACE FUNCTION a_dynamic_query_origins(node_tree text)
+RETURNS jsonb LANGUAGE plpgsql IMMUTABLE STRICT AS $query_origins$
+DECLARE
+    result_origins jsonb := '[]'::jsonb;
+    stack text := '';
+    token text;
+    pending_field text;
+    entry_fields jsonb;
+    root_seen boolean := false;
+    expect_targets boolean := false;
+    targets_seen boolean := false;
+    in_targets boolean := false;
+    expect_entry boolean := false;
+BEGIN
+    FOR token IN
+        SELECT part[1]
+        FROM regexp_matches(node_tree, $tokens$(?:\\.|[^\\(){}[:space:]])+|[(){}]$tokens$, 'g') AS part
+    LOOP
+        IF expect_targets AND token <> '(' THEN
+            RAISE EXCEPTION 'Unsupported PostgreSQL query target list';
+        END IF;
+        IF token IN ('(', '{') THEN
+            IF pending_field IS NOT NULL THEN
+                RAISE EXCEPTION 'Non-scalar PostgreSQL target attribute: %', pending_field;
+            END IF;
+            IF expect_targets THEN
+                in_targets := true;
+                expect_targets := false;
+            ELSIF in_targets AND stack = '({(' THEN
+                IF token <> '{' THEN RAISE EXCEPTION 'Unsupported PostgreSQL target entry'; END IF;
+                entry_fields := '{}'::jsonb;
+                expect_entry := true;
+            END IF;
+            stack := stack || token;
+        ELSIF token IN (')', '}') THEN
+            IF right(stack, 1) IS DISTINCT FROM (CASE token WHEN ')' THEN '(' ELSE '{' END)
+               OR pending_field IS NOT NULL OR expect_entry
+            THEN RAISE EXCEPTION 'Malformed PostgreSQL query tree'; END IF;
+            IF in_targets AND stack = '({({' AND token = '}' THEN
+                IF NOT entry_fields ?& ARRAY['resno','resname','resorigtbl','resorigcol','resjunk']
+                   OR entry_fields ->> 'resno' !~ '^[1-9][0-9]*$'
+                   OR entry_fields ->> 'resorigtbl' !~ '^[0-9]+$'
+                   OR entry_fields ->> 'resorigcol' !~ '^-?[0-9]+$'
+                   OR entry_fields ->> 'resjunk' NOT IN ('true','false')
+                THEN RAISE EXCEPTION 'Incomplete PostgreSQL target metadata'; END IF;
+                IF entry_fields ->> 'resjunk' = 'false' THEN
+                    IF (entry_fields ->> 'resno')::integer <> jsonb_array_length(result_origins) + 1
+                       OR entry_fields ->> 'resname' !~ '^[a-z][a-z0-9_]*[$]$'
+                    THEN RAISE EXCEPTION 'Invalid PostgreSQL result ordinal or alias'; END IF;
+                    result_origins := result_origins || jsonb_build_array(jsonb_build_object(
+                        'ordinal', (entry_fields ->> 'resno')::integer,
+                        'name', entry_fields ->> 'resname',
+                        'relation_oid', (entry_fields ->> 'resorigtbl')::oid::bigint,
+                        'attribute_number', (entry_fields ->> 'resorigcol')::smallint
+                    ));
+                END IF;
+            ELSIF in_targets AND stack = '({(' AND token = ')' THEN
+                in_targets := false;
+            END IF;
+            stack := left(stack, length(stack) - 1);
+        ELSIF stack = '({' THEN
+            IF NOT root_seen THEN
+                IF token <> 'QUERY' THEN RAISE EXCEPTION 'Expected PostgreSQL SELECT query tree'; END IF;
+                root_seen := true;
+            ELSIF token = ':targetList' THEN
+                IF targets_seen THEN RAISE EXCEPTION 'Duplicate PostgreSQL query target list'; END IF;
+                targets_seen := true;
+                expect_targets := true;
+            END IF;
+        ELSIF in_targets AND stack = '({({' THEN
+            IF expect_entry THEN
+                IF token <> 'TARGETENTRY' THEN RAISE EXCEPTION 'Expected PostgreSQL target entry'; END IF;
+                expect_entry := false;
+            ELSIF pending_field IS NOT NULL THEN
+                entry_fields := entry_fields || jsonb_build_object(pending_field, token);
+                pending_field := NULL;
+            ELSIF token IN (':resno', ':resname', ':resorigtbl', ':resorigcol', ':resjunk') THEN
+                pending_field := substr(token, 2);
+                IF entry_fields ? pending_field THEN
+                    RAISE EXCEPTION 'Duplicate PostgreSQL target attribute: %', pending_field;
+                END IF;
+            END IF;
+        END IF;
+    END LOOP;
+    IF stack <> '' OR NOT root_seen OR NOT targets_seen OR in_targets OR expect_targets
+       OR jsonb_array_length(result_origins) = 0
+    THEN RAISE EXCEPTION 'Incomplete PostgreSQL SELECT query tree'; END IF;
+    RETURN result_origins;
+END;
+$query_origins$;
+REVOKE ALL ON FUNCTION a_dynamic_query_origins(text) FROM PUBLIC;
+
+DROP PROCEDURE IF EXISTS a_call_conf CASCADE;
+CREATE PROCEDURE a_call_conf(IN ctx a_ctx, INOUT result a_result, IN in_json jsonb, INOUT out_json jsonb) AS
+$$
+DECLARE
+r record;
+r2 record;
+sql_cmd text;
+value_json jsonb;
+value_fields jsonb;
+value_ref uuid;
+persisted_kind boolean;
+hierarchy_error text;
+ref_field_name text;
+ref_type_name text;
+col_sqls text[];
+val_sqls text[];
+update_sqls text[];
+value_expr text;
+dynamic_view_main_table_name text;
+dynamic_view_main_ref_field_name text;
+dynamic_view_main_class_oid oid;
+dynamic_view_class_oid oid;
+dynamic_view_ref_type_oid oid;
+dynamic_view_main_ref_type_oid oid;
+dynamic_view_shapes jsonb := '[]'::jsonb;
+dynamic_view_fields jsonb;
+dynamic_view_origins jsonb;
+dynamic_view_field_type_id text;
+dynamic_view_key_fields text[];
+dynamic_view_key_type text;
+platform_role name;
+BEGIN
+IF ctx.proc IS DISTINCT FROM 'conf-save' THEN
+    RAISE EXCEPTION 'Unsupported DBA procedure: %', ctx.proc;
+END IF;
+IF in_json IS NULL OR jsonb_typeof(in_json) IS DISTINCT FROM 'object' THEN
+    RAISE EXCEPTION 'Configuration payload must be a JSON object';
+END IF;
+IF coalesce(in_json ->> 'schema_name', '') !~ '^[a-z][a-z0-9_]*$' THEN
+    RAISE EXCEPTION 'Configuration schema_name is invalid: %', in_json ->> 'schema_name';
+END IF;
+IF in_json ->> 'schema_name' IS DISTINCT FROM current_schema() THEN
+    RAISE EXCEPTION 'Configuration schema_name % does not match current schema %',
+        in_json ->> 'schema_name', current_schema();
+END IF;
+-- Reject invalid presentation metadata before restructuring any application table.
+PERFORM a_conf_validate_standard_fields(in_json -> 'types');
+PERFORM a_conf_validate_representation(in_json -> 'types');
+IF EXISTS (
+    SELECT 1 FROM jsonb_array_elements(in_json -> 'types') AS item
+    WHERE left(item ->> 'new_name', 2) = 'a_'
+       OR left(item ->> 'new_name', 6) = 'Raw_a_'
+) THEN
+    RAISE EXCEPTION 'Configuration type names must not use the reserved a_ prefix';
+END IF;
+IF jsonb_typeof(in_json -> 'triggers') IS DISTINCT FROM 'array' THEN
+    RAISE EXCEPTION 'Configuration triggers must be a JSON array';
+END IF;
+IF jsonb_typeof(in_json -> 'rls_policies') IS DISTINCT FROM 'array' THEN
+    RAISE EXCEPTION 'Configuration rls_policies must be a JSON array';
+END IF;
+IF jsonb_typeof(in_json -> 'configuration_pre_policies') IS DISTINCT FROM 'array' THEN
+    RAISE EXCEPTION 'Configuration configuration_pre_policies must be a JSON array';
+END IF;
+IF jsonb_typeof(in_json -> 'configuration_saved') IS DISTINCT FROM 'array' THEN
+    RAISE EXCEPTION 'Configuration configuration_saved must be a JSON array';
+END IF;
+IF jsonb_typeof(in_json -> 'dynamic_views') IS DISTINCT FROM 'array' THEN
+    RAISE EXCEPTION 'Configuration dynamic_views must be a JSON array';
+END IF;
+IF jsonb_typeof(in_json -> 'active_dynamic_views') IS DISTINCT FROM 'array' THEN
+    RAISE EXCEPTION 'Configuration active_dynamic_views must be a JSON array';
+END IF;
+IF jsonb_typeof(in_json -> 'dynamic_query_value_roles') IS DISTINCT FROM 'array' THEN
+    RAISE EXCEPTION 'Configuration dynamic_query_value_roles must be a JSON array';
+END IF;
+IF jsonb_typeof(in_json -> 'trigger_dispatch_sql') IS DISTINCT FROM 'string'
+   OR coalesce(in_json ->> 'trigger_dispatch_sql', '') = ''
+THEN
+    RAISE EXCEPTION 'Configuration trigger_dispatch_sql must be a non-empty string';
+END IF;
+
+IF EXISTS (
+    SELECT FROM jsonb_array_elements(in_json -> 'types') t
+    WHERE t ->> 'typ' = 'md_shared_scalar' AND (
+        t ->> 't_typ' IS DISTINCT FROM 'd' OR t ->> 'new_base' IS NOT NULL OR
+        t -> 'new_checks' IS DISTINCT FROM '[]'::jsonb OR t -> 'attributes' IS DISTINCT FROM '[]'::jsonb)
+) THEN RAISE EXCEPTION 'A shared scalar must reference its installed domain without a local definition'; END IF;
+
+create temporary table tmp_types
+on commit drop as
+with
+new_types as (
+/* ============================================================
+   1/2. NEW TYPES, ATTRIBUTES, SITES FROM JSON
+   ============================================================ */
+
+    select
+        x.t_typ::a_t_typ as t_typ,
+        x.typ::a_type_typ as typ,
+        x.id::text as id,
+        x.new_name::text as new_name,
+        array(select jsonb_array_elements_text(x.sites))::text[] as sites,
+        array(select jsonb_array_elements_text(x.before_write))::text[] as before_write,
+        array(select jsonb_array_elements_text(x.on_write))::text[] as on_write,
+        x.register_periodicity::text as register_periodicity,
+        array(select jsonb_array_elements_text(x.before_delete))::text[] as before_delete,
+        array(select jsonb_array_elements_text(x.on_delete))::text[] as on_delete,
+        x.numbering_scope::text as numbering_scope,
+        CASE
+            WHEN x.t_typ = 's' THEN
+                ARRAY[x.new_base] || array(select jsonb_array_elements_text(x.new_checks))::text[]
+            ELSE
+                a_domain_normalize(x.new_base, array(select jsonb_array_elements_text(x.new_checks))::text[])
+        END as new_checks,
+        array(select (
+            a.typ::a_attr_typ,
+            trim(both '"' from a.id::text),
+            a.new_name::text,
+            a.new_type::text,
+            a.use_for
+        )::a_conf_attrs
+              from jsonb_to_recordset(x.attributes) as a(
+                    typ text,
+                    id jsonb,
+                    new_name text,
+                    new_type text,
+                    use_for text
+                )
+            )::a_conf_attrs[] as attributes
+    from jsonb_to_recordset(in_json -> 'types') as x(
+        t_typ        text,
+        typ        text,
+        id         text,
+        new_name   text,
+        new_base   text,
+        new_checks jsonb,
+        sites      jsonb,
+        before_write jsonb,
+        on_write   jsonb,
+        register_periodicity text,
+        before_delete jsonb,
+        on_delete jsonb,
+        numbering_scope text,
+        attributes jsonb
+    )
+),
+/* ============================================================
+   3. OLD DOMAINS FROM PG
+   ============================================================ */
+old_domains as (
+    select
+        'd'             as t_type_oid,
+        t.oid           as type_oid,
+        null::oid       as class_oid,
+        t.typname::text as old_name,
+        string_to_array(d.description, ':') as comments,
+        array[
+            format_type(t.typbasetype, t.typtypmod)
+        ] || coalesce(
+            (
+                select array_agg(pg_get_constraintdef(c.oid, true) order by c.conname)
+                from pg_constraint c
+                where c.contypid = t.oid and c.contype = 'c'
+            ),
+            '{}'::text[]
+        ) as old_checks,
+        coalesce(
+            (
+                select array_agg(c.conname::text order by c.conname)
+                from pg_constraint c
+                where c.contypid = t.oid
+                  and c.contype = 'c'
+            ),
+            '{}'::text[]
+        ) as old_constraint_names,
+        '{}'::a_conf_attrs[] as attributes
+    from pg_type t
+    join pg_namespace n
+      on n.oid = t.typnamespace
+    join pg_description d
+      on d.objoid = t.oid
+     and d.classoid = 'pg_type'::regclass
+     and d.objsubid = 0
+    where t.typtype = 'd'
+      and n.nspname = current_schema()
+      and d.description like '$:%'
+),
+
+/* ============================================================
+   4. OLD COMPOSITE TYPES FROM PG
+   ============================================================ */
+old_composites as (
+    select
+        'c'             as t_type_oid,
+        t.oid           as type_oid,
+        t.typrelid      as class_oid,
+        t.typname::text as old_name,
+        string_to_array(d.description,':')   as comments,
+        '{}'::text[]    as old_checks,
+        '{}'::text[]    as old_constraint_names,
+        array(
+            select (
+                (string_to_array(ad.description,':'))[2]::a_attr_typ,
+                (string_to_array(ad.description,':'))[3]::text,
+                a.attname::text,
+                (string_to_array(ad.description,':'))[4]::text,
+                (string_to_array(ad.description,':'))[8]
+            )::a_conf_attrs
+            from pg_attribute a
+            join pg_description ad
+              on ad.objoid = a.attrelid
+             and ad.classoid = 'pg_class'::regclass
+             and ad.objsubid = a.attnum
+            where a.attrelid = t.typrelid
+              and a.attnum > 0
+              and not a.attisdropped
+              and ad.description like '$:%'
+            order by a.attnum
+        )::a_conf_attrs[] as attributes
+    from pg_type t
+    join pg_namespace n on n.oid = t.typnamespace
+    join pg_description d
+      on d.objoid = t.oid
+     and d.classoid = 'pg_type'::regclass
+     and d.objsubid = 0
+    where t.typtype = 'c'
+      and n.nspname = current_schema()
+      and d.description like '$:%'
+),
+
+/* ============================================================
+   5. OLD TABLE TYPES FROM PG
+   ============================================================ */
+old_tables as (
+    select
+        't'             as t_type_oid,
+        null::oid       as type_oid,
+        c.oid           as class_oid,
+        c.relname::text as old_name,
+        string_to_array(d.description,':')   as comments,
+        '{}'::text[]    as old_checks,
+        '{}'::text[]    as old_constraint_names,
+        array(
+            select (
+                (string_to_array(ad.description,':'))[2]::a_attr_typ,
+                (string_to_array(ad.description,':'))[3]::text,
+                a.attname::text,
+                (string_to_array(ad.description,':'))[4]::text,
+                (string_to_array(ad.description,':'))[8]
+            )::a_conf_attrs
+            from pg_attribute a
+            join pg_description ad
+              on ad.objoid = a.attrelid
+             and ad.classoid = 'pg_class'::regclass
+             and ad.objsubid = a.attnum
+            where a.attrelid = c.oid
+              and a.attnum > 0
+              and not a.attisdropped
+              and ad.description like '$:%'
+            order by a.attnum
+        )::a_conf_attrs[] as attributes
+    from pg_class c
+    join pg_namespace n on n.oid = c.relnamespace
+    join pg_description d
+      on d.objoid = c.oid
+     and d.classoid = 'pg_class'::regclass
+     and d.objsubid = 0
+    where c.relkind =  'r'
+      and n.nspname = current_schema()
+      and d.description like '$:%'
+),
+/* ============================================================
+   6. PARSED OLD TYPES
+   ============================================================ */
+old_types as (
+    select
+        rr.type_oid,
+        rr.class_oid,
+        rr.comments[2]::a_t_typ      as t_typ,
+        rr.comments[3]::a_type_typ   as typ,
+        rr.comments[4]::text             as id,
+        rr.old_name,
+        rr.old_checks,
+        rr.old_constraint_names,
+        case
+            when coalesce(rr.comments[5], '') = '' then '{}'::text[]
+            else string_to_array(rr.comments[5], ',')
+        end as sites,
+        case
+            when coalesce(rr.comments[6], '') = '' then '{}'::text[]
+            else string_to_array(rr.comments[6], ',')
+        end as before_write,
+        case
+            when coalesce(rr.comments[7], '') = '' then '{}'::text[]
+            else string_to_array(rr.comments[7], ',')
+        end as on_write,
+        nullif(rr.comments[8], '') as register_periodicity,
+        coalesce(string_to_array(nullif(rr.comments[9], ''), ','), '{}'::text[]) as before_delete,
+        coalesce(string_to_array(nullif(rr.comments[10], ''), ','), '{}'::text[]) as on_delete,
+        nullif(rr.comments[11], '') as numbering_scope,
+        rr.attributes
+    from (
+    select * from old_domains
+    union all
+    select * from old_composites
+    union all
+    select * from old_tables
+) rr
+),
+/* ============================================================
+   7. MERGED OLD/NEW TYPES + ATTRIBUTES
+   ============================================================ */
+merged_types as (
+    select
+        o.type_oid,
+        o.class_oid,
+        CASE
+            WHEN coalesce(n.t_typ, o.t_typ) IN ('d', 'f', 'u', 's') THEN 'domain'
+            WHEN coalesce(n.t_typ, o.t_typ) IN ('c', 'r') THEN 'type'
+            ELSE 'table'
+        END as tt_typ,
+        coalesce(n.t_typ, o.t_typ) as t_typ,
+        o.t_typ as old_t_typ,
+        n.t_typ as new_t_typ,
+        coalesce(n.typ, o.typ) as typ,
+        o.typ as old_typ,
+        n.typ as new_typ,
+        coalesce(n.id, o.id) as id,
+        o.old_name,
+        o.old_constraint_names,
+        n.new_name,
+        o.old_checks,
+        n.new_checks,
+        coalesce(n.sites, o.sites) as sites,
+        coalesce(n.before_write, o.before_write) as before_write,
+        coalesce(n.on_write, o.on_write) as on_write,
+        coalesce(n.before_delete, o.before_delete) as before_delete,
+        coalesce(n.on_delete, o.on_delete) as on_delete,
+        n.numbering_scope as numbering_scope,
+        o.register_periodicity as old_register_periodicity,
+        n.register_periodicity as new_register_periodicity,
+        n.register_periodicity as register_periodicity,
+        coalesce((select array_agg(
+                (
+                    coalesce(na.typ, oa.typ),
+                    coalesce(na.id,  oa.id),
+                    oa.name,
+                    oa.type,
+                    na.name,
+                    na.type,
+                    oa.use_for,
+                    na.use_for
+                )::a_conf_attrs_restruct
+                order by coalesce(oa.typ, na.typ), coalesce(na.id, oa.id)
+            )
+            from unnest(coalesce(o.attributes, '{}')::a_conf_attrs[]) oa
+            full join unnest(coalesce(n.attributes, '{}')::a_conf_attrs[]) na
+              on na.id = oa.id
+             and (na.typ = oa.typ OR
+                  (oa.typ = 'a' AND na.typ = 's' AND oa.name = na.name))
+        ), '{}')::a_conf_attrs_restruct[] as attributes
+    from old_types o
+    full join new_types n
+      on n.id  = o.id
+     and n.t_typ  = o.t_typ
+)
+select * from merged_types;
+
+BEGIN
+IF EXISTS (
+    SELECT 1
+    FROM tmp_types x
+    WHERE x.id !~ '^([0-9a-f]{4}|[1-6][0-9a-f]{4})$'
+       OR CASE
+            WHEN x.t_typ = 'f' THEN length(x.id) <> 4
+            WHEN x.t_typ = 'u' THEN length(x.id) NOT IN (4, 5) OR length(x.id) = 5 AND left(x.id, 1) <> '2'
+            WHEN x.t_typ = 'r' THEN length(x.id) <> 5 OR left(x.id, 1) <> '2'
+            WHEN x.t_typ = 't' THEN length(x.id) <> 5 OR left(x.id, 1) NOT IN ('1', '3', '4', '5', '6')
+            ELSE length(x.id) <> 5 OR left(x.id, 1) <> '1'
+          END
+) THEN
+    RAISE EXCEPTION 'invalid hexadecimal type id/storage-prefix combination';
+END IF;
+
+IF EXISTS (
+    SELECT 1
+    FROM tmp_types x, unnest(x.attributes) a
+    LEFT JOIN tmp_types target ON target.id = a.new_type
+    WHERE a.new_name IS NOT NULL
+      AND target.id IS NULL
+) THEN
+    RAISE EXCEPTION 'invalid PostgreSQL attribute type reference';
+END IF;
+
+call a_log_debug(result.msg, ctx.is_debug, '1) plan and apply typed shadow restructuring');
+-- Shared domains are real app objects. Only the bootstrap declaration can admit
+-- their physical identity; configuration publication never owns their DDL.
+IF EXISTS (
+    SELECT FROM tmp_types t JOIN a_solution_scalar s ON s.type_id = t.id OR s.domain_name = t.new_name
+    WHERE t.new_name IS NOT NULL AND (t.new_typ::text <> 'md_shared_scalar' OR s.type_id <> t.id OR s.domain_name <> t.new_name)
+) THEN RAISE EXCEPTION 'Configuration type conflicts with an installed shared scalar identity'; END IF;
+IF EXISTS (
+    SELECT FROM tmp_types t
+    LEFT JOIN a_solution_scalar s ON s.type_id = t.id AND s.domain_name = t.new_name
+    LEFT JOIN pg_catalog.pg_type d ON d.typname = s.domain_name AND d.typnamespace = 'app'::regnamespace AND d.typtype = 'd'
+    WHERE t.new_typ::text = 'md_shared_scalar' AND
+        (d.oid IS NULL OR t.t_typ <> 'd' OR t.old_name IS NOT NULL OR cardinality(t.new_checks) <> 0
+         OR to_regtype(format('%I.%I', current_schema(), t.new_name)) IS NOT NULL)
+) THEN RAISE EXCEPTION 'Shared scalar does not match the installed app domain'; END IF;
+IF EXISTS (
+    SELECT FROM tmp_types owner, unnest(owner.attributes) field
+    JOIN a_solution_scalar s ON s.type_id = field.new_type
+    WHERE owner.new_typ IN ('md_independent_info_register','md_info_register','md_accumulation_register','md_turnover_register')
+        AND field.new_name IS NOT NULL AND field.typ <> 'a'
+) THEN RAISE EXCEPTION 'Shared scalar register fields must be attributes'; END IF;
+-- Existing installations acquire namespace lookup when a shared domain is published.
+-- Table privileges and the runtime search_path remain independent of schema USAGE.
+IF EXISTS (SELECT FROM tmp_types WHERE new_typ::text = 'md_shared_scalar')
+    AND NOT pg_catalog.has_schema_privilege('r1_runtime','app','USAGE') THEN
+    GRANT USAGE ON SCHEMA app TO r1_runtime;
+    IF NOT pg_catalog.has_schema_privilege('r1_runtime', 'app', 'USAGE') THEN
+      RAISE EXCEPTION 'The owner of schema app must grant USAGE on it to r1_runtime before publishing shared domains';
+    END IF;
+END IF;
+UPDATE tmp_types t SET old_name = t.new_name, old_typ = t.new_typ, old_t_typ = t.new_t_typ,
+    old_checks = t.new_checks, type_oid = d.oid
+FROM a_solution_scalar s JOIN pg_catalog.pg_type d ON d.typname = s.domain_name AND d.typnamespace = 'app'::regnamespace
+WHERE t.new_typ::text = 'md_shared_scalar' AND t.id = s.type_id;
+UPDATE a_solution_scalar s SET published_sites = (
+    SELECT t.sites::uuid[] FROM tmp_types t WHERE t.new_typ::text = 'md_shared_scalar' AND t.id = s.type_id
+);
+-- Capture the old descriptor by stable field ID before the shadow replaces its relation.
+DROP TABLE IF EXISTS pg_temp.tmp_hierarchy_use;
+CREATE TEMP TABLE tmp_hierarchy_use ON COMMIT DROP AS
+SELECT t.id AS owner_id, a.id AS field_id,
+       col.attnotnull,
+       nullif(split_part(col_description(t.class_oid, col.attnum), ':', 8), '') AS use_for,
+       EXISTS (SELECT FROM unnest(t.attributes) old_field WHERE old_field.old_name = 'is_group$') AS had_groups
+FROM tmp_types t CROSS JOIN LATERAL unnest(t.attributes) a
+LEFT JOIN pg_attribute col ON col.attrelid = t.class_oid AND col.attname = a.old_name AND NOT col.attisdropped
+WHERE t.new_typ IN ('md_catalog','md_characteristic_type_plan') AND t.t_typ = 't'
+  AND t.class_oid IS NOT NULL AND a.old_name IS NOT NULL;
+CALL a_conf_restructure_shadow(ctx, result, in_json);
+
+call a_log_debug(result.msg, ctx.is_debug, '21) rebuild comments');
+FOR r IN
+    SELECT *
+    FROM tmp_types x
+    WHERE x.new_name IS NOT NULL AND x.new_typ::text <> 'md_shared_scalar'
+LOOP
+    sql_cmd := format(
+        'COMMENT ON %s %I IS %L',
+        r.tt_typ,
+        r.new_name,
+        '$:' || r.t_typ || ':' || r.typ || ':' || r.id || ':' ||
+        coalesce(array_to_string(r.sites, ','), '') || ':' ||
+        coalesce(array_to_string(r.before_write, ','), '') || ':' ||
+        coalesce(array_to_string(r.on_write, ','), '') || ':' ||
+        coalesce(r.register_periodicity, '') || ':' ||
+        coalesce(array_to_string(r.before_delete, ','), '') || ':' ||
+        coalesce(array_to_string(r.on_delete, ','), '') || ':' ||
+        coalesce(r.numbering_scope, '')
+    );
+    call a_log_debug(result.msg, ctx.is_debug, '                           '||sql_cmd);
+    EXECUTE sql_cmd;
+END LOOP;
+
+FOR r IN
+    SELECT x.new_name AS obj_name,a.typ AS attr_typ,a.id AS attr_id,a.new_name AS attr_name,a.new_type,
+           p.included_in_representation, p.included_in_search_representation, p.indexing, p.use_for
+    FROM tmp_types x, unnest(x.attributes) a
+    LEFT JOIN LATERAL (
+        SELECT attribute ->> 'included_in_representation' AS included_in_representation,
+               attribute ->> 'included_in_search_representation' AS included_in_search_representation,
+               attribute ->> 'indexing' AS indexing, attribute ->> 'use_for' AS use_for
+        FROM jsonb_array_elements(in_json -> 'types') type_json
+        CROSS JOIN LATERAL jsonb_array_elements(type_json -> 'attributes') attribute
+        WHERE type_json ->> 'id' = x.id
+          AND trim(both '"' from (attribute -> 'id')::text) = a.id
+        LIMIT 1
+    ) p ON true
+    WHERE x.t_typ='t'
+      AND x.new_name IS NOT NULL
+      AND a.new_name IS NOT NULL
+LOOP
+    sql_cmd := format('COMMENT ON COLUMN %I.%I IS %L', r.obj_name, r.attr_name,
+        '$:'||r.attr_typ||':'||r.attr_id||':'||r.new_type||':'||coalesce(r.included_in_representation, '')||':'||coalesce(r.included_in_search_representation, '')||':'||coalesce(r.indexing, 'Auto')||coalesce(':'||r.use_for, ''));
+    call a_log_debug(result.msg, ctx.is_debug, '                           '||sql_cmd);
+    EXECUTE sql_cmd;
+END LOOP;
+
+FOR r IN
+    SELECT x.new_name AS obj_name,a.typ AS attr_typ,a.id AS attr_id,a.new_name AS attr_name,a.new_type,
+           p.included_in_representation, p.included_in_search_representation, p.indexing, p.use_for
+    FROM tmp_types x, unnest(x.attributes) a
+    LEFT JOIN LATERAL (
+        SELECT attribute ->> 'included_in_representation' AS included_in_representation,
+               attribute ->> 'included_in_search_representation' AS included_in_search_representation,
+               attribute ->> 'indexing' AS indexing, attribute ->> 'use_for' AS use_for
+        FROM jsonb_array_elements(in_json -> 'types') type_json
+        CROSS JOIN LATERAL jsonb_array_elements(type_json -> 'attributes') attribute
+        WHERE type_json ->> 'id' = x.id
+          AND trim(both '"' from (attribute -> 'id')::text) = a.id
+        LIMIT 1
+    ) p ON true
+    WHERE x.t_typ IN ('c', 'r')
+      AND x.new_name IS NOT NULL
+      AND a.new_name IS NOT NULL
+LOOP
+    sql_cmd := format('COMMENT ON COLUMN %I.%I IS %L', r.obj_name, r.attr_name,
+        '$:'||r.attr_typ||':'||r.attr_id||':'||r.new_type||':'||coalesce(r.included_in_representation, '')||':'||coalesce(r.included_in_search_representation, '')||':'||coalesce(r.indexing, 'Auto')||coalesce(':'||r.use_for, ''));
+    call a_log_debug(result.msg, ctx.is_debug, '                           '||sql_cmd);
+    EXECUTE sql_cmd;
+END LOOP;
+
+call a_log_debug(result.msg, ctx.is_debug, '21.1) enable RLS and reconcile runtime SELECT grants');
+sql_cmd := format('GRANT USAGE ON SCHEMA %I TO r1_runtime', current_schema());
+call a_log_debug(result.msg, ctx.is_debug, '                           '||sql_cmd);
+EXECUTE sql_cmd;
+FOR r IN
+    SELECT x.id, x.new_name AS table_name, x.typ AS metadata_type
+    FROM tmp_types x
+    WHERE x.t_typ = 't'
+      AND x.new_name IS NOT NULL
+LOOP
+    sql_cmd := format('ALTER TABLE %I.%I ENABLE ROW LEVEL SECURITY', current_schema(), r.table_name);
+    call a_log_debug(result.msg, ctx.is_debug, '                           '||sql_cmd);
+    EXECUTE sql_cmd;
+    IF left(r.table_name, 2) = 'a_' THEN
+        sql_cmd := format('REVOKE SELECT ON TABLE %I.%I FROM r1_runtime', current_schema(), r.table_name);
+    ELSE
+        sql_cmd := format('GRANT SELECT ON TABLE %I.%I TO r1_runtime', current_schema(), r.table_name);
+    END IF;
+    call a_log_debug(result.msg, ctx.is_debug, '                           '||sql_cmd);
+    EXECUTE sql_cmd;
+    sql_cmd := format('REVOKE INSERT, UPDATE, DELETE ON TABLE %I.%I FROM r1_runtime', current_schema(), r.table_name);
+    call a_log_debug(result.msg, ctx.is_debug, '                           '||sql_cmd);
+    EXECUTE sql_cmd;
+    IF r.metadata_type = 'md_independent_info_register' AND left(r.id, 1) = '1' THEN
+        sql_cmd := format('GRANT INSERT, UPDATE, DELETE ON TABLE %I.%I TO r1_runtime', current_schema(), r.table_name);
+        call a_log_debug(result.msg, ctx.is_debug, '                           '||sql_cmd);
+        EXECUTE sql_cmd;
+    END IF;
+END LOOP;
+
+call a_log_debug(result.msg, ctx.is_debug, '22) rebuild type and field maps');
+call a_call_conf_refresh_type_map();
+
+-- Apply an edited field scope to existing rows. An unchanged publication does no row updates.
+FOR r IN
+    SELECT f.*, ft.typ AS value_kind, (f.field_typ = 't' OR ft.t_typ NOT IN ('u','s')) AS required,
+           a_conf_json_value_sql('field', f.field_type_id, f.field_typ, NULL) AS empty_expr
+      FROM a_type_field_map f JOIN a_type_map ft ON ft.id = f.field_type_id JOIN tmp_hierarchy_use old ON old.owner_id = f.owner_id AND old.field_id = f.field_id
+     WHERE (old.use_for IS DISTINCT FROM f.use_for
+            AND (old.use_for IN ('for_item','for_folder') OR f.use_for IN ('for_item','for_folder')))
+        OR (f.use_for IN ('for_item','for_folder') AND old.attnotnull)
+        OR (f.use_for = 'for_folder_and_item' AND NOT old.attnotnull AND (f.field_typ = 't' OR ft.t_typ NOT IN ('u','s')))
+LOOP
+    IF r.use_for IN ('for_item','for_folder') THEN
+        EXECUTE format('ALTER TABLE %I ALTER COLUMN %I DROP NOT NULL', r.owner_name, r.field_name);
+        IF r.value_kind = 'md_blob' AND to_regclass(format('%I.a_blob',current_schema())) IS NOT NULL THEN
+            EXECUTE format('DELETE FROM a_blob b USING %I o WHERE b.owner = o."ref$" AND b.field_id = $1 AND o."is_group$" = $2',
+                r.owner_name) USING r.field_id::integer, r.use_for = 'for_item';
+        END IF;
+        EXECUTE format('UPDATE %I SET %I = NULL WHERE "is_group$" = $1 AND %I IS DISTINCT FROM NULL',
+            r.owner_name, r.field_name, r.field_name) USING r.use_for = 'for_item';
+        IF r.required THEN
+            EXECUTE format('UPDATE %I SET %I = %s WHERE "is_group$" = $1 AND %I IS NOT DISTINCT FROM NULL',
+                r.owner_name, r.field_name, r.empty_expr, r.field_name) USING r.use_for = 'for_folder';
+        END IF;
+    ELSIF r.required THEN
+        EXECUTE format('UPDATE %I SET %I = %s WHERE %I IS NOT DISTINCT FROM NULL', r.owner_name, r.field_name, r.empty_expr, r.field_name);
+        EXECUTE format('ALTER TABLE %I ALTER COLUMN %I SET NOT NULL', r.owner_name, r.field_name);
+    END IF;
+END LOOP;
+
+call a_log_debug(result.msg, ctx.is_debug, '22.0) publish typed reference presentation functions');
+call a_call_conf_publish_presentations(in_json -> 'types');
+
+call a_log_debug(result.msg, ctx.is_debug, '22.0.1) reconcile representation indexes');
+call a_call_conf_publish_representation_indexes(result.msg);
+
+call a_log_debug(result.msg, ctx.is_debug, '22.0.2) reconcile recorder-register indexes');
+call a_call_conf_publish_register_indexes(result.msg);
+
+call a_log_debug(result.msg, ctx.is_debug, '22.1) recreate derived Dynamic View value-role capabilities');
+DROP TABLE IF EXISTS a_dynamic_query_value_role_map CASCADE;
+CREATE TABLE a_dynamic_query_value_role_map (
+    value_type_id text NOT NULL,
+    is_array boolean NOT NULL,
+    value_role_code integer NOT NULL,
+    field_typ a_attr_typ NOT NULL,
+    CONSTRAINT a_dynamic_query_value_role_map_pk PRIMARY KEY (value_type_id, is_array),
+    CONSTRAINT a_dynamic_query_value_role_map_role_uk UNIQUE (value_type_id, value_role_code),
+    CONSTRAINT a_dynamic_query_value_role_map_type_id_ck
+        CHECK (value_type_id ~ '^([0-9a-f]{4}|1[0-9a-f]{4})$'),
+    CONSTRAINT a_dynamic_query_value_role_map_role_ck CHECK (value_role_code < 0),
+    CONSTRAINT a_dynamic_query_value_role_map_field_typ_ck CHECK (field_typ IN ('a', 'e', 't', 'q'))
+);
+FOR r IN
+    SELECT capability.value
+      FROM jsonb_array_elements(in_json -> 'dynamic_query_value_roles') capability(value)
+     WHERE jsonb_typeof(capability.value) IS DISTINCT FROM 'object'
+        OR (SELECT count(*) FROM jsonb_object_keys(capability.value)) <> 4
+        OR NOT capability.value ?& ARRAY['value_type_id', 'is_array', 'value_role_code', 'field_typ']
+        OR jsonb_typeof(capability.value -> 'value_type_id') IS DISTINCT FROM 'string'
+        OR jsonb_typeof(capability.value -> 'is_array') IS DISTINCT FROM 'boolean'
+        OR jsonb_typeof(capability.value -> 'value_role_code') IS DISTINCT FROM 'number'
+        OR jsonb_typeof(capability.value -> 'field_typ') IS DISTINCT FROM 'string'
+        OR coalesce(capability.value ->> 'value_type_id', '') !~ '^([0-9a-f]{4}|1[0-9a-f]{4})$'
+        OR coalesce(capability.value ->> 'value_role_code', '') !~ '^-[1-9][0-9]*$'
+        OR coalesce(capability.value ->> 'field_typ', '') NOT IN ('a', 'e', 't', 'q')
+     LIMIT 1
+LOOP
+    RAISE EXCEPTION 'Dynamic View value-role capability is malformed: %', r.value;
+END LOOP;
+INSERT INTO a_dynamic_query_value_role_map(value_type_id, is_array, value_role_code, field_typ)
+SELECT capability.value_type_id,
+       capability.is_array,
+       capability.value_role_code,
+       capability.field_typ::a_attr_typ
+  FROM jsonb_to_recordset(in_json -> 'dynamic_query_value_roles') AS capability(
+      value_type_id text,
+      is_array boolean,
+      value_role_code integer,
+      field_typ text
+  );
+SELECT capability.value_type_id
+  INTO r
+  FROM a_dynamic_query_value_role_map capability
+  LEFT JOIN a_type_map type_map ON type_map.id = capability.value_type_id
+ WHERE type_map.id IS NULL
+ ORDER BY capability.value_type_id
+ LIMIT 1;
+IF FOUND THEN
+    RAISE EXCEPTION 'Dynamic View value-role capability references unavailable type %', r.value_type_id;
+END IF;
+ALTER TABLE a_dynamic_query_value_role_map ENABLE ROW LEVEL SECURITY;
+REVOKE SELECT ON TABLE a_dynamic_query_value_role_map FROM r1_runtime;
+
+call a_log_debug(result.msg, ctx.is_debug, '22.2) recreate active Dynamic View publication map');
+DROP TABLE IF EXISTS a_dynamic_view_map CASCADE;
+CREATE TABLE a_dynamic_view_map (
+    view_ref uuid NOT NULL,
+    main_type_id text,
+    key_type text NOT NULL,
+    key_fields text[] NOT NULL,
+    sites a_site_ref[] NOT NULL,
+    source_kind text NOT NULL,
+    source_relation_oid oid NOT NULL,
+    required_recorder boolean NOT NULL,
+    register_source_type_id text,
+    register_result_type_id text,
+    register_operation text,
+    parameter_schema jsonb NOT NULL DEFAULT '[]'::jsonb,
+    source_sql text,
+    CONSTRAINT a_dynamic_view_map_pk PRIMARY KEY (view_ref),
+    CONSTRAINT a_dynamic_view_map_main_type_id_ck CHECK (main_type_id IS NULL OR main_type_id ~ '^1[0-9a-f]{4}$'),
+    CONSTRAINT a_dynamic_view_map_key_type_ck CHECK (key_type IN ('field_value', 'row_key') AND cardinality(key_fields) > 0),
+    CONSTRAINT a_dynamic_view_map_source_kind_ck CHECK (source_kind IN ('table', 'view', 'register_virtual'))
+);
+CREATE INDEX a_dynamic_view_map_main_type_id_idx ON a_dynamic_view_map (main_type_id);
+CREATE INDEX a_dynamic_view_map_source_relation_oid_idx ON a_dynamic_view_map (source_relation_oid);
+ALTER TABLE a_dynamic_view_map ENABLE ROW LEVEL SECURITY;
+REVOKE SELECT ON TABLE a_dynamic_view_map FROM r1_runtime;
+SELECT roles.rolname
+  INTO platform_role
+  FROM pg_proc procedures
+  JOIN pg_namespace namespaces ON namespaces.oid = procedures.pronamespace
+  JOIN pg_roles roles ON roles.oid = procedures.proowner
+ WHERE namespaces.nspname = current_schema()
+   AND procedures.proname = 'a_call_dba'
+   AND procedures.prokind = 'p'
+ ORDER BY procedures.oid DESC
+ LIMIT 1;
+IF platform_role IS NULL THEN
+    RAISE EXCEPTION 'Cannot resolve the platform database role from a_call_dba owner';
+END IF;
+EXECUTE format(
+    'CREATE POLICY a_rls_platform ON %I.a_dynamic_query_value_role_map AS PERMISSIVE FOR ALL TO %I USING (true) WITH CHECK (true)',
+    current_schema(),
+    platform_role
+);
+EXECUTE format(
+    'CREATE POLICY a_rls_platform ON %I.a_dynamic_view_map AS PERMISSIVE FOR ALL TO %I USING (true) WITH CHECK (true)',
+    current_schema(),
+    platform_role
+);
+
+-- Settings are singletons regardless of their configuration-owned attributes.
+-- This shared publication stage also runs after the active shadow restructuring.
+FOR r IN SELECT id, type_name FROM a_type_map WHERE typ = 'md_settings' AND t_typ = 't'
+LOOP
+    IF (SELECT jsonb_array_length(x.predefined_values) FROM jsonb_to_recordset(in_json -> 'types')
+        AS x(id text, predefined_values jsonb) WHERE x.id = r.id) IS DISTINCT FROM 1 THEN
+        RAISE EXCEPTION 'Settings requires exactly one predefined value. type_id=%', r.id;
+    END IF;
+    EXECUTE format('CREATE UNIQUE INDEX IF NOT EXISTS %I ON %I ((true))',
+        'uq_settings_' || r.id, r.type_name);
+END LOOP;
+
+call a_log_debug(result.msg, ctx.is_debug, '23) upsert predefined persistent values');
+FOR r IN
+    SELECT x.id AS type_id,
+           tm.type_name,
+           tm.typ,
+           predefined.value AS value_json
+    FROM jsonb_to_recordset(coalesce(in_json -> 'types', '[]'::jsonb)) AS x(
+        t_typ text,
+        id text,
+        predefined_values jsonb
+    )
+    JOIN a_type_map tm
+      ON tm.id = x.id
+     AND tm.t_typ = 't'
+    CROSS JOIN LATERAL jsonb_array_elements(
+        coalesce(x.predefined_values, '[]'::jsonb)
+    ) AS predefined(value)
+    WHERE x.t_typ = 't'
+LOOP
+    value_json := r.value_json;
+    IF r.typ = 'md_settings' THEN
+        IF (SELECT jsonb_array_length(x.predefined_values) FROM jsonb_to_recordset(in_json -> 'types')
+            AS x(id text, predefined_values jsonb) WHERE x.id = r.type_id) IS DISTINCT FROM 1 THEN
+            RAISE EXCEPTION 'Settings requires exactly one predefined value. type_id=%', r.type_id;
+        END IF;
+    END IF;
+    IF value_json IS NULL OR jsonb_typeof(value_json) <> 'object' THEN
+        RAISE EXCEPTION 'Predefined value must be a JSON object. type_id=%, value=%', r.type_id, value_json;
+    END IF;
+
+    IF jsonb_typeof(value_json -> 'ref') IS DISTINCT FROM 'string' THEN
+        RAISE EXCEPTION 'Predefined value ref must be a UUID string. type_id=%, value=%', r.type_id, value_json;
+    END IF;
+    value_ref := (value_json ->> 'ref')::uuid;
+    IF right(value_ref::text, 4) <> right(r.type_id, 4) THEN
+        RAISE EXCEPTION 'Predefined value ref suffix does not match type. type_id=%, ref=%', r.type_id, value_ref;
+    END IF;
+
+    value_fields := value_json -> 'fields';
+    IF value_fields IS NULL OR jsonb_typeof(value_fields) IS DISTINCT FROM 'object' THEN
+        RAISE EXCEPTION 'Predefined value fields must be a JSON object. type_id=%, ref=%', r.type_id, value_ref;
+    END IF;
+
+    SELECT f.field_name,
+           ft.type_name
+    INTO ref_field_name,
+         ref_type_name
+    FROM a_type_field_map f
+    JOIN a_type_map ft
+      ON ft.id = f.field_type_id
+    WHERE f.owner_id = r.type_id
+      AND f.field_name = 'ref$';
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Predefined value owner has no ref field. type_id=%', r.type_id;
+    END IF;
+
+    IF EXISTS (SELECT FROM tmp_hierarchy_use h WHERE h.owner_id=r.type_id AND h.field_id='-7' AND h.had_groups)
+       AND EXISTS (SELECT FROM a_type_field_map WHERE owner_id=r.type_id AND field_id='-7') THEN
+        EXECUTE format('SELECT "is_group$" FROM %I WHERE "ref$"=$1', r.type_name) INTO persisted_kind USING value_ref;
+        IF persisted_kind IS NOT NULL AND persisted_kind <> coalesce((value_fields->>'-7')::boolean,false) THEN
+            RAISE EXCEPTION 'Existing predefined record % in % cannot change between item and folder', value_ref, r.type_name;
+        END IF;
+    END IF;
+
+    col_sqls := ARRAY[format('%I', ref_field_name)];
+    val_sqls := ARRAY[format('%L::%I', value_ref::text, ref_type_name)];
+    update_sqls := '{}';
+
+    FOR r2 IN
+        SELECT f.field_typ,
+               f.field_id,
+               f.use_for,
+               f.field_name,
+               f.field_type_id,
+               ft.type_name AS field_type_name
+        FROM a_type_field_map f
+        JOIN a_type_map ft ON ft.id = f.field_type_id
+        WHERE f.owner_id = r.type_id
+          AND f.field_name <> ref_field_name
+        ORDER BY f.attnum
+    LOOP
+        IF r2.field_name = 'predefined_name$' AND (
+            value_fields -> r2.field_id IS NULL OR
+            jsonb_typeof(value_fields -> r2.field_id) = 'null'
+        ) THEN
+            /* Absence of configuration-owned predefined identity is physical SQL NULL. */
+            value_expr := format('NULL::%I', r2.field_type_name);
+        ELSIF r2.use_for = (CASE WHEN coalesce((value_fields->>'-7')::boolean,false)
+                         THEN 'for_item' ELSE 'for_folder' END) THEN
+            value_expr := 'NULL';
+        ELSE
+            value_expr := a_conf_json_value_sql(
+                'field',
+                r2.field_type_id,
+                r2.field_typ,
+                value_fields -> r2.field_id
+            );
+        END IF;
+        col_sqls := col_sqls || format('%I', r2.field_name);
+        val_sqls := val_sqls || value_expr;
+        -- Form-owned view definitions are executable configuration. Ordinary catalog rows retain user edits.
+        IF r.type_name = 'md_dynamic_view' OR r.typ NOT IN ('md_catalog', 'md_characteristic_type_plan') OR r2.field_name = 'predefined_name$' THEN
+            update_sqls := update_sqls || format('%1$I = EXCLUDED.%1$I', r2.field_name);
+        END IF;
+    END LOOP;
+
+    IF r.typ = 'md_settings' THEN
+        -- Initial payload is a default, not an overwrite of the runtime setting.
+        -- Existing singleton identity is retained, including earlier ordinary UUID rows.
+        sql_cmd := format('INSERT INTO %I (%s) SELECT %s WHERE NOT EXISTS (SELECT 1 FROM %I) ON CONFLICT DO NOTHING',
+            r.type_name, array_to_string(col_sqls, ', '), array_to_string(val_sqls, ', '), r.type_name);
+        EXECUTE sql_cmd;
+        -- Presentation follows metadata even when business setting values were edited.
+        SELECT f.field_type_id, f.field_typ INTO r2 FROM a_type_field_map f
+            WHERE f.owner_id = r.type_id AND f.field_name = 'description$';
+        sql_cmd := format('UPDATE %I SET %I = %s', r.type_name, 'description$',
+            a_conf_json_value_sql('field', r2.field_type_id, r2.field_typ, value_fields -> '-2'));
+    ELSIF array_length(update_sqls, 1) IS NULL THEN
+        sql_cmd := format(
+            'INSERT INTO %I (%s) VALUES (%s) ON CONFLICT (%I) DO NOTHING',
+            r.type_name,
+            array_to_string(col_sqls, ', '),
+            array_to_string(val_sqls, ', '),
+            ref_field_name
+        );
+    ELSE
+        sql_cmd := format(
+            'INSERT INTO %I (%s) VALUES (%s) ON CONFLICT (%I) DO UPDATE SET %s',
+            r.type_name,
+            array_to_string(col_sqls, ', '),
+            array_to_string(val_sqls, ', '),
+            ref_field_name,
+            array_to_string(update_sqls, ', ')
+        );
+    END IF;
+
+    call a_log_debug(result.msg, ctx.is_debug, '                           ' || sql_cmd);
+    EXECUTE sql_cmd;
+END LOOP;
+
+-- A predefined parent can follow its child in source order. Check references only
+-- after the complete batch is visible in this publication transaction.
+FOR r IN
+    SELECT tm.type_name, pv.value->>'ref' AS ref, pv.value->'fields'->>'-6' AS parent,
+           EXISTS (SELECT FROM a_type_field_map k WHERE k.owner_id=tm.id AND k.field_id='-7') AS has_kind
+    FROM jsonb_to_recordset(in_json->'types') x(id text, predefined_values jsonb)
+    JOIN a_type_map tm ON tm.id=x.id AND tm.t_typ='t'
+    JOIN a_type_field_map p ON p.owner_id=tm.id AND p.field_id='-6'
+    CROSS JOIN LATERAL jsonb_array_elements(x.predefined_values) pv(value)
+    WHERE (pv.value->'fields'->>'-6')::uuid > '00000000-0000-0000-0000-00000000ffff'::uuid
+LOOP
+    hierarchy_error := a_parent_hierarchy_error(r.type_name, r.ref::uuid, r.parent::uuid, r.has_kind);
+    IF hierarchy_error IS NOT NULL THEN RAISE EXCEPTION 'Invalid predefined record % in %: %', r.ref, r.type_name, hierarchy_error; END IF;
+END LOOP;
+
+call a_log_debug(result.msg, ctx.is_debug, '24) clear detached predefined names');
+FOR r IN
+    SELECT x.id AS type_id,
+           tm.type_name,
+           coalesce(x.predefined_values, '[]'::jsonb) AS predefined_values,
+           ref_field.field_name AS ref_field_name,
+           name_field.field_name AS name_field_name
+    FROM jsonb_to_recordset(coalesce(in_json -> 'types', '[]'::jsonb)) AS x(
+        t_typ text,
+        id text,
+        predefined_values jsonb
+    )
+    JOIN a_type_map tm
+      ON tm.id = x.id
+     AND tm.t_typ = 't'
+    JOIN a_type_field_map ref_field
+      ON ref_field.owner_id = x.id
+     AND ref_field.field_name = 'ref$'
+    JOIN a_type_field_map name_field
+      ON name_field.owner_id = x.id
+     AND name_field.field_name = 'predefined_name$'
+    WHERE x.t_typ = 't'
+      AND tm.typ <> 'md_settings'
+LOOP
+    IF jsonb_typeof(r.predefined_values) <> 'array' THEN
+        RAISE EXCEPTION 'predefined_values must be a JSON array. type_id=%, value=%',
+            r.type_id, r.predefined_values;
+    END IF;
+    sql_cmd := format(
+        'UPDATE %I SET %I = NULL WHERE %I IS NOT NULL AND NOT EXISTS (' ||
+        'SELECT 1 FROM jsonb_array_elements($1) predefined(value) ' ||
+        'WHERE (predefined.value ->> ''ref'')::uuid = %I)',
+        r.type_name,
+        r.name_field_name,
+        r.name_field_name,
+        r.ref_field_name
+    );
+    call a_log_debug(result.msg, ctx.is_debug, '                           ' || sql_cmd);
+    EXECUTE sql_cmd USING r.predefined_values;
+END LOOP;
+
+call a_log_debug(result.msg, ctx.is_debug, '24.0) create compiled register-query functions');
+CREATE TABLE a_generated_register_function_map (
+    function_oid oid NOT NULL,
+    function_identity text NOT NULL,
+    view_ref uuid NOT NULL,
+    source_type_id text NOT NULL,
+    result_type_id text NOT NULL,
+    function_name text NOT NULL,
+    PRIMARY KEY (function_oid, view_ref)
+);
+ALTER TABLE a_generated_register_function_map ENABLE ROW LEVEL SECURITY;
+REVOKE SELECT ON TABLE a_generated_register_function_map FROM r1_runtime;
+CREATE TABLE a_generated_register_domain_map (domain_name text PRIMARY KEY);
+ALTER TABLE a_generated_register_domain_map ENABLE ROW LEVEL SECURITY;
+REVOKE SELECT ON TABLE a_generated_register_domain_map FROM r1_runtime;
+FOR r IN
+    SELECT DISTINCT function_json.value ->> 'discriminatorName' AS domain_name
+    FROM jsonb_array_elements(in_json -> 'dynamic_views') AS view_json(value)
+    CROSS JOIN LATERAL jsonb_array_elements(coalesce(view_json.value -> 'register_functions', '[]'::jsonb))
+        AS function_json(value)
+    WHERE function_json.value ? 'discriminatorName'
+LOOP
+    IF r.domain_name !~ '^a_rq_shape_[0-9a-f]{16}$' THEN
+        RAISE EXCEPTION 'Malformed generated register query-shape domain: %', r.domain_name;
+    END IF;
+    EXECUTE format('CREATE DOMAIN %I AS boolean CHECK (VALUE IS TRUE)', r.domain_name);
+    EXECUTE format('REVOKE ALL ON TYPE %I FROM PUBLIC', r.domain_name);
+    EXECUTE format('GRANT USAGE ON TYPE %I TO r1_runtime', r.domain_name);
+    INSERT INTO a_generated_register_domain_map (domain_name) VALUES (r.domain_name);
+END LOOP;
+FOR r IN
+    SELECT generated.view_ref,
+           generated.function_json ->> 'name' AS function_name,
+           generated.function_json ->> 'signature' AS function_signature,
+           generated.function_json ->> 'sql' AS function_sql,
+           generated.function_json ->> 'sourceTypeId' AS source_type_id,
+           generated.function_json ->> 'resultTypeId' AS result_type_id
+    FROM (
+        SELECT '00000000-0000-0000-0000-000000000000' AS view_ref, base_function.value AS function_json
+        FROM jsonb_array_elements(coalesce(in_json -> 'register_functions', '[]'::jsonb)) base_function(value)
+        UNION ALL
+        SELECT view_json.value ->> 'ref', function_json.value
+        FROM jsonb_array_elements(in_json -> 'dynamic_views') AS view_json(value)
+        CROSS JOIN LATERAL jsonb_array_elements(coalesce(view_json.value -> 'register_functions', '[]'::jsonb))
+            AS function_json(value)
+    ) generated
+LOOP
+    IF r.function_name NOT IN ('balance', 'turnovers', 'slice_last', 'slice_first')
+       OR r.function_signature IS NULL OR r.function_sql IS NULL
+       OR r.source_type_id IS NULL OR r.result_type_id IS NULL THEN
+        RAISE EXCEPTION 'Malformed generated register function for View %', r.view_ref;
+    END IF;
+    EXECUTE r.function_sql;
+    SELECT p.oid, p.prosecdef, p.proretset, p.prorettype, p.provolatile, p.prolang,
+           p.proargtypes[0] AS first_argument_type, n.nspname AS function_schema, p.proname AS actual_name
+      INTO r2
+      FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+     WHERE p.oid = to_regprocedure(r.function_signature);
+    IF NOT FOUND OR r2.prosecdef OR NOT r2.proretset OR r2.provolatile <> 's'
+       OR r2.function_schema <> current_schema() OR r2.actual_name <> r.function_name
+       OR r2.prolang <> (SELECT oid FROM pg_language WHERE lanname = 'sql')
+       OR r2.first_argument_type IS DISTINCT FROM
+           (SELECT source_class.reltype FROM a_type_map source_type
+            JOIN pg_class source_class ON source_class.oid = source_type.class_oid
+            WHERE source_type.id = r.source_type_id AND source_type.t_typ = 't'
+              AND CASE r.function_name
+                  WHEN 'balance' THEN source_type.typ = 'md_accumulation_register'
+                  WHEN 'turnovers' THEN source_type.typ = 'md_turnover_register'
+                  ELSE source_type.typ IN ('md_info_register','md_independent_info_register')
+                      AND source_type.register_periodicity <> 'nonperiodic' END)
+       OR r2.prorettype IS DISTINCT FROM
+           (SELECT result_class.reltype FROM a_type_map result_type
+            JOIN pg_class result_class ON result_class.oid = result_type.class_oid
+            WHERE result_type.id = r.result_type_id AND result_type.t_typ = 't') THEN
+        RAISE EXCEPTION 'Generated register function % has an invalid signature or privileges: actual=(%, %, %, %, %) expected_result=%',
+            r.function_name, r2.prosecdef, r2.proretset, r2.prorettype, r2.provolatile, r2.prolang,
+            (SELECT result_class.reltype FROM a_type_map result_type
+             JOIN pg_class result_class ON result_class.oid = result_type.class_oid
+             WHERE result_type.id = r.result_type_id AND result_type.t_typ = 't');
+    END IF;
+    INSERT INTO a_generated_register_function_map (function_oid, function_identity, view_ref, source_type_id,
+        result_type_id, function_name)
+    VALUES (r2.oid, r.function_signature, r.view_ref::uuid, r.source_type_id, r.result_type_id, r.function_name)
+    ON CONFLICT (function_oid, view_ref) DO NOTHING;
+    EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC', r2.oid::regprocedure);
+    EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO r1_runtime', r2.oid::regprocedure);
+END LOOP;
+
+call a_log_debug(result.msg, ctx.is_debug, '24.1) create custom-query security-invoker views');
+IF EXISTS (
+    (
+        SELECT query_view.ref, query_view.view_name, query_view.main_type_id
+          FROM jsonb_to_recordset(in_json -> 'dynamic_views') AS query_view(
+              ref text,
+              view_name text,
+              main_type_id text
+          )
+        EXCEPT
+        SELECT active_view.ref, active_view.view_name, active_view.main_type_id
+          FROM jsonb_to_recordset(in_json -> 'active_dynamic_views') AS active_view(
+              ref text,
+              view_name text,
+              main_type_id text,
+              custom_query boolean,
+              register_source_type_id text
+          )
+         WHERE active_view.custom_query AND active_view.register_source_type_id IS NULL
+    )
+    UNION ALL
+    (
+        SELECT active_view.ref, active_view.view_name, active_view.main_type_id
+          FROM jsonb_to_recordset(in_json -> 'active_dynamic_views') AS active_view(
+              ref text,
+              view_name text,
+              main_type_id text,
+              custom_query boolean,
+              register_source_type_id text
+          )
+         WHERE active_view.custom_query AND active_view.register_source_type_id IS NULL
+        EXCEPT
+        SELECT query_view.ref, query_view.view_name, query_view.main_type_id
+          FROM jsonb_to_recordset(in_json -> 'dynamic_views') AS query_view(
+              ref text,
+              view_name text,
+              main_type_id text
+          )
+    )
+) THEN
+    RAISE EXCEPTION 'Active custom-query Dynamic View set does not match its SQL artifact set';
+END IF;
+FOR r IN
+    SELECT view_json.value ->> 'ref' AS view_ref,
+           view_json.value ->> 'view_name' AS view_name,
+           view_json.value ->> 'main_type_id' AS main_type_id,
+           view_json.value ->> 'query_text' AS query_text
+    FROM jsonb_array_elements(in_json -> 'dynamic_views') WITH ORDINALITY AS view_json(value, ordinal)
+    ORDER BY view_json.ordinal
+LOOP
+    IF coalesce(r.view_name, '') !~ '^[a-z][a-z0-9_$]*$' OR octet_length(r.view_name) > 63 THEN
+        RAISE EXCEPTION 'Custom-query View name is invalid: %', r.view_name;
+    END IF;
+    IF r.main_type_id IS NOT NULL AND r.main_type_id !~ '^1[0-9a-f]{4}$' THEN
+        RAISE EXCEPTION 'Custom-query View main type id is invalid: %. view=%', r.main_type_id, r.view_name;
+    END IF;
+    IF coalesce(btrim(r.query_text), '') = '' THEN
+        RAISE EXCEPTION 'Custom-query View SQL is empty: %', r.view_name;
+    END IF;
+    BEGIN
+        value_ref := r.view_ref::uuid;
+    EXCEPTION WHEN invalid_text_representation THEN
+        RAISE EXCEPTION 'Custom-query View ref is invalid: %. view=%', r.view_ref, r.view_name;
+    END;
+
+    dynamic_view_main_table_name := NULL;
+    dynamic_view_main_ref_field_name := NULL;
+
+    IF r.main_type_id IS NOT NULL THEN
+        SELECT tm.type_name,
+               ref_field.field_name
+          INTO dynamic_view_main_table_name,
+               dynamic_view_main_ref_field_name
+          FROM a_type_map tm
+          LEFT JOIN a_type_field_map ref_field
+            ON ref_field.owner_id = tm.id
+           AND ref_field.field_id = '-1'
+         WHERE tm.id = r.main_type_id
+           AND tm.t_typ = 't'
+           AND tm.pg_object_kind = 'table';
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'Custom-query View main table metadata is unavailable. view=%, type_id=%',
+                r.view_name, r.main_type_id;
+        END IF;
+    END IF;
+
+    sql_cmd := format(
+        'CREATE VIEW %I.%I WITH (security_invoker = true) AS %s',
+        current_schema(),
+        r.view_name,
+        a_dynamic_query_shape_sql(r.query_text)
+    );
+    call a_log_debug(result.msg, ctx.is_debug, '                           create ' || r.view_name);
+    EXECUTE sql_cmd;
+
+    IF dynamic_view_main_ref_field_name IS NOT NULL THEN
+    SELECT view_class.oid,
+           view_ref_attribute.atttypid,
+           main_ref_attribute.atttypid
+      INTO dynamic_view_class_oid,
+           dynamic_view_ref_type_oid,
+           dynamic_view_main_ref_type_oid
+      FROM pg_class view_class
+      JOIN pg_namespace view_namespace
+        ON view_namespace.oid = view_class.relnamespace
+       AND view_namespace.nspname = current_schema()
+      JOIN pg_attribute view_ref_attribute
+        ON view_ref_attribute.attrelid = view_class.oid
+       AND view_ref_attribute.attname = dynamic_view_main_ref_field_name
+       AND view_ref_attribute.attnum > 0
+       AND NOT view_ref_attribute.attisdropped
+      JOIN pg_class main_class
+        ON main_class.relname = dynamic_view_main_table_name
+      JOIN pg_namespace main_namespace
+        ON main_namespace.oid = main_class.relnamespace
+       AND main_namespace.nspname = current_schema()
+      JOIN pg_attribute main_ref_attribute
+        ON main_ref_attribute.attrelid = main_class.oid
+       AND main_ref_attribute.attname = dynamic_view_main_ref_field_name
+       AND main_ref_attribute.attnum > 0
+       AND NOT main_ref_attribute.attisdropped
+     WHERE view_class.relname = r.view_name
+       AND view_class.relkind = 'v';
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Custom-query View % must expose the main-table key column %',
+            r.view_name, dynamic_view_main_ref_field_name;
+    END IF;
+    IF dynamic_view_ref_type_oid <> dynamic_view_main_ref_type_oid THEN
+        RAISE EXCEPTION 'Custom-query View %.% type % does not match main-table key type %',
+            r.view_name,
+            dynamic_view_main_ref_field_name,
+            format_type(dynamic_view_ref_type_oid, NULL::integer),
+            format_type(dynamic_view_main_ref_type_oid, NULL::integer);
+    END IF;
+    ELSE
+        SELECT view_class.oid INTO dynamic_view_class_oid
+        FROM pg_class view_class JOIN pg_namespace view_namespace ON view_namespace.oid = view_class.relnamespace
+        WHERE view_namespace.nspname = current_schema() AND view_class.relname = r.view_name AND view_class.relkind = 'v';
+        IF NOT FOUND THEN RAISE EXCEPTION 'Custom-query View source is unavailable: %', r.view_name; END IF;
+    END IF;
+
+    SELECT a_dynamic_query_origins(rewrite_rule.ev_action::text)
+      INTO STRICT dynamic_view_origins
+      FROM pg_rewrite rewrite_rule
+     WHERE rewrite_rule.ev_class = dynamic_view_class_oid AND rewrite_rule.rulename = '_RETURN';
+    IF jsonb_array_length(dynamic_view_origins) <> (
+        SELECT count(*) FROM pg_attribute
+        WHERE attrelid = dynamic_view_class_oid AND attnum > 0 AND NOT attisdropped
+    ) THEN RAISE EXCEPTION 'Custom-query View % has inconsistent result provenance', r.view_name; END IF;
+
+    dynamic_view_fields := '[]'::jsonb;
+    FOR r2 IN
+        SELECT attribute.attnum::integer AS ordinal,
+               attribute.attname::text AS field_name,
+               origin.name AS origin_name,
+               source_field.owner_id AS source_type_id,
+               source_field.field_name AS source_field_name,
+               attribute.atttypid AS field_type_oid,
+               attribute.atttypmod AS field_type_modifier,
+               field_type.typcategory = 'A' AND field_type.typelem <> 0::oid AS field_is_array,
+               CASE
+                   WHEN field_type.typcategory = 'A' AND field_type.typelem <> 0::oid
+                       THEN field_type.typelem
+                   ELSE attribute.atttypid
+               END AS mapped_type_oid
+          FROM pg_attribute attribute
+          JOIN pg_type field_type ON field_type.oid = attribute.atttypid
+          JOIN jsonb_to_recordset(dynamic_view_origins)
+               AS origin(ordinal integer, name text, relation_oid oid, attribute_number smallint)
+            ON origin.ordinal = attribute.attnum
+          LEFT JOIN a_type_map source_type ON source_type.class_oid = origin.relation_oid
+          LEFT JOIN pg_attribute source_attribute
+            ON source_attribute.attrelid = origin.relation_oid
+           AND source_attribute.attnum = origin.attribute_number AND NOT source_attribute.attisdropped
+          LEFT JOIN a_type_field_map source_field
+            ON source_field.owner_id = source_type.id AND source_field.field_name = source_attribute.attname
+         WHERE attribute.attrelid = dynamic_view_class_oid
+           AND attribute.attnum > 0
+           AND NOT attribute.attisdropped
+         ORDER BY attribute.attnum
+    LOOP
+        IF r2.origin_name IS DISTINCT FROM r2.field_name THEN
+            RAISE EXCEPTION 'Custom-query View %.% provenance alias mismatch', r.view_name, r2.field_name;
+        END IF;
+        IF r2.field_name !~ '^[a-z][a-z0-9_]*[$]$' OR octet_length(r2.field_name) > 60 THEN
+            RAISE EXCEPTION 'Custom-query View %.% is not a valid sys_pg_name_dollar result alias',
+                r.view_name, r2.field_name;
+        END IF;
+
+        SELECT tm.id
+          INTO dynamic_view_field_type_id
+          FROM a_type_map tm
+         WHERE tm.type_oid = r2.mapped_type_oid
+           AND tm.id ~ '^([0-9a-f]{4}|1[0-9a-f]{4})$';
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'Custom-query View %.% has unmapped PostgreSQL type %. Cast the expression explicitly to a public platform type',
+                r.view_name,
+                r2.field_name,
+                format_type(r2.field_type_oid, r2.field_type_modifier);
+        END IF;
+
+        dynamic_view_fields := dynamic_view_fields || jsonb_build_array(jsonb_build_object(
+            'ordinal', r2.ordinal,
+            'name', r2.field_name,
+            'type_oid', r2.field_type_oid::bigint,
+            'type_id', dynamic_view_field_type_id,
+            'is_array', r2.field_is_array
+        ) || CASE WHEN r2.source_type_id IS NOT NULL THEN jsonb_build_object(
+            'source_type_id', r2.source_type_id, 'source_field', r2.source_field_name
+        ) ELSE '{}'::jsonb END);
+    END LOOP;
+    IF jsonb_array_length(dynamic_view_fields) = 0 THEN
+        RAISE EXCEPTION 'Custom-query View % has no result columns', r.view_name;
+    END IF;
+    dynamic_view_shapes := dynamic_view_shapes || jsonb_build_array(jsonb_build_object(
+        'ref', value_ref::text,
+        'view_name', r.view_name,
+        'fields', dynamic_view_fields
+    ));
+
+    sql_cmd := format('REVOKE ALL ON TABLE %I.%I FROM PUBLIC', current_schema(), r.view_name);
+    call a_log_debug(result.msg, ctx.is_debug, '                           ' || sql_cmd);
+    EXECUTE sql_cmd;
+    sql_cmd := format('GRANT SELECT ON TABLE %I.%I TO r1_runtime', current_schema(), r.view_name);
+    call a_log_debug(result.msg, ctx.is_debug, '                           ' || sql_cmd);
+    EXECUTE sql_cmd;
+    sql_cmd := format('COMMENT ON VIEW %I.%I IS %L', current_schema(), r.view_name,
+        'R1 custom Dynamic View ' || value_ref::text);
+    call a_log_debug(result.msg, ctx.is_debug, '                           ' || sql_cmd);
+    EXECUTE sql_cmd;
+END LOOP;
+
+call a_log_debug(result.msg, ctx.is_debug, '24.2) publish active Dynamic View map');
+FOR r IN
+    SELECT active_view.ref AS view_ref,
+           active_view.view_name,
+           active_view.main_type_id,
+           active_view.custom_query,
+           active_view.key_type,
+           active_view.key_ordinals,
+           active_view.sites,
+           active_view.required_recorder,
+           active_view.register_source_type_id,
+           active_view.register_result_type_id,
+           active_view.register_operation,
+           active_view.parameter_schema
+      FROM jsonb_to_recordset(in_json -> 'active_dynamic_views') AS active_view(
+          ref text,
+          view_name text,
+          main_type_id text,
+          custom_query boolean,
+          key_type text,
+          key_ordinals integer[],
+          sites a_site_ref[],
+          required_recorder boolean,
+          register_source_type_id text,
+          register_result_type_id text,
+          register_operation text,
+          parameter_schema jsonb
+      )
+LOOP
+    IF coalesce(r.view_name, '') !~ '^[a-z][a-z0-9_$]*$' OR octet_length(r.view_name) > 63 THEN
+        RAISE EXCEPTION 'Active Dynamic View name is invalid: %', r.view_name;
+    END IF;
+    IF r.main_type_id IS NOT NULL AND r.main_type_id !~ '^1[0-9a-f]{4}$' THEN
+        RAISE EXCEPTION 'Active Dynamic View main type id is invalid: %. view=%', r.main_type_id, r.view_name;
+    END IF;
+    IF r.main_type_id IS NULL AND NOT r.custom_query THEN
+        RAISE EXCEPTION 'Dynamic View without main table requires a custom query: %', r.view_name;
+    END IF;
+    IF r.key_type IS NULL OR r.key_type NOT IN ('field_value', 'row_key') THEN
+        RAISE EXCEPTION 'Dynamic View key type is invalid: %', r.view_name;
+    END IF;
+    IF r.custom_query IS NULL THEN
+        RAISE EXCEPTION 'Active Dynamic View custom_query flag is required: %', r.view_name;
+    END IF;
+    IF r.required_recorder IS NULL OR r.required_recorder AND (r.custom_query OR r.main_type_id IS NULL) THEN
+        RAISE EXCEPTION 'Active Dynamic View required-recorder publication is invalid: %', r.view_name;
+    END IF;
+    IF (r.register_source_type_id IS NULL) <> (r.register_result_type_id IS NULL)
+       OR (r.register_source_type_id IS NULL) <> (r.register_operation IS NULL)
+       OR r.register_source_type_id IS NOT NULL AND
+          (r.main_type_id IS NOT NULL OR NOT r.custom_query OR r.required_recorder OR
+           r.register_operation NOT IN ('balance', 'turnovers', 'slice_last', 'slice_first') OR
+           r.register_source_type_id !~ '^1[0-9a-f]{4}$' OR
+           r.register_result_type_id IS DISTINCT FROM
+             (CASE r.register_operation WHEN 'balance' THEN '5' WHEN 'turnovers' THEN '6' ELSE '1' END || right(r.register_source_type_id, 4))) THEN
+        RAISE EXCEPTION 'Active Dynamic View register source publication is invalid: %', r.view_name;
+    END IF;
+    IF jsonb_typeof(r.parameter_schema) IS DISTINCT FROM 'array' THEN
+        RAISE EXCEPTION 'Active Dynamic View parameter schema is invalid: %', r.view_name;
+    END IF;
+    IF r.register_source_type_id IS NULL AND NOT r.custom_query AND r.parameter_schema <> '[]'::jsonb THEN
+        RAISE EXCEPTION 'Standard Dynamic View has an unsupported parameter schema: %', r.view_name;
+    END IF;
+    IF r.custom_query AND r.register_source_type_id IS NULL THEN
+        FOR r2 IN SELECT value FROM jsonb_array_elements(r.parameter_schema) LOOP
+            IF jsonb_typeof(r2.value) IS DISTINCT FROM 'object'
+               OR (SELECT count(*) FROM jsonb_object_keys(r2.value)) <> (CASE WHEN r2.value ? 'register_sources' THEN 4 ELSE 3 END)
+               OR coalesce(r2.value ->> 'name', '') !~ '^[a-z][a-z0-9_]{0,31}$'
+               OR jsonb_typeof(r2.value -> 'required') IS DISTINCT FROM 'boolean'
+               OR NOT EXISTS (SELECT 1 FROM a_type_map parameter_type
+                   WHERE parameter_type.id = r2.value ->> 'type_id'
+                     AND (parameter_type.t_typ = 'f' OR
+                          parameter_type.t_typ = 'd' AND parameter_type.typ::text IN ('md_temporal','md_shared_scalar') OR
+                          parameter_type.t_typ = 'c' AND parameter_type.typ = 'md_memory_object'
+                            AND parameter_type.type_name IN ('sys_register_document_position', 'sys_register_boundary')
+                            AND r2.value ? 'register_sources')) THEN
+                RAISE EXCEPTION 'Custom-query parameter schema has an unsupported typed value: %', r.view_name;
+            END IF;
+            IF r2.value ? 'register_sources' THEN
+                IF jsonb_typeof(r2.value -> 'register_sources') IS DISTINCT FROM 'array'
+                   OR jsonb_array_length(r2.value -> 'register_sources') = 0 THEN
+                    RAISE EXCEPTION 'Custom-query boundary source list is invalid: %', r.view_name;
+                END IF;
+                IF EXISTS (SELECT 1 FROM jsonb_array_elements(r2.value -> 'register_sources') source
+                    WHERE jsonb_typeof(source) <> 'string' OR NOT EXISTS (
+                        SELECT 1 FROM a_type_map source_type WHERE source_type.id = source #>> '{}'
+                        AND source_type.t_typ = 't' AND source_type.pg_object_kind = 'table'
+                        AND (source_type.typ IN ('md_info_register', 'md_accumulation_register', 'md_turnover_register')
+                            OR source_type.typ = 'md_independent_info_register' AND source_type.register_periodicity IS NOT NULL))) THEN
+                    RAISE EXCEPTION 'Custom-query boundary source is unpublished: %', r.view_name;
+                END IF;
+            END IF;
+        END LOOP;
+        IF (SELECT count(DISTINCT parameter ->> 'name') FROM jsonb_array_elements(r.parameter_schema) parameter)
+           <> jsonb_array_length(r.parameter_schema) THEN
+            RAISE EXCEPTION 'Custom-query parameter schema is duplicated: %', r.view_name;
+        END IF;
+    END IF;
+    IF r.register_source_type_id IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM a_type_map source_type
+        WHERE source_type.id = r.register_source_type_id AND source_type.t_typ = 't'
+          AND source_type.pg_object_kind = 'table'
+          AND (r.register_operation = 'balance' AND source_type.typ = 'md_accumulation_register'
+            OR r.register_operation = 'turnovers' AND source_type.typ = 'md_turnover_register'
+            OR r.register_operation IN ('slice_last', 'slice_first') AND source_type.typ IN ('md_info_register','md_independent_info_register')
+                AND source_type.register_periodicity <> 'nonperiodic')
+    ) THEN
+        RAISE EXCEPTION 'Dynamic View register source type is unavailable: %', r.view_name;
+    END IF;
+    IF r.register_source_type_id IS NOT NULL THEN
+        FOR r2 IN SELECT value FROM jsonb_array_elements(r.parameter_schema) LOOP
+            IF jsonb_typeof(r2.value) IS DISTINCT FROM 'object'
+               OR (SELECT count(*) FROM jsonb_object_keys(r2.value)) <> 3
+               OR jsonb_typeof(r2.value -> 'name') IS DISTINCT FROM 'string'
+               OR jsonb_typeof(r2.value -> 'type_id') IS DISTINCT FROM 'string'
+               OR jsonb_typeof(r2.value -> 'required') IS DISTINCT FROM 'boolean'
+               OR r2.value ->> 'name' NOT IN (CASE WHEN r.register_operation = 'turnovers'
+                   THEN 'begin' ELSE 'at' END, 'end', 'filter', 'periodicity')
+               OR r.register_operation <> 'turnovers' AND r2.value ->> 'name' = 'end'
+               OR r.register_operation <> 'turnovers' AND r2.value ->> 'name' = 'periodicity'
+               OR r2.value ->> 'type_id' IS DISTINCT FROM
+                  (SELECT id FROM a_type_map WHERE type_name = CASE WHEN r2.value ->> 'name' = 'filter'
+                      THEN 'q_filter' WHEN r2.value ->> 'name' = 'periodicity'
+                      THEN 'q_register_turnover_periodicity' ELSE 'sys_register_boundary' END
+                      AND t_typ = (CASE WHEN r2.value ->> 'name' = 'periodicity' THEN 't' ELSE 'c' END)::a_t_typ) THEN
+                RAISE EXCEPTION 'Dynamic View register parameter schema has an unsupported typed value: %', r.view_name;
+            END IF;
+        END LOOP;
+        IF (SELECT count(DISTINCT parameter ->> 'name') FROM jsonb_array_elements(r.parameter_schema) parameter)
+           <> jsonb_array_length(r.parameter_schema) THEN
+            RAISE EXCEPTION 'Dynamic View register parameter schema is incomplete or duplicated: %', r.view_name;
+        END IF;
+    END IF;
+    IF r.sites IS NULL OR cardinality(r.sites) = 0 OR array_position(r.sites, NULL) IS NOT NULL THEN
+        RAISE EXCEPTION 'Active Dynamic View owning-form sites are required: %', r.view_name;
+    END IF;
+    BEGIN
+        value_ref := r.view_ref::uuid;
+    EXCEPTION WHEN invalid_text_representation THEN
+        RAISE EXCEPTION 'Active Dynamic View ref is invalid: %. view=%', r.view_ref, r.view_name;
+    END;
+
+    dynamic_view_main_class_oid := NULL;
+    IF r.main_type_id IS NOT NULL THEN
+        SELECT tm.class_oid INTO dynamic_view_main_class_oid
+        FROM a_type_map tm WHERE tm.id = r.main_type_id AND tm.t_typ = 't' AND tm.pg_object_kind = 'table';
+        IF NOT FOUND OR dynamic_view_main_class_oid IS NULL THEN
+            RAISE EXCEPTION 'Active Dynamic View main table is unavailable. view=%, type_id=%',
+                r.view_name, r.main_type_id;
+        END IF;
+        SELECT array_agg(attribute.attname::text ORDER BY key_column.ordinality)
+          INTO dynamic_view_key_fields
+          FROM pg_constraint key_constraint
+          CROSS JOIN LATERAL unnest(key_constraint.conkey) WITH ORDINALITY AS key_column(attnum, ordinality)
+          JOIN pg_attribute attribute ON attribute.attrelid = key_constraint.conrelid AND attribute.attnum = key_column.attnum
+         WHERE key_constraint.conrelid = dynamic_view_main_class_oid AND key_constraint.contype = 'p';
+        IF coalesce(cardinality(dynamic_view_key_fields), 0) = 0 OR coalesce(cardinality(r.key_ordinals), 0) <> 0 THEN
+            RAISE EXCEPTION 'Dynamic View main table key publication is invalid: %', r.view_name;
+        END IF;
+        IF r.required_recorder AND NOT EXISTS (
+            SELECT 1 FROM a_type_field_map recorder_field
+            WHERE recorder_field.owner_id = r.main_type_id
+              AND recorder_field.field_name = 'recorder$'
+              AND recorder_field.field_type_t_typ = 'f'
+        ) THEN
+            RAISE EXCEPTION 'Required-recorder View has no published typed recorder: %', r.view_name;
+        END IF;
+    ELSE
+        IF r.key_ordinals IS NULL OR cardinality(r.key_ordinals) = 0 OR
+            EXISTS (SELECT 1 FROM unnest(r.key_ordinals) ordinal WHERE ordinal IS NULL OR ordinal < 1) OR
+            (SELECT count(DISTINCT ordinal) FROM unnest(r.key_ordinals) ordinal) <> cardinality(r.key_ordinals) THEN
+            RAISE EXCEPTION 'Dynamic View explicit key fields are invalid: %', r.view_name;
+        END IF;
+        IF r.register_source_type_id IS NOT NULL THEN
+            SELECT result_type.class_oid INTO dynamic_view_class_oid
+            FROM a_type_map result_type
+            WHERE result_type.id = r.register_result_type_id AND result_type.t_typ = 't'
+              AND result_type.pg_object_kind = 'table';
+        ELSE
+            SELECT view_class.oid INTO dynamic_view_class_oid
+            FROM pg_class view_class JOIN pg_namespace view_namespace ON view_namespace.oid = view_class.relnamespace
+            WHERE view_namespace.nspname = current_schema() AND view_class.relname = r.view_name
+              AND view_class.relkind = 'v';
+        END IF;
+        IF NOT FOUND THEN RAISE EXCEPTION 'Dynamic View explicit key source is unavailable: %', r.view_name; END IF;
+        SELECT array_agg(attribute.attname::text ORDER BY key_position.ordinality)
+          INTO dynamic_view_key_fields
+          FROM unnest(r.key_ordinals) WITH ORDINALITY AS key_position(attnum, ordinality)
+          JOIN pg_attribute attribute ON attribute.attrelid = dynamic_view_class_oid
+            AND attribute.attnum = key_position.attnum AND NOT attribute.attisdropped;
+        IF cardinality(dynamic_view_key_fields) IS DISTINCT FROM cardinality(r.key_ordinals) THEN
+            RAISE EXCEPTION 'Dynamic View explicit key field is absent from result: %', r.view_name;
+        END IF;
+    END IF;
+    dynamic_view_key_type := r.key_type;
+    IF dynamic_view_key_type = 'field_value' AND cardinality(dynamic_view_key_fields) <> 1 THEN
+        RAISE EXCEPTION 'Field-value Dynamic View key needs one field: %', r.view_name;
+    END IF;
+    IF r.custom_query AND r.register_source_type_id IS NULL THEN
+        SELECT view_class.oid INTO dynamic_view_class_oid
+        FROM pg_class view_class JOIN pg_namespace view_namespace ON view_namespace.oid = view_class.relnamespace
+        WHERE view_namespace.nspname = current_schema() AND view_class.relname = r.view_name
+          AND view_class.relkind = 'v';
+        IF NOT FOUND THEN RAISE EXCEPTION 'Dynamic View custom source is unavailable: %', r.view_name; END IF;
+    END IF;
+    FOREACH ref_field_name IN ARRAY dynamic_view_key_fields LOOP
+        SELECT attribute.atttypid, mapped_type.t_typ INTO r2
+        FROM pg_attribute attribute
+        JOIN a_type_map mapped_type ON mapped_type.type_oid = attribute.atttypid
+        WHERE attribute.attrelid = CASE WHEN r.custom_query THEN dynamic_view_class_oid ELSE dynamic_view_main_class_oid END
+          AND attribute.attname = ref_field_name AND attribute.attnum > 0 AND NOT attribute.attisdropped
+          AND mapped_type.t_typ IN ('d','f');
+        IF NOT FOUND THEN RAISE EXCEPTION 'Dynamic View key field is absent or not a comparable scalar: %.%', r.view_name, ref_field_name; END IF;
+        IF r.custom_query AND r.main_type_id IS NOT NULL AND r2.atttypid IS DISTINCT FROM
+            (SELECT attribute.atttypid FROM pg_attribute attribute
+             WHERE attribute.attrelid = dynamic_view_main_class_oid AND attribute.attname = ref_field_name
+               AND attribute.attnum > 0 AND NOT attribute.attisdropped) THEN
+            RAISE EXCEPTION 'Dynamic View key field type differs from main table: %.%', r.view_name, ref_field_name;
+        END IF;
+    END LOOP;
+
+    IF r.custom_query AND r.register_source_type_id IS NULL THEN
+        SELECT view_class.oid
+          INTO dynamic_view_class_oid
+          FROM pg_class view_class
+          JOIN pg_namespace view_namespace ON view_namespace.oid = view_class.relnamespace
+         WHERE view_namespace.nspname = current_schema()
+           AND view_class.relname = r.view_name
+           AND view_class.relkind = 'v'
+           AND coalesce(view_class.reloptions, '{}'::text[]) @> ARRAY['security_invoker=true']
+           AND obj_description(view_class.oid, 'pg_class') = 'R1 custom Dynamic View ' || value_ref::text;
+        IF NOT FOUND THEN
+            RAISE EXCEPTION 'Active custom-query security-invoker View is unavailable: %', r.view_name;
+        END IF;
+        INSERT INTO a_dynamic_view_map (view_ref, main_type_id, key_type, key_fields, sites, source_kind,
+            source_relation_oid, required_recorder, parameter_schema, source_sql)
+        VALUES (value_ref, r.main_type_id, dynamic_view_key_type, dynamic_view_key_fields, r.sites, 'view',
+            dynamic_view_class_oid, r.required_recorder, r.parameter_schema,
+            (SELECT query_view.query_text FROM jsonb_to_recordset(in_json -> 'dynamic_views') AS query_view(
+                ref text, query_text text) WHERE query_view.ref = r.view_ref));
+    ELSIF r.register_source_type_id IS NOT NULL THEN
+        INSERT INTO a_dynamic_view_map (view_ref, main_type_id, key_type, key_fields, sites, source_kind,
+            source_relation_oid, required_recorder, register_source_type_id, register_result_type_id,
+            register_operation, parameter_schema)
+        VALUES (value_ref, NULL, dynamic_view_key_type, dynamic_view_key_fields, r.sites, 'register_virtual',
+            dynamic_view_class_oid, false, r.register_source_type_id, r.register_result_type_id,
+            r.register_operation, r.parameter_schema);
+    ELSE
+        INSERT INTO a_dynamic_view_map (view_ref, main_type_id, key_type, key_fields, sites, source_kind, source_relation_oid, required_recorder)
+        VALUES (value_ref, r.main_type_id, dynamic_view_key_type, dynamic_view_key_fields, r.sites, 'table', dynamic_view_main_class_oid, r.required_recorder);
+    END IF;
+END LOOP;
+
+call a_log_debug(result.msg, ctx.is_debug, '24.3) validate custom-query dependencies');
+SELECT published.view_ref,
+       source_class.relname AS source_name,
+       dependency_namespace.nspname AS dependency_schema,
+       dependency_class.relname AS dependency_name,
+       dependency_class.relkind AS dependency_kind
+  INTO r
+  FROM a_dynamic_view_map published
+  JOIN pg_class source_class ON source_class.oid = published.source_relation_oid
+  JOIN pg_rewrite rewrite_rule ON rewrite_rule.ev_class = source_class.oid
+  JOIN pg_depend dependency
+    ON dependency.classid = 'pg_rewrite'::regclass
+   AND dependency.objid = rewrite_rule.oid
+   AND dependency.refclassid = 'pg_class'::regclass
+  JOIN pg_class dependency_class ON dependency_class.oid = dependency.refobjid
+  JOIN pg_namespace dependency_namespace ON dependency_namespace.oid = dependency_class.relnamespace
+ WHERE published.source_kind = 'view'
+   AND dependency.refobjid <> published.source_relation_oid
+   AND NOT EXISTS (
+       SELECT 1
+         FROM a_type_map managed_table
+        WHERE managed_table.class_oid = dependency.refobjid
+          AND managed_table.t_typ = 't'
+          AND managed_table.pg_object_kind = 'table'
+   )
+   -- FieldSelect records a pg_class attribute dependency for standalone
+   -- composites too. It is a typed value dependency, not a FROM/JOIN source.
+   AND NOT (
+       dependency_class.relkind = 'c'
+       AND dependency_namespace.nspname = current_schema()
+       AND dependency.refobjsubid > 0
+       AND EXISTS (
+           SELECT 1
+             FROM a_type_map managed_type
+             JOIN pg_type composite_type ON composite_type.typrelid = managed_type.class_oid
+             JOIN pg_attribute composite_field ON composite_field.attrelid = composite_type.typrelid
+            WHERE managed_type.class_oid = dependency.refobjid
+              AND managed_type.t_typ IN ('c', 'r')
+              AND managed_type.pg_object_kind = 'type'
+              AND composite_type.typtype = 'c'
+              AND composite_type.typnamespace = dependency_class.relnamespace
+              AND composite_field.attnum = dependency.refobjsubid
+              AND NOT composite_field.attisdropped
+       )
+   )
+ ORDER BY published.view_ref, dependency.refobjid
+ LIMIT 1;
+IF FOUND THEN
+    RAISE EXCEPTION 'Custom-query View % depends on unsupported relation %.% (kind %). Only managed application tables and managed composite attributes are allowed',
+        r.source_name, r.dependency_schema, r.dependency_name, r.dependency_kind;
+END IF;
+
+SELECT published.view_ref,
+       source_class.relname AS source_name,
+       dependency_namespace.nspname AS dependency_schema,
+       dependency_proc.proname AS dependency_name
+  INTO r
+  FROM a_dynamic_view_map published
+  JOIN pg_class source_class ON source_class.oid = published.source_relation_oid
+  JOIN pg_rewrite rewrite_rule ON rewrite_rule.ev_class = source_class.oid
+  JOIN pg_depend dependency
+    ON dependency.classid = 'pg_rewrite'::regclass
+   AND dependency.objid = rewrite_rule.oid
+   AND dependency.refclassid = 'pg_proc'::regclass
+  JOIN pg_proc dependency_proc ON dependency_proc.oid = dependency.refobjid
+  JOIN pg_namespace dependency_namespace ON dependency_namespace.oid = dependency_proc.pronamespace
+ WHERE published.source_kind = 'view'
+   AND dependency_namespace.nspname <> 'pg_catalog'
+   -- The effective principal is server-bound and shares the source tables' RLS context.
+   AND NOT (
+       dependency_proc.oid IS NOT DISTINCT FROM to_regprocedure(format('%I.a_current_user_ref()', current_schema()))::oid
+       AND dependency_namespace.nspname = current_schema()
+       AND dependency_proc.pronargs = 0
+       AND dependency_proc.provolatile = 's'
+       AND NOT dependency_proc.prosecdef
+   )
+   AND NOT EXISTS (
+       SELECT 1 FROM a_type_map allowed
+        WHERE allowed.presentation_function_oid = dependency_proc.oid
+          AND dependency_namespace.nspname = current_schema()
+          AND NOT dependency_proc.prosecdef
+   )
+   AND NOT EXISTS (
+       SELECT 1 FROM a_generated_register_function_map allowed
+       WHERE allowed.function_oid = dependency_proc.oid
+         AND allowed.view_ref = published.view_ref
+         AND dependency_namespace.nspname = current_schema()
+         AND NOT dependency_proc.prosecdef
+   )
+   AND NOT EXISTS (
+       SELECT FROM a_solution_query_function allowed
+       JOIN pg_catalog.pg_depend membership ON membership.classid = 'pg_proc'::regclass
+           AND membership.objid = allowed.function_oid AND membership.refclassid = 'pg_extension'::regclass AND membership.deptype = 'e'
+       JOIN pg_catalog.pg_extension ext ON ext.oid = membership.refobjid AND ext.extname = allowed.extension_name
+       WHERE allowed.function_oid = dependency_proc.oid AND dependency_namespace.nspname = 'app'
+         AND NOT dependency_proc.prosecdef AND dependency_proc.provolatile IN ('i','s')
+   )
+ ORDER BY published.view_ref, dependency.refobjid
+ LIMIT 1;
+IF FOUND THEN
+    RAISE EXCEPTION 'Custom-query View % depends on unapproved function %.%. Only pg_catalog, the server-bound effective principal, published presentation/register functions and admitted solution functions are allowed',
+        r.source_name, r.dependency_schema, r.dependency_name;
+END IF;
+
+SELECT published.view_ref,
+       source_class.relname AS source_name,
+       dependency_namespace.nspname AS dependency_schema,
+       dependency_operator.oprname AS dependency_name
+  INTO r
+  FROM a_dynamic_view_map published
+  JOIN pg_class source_class ON source_class.oid = published.source_relation_oid
+  JOIN pg_rewrite rewrite_rule ON rewrite_rule.ev_class = source_class.oid
+  JOIN pg_depend dependency
+    ON dependency.classid = 'pg_rewrite'::regclass
+   AND dependency.objid = rewrite_rule.oid
+   AND dependency.refclassid = 'pg_operator'::regclass
+  JOIN pg_operator dependency_operator ON dependency_operator.oid = dependency.refobjid
+  JOIN pg_namespace dependency_namespace ON dependency_namespace.oid = dependency_operator.oprnamespace
+ WHERE published.source_kind = 'view'
+   AND dependency_namespace.nspname <> 'pg_catalog'
+ ORDER BY published.view_ref, dependency.refobjid
+ LIMIT 1;
+IF FOUND THEN
+    RAISE EXCEPTION 'Custom-query View % depends on unapproved operator %.%. Only pg_catalog operators are allowed',
+        r.source_name, r.dependency_schema, r.dependency_name;
+END IF;
+
+call a_log_debug(result.msg, ctx.is_debug, '25) create trigger procedures');
+FOR r IN
+    SELECT trigger_json.value ->> 'file_name' AS file_name,
+           trigger_json.value ->> 'sql' AS trigger_sql
+    FROM jsonb_array_elements(in_json -> 'triggers') WITH ORDINALITY AS trigger_json(value, ordinal)
+    ORDER BY trigger_json.ordinal
+LOOP
+    IF coalesce(r.file_name, '') !~ '^[a-z][a-z0-9_$]*-(before_write|on_write|before_delete|on_delete|on_client_application_start|on_user_request|custom_trigger|api|before_view)[.]sql$' THEN
+        RAISE EXCEPTION 'Trigger SQL file name is invalid: %', r.file_name;
+    END IF;
+    IF coalesce(r.trigger_sql, '') = '' THEN
+        RAISE EXCEPTION 'Trigger SQL file % is empty', r.file_name;
+    END IF;
+    call a_log_debug(result.msg, ctx.is_debug, '                           execute ' || r.file_name);
+    EXECUTE r.trigger_sql;
+END LOOP;
+
+-- Publication and policy replacement share the configuration-save transaction.
+DELETE FROM a_print_template_site;
+INSERT INTO a_print_template_site(site,code,owner_code)
+    SELECT site,code,owner_code FROM jsonb_to_recordset(coalesce(in_json->'print_templates','[]'::jsonb))
+        AS templates(site uuid,code integer,owner_code integer);
+DELETE FROM a_capability_command;
+INSERT INTO a_capability_command(site,code,modifies_data)
+    SELECT site,code,modifies_data FROM jsonb_to_recordset(coalesce(in_json->'capability_commands','[]'::jsonb))
+        AS commands(site uuid,code integer,modifies_data boolean);
+PERFORM a_invalidate_capabilities();
+CALL a_reset_capability_hooks();
+call a_log_debug(result.msg, ctx.is_debug, '25.5) execute configuration pre-policy SQL');
+FOR r IN
+    SELECT item.value ->> 'file_name' AS file_name,
+           item.value ->> 'sql' AS command_sql
+    FROM jsonb_array_elements(in_json -> 'configuration_pre_policies') WITH ORDINALITY AS item(value, ordinal)
+    ORDER BY item.ordinal
+LOOP
+    IF coalesce(r.file_name, '') !~ '^[a-z][a-z0-9_$]*-on_configuration_pre_policies[.]sql$' THEN
+        RAISE EXCEPTION 'Configuration pre-policy SQL file name is invalid: %', r.file_name;
+    END IF;
+    IF coalesce(r.command_sql, '') = '' THEN
+        RAISE EXCEPTION 'Configuration pre-policy SQL file % is empty', r.file_name;
+    END IF;
+    call a_log_debug(result.msg, ctx.is_debug, '                           execute ' || r.file_name);
+    EXECUTE r.command_sql;
+END LOOP;
+
+call a_log_debug(result.msg, ctx.is_debug, '25.6) rebuild affected register auxiliary tables');
+FOR r IN SELECT type_id FROM tmp_conf_shadow_register_rebuild ORDER BY type_id
+LOOP
+    CALL a_call_rebuild_register_auxiliary(r.type_id);
+    UPDATE tmp_conf_restructure_plan
+       SET detail = detail || jsonb_build_object('auxiliary_rebuild', 'completed')
+     WHERE type_id = r.type_id OR right(type_id, 4) = right(r.type_id, 4);
+END LOOP;
+
+call a_log_debug(result.msg, ctx.is_debug, '26) create RLS policies');
+FOR r IN
+    SELECT policy_json.value ->> 'file_name' AS file_name,
+           policy_json.value ->> 'sql' AS policy_sql
+    FROM jsonb_array_elements(in_json -> 'rls_policies') WITH ORDINALITY AS policy_json(value, ordinal)
+    ORDER BY policy_json.ordinal
+LOOP
+    IF coalesce(r.file_name, '') !~ '^[a-z][a-z0-9_$]*-rls_(select|insert|update|delete)_(permissive|restrictive)[.]sql$' THEN
+        RAISE EXCEPTION 'RLS policy SQL file name is invalid: %', r.file_name;
+    END IF;
+    IF coalesce(r.policy_sql, '') = '' THEN
+        RAISE EXCEPTION 'RLS policy SQL file % is empty', r.file_name;
+    END IF;
+    call a_log_debug(result.msg, ctx.is_debug, '                           execute ' || r.file_name);
+    EXECUTE r.policy_sql;
+END LOOP;
+
+call a_log_debug(result.msg, ctx.is_debug, '27) create trigger lookup and dispatch functions');
+CALL a_call_conf_publish_balance_policies();
+EXECUTE in_json ->> 'trigger_dispatch_sql';
+
+IF EXISTS (
+    SELECT 1
+      FROM pg_temp.tmp_conf_restructure_snapshot snapshot
+      CROSS JOIN LATERAL jsonb_to_recordset(snapshot.protected_objects) old_object(
+          object_oid oid,
+          object_name text,
+          object_type text,
+          relfilenode oid,
+          relowner oid,
+          relrowsecurity boolean,
+          relforcerowsecurity boolean,
+          attributes jsonb
+      )
+      LEFT JOIN pg_class current_object ON current_object.oid = old_object.object_oid
+      LEFT JOIN pg_namespace current_namespace ON current_namespace.oid = current_object.relnamespace
+     WHERE current_object.oid IS NULL
+        OR current_namespace.nspname IS DISTINCT FROM current_schema()
+        OR current_object.relname IS DISTINCT FROM old_object.object_name
+        OR current_object.relkind::text IS DISTINCT FROM old_object.object_type
+        OR current_object.relfilenode IS DISTINCT FROM old_object.relfilenode
+        OR current_object.relowner IS DISTINCT FROM old_object.relowner
+        OR current_object.relrowsecurity IS DISTINCT FROM old_object.relrowsecurity
+        OR current_object.relforcerowsecurity IS DISTINCT FROM old_object.relforcerowsecurity
+) THEN
+    RAISE EXCEPTION 'PROTECTED_STORAGE_CHANGED: bootstrap/runtime relation identity or structure changed';
+END IF;
+
+-- The existing DBA entry point owns derivation, validation and catalog storage.
+-- No Java helper call or second metadata authority participates in this phase.
+CALL a_call_conf_set_dynamic_view_fields(dynamic_view_shapes, in_json -> 'dynamic_views');
+
+out_json := jsonb_build_object(
+    'dynamic_views', dynamic_view_shapes,
+    'restructure', jsonb_build_object(
+        'protocol', 1,
+        'source_revision', (SELECT publication_revision FROM pg_temp.tmp_conf_restructure_snapshot),
+        'source_fingerprint', (SELECT managed_fingerprint FROM pg_temp.tmp_conf_restructure_snapshot),
+        'target_fingerprint', md5((in_json -> 'types')::text),
+        'objects', coalesce((
+            SELECT jsonb_agg(jsonb_build_object(
+                'action', action,
+                'type_id', type_id,
+                'old_name', old_name,
+                'shadow_name', shadow_name,
+                'final_name', final_name,
+                'detail', detail
+            ) ORDER BY ordinal)
+              FROM pg_temp.tmp_conf_restructure_plan
+             WHERE action <> 'UNCHANGED'
+        ), '[]'::jsonb)
+    )
+);
+
+EXCEPTION
+    WHEN others THEN
+        call a_log_debug(result.msg, ctx.is_debug, 'SQL Error:' || SQLSTATE || '-' || SQLERRM);
+        call a_log_error(result.msg, result.failed, 'Configuration SQL Error:' || SQLSTATE || '-' || SQLERRM);
+END;
+
+END;
+
+$$ LANGUAGE PLPGSQL;
+
+
+DROP PROCEDURE IF EXISTS a_call_conf_finalize CASCADE;
+CREATE PROCEDURE a_call_conf_finalize(
+    IN ctx a_ctx,
+    INOUT result a_result,
+    IN in_json jsonb,
+    INOUT out_json jsonb
+) AS
+$$
+DECLARE
+    r record;
+BEGIN
+    IF ctx.proc IS DISTINCT FROM 'conf-save-finalize' THEN
+        RAISE EXCEPTION 'Unsupported internal DBA procedure: %', ctx.proc;
+    END IF;
+    IF in_json IS NULL OR jsonb_typeof(in_json) IS DISTINCT FROM 'object' OR
+       (SELECT count(*) FROM jsonb_object_keys(in_json)) <> 1 OR
+       jsonb_typeof(in_json -> 'configuration_saved') IS DISTINCT FROM 'array'
+    THEN
+        RAISE EXCEPTION 'Configuration finalize payload must contain only configuration_saved array';
+    END IF;
+
+    call a_log_debug(result.msg, ctx.is_debug,
+        '28) execute OnConfigurationSaved commands after Dynamic View fields synchronization');
+    FOR r IN
+        SELECT trigger_json.value ->> 'file_name' AS file_name,
+               trigger_json.value ->> 'sql' AS trigger_sql
+        FROM jsonb_array_elements(in_json -> 'configuration_saved') WITH ORDINALITY AS trigger_json(value, ordinal)
+        ORDER BY trigger_json.ordinal
+    LOOP
+        IF coalesce(r.file_name, '') !~ '^[a-z][a-z0-9_$]*-on_configuration_saved[.]sql$' THEN
+            RAISE EXCEPTION 'OnConfigurationSaved SQL file name is invalid: %', r.file_name;
+        END IF;
+        IF coalesce(r.trigger_sql, '') = '' THEN
+            RAISE EXCEPTION 'OnConfigurationSaved SQL file % is empty', r.file_name;
+        END IF;
+        call a_log_debug(result.msg, ctx.is_debug, '                           execute ' || r.file_name);
+        IF btrim(regexp_replace(r.trigger_sql, E'--[^\\n]*(\\n|$)', '', 'g')) <> '' THEN
+            EXECUTE r.trigger_sql;
+        END IF;
+    END LOOP;
+    out_json := '{}'::jsonb;
+
+EXCEPTION
+    WHEN others THEN
+        call a_log_debug(result.msg, ctx.is_debug, 'SQL Error:' || SQLSTATE || '-' || SQLERRM);
+        call a_log_error(result.msg, result.failed,
+            'Configuration finalize SQL Error:' || SQLSTATE || '-' || SQLERRM);
+END;
+$$ LANGUAGE PLPGSQL;
+
+
+DROP PROCEDURE IF EXISTS a_call_conf_set_dynamic_view_fields(jsonb, jsonb) CASCADE;
+
+CREATE PROCEDURE a_call_conf_set_dynamic_view_fields(IN in_views jsonb, IN in_sources jsonb) AS
+$$
+DECLARE
+    v_dynamic_view_type_id text;
+    v_dynamic_view_table_name text;
+    v_ref_field_name text;
+    v_fields_field_name text;
+    v_fields_type_id text;
+    v_fields_row_type_id text;
+    v_fields_field_typ a_attr_typ;
+    v_row_field_id text;
+    v_schema_field_type_id text;
+    v_name_field_id text;
+    v_title_field_id text;
+    v_source_type_field_id text;
+    v_source_field_field_id text;
+    v_value_role_field_id text;
+    v_value_type_field_id text;
+    v_view jsonb;
+    v_source jsonb;
+    v_override jsonb;
+    v_titles jsonb;
+    v_auto_fill boolean;
+    v_field jsonb;
+    v_field_rows jsonb;
+    v_field_value jsonb;
+    v_view_ref uuid;
+    v_main_type_id text;
+    v_field_name text;
+    v_title text;
+    v_value_type_id text;
+    v_source_type_id text;
+    v_source_field_name text;
+    v_is_array boolean;
+    v_value_role_code integer;
+    v_value_expr text;
+    v_updated_count integer;
+    v_seen_refs uuid[] := '{}';
+    v_seen_fields text[];
+    r_source_field record;
+BEGIN
+    IF jsonb_typeof(in_views) IS DISTINCT FROM 'array'
+       OR jsonb_typeof(in_sources) IS DISTINCT FROM 'array'
+       OR jsonb_array_length(in_views) <> jsonb_array_length(in_sources) THEN
+        RAISE EXCEPTION 'Normalized custom-query Views must be a JSON array';
+    END IF;
+
+    SELECT tm.id,
+           tm.type_name,
+           ref_field.field_name,
+           fields_field.field_name,
+           fields_field.field_type_id,
+           CASE
+               WHEN fields_field.field_type_t_typ = 's'
+                   THEN '2' || right(fields_field.field_type_id, 4)
+               ELSE fields_field.field_type_id
+           END,
+           fields_field.field_typ
+      INTO v_dynamic_view_type_id,
+           v_dynamic_view_table_name,
+           v_ref_field_name,
+           v_fields_field_name,
+           v_fields_type_id,
+           v_fields_row_type_id,
+           v_fields_field_typ
+      FROM a_type_map tm
+      JOIN a_type_field_map ref_field
+        ON ref_field.owner_id = tm.id
+       AND ref_field.field_name = 'ref$'
+      JOIN a_type_field_map fields_field
+        ON fields_field.owner_id = tm.id
+       AND fields_field.field_name = 'fields$'
+     WHERE tm.type_name = 'md_dynamic_view'
+       AND tm.t_typ = 't';
+    IF NOT FOUND OR v_fields_field_typ <> 't' THEN
+        RAISE EXCEPTION 'Published md_dynamic_view fields$ metadata is unavailable';
+    END IF;
+
+    SELECT row_field.field_id,
+           CASE
+               WHEN row_field.field_type_t_typ = 's'
+                   THEN '2' || right(row_field.field_type_id, 4)
+               ELSE row_field.field_type_id
+           END
+      INTO v_row_field_id,
+           v_schema_field_type_id
+      FROM a_type_field_map row_field
+     WHERE row_field.owner_id = v_fields_row_type_id
+       AND row_field.field_name = 'field$';
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Published Dynamic View result row metadata is unavailable';
+    END IF;
+
+    SELECT max(field_id) FILTER (WHERE field_name = 'field$'),
+           max(field_id) FILTER (WHERE field_name = 'title$'),
+           max(field_id) FILTER (WHERE field_name = 'source_type$'),
+           max(field_id) FILTER (WHERE field_name = 'source_field$'),
+           max(field_id) FILTER (WHERE field_name = 'value_role$'),
+           max(field_id) FILTER (WHERE field_name = 'value_type$')
+      INTO v_name_field_id,
+           v_title_field_id,
+           v_source_type_field_id,
+           v_source_field_field_id,
+           v_value_role_field_id,
+           v_value_type_field_id
+      FROM a_type_field_map
+     WHERE owner_id = v_schema_field_type_id;
+    IF v_name_field_id IS NULL OR v_title_field_id IS NULL OR
+       v_source_type_field_id IS NULL OR v_source_field_field_id IS NULL OR
+       v_value_role_field_id IS NULL OR v_value_type_field_id IS NULL
+    THEN
+        RAISE EXCEPTION 'Published Dynamic View result-field metadata is incomplete';
+    END IF;
+
+    FOR v_view IN
+        SELECT value
+          FROM jsonb_array_elements(in_views) WITH ORDINALITY AS views(value, ordinal)
+         ORDER BY views.ordinal
+    LOOP
+        IF jsonb_typeof(v_view) IS DISTINCT FROM 'object' OR
+           jsonb_typeof(v_view -> 'fields') IS DISTINCT FROM 'array'
+        THEN
+            RAISE EXCEPTION 'Normalized custom-query View is malformed: %', v_view;
+        END IF;
+        v_view_ref := (v_view ->> 'ref')::uuid;
+        IF v_view_ref = ANY(v_seen_refs) THEN
+            RAISE EXCEPTION 'Normalized custom-query View is duplicated: %', v_view_ref;
+        END IF;
+        v_seen_refs := array_append(v_seen_refs, v_view_ref);
+        SELECT value INTO STRICT v_source FROM jsonb_array_elements(in_sources)
+        WHERE value ->> 'ref' = v_view_ref::text;
+        IF jsonb_typeof(v_source -> 'auto_fill_available_fields') IS DISTINCT FROM 'boolean'
+           OR jsonb_typeof(v_source -> 'field_overrides') IS DISTINCT FROM 'array'
+        THEN RAISE EXCEPTION 'Custom-query View has invalid field options: %', v_view_ref; END IF;
+        v_auto_fill := (v_source ->> 'auto_fill_available_fields')::boolean;
+        v_titles := '{}'::jsonb;
+        FOR v_override IN SELECT value FROM jsonb_array_elements(v_source -> 'field_overrides') LOOP
+            IF jsonb_typeof(v_override) IS DISTINCT FROM 'object'
+               OR jsonb_typeof(v_override -> 'name') IS DISTINCT FROM 'string'
+               OR v_titles ? (v_override ->> 'name')
+               OR (v_override -> 'title' IS NOT NULL AND v_override -> 'title' <> 'null'::jsonb
+                   AND (jsonb_typeof(v_override -> 'title') <> 'string' OR v_override ->> 'title' = ''))
+            THEN RAISE EXCEPTION 'Invalid or duplicate custom-query field override: %', v_view_ref; END IF;
+            v_titles := v_titles || jsonb_build_object(v_override ->> 'name', v_override -> 'title');
+        END LOOP;
+        v_main_type_id := v_source ->> 'main_type_id';
+        IF v_main_type_id IS NOT NULL AND v_main_type_id !~ '^1[0-9a-f]{4}$' THEN
+            RAISE EXCEPTION 'Normalized custom-query View has invalid main type: %', v_view_ref;
+        END IF;
+
+        v_field_rows := '[]'::jsonb;
+        v_seen_fields := '{}';
+        FOR v_field IN
+            SELECT value
+              FROM jsonb_array_elements(v_view -> 'fields') WITH ORDINALITY AS fields(value, ordinal)
+             ORDER BY fields.ordinal
+        LOOP
+            IF jsonb_typeof(v_field) IS DISTINCT FROM 'object' THEN
+                RAISE EXCEPTION 'Normalized custom-query field is malformed: %', v_view_ref;
+            END IF;
+            v_field_name := v_field ->> 'name';
+            IF v_field_name !~ '^[a-z][a-z0-9_]*[$]$' OR octet_length(v_field_name) > 60 THEN
+                RAISE EXCEPTION 'Normalized custom-query field name is invalid: %.%', v_view_ref, v_field_name;
+            END IF;
+            IF v_field_name = ANY(v_seen_fields) THEN
+                RAISE EXCEPTION 'Normalized custom-query field is duplicated: %.%', v_view_ref, v_field_name;
+            END IF;
+            v_seen_fields := array_append(v_seen_fields, v_field_name);
+            IF NOT v_auto_fill AND NOT (v_titles ? v_field_name) THEN CONTINUE; END IF;
+
+            v_value_type_id := v_field ->> 'type_id';
+            v_source_type_id := nullif(v_field ->> 'source_type_id', '');
+            v_source_field_name := nullif(v_field ->> 'source_field', '');
+            IF jsonb_typeof(v_field -> 'is_array') IS DISTINCT FROM 'boolean' THEN
+                RAISE EXCEPTION 'Normalized custom-query field has no array marker: %.%', v_view_ref, v_field_name;
+            END IF;
+            v_is_array := (v_field ->> 'is_array')::boolean;
+            v_title := v_titles ->> v_field_name;
+
+            v_field_value := jsonb_build_object(v_name_field_id, v_field_name);
+            IF coalesce(v_title, '') <> '' THEN
+                v_field_value := v_field_value || jsonb_build_object(v_title_field_id, v_title);
+            END IF;
+
+            IF v_source_type_id IS NOT NULL AND v_source_field_name IS NOT NULL THEN
+                SELECT source_field.owner_t_typ,
+                       source_field.owner_id,
+                       source_field.field_type_id,
+                       source_field.field_typ
+                  INTO r_source_field
+                  FROM a_type_field_map source_field
+                 WHERE source_field.owner_id = v_source_type_id
+                   AND source_field.field_name = v_source_field_name;
+                IF NOT FOUND OR r_source_field.field_type_id <> v_value_type_id OR
+                   (r_source_field.field_typ = 't') IS DISTINCT FROM v_is_array
+                THEN
+                    RAISE EXCEPTION 'Normalized custom-query source field does not match result: %.%',
+                        v_view_ref, v_field_name;
+                END IF;
+                IF v_source_type_id IS DISTINCT FROM v_main_type_id THEN
+                    v_field_value := v_field_value || jsonb_build_object(
+                        v_source_type_field_id, v_source_type_id);
+                END IF;
+                IF v_source_field_name <> v_field_name THEN
+                    v_field_value := v_field_value || jsonb_build_object(
+                        v_source_field_field_id,
+                        v_source_field_name
+                    );
+                END IF;
+            ELSIF v_source_type_id IS NULL AND v_source_field_name IS NULL THEN
+                SELECT capability.value_role_code
+                  INTO v_value_role_code
+                  FROM a_dynamic_query_value_role_map capability
+                 WHERE capability.value_type_id = v_value_type_id
+                   AND capability.is_array = v_is_array;
+                IF NOT FOUND THEN
+                    RAISE EXCEPTION 'Normalized custom-query value role capability is unavailable: %.% -> %',
+                        v_view_ref, v_field_name,
+                        v_value_type_id || CASE WHEN v_is_array THEN '[]' ELSE '' END;
+                END IF;
+                v_field_value := v_field_value || jsonb_build_object(
+                    v_value_role_field_id, v_value_role_code,
+                    v_value_type_field_id, v_value_type_id
+                );
+            ELSE
+                RAISE EXCEPTION 'Normalized custom-query source field is incomplete: %.%',
+                    v_view_ref, v_field_name;
+            END IF;
+
+            v_field_rows := v_field_rows || jsonb_build_array(
+                jsonb_build_object(v_row_field_id, v_field_value)
+            );
+        END LOOP;
+        IF jsonb_array_length(v_field_rows) = 0 THEN
+            RAISE EXCEPTION 'Normalized custom-query View has no fields: %', v_view_ref;
+        END IF;
+
+        v_value_expr := a_conf_json_value_sql(
+            'field',
+            v_fields_type_id,
+            v_fields_field_typ,
+            v_field_rows
+        );
+        EXECUTE format(
+            'UPDATE %I SET %I = %s WHERE %I::uuid = $1',
+            v_dynamic_view_table_name,
+            v_fields_field_name,
+            v_value_expr,
+            v_ref_field_name
+        ) USING v_view_ref;
+        GET DIAGNOSTICS v_updated_count = ROW_COUNT;
+        IF v_updated_count <> 1 THEN
+            RAISE EXCEPTION 'Published custom-query Dynamic View row is unavailable: %', v_view_ref;
+        END IF;
+    END LOOP;
+END;
+$$ LANGUAGE plpgsql;
+REVOKE ALL ON PROCEDURE a_call_conf_set_dynamic_view_fields(jsonb, jsonb) FROM PUBLIC;

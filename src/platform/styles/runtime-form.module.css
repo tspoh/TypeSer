@@ -1,0 +1,603 @@
+.managerHeader {
+    position: relative;
+    z-index: 10;
+    display: flex;
+    min-height: 3rem;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.4rem 0.75rem;
+    border-bottom: var(--v-border);
+    background-color: var(--v-bg);
+}
+
+.managerHeader:has(+ .managerFormTabs),
+.managerHeader:has(+ .managerBody .managerFormTabs) {
+    border-bottom: 0;
+}
+
+.managerHeaderActions {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: 0.5rem;
+    margin-left: auto;
+}
+
+.managerHeaderContent {
+    display: flex;
+    min-width: 0;
+    flex: 1;
+    align-items: center;
+}
+
+.displayContents {
+    display: contents;
+}
+
+.navigationToggle {
+    display: inline-grid;
+    width: 2.1rem;
+    height: 2.1rem;
+    flex: none;
+    place-items: center;
+    border: var(--v-border);
+    border-radius: 0.55rem;
+    color: var(--v-text-color);
+    background-color: var(--v-button-bg);
+    font: inherit;
+    font-size: 1.15rem;
+    cursor: pointer;
+}
+
+.navigationToggle:hover {
+    background-color: color-mix(in oklab, var(--v-bg-active), var(--v-bg-base) 72%);
+}
+
+.managerBody {
+    display: flex;
+    min-width: 0;
+    min-height: 0;
+    flex: 1;
+    overflow: hidden;
+}
+
+.dbaAppManagerForm,
+.appManagerForm {
+    padding: 0;
+}
+
+.navigationPanel {
+    --v-t-bg: var(--v-bg);
+    display: flex;
+    flex-direction: column;
+    position: relative;
+    flex-shrink: 0;
+    box-sizing: border-box;
+    padding-inline-end: 7px;
+    width: var(--app-manager-navigation-width, clamp(22rem, 26vw, 25rem));
+    min-width: 14rem;
+    max-width: 45vw;
+    min-height: 0;
+    overflow: hidden;
+    border-inline-end: var(--v-border);
+    background-color: var(--v-bg);
+}
+
+.navigationResize {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-end: 0;
+    width: 7px;
+    z-index: 2;
+    cursor: col-resize;
+    touch-action: none;
+    user-select: none;
+}
+.navigationResize:hover, .navigationResize:focus-visible {
+    background: color-mix(in oklab, var(--v-bg-active), transparent 55%);
+    outline: none;
+}
+
+.navigationPanel[hidden] {
+    display: none;
+}
+
+@media (width > 48rem) {
+    .navigationPanel:has(+ .managerWorkspace > .managerFormTabs) {
+        border-inline-end: 0;
+    }
+
+    .navigationPanel:not([hidden]) + .managerWorkspace > .managerFormTabs + .managerContent {
+        border-inline-start: var(--v-border);
+    }
+}
+
+.navigationSearchBar {
+    padding: .25rem .5rem .375rem;
+}
+
+.navigationSearchBar > div:empty {
+    display: none;
+}
+
+.navigationSearchBar > section {
+    flex: 1;
+    min-width: 0;
+}
+
+.navigationPanel nav {
+    display: flex;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+}
+
+/* WebKit stretches fixed navigation rows when a table has min-height: 100%. */
+.navigationPanel table {
+    min-height: 0;
+}
+
+.navigationPanel tr[data-end] {
+    height: 0;
+}
+
+@media (max-width: 48rem) {
+    .managerHeader {gap: .5rem;}
+    .themeToggle > span, .devNavigationToggle > span {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+    }
+    :global(html.app-manager-document-scroll),
+    :global(html.app-manager-document-scroll body),
+    :global(html.app-manager-document-scroll #root) {
+        height: auto;
+        min-height: 100dvh;
+        overflow: visible;
+    }
+
+    :global(html.app-manager-document-scroll) .appManagerForm {
+        height: auto !important;
+        min-height: 100dvh !important;
+        overflow: visible;
+    }
+
+    :global(html.app-manager-document-scroll) .managerHeader {
+        position: sticky;
+        top: 0;
+    }
+
+    :global(html.app-manager-document-scroll) .managerBody,
+    :global(html.app-manager-document-scroll) .managerWorkspace,
+    :global(html.app-manager-document-scroll) .managerContent {
+        overflow: visible;
+    }
+
+    .managerBody {
+        position: relative;
+    }
+
+    .navigationPanel {
+        position: fixed;
+        z-index: 9;
+        top: var(--app-manager-navigation-top, 3rem);
+        bottom: 0;
+        left: 0;
+        width: min(var(--app-manager-navigation-width, 20rem), calc(100vw - 2rem));
+        height: auto;
+        min-width: 0;
+        max-width: none;
+        box-shadow: 0.75rem 0 2rem color-mix(in oklab, #000, transparent 70%);
+    }
+}
+
+.navigationLink,
+.navigationGroup {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    vertical-align: middle;
+    color: inherit;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.navigationLink {
+    text-decoration: none;
+}
+
+button.navigationLink {
+    border: 0;
+    padding: 0;
+    background: transparent;
+    font: inherit;
+    cursor: pointer;
+}
+
+.navigationLink:hover {
+    text-decoration: underline;
+}
+
+.navigationCopy, .navigationSubtitle { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.navigationSubtitle { font-size: .78em; font-weight: 400; opacity: .72; }
+
+.navigationGroup {
+    font-weight: 650;
+}
+
+.navigationIcon {
+    width: 1em;
+    height: 1em;
+    flex: 0 0 auto;
+}
+
+.themeToggle > input,
+.devNavigationToggle > input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+.themeToggle,
+.devNavigationToggle,
+.systemMenuButton {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.4rem 0.7rem;
+    border: var(--v-border);
+    border-radius: 1rem;
+    cursor: pointer;
+    user-select: none;
+    background-color: var(--v-button-bg);
+    font-size: 0.8rem;
+    font-weight: 600;
+}
+
+.systemMenuButton {
+    justify-content: center;
+    gap: 0.2rem;
+    color: var(--v-text-color);
+}
+
+.systemMenuButton > svg {
+    width: 1em;
+    height: 1lh;
+}
+
+.systemMenuButton > svg:first-child {
+    width: 1.25em;
+}
+
+.authButton {
+    display: inline-flex;
+    min-width: 0;
+    max-width: min(24rem, 45vw);
+    flex: 0 1 auto;
+    align-items: center;
+    width: 2.1rem;
+    height: 2.1rem;
+    justify-content: center;
+    padding: 0;
+    overflow: hidden;
+    border: var(--v-border);
+    border-radius: 1rem;
+    color: var(--v-text-color);
+    background-color: var(--v-button-bg);
+    font: inherit;
+    font-size: 0.8rem;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.authButton > svg {
+    width: 1.8rem;
+    height: 1.8rem;
+}
+
+.authButtonText {
+    width: auto;
+    height: auto;
+    flex: none;
+    gap: 0.45rem;
+    padding: 0.4rem 0.7rem;
+}
+
+.authButtonText > svg {
+    width: 1em;
+    height: 1em;
+}
+
+.requestedUserIndicator {
+    display: inline-flex;
+    width: auto;
+    min-width: 2.1rem;
+    height: 2.1rem;
+    padding: 0 0.6rem;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    border: var(--v-border);
+    border-radius: 1rem;
+    color: var(--v-text-color);
+    background-color: var(--v-button-bg);
+    font-size: 0.85rem;
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
+}
+
+.devNavigationToggle {
+    margin-left: auto;
+}
+
+.managerWorkspace {
+    display: flex;
+    min-width: 0;
+    min-height: 0;
+    flex: 1;
+    flex-direction: column;
+    overflow: hidden;
+    background-color: var(--v-bg);
+}
+
+.managerFormTabs.managerFormTabs,
+.managerFormTabs > div,
+.managerFormTabs button[data-active] {
+    background-color: var(--v-bg);
+}
+
+.themeToggle:hover,
+.authButton:hover,
+.systemMenuButton:hover,
+.systemMenuButton[aria-expanded="true"],
+.devNavigationToggle:hover,
+.devNavigationToggle:has(> input:checked) {
+    background-color: color-mix(in oklab, var(--v-bg-active), var(--v-bg-base) 72%);
+}
+
+.authButton:focus-visible,
+.systemMenuButton:focus-visible,
+.themeToggle:has(> input:focus-visible),
+.devNavigationToggle:has(> input:focus-visible) {
+    outline: 2px solid var(--v-bg-active);
+    outline-offset: 2px;
+}
+
+.themeToggle::before {
+    content: "\2600";
+}
+
+.devNavigationToggle::before {
+    content: "</>";
+    font-family: monospace;
+    opacity: 0.5;
+}
+
+.devNavigationToggle:has(> input:checked)::before {
+    opacity: 1;
+}
+
+:global(html:has(#themetoggle:checked)) .themeToggle::before {
+    content: "\263e";
+}
+
+.managerContent {
+    position: relative;
+    display: flex;
+    min-height: 0;
+    flex: 1;
+    overflow: hidden;
+}
+
+.longOperationContent {
+    display: contents;
+}
+
+.longOperationOverlay {
+    position: fixed;
+    z-index: 2147483647;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    cursor: wait;
+}
+
+.longOperationOverlay::after {
+    width: 3rem;
+    height: 3rem;
+    border: 0.35rem solid light-dark(rgb(0 0 0 / 18%), rgb(255 255 255 / 18%));
+    border-top-color: var(--v-bg-active);
+    border-radius: 50%;
+    content: "";
+    opacity: 0;
+    animation:
+        long-operation-spin 0.75s linear infinite,
+        long-operation-reveal 0s linear 0.3s forwards;
+}
+
+@keyframes long-operation-reveal {
+    to {
+        opacity: 1;
+    }
+}
+
+@keyframes long-operation-spin {
+    to {
+        transform: rotate(1turn);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .longOperationOverlay::after {
+        animation:
+            long-operation-spin 1.5s linear infinite,
+            long-operation-reveal 0s linear 0.3s forwards;
+    }
+}
+
+.workspaceSurface {
+    position: relative;
+    display: flex;
+    min-width: 0;
+    min-height: 0;
+    flex: 1;
+}
+
+.workspaceSurface:focus,
+.formWindow:focus {
+    outline: none;
+}
+
+.workspaceSurface[hidden] {
+    display: none;
+}
+
+.workspaceSurface > * {
+    min-width: 0;
+    flex: 1;
+}
+
+.formLock {
+    position: fixed;
+    background-color: light-dark(rgb(36 50 71 / 16%), color-mix(in oklab, #000, transparent 78%));
+    cursor: not-allowed;
+}
+
+.formWindow {
+    box-sizing: border-box;
+    position: fixed;
+    display: flex;
+    flex-direction: column;
+    width: max-content;
+    height: max-content;
+    min-height: 80px;
+    max-width: 100vw;
+    max-height: calc(100vh - 48px);
+    overflow: hidden;
+    isolation: isolate;
+    border: var(--v-border);
+    border-radius: 0.75rem;
+    box-shadow: 0 1.25rem 4rem light-dark(rgb(36 50 71 / 20%), color-mix(in oklab, #000, transparent 55%));
+    color: var(--v-text-color);
+    background-color: var(--v-bg-base);
+}
+
+.header {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    padding: 0.55rem 0.75rem;
+    border-bottom: var(--v-border);
+    background-color: color-mix(in oklab, var(--v-bg-base), transparent 18%);
+    cursor: move;
+    user-select: none;
+}
+
+.activeHeader {
+    background-color: color-mix(in oklab, var(--v-bg-active), var(--v-bg-base) 72%);
+}
+
+.header strong {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.windowControls {
+    display: flex;
+    flex: none;
+    gap: 0.125rem;
+}
+
+.windowControls button {
+    display: grid;
+    place-items: center;
+    width: 1.625rem;
+    height: 1.625rem;
+    padding: 0;
+    border: 0;
+    border-radius: 0.25rem;
+    background: var(--v-button-bg);
+    color: inherit;
+    font-size: 1.125rem;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.windowControls button:hover { background: var(--v-button-hover-bg); }
+.windowControls button:focus-visible { outline: 2px solid var(--v-focus-color); }
+
+@media (pointer: coarse) {
+    .windowControls button { width: 2.25rem; height: 2.25rem; }
+}
+
+.body {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    flex: 1 1 auto;
+    overflow: auto;
+    padding: 1rem;
+}
+
+.resizeHandle {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: 1rem;
+    height: 1rem;
+    cursor: nwse-resize;
+}
+
+.formWindow.maximizedWindow {
+    min-width: 0;
+    min-height: 0;
+    border-radius: 0;
+}
+
+.maximizedWindow > .header { flex-shrink: 0; cursor: default; }
+
+.formWindow.fullWindow {
+    margin: 0;
+    padding: 0;
+    gap: 0;
+}
+
+.fullWindow > .body {flex: 1; padding: 0;}
+.fullWindow > .body > * {box-sizing: border-box; width: 100%; max-width: none; min-width: 0;}
+
+@media (max-width: 48rem) {
+    .navigationPanel { width: 100%; }
+    .managerFormTabs button { white-space: nowrap; }
+}
+
+.copyStatus:not(:empty) {
+    position: fixed;
+    inset-inline-end: 1rem;
+    inset-block-start: 3rem;
+    z-index: 100;
+    padding: .35rem .7rem;
+    color: var(--v-text-color);
+    background: var(--v-bg);
+    border: 1px solid var(--v-border-color);
+    border-radius: .25rem;
+    pointer-events: none;
+}
+.copyStatus:empty { position: absolute; }

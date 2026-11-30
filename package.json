@@ -1,0 +1,148 @@
+{
+  "name": "typeser",
+  "version": "2.0.0-rc.1",
+  "description": "Open-source ERP platform with a transactional PostgreSQL ledger, typed TypeScript metadata and reactive multi-site applications",
+  "keywords": ["erp", "typescript", "postgresql", "ledger", "row-level-security", "inventory", "metadata"],
+  "license": "Apache-2.0",
+  "author": {
+    "name": "Mikhail Okhin",
+    "url": "https://www.linkedin.com/in/mikhail-okhin-109129148/"
+  },
+  "homepage": "https://typeser.com",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/tspoh/TypeSer.git"
+  },
+  "type": "module",
+  "private": true,
+  "workspaces": ["solutions.demo/empty_template"],
+  "bin": {"typeser": "./bin/typeser.mjs"},
+  "files": [
+    "NOTICE",
+    "docs/*.md",
+    "solutions.demo/demo_typeser/feature-excerpts.json",
+    "bin/typeser.mjs",
+    "dist/typeser-host.jar",
+    "dist/configuration-authoring.mjs",
+    "dist/vite-class-source.mjs",
+    "src/maven/parent.xml",
+    "src/maven/application-pom.xml",
+    "common-resources/typeser-demo-apps.json",
+    "solutions.demo/empty_template/{package.json,tsconfig.json,vite.config.mjs}",
+    "solutions.demo/{empty_template,demo_typeser}/*.{ts,tsx,css}",
+    "solutions.demo/{empty_template,demo_typeser}/{app,dba,integration,warehouse,forms,playback,triggers}/*.{ts,tsx,sql,css,html}",
+    "solutions.demo/{empty_template,demo_typeser}/templates/*.tsdoc.json",
+    "solutions.demo/{empty_template,demo_typeser}/sites/*/{md.tsx,md-forms.tsx,md-styles.module.css}",
+    "solutions.demo/{empty_template,demo_typeser}/sites/*/forms/*.tsx",
+    "solutions.demo/empty_template/app/public/favicon.ico",
+    "solutions.demo/demo_typeser/app/public/assets/**",
+    "solutions.demo/demo_typeser/{warehouse,integration}/public/*.{svg,ico,png,webmanifest}",
+    "solutions.demo/demo_typeser/app/public/*.{html,css,js,png,ico,svg,txt,xml,webmanifest}",
+    "src/java/**/*.java",
+    "src/auth",
+    "src/sql/**/*.sql",
+    "src/platform",
+    "src/tooling/configuration-sql-boundary.mjs",
+    "src/tooling/configuration-sql-boundary.d.mts",
+    "src/tooling/package-sources.mjs",
+    "src/tooling/package-sources.d.mts",
+    "src/tooling/application/*.mjs",
+    "tsconfig.consumer.json"
+  ],
+  "exports": {
+    ".": "./src/platform/metadata/metadata.ts",
+    "./spreadsheet": "./src/platform/spreadsheet/index.ts",
+    "./types": "./src/platform/types/types.ts",
+    "./app-manager": "./src/platform/runtime/app-manager.tsx",
+    "./launcher": "./src/platform/auth/launcher.ts",
+    "./ui": "./src/platform/ui/contracts/types-ui.ts",
+    "./ui-items": "./src/platform/ui/model/ui-items.tsx",
+    "./ui-enums": "./src/platform/ui/model/ui-enums.ts",
+    "./utils": "./src/platform/core/utils.ts",
+    "./commands": "./src/platform/ui/form/commands.ts",
+    "./ref": "./src/platform/runtime/impl-ref.ts",
+    "./query/dynamic-view": "./src/platform/query/dynamic-view.ts",
+    "./metadata/path": "./src/platform/metadata/metadata-path.ts",
+    "./key-names": "./src/platform/core/key-names.ts",
+    "./ui/decoration": "./src/platform/ui/field/decoration/Decoration.tsx",
+    "./styles/common.css": "./src/platform/styles/common-preload.css",
+    "./styles/corp.css": "./src/platform/styles/corp-preload.css",
+    "./local-runtime": "./src/tooling/application/host.mjs",
+    "./env": {"types": "./src/platform/globals.d.ts"},
+    "./tsconfig.json": "./tsconfig.consumer.json",
+    "./vite": {
+      "types": "./src/tooling/package-sources.d.mts",
+      "import": "./src/tooling/package-sources.mjs"
+    }
+  },
+  "scripts": {
+    "build:host": "node scripts/build-package-host.mjs",
+    "build:package-tools": "node scripts/build-package-tools.mjs",
+    "pack:release": "node scripts/pack-release.mjs",
+    "pack:create": "node scripts/pack-create.mjs",
+    "check:create": "node --experimental-test-module-mocks --test src/test/launcher/check-create-macos.mjs && node src/test/launcher/check-create-typeser.mjs",
+    "check:docs": "node scripts/check-public-docs.mjs",
+    "check:package": "node src/test/launcher/check-package-runtime.mjs",
+    "prepack": "npm run build:host && npm run build:package-tools",
+    "typeser": "node scripts/typeser.mjs",
+    "check-apps": "node scripts/typeser.mjs check",
+    "typecheck": "tsc --noEmit",
+    "check-assets": "node src/tooling/check-asset-imports.mjs",
+    "typecheck:tooling": "tsc --project tsconfig.node.json --noEmit",
+    "start-all": "node scripts/typeser.mjs start dev --all",
+    "start-empty": "node scripts/typeser.mjs start dev empty_template.app",
+    "start-empty-dba": "node scripts/typeser.mjs start dev empty_template.dba",
+    "start-empty-auth": "node scripts/typeser.mjs start dev empty_template.auth",
+    "build-empty": "node scripts/typeser.mjs build dev empty_template.app",
+    "start-demo": "node scripts/typeser.mjs start dev demo_typeser.app",
+    "start-demo-dba": "node scripts/typeser.mjs start dev demo_typeser.dba",
+    "start-demo-auth": "node scripts/typeser.mjs start dev demo_typeser.auth",
+    "build-demo": "node scripts/typeser.mjs build dev demo_typeser.app",
+    "check-source-layout": "node scripts/typeser.mjs tool check-source-layout"
+  },
+  "dependencies": {
+    "@babel/parser": "8.0.8",
+    "@fontsource/roboto": "5.3.0",
+    "@iconify-icons/bi": "^1.2.19",
+    "@iconify-icons/mdi": "^1.2.48",
+    "@iconify-icons/mdi-light": "^1.2.5",
+    "@iconify/react": "^6.0.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "terser": "5.51.2"
+  },
+  "peerDependencies": {
+    "@modelcontextprotocol/client": "2.3.0",
+    "@modelcontextprotocol/core": "2.3.0",
+    "@modelcontextprotocol/ext-apps": "2.0.3",
+    "qrcode": "1.5.4"
+  },
+  "peerDependenciesMeta": {
+    "@modelcontextprotocol/client": {
+      "optional": true
+    },
+    "@modelcontextprotocol/core": {
+      "optional": true
+    },
+    "@modelcontextprotocol/ext-apps": {
+      "optional": true
+    },
+    "qrcode": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.3.0",
+    "@modelcontextprotocol/core": "2.3.0",
+    "@modelcontextprotocol/ext-apps": "2.0.3",
+    "qrcode": "1.5.4",
+    "@jridgewell/trace-mapping": "0.3.31",
+    "@types/node": "^26.6.5",
+    "@types/qrcode": "1.5.6",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "typescript": "^7.0.2",
+    "unplugin-inline-const-enum": "^0.0.4",
+    "vite": "8.3.5"
+  }
+}

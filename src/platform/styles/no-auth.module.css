@@ -1,0 +1,31 @@
+.containerNotAuthorized {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    height: 100vh;
+    background-color: light-dark(#f9fafb, #111827);
+}
+
+.messageNotAuthorized {
+    font-size: 18px;
+    color: light-dark(#333333, #e5e7eb);
+    margin: 20px 0;
+    text-align: center;
+    max-width: 400px;
+}
+
+.buttonNotAuthorized {
+    padding: 10px 20px;
+    font-size: 16px;
+    font-weight: 500;
+    background-color: light-dark(#2563eb, #60a5fa);
+    color: light-dark(#ffffff, #0f172a);
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+}
+
+.buttonNotAuthorized:hover {
+    background-color: light-dark(#1e40af, #3b82f6);
+}

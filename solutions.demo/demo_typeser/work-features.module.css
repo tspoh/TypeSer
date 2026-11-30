@@ -1,0 +1,29 @@
+.entries {
+    min-height: 12rem;
+    flex: 1 1 16rem;
+    min-width: 0;
+}
+.report {
+    white-space: pre-line;
+    max-height: 12rem;
+    overflow: auto;
+}
+.lines {
+    min-width: min(100%, 36rem);
+    min-height: 8rem;
+    height: 11rem;
+}
+
+.stockLineArea {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 12rem;
+}
+
+.documentHeader {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+    gap: .4rem 1.25rem;
+    align-items: start;
+}

@@ -1,0 +1,447 @@
+
+
+
+
+
+import sku_stockTemplateSource from "../../templates/sku_stock.tsdoc.json?raw";
+
+
+
+
+/*<<MD*/
+import {attr_ref, attr_ref_list, attr_scalar, attr_scalar_ref_union, attr_standard, attr_table, md_accumulation_register, md_boolean, md_catalog, md_characteristic_type_plan, md_document, md_enum, md_independent_info_register, md_info_register, md_memory_object, md_metadata, md_number, md_scalar_ref_union, md_style, md_subsystem, md_template, md_trigger, sys_attribute_use, sys_bool, sys_data_time, sys_include_in_interface, sys_info_register_field_kind, sys_info_register_periodicity, sys_integer, sys_string, sys_string100, sys_timestamp, sys_trigger_type} from "src/platform/metadata/metadata";
+import type {Ref} from "src/platform/runtime/impl-ref";
+import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "src/platform/types/types";
+import {attr_list_wrapper, attr_table_wrapper} from "src/platform/metadata/tree-wrappers";
+import type {Sys_ui_event} from "src/platform/ui/contracts/types-ui";
+import mdStyles$ from "./md-styles.module.css";
+
+export type Configuration = typeof configuration
+export class configuration extends md_metadata {
+    static override get templates_$() { return {sku_stock_template$: sku_stock_template} as const }
+    static spec_$: any = {
+        staticFieldValues$: () => ({code$: 201, description$: "Demo application — Warehouse"} as const satisfies SpecStaticValues<Configuration>),
+        children$: () => ([
+            demo_subsystems,
+            low_stock,
+            sku_stock_template,
+            demo_stock_quantity,
+            demo_sku_property_value,
+            demo_stock_line,
+            demo_stock_balance_row,
+            demo_print_request,
+            demo_print_line,
+            demo_print_document,
+            demo_print_batch,
+            demo_stock_balance_input,
+            demo_stock_balance_result,
+            demo_warehouse_summary,
+            demo_warehouse_position,
+            demo_warehouse_entry,
+            demo_warehouse_overview,
+            demo_warehouse,
+            demo_uom,
+            demo_sku_kind,
+            demo_sku_kind_property,
+            demo_sku,
+            app_user,
+            demo_stock_document,
+            demo_stock_kind,
+            demo_sku_property,
+            demo_sku_minimum,
+            demo_sku_value,
+            demo_sku_stock,
+            trigger,
+        ] satisfies SpecChildren<Configuration>),
+    } as const satisfies MdModelClassSpec<Configuration>
+}
+
+export type Demo_subsystems = typeof demo_subsystems
+export class demo_subsystems extends md_subsystem {
+    declare static readonly warehouse$: demo_subsystems
+    declare static readonly stock_catalogs$: demo_subsystems
+    static spec_$: any = {
+        staticFieldValues$: () => ({code$: 2121, description$: "Demo sections"} as const satisfies SpecStaticValues<Demo_subsystems>),
+        values$: () => ({warehouse$: {description$: "Warehouse", navigation_text$: "Inventory, documents, catalogs and stock balances"}, stock_catalogs$: {description$: "Catalogs", navigation_text$: "SKUs, characteristics, attachments and permissions", parent$: demo_subsystems.warehouse$}} as const satisfies SpecValues<Demo_subsystems>),
+    } as const satisfies MdModelClassSpec<Demo_subsystems>
+}
+
+export type Low_stock = typeof low_stock
+export class low_stock extends md_style {
+    static spec_$: any = {
+        staticFieldValues$: () => ({class_name$: mdStyles$.low_stock, code$: 3483} as const satisfies SpecStaticValues<Low_stock>),
+    } as const satisfies MdModelClassSpec<Low_stock>
+}
+
+export type Sku_stock_template = typeof sku_stock_template
+export class sku_stock_template extends md_template {
+    static spec_$: any = {
+        staticFieldValues$: () => ({read_type$: demo_sku, code$: 3480, description$: "SKU stock"} as const satisfies SpecStaticValues<Sku_stock_template>),
+    } as const satisfies MdModelClassSpec<Sku_stock_template>
+    static source$(): unknown {return JSON.parse(sku_stockTemplateSource)}
+}
+
+export type Demo_stock_quantity = typeof demo_stock_quantity
+export class demo_stock_quantity extends md_number {
+    static spec_$: any = {
+        staticFieldValues$: () => ({digit_count$: 15, precision$: 3, code$: 3444, description$: "Stock quantity"} as const satisfies SpecStaticValues<Demo_stock_quantity>),
+    } as const satisfies MdModelClassSpec<Demo_stock_quantity>
+}
+
+export type Demo_sku_property_value = typeof demo_sku_property_value
+export class demo_sku_property_value extends md_scalar_ref_union {
+    declare static types$: (typeof sys_string | typeof sys_integer | typeof sys_bool)
+    static spec_$: any = {
+        staticFieldValues$: () => ({characteristic_string_types$: [], code$: 3445, description$: "Item property value"} as const satisfies SpecStaticValues<Demo_sku_property_value>),
+        types$: () => ([sys_string, sys_integer, sys_bool] as const satisfies SpecTypes<Demo_sku_property_value>),
+    } as const satisfies MdModelClassSpec<Demo_sku_property_value>
+}
+
+export type Demo_stock_line = typeof demo_stock_line
+export class demo_stock_line extends md_memory_object {
+    declare sku$: Ref<demo_sku>
+    declare quantity$: number
+    declare plan$: number
+    declare actual$: number
+    static spec_$: any = {
+        staticFieldValues$: () => ({code$: 3455, description$: "Warehouse document line"} as const satisfies SpecStaticValues<Demo_stock_line>),
+        instanceFields$: () => ({sku$: {role: attr_ref, type: demo_sku, code$: 1, description$: "SKU"}, quantity$: {role: attr_scalar, type: demo_stock_quantity, code$: 2, description$: "Quantity"}, plan$: {role: attr_scalar, type: demo_stock_quantity, code$: 3, description$: "Quantity plan"}, actual$: {role: attr_scalar, type: demo_stock_quantity, code$: 4, description$: "Quantity fact"}} as const satisfies SpecFields<Demo_stock_line>),
+    } as const satisfies MdModelClassSpec<Demo_stock_line>
+}
+
+export type Demo_stock_balance_row = typeof demo_stock_balance_row
+export class demo_stock_balance_row extends md_memory_object {
+    declare sku$: Ref<demo_sku>
+    declare sku_code$: number
+    declare uom$: Ref<demo_uom>
+    declare quantity$: number
+    declare folder$: Ref<demo_sku>
+    declare folder_row$: boolean
+    declare minimum$: number
+    declare has_minimum$: boolean
+    static spec_$: any = {
+        staticFieldValues$: () => ({code$: 3458, description$: "SKU stock row"} as const satisfies SpecStaticValues<Demo_stock_balance_row>),
+        instanceFields$: () => ({sku$: {role: attr_ref, type: demo_sku, code$: 1, description$: "SKU"}, sku_code$: {role: attr_scalar, type: sys_integer, code$: 2, description$: "SKU code"}, uom$: {role: attr_ref, type: demo_uom, code$: 3, description$: "Unit of measure"}, quantity$: {role: attr_scalar, type: demo_stock_quantity, code$: 4, description$: "Stock"}, folder$: {role: attr_ref, type: demo_sku, code$: 5, description$: "Parent folder"}, folder_row$: {role: attr_scalar, type: sys_bool, code$: 6, description$: "Folder"}, minimum$: {role: attr_scalar, type: demo_stock_quantity, code$: 7, description$: "Minimum stock"}, has_minimum$: {role: attr_scalar, type: sys_bool, code$: 8, description$: "Minimum is set"}} as const satisfies SpecFields<Demo_stock_balance_row>),
+    } as const satisfies MdModelClassSpec<Demo_stock_balance_row>
+}
+
+export type Demo_print_request = typeof demo_print_request
+export class demo_print_request extends md_memory_object {
+    declare documents$: attr_list_wrapper<typeof demo_stock_document>
+    static spec_$: any = {
+        staticFieldValues$: () => ({code$: 3472, description$: "Warehouse print request"} as const satisfies SpecStaticValues<Demo_print_request>),
+        instanceFields$: () => ({documents$: {role: attr_ref_list, type: demo_stock_document, code$: 1}} as const satisfies SpecFields<Demo_print_request>),
+    } as const satisfies MdModelClassSpec<Demo_print_request>
+}
+
+export type Demo_print_line = typeof demo_print_line
+export class demo_print_line extends md_memory_object {
+    declare sku$: Ref<demo_sku>
+    declare sku_code$: number
+    declare sku_name$: string
+    declare unit$: string
+    declare quantity$: number
+    declare plan$: number
+    declare actual$: number
+    static spec_$: any = {
+        staticFieldValues$: () => ({code$: 3473, description$: "Warehouse print line"} as const satisfies SpecStaticValues<Demo_print_line>),
+        instanceFields$: () => ({sku$: {role: attr_ref, type: demo_sku, code$: 1}, sku_code$: {role: attr_scalar, type: sys_integer, code$: 2}, sku_name$: {role: attr_scalar, type: sys_string, code$: 3}, unit$: {role: attr_scalar, type: sys_string, code$: 4}, quantity$: {role: attr_scalar, type: demo_stock_quantity, code$: 5}, plan$: {role: attr_scalar, type: demo_stock_quantity, code$: 6}, actual$: {role: attr_scalar, type: demo_stock_quantity, code$: 7}} as const satisfies SpecFields<Demo_print_line>),
+    } as const satisfies MdModelClassSpec<Demo_print_line>
+}
+
+export type Demo_print_document = typeof demo_print_document
+export class demo_print_document extends md_memory_object {
+    declare document_ref$: Ref<demo_stock_document>
+    declare kind_name$: string
+    declare number$: string
+    declare date$: Date
+    declare posted$: boolean
+    declare warehouse_name$: string
+    declare destination_name$: string
+    declare lines$: attr_table_wrapper<demo_print_line>
+    static spec_$: any = {
+        staticFieldValues$: () => ({code$: 3474, description$: "Warehouse print document"} as const satisfies SpecStaticValues<Demo_print_document>),
+        instanceFields$: () => ({document_ref$: {role: attr_ref, type: demo_stock_document, code$: 1}, kind_name$: {role: attr_scalar, type: sys_string, code$: 2}, number$: {role: attr_scalar, type: sys_string100, code$: 3}, date$: {role: attr_scalar, type: sys_data_time, code$: 4}, posted$: {role: attr_scalar, type: sys_bool, code$: 5}, warehouse_name$: {role: attr_scalar, type: sys_string, code$: 6}, destination_name$: {role: attr_scalar, type: sys_string, code$: 7}, lines$: {role: attr_table, type: demo_print_line, code$: 8}} as const satisfies SpecFields<Demo_print_document>),
+    } as const satisfies MdModelClassSpec<Demo_print_document>
+}
+
+export type Demo_print_batch = typeof demo_print_batch
+export class demo_print_batch extends md_memory_object {
+    declare documents$: attr_table_wrapper<demo_print_document>
+    static spec_$: any = {
+        staticFieldValues$: () => ({code$: 3475, description$: "Warehouse print batch"} as const satisfies SpecStaticValues<Demo_print_batch>),
+        instanceFields$: () => ({documents$: {role: attr_table, type: demo_print_document, code$: 1}} as const satisfies SpecFields<Demo_print_batch>),
+    } as const satisfies MdModelClassSpec<Demo_print_batch>
+}
+
+export type Demo_stock_balance_input = typeof demo_stock_balance_input
+export class demo_stock_balance_input extends md_memory_object {
+    declare warehouse$: Ref<demo_warehouse>
+    declare audit$: Ref<demo_stock_document>
+    declare as_of$: Date
+    static spec_$: any = {
+        staticFieldValues$: () => ({code$: 3459, description$: "Stock selection"} as const satisfies SpecStaticValues<Demo_stock_balance_input>),
+        instanceFields$: () => ({warehouse$: {role: attr_ref, type: demo_warehouse, code$: 1, description$: "Warehouse"}, audit$: {role: attr_ref, type: demo_stock_document, code$: 2, description$: "Exclude this audit"}, as_of$: {role: attr_scalar, type: sys_timestamp, code$: 3, description$: "Balance at"}} as const satisfies SpecFields<Demo_stock_balance_input>),
+    } as const satisfies MdModelClassSpec<Demo_stock_balance_input>
+}
+
+export type Demo_stock_balance_result = typeof demo_stock_balance_result
+export class demo_stock_balance_result extends md_memory_object {
+    declare rows$: attr_table_wrapper<demo_stock_balance_row>
+    static spec_$: any = {
+        staticFieldValues$: () => ({code$: 3460, description$: "Warehouse stock balances"} as const satisfies SpecStaticValues<Demo_stock_balance_result>),
+        instanceFields$: () => ({rows$: {role: attr_table, type: demo_stock_balance_row, code$: 1, description$: "Stock"}} as const satisfies SpecFields<Demo_stock_balance_result>),
+    } as const satisfies MdModelClassSpec<Demo_stock_balance_result>
+}
+
+export type Demo_warehouse_summary = typeof demo_warehouse_summary
+export class demo_warehouse_summary extends md_memory_object {
+    declare warehouse$: Ref<demo_warehouse>
+    declare label$: string
+    declare public$: boolean
+    declare items$: number
+    declare shortages$: number
+    declare documents$: number
+    static spec_$: any = {
+        staticFieldValues$: () => ({code$: 3486, description$: "Warehouse summary"} as const satisfies SpecStaticValues<Demo_warehouse_summary>),
+        instanceFields$: () => ({warehouse$: {role: attr_ref, type: demo_warehouse, code$: 1}, label$: {role: attr_scalar, type: sys_string100, code$: 2}, public$: {role: attr_scalar, type: sys_bool, code$: 3}, items$: {role: attr_scalar, type: sys_integer, code$: 4}, shortages$: {role: attr_scalar, type: sys_integer, code$: 5}, documents$: {role: attr_scalar, type: sys_integer, code$: 6}} as const satisfies SpecFields<Demo_warehouse_summary>),
+    } as const satisfies MdModelClassSpec<Demo_warehouse_summary>
+}
+
+export type Demo_warehouse_position = typeof demo_warehouse_position
+export class demo_warehouse_position extends md_memory_object {
+    declare sku$: Ref<demo_sku>
+    declare label$: string
+    declare unit$: string
+    declare quantity$: number
+    declare minimum$: number
+    declare has_minimum$: boolean
+    static spec_$: any = {
+        staticFieldValues$: () => ({code$: 3487, description$: "Warehouse position"} as const satisfies SpecStaticValues<Demo_warehouse_position>),
+        instanceFields$: () => ({sku$: {role: attr_ref, type: demo_sku, code$: 1}, label$: {role: attr_scalar, type: sys_string100, code$: 2}, unit$: {role: attr_scalar, type: sys_string100, code$: 3}, quantity$: {role: attr_scalar, type: demo_stock_quantity, code$: 4}, minimum$: {role: attr_scalar, type: demo_stock_quantity, code$: 5}, has_minimum$: {role: attr_scalar, type: sys_bool, code$: 6}} as const satisfies SpecFields<Demo_warehouse_position>),
+    } as const satisfies MdModelClassSpec<Demo_warehouse_position>
+}
+
+export type Demo_warehouse_entry = typeof demo_warehouse_entry
+export class demo_warehouse_entry extends md_memory_object {
+    declare document$: Ref<demo_stock_document>
+    declare number$: string
+    declare kind$: string
+    declare date$: Date
+    declare warehouse$: string
+    declare destination$: string
+    declare posted$: boolean
+    declare label$: string
+    declare quantity$: number
+    static spec_$: any = {
+        staticFieldValues$: () => ({code$: 3488, description$: "Warehouse entry"} as const satisfies SpecStaticValues<Demo_warehouse_entry>),
+        instanceFields$: () => ({document$: {role: attr_ref, type: demo_stock_document, code$: 1}, number$: {role: attr_scalar, type: sys_string100, code$: 2}, kind$: {role: attr_scalar, type: sys_string100, code$: 3}, date$: {role: attr_scalar, type: sys_timestamp, code$: 4}, warehouse$: {role: attr_scalar, type: sys_string100, code$: 5}, destination$: {role: attr_scalar, type: sys_string100, code$: 6}, posted$: {role: attr_scalar, type: sys_bool, code$: 7}, label$: {role: attr_scalar, type: sys_string100, code$: 8}, quantity$: {role: attr_scalar, type: demo_stock_quantity, code$: 9}} as const satisfies SpecFields<Demo_warehouse_entry>),
+    } as const satisfies MdModelClassSpec<Demo_warehouse_entry>
+}
+
+export type Demo_warehouse_overview = typeof demo_warehouse_overview
+export class demo_warehouse_overview extends md_memory_object {
+    declare warehouses$: attr_table_wrapper<demo_warehouse_summary>
+    declare positions$: attr_table_wrapper<demo_warehouse_position>
+    declare documents$: attr_table_wrapper<demo_warehouse_entry>
+    declare movements$: attr_table_wrapper<demo_warehouse_entry>
+    static spec_$: any = {
+        staticFieldValues$: () => ({code$: 3489, description$: "Warehouse overview"} as const satisfies SpecStaticValues<Demo_warehouse_overview>),
+        instanceFields$: () => ({warehouses$: {role: attr_table, type: demo_warehouse_summary, code$: 1}, positions$: {role: attr_table, type: demo_warehouse_position, code$: 2}, documents$: {role: attr_table, type: demo_warehouse_entry, code$: 3}, movements$: {role: attr_table, type: demo_warehouse_entry, code$: 4}} as const satisfies SpecFields<Demo_warehouse_overview>),
+    } as const satisfies MdModelClassSpec<Demo_warehouse_overview>
+}
+
+export type Demo_warehouse = typeof demo_warehouse
+export class demo_warehouse extends md_catalog {
+    declare description$: string
+    declare code$: string
+    declare parent$: Ref<demo_warehouse>
+    declare is_group$: boolean
+    declare is_deleted$: boolean
+    declare public$: boolean
+    declare static readonly operations$: demo_warehouse
+    declare static readonly north$: demo_warehouse
+    declare static readonly south$: demo_warehouse
+    declare static readonly west$: demo_warehouse
+    declare static readonly east$: demo_warehouse
+    static spec_$: any = {
+        staticFieldValues$: () => ({include_in_interface$: sys_include_in_interface.yes$, sub_system$: demo_subsystems.stock_catalogs$, route_path$: "warehouses", navigation_text$: "Warehouse folder hierarchy, public and private locations", code$: 3446, description$: "Warehouses"} as const satisfies SpecStaticValues<Demo_warehouse>),
+        instanceFields$: () => ({description$: {role: attr_standard, type: sys_string100, description$: "Warehouse or department", included_in_representation$: true}, code$: {role: attr_standard, type: sys_string100, description$: "Document prefix"}, parent$: {role: attr_standard, type: demo_warehouse, description$: "Department"}, is_group$: {role: attr_standard, type: sys_bool, description$: "Department folder"}, is_deleted$: {role: attr_standard, type: sys_bool, description$: "Marked for deletion"}, public$: {role: attr_scalar, type: sys_bool, code$: 1, description$: "Public warehouse", use_for$: sys_attribute_use.for_folder_and_item$}} as const satisfies SpecFields<Demo_warehouse>),
+        values$: () => ({operations$: {ref$: 1}, north$: {ref$: 2}, south$: {ref$: 3}, west$: {ref$: 4}, east$: {ref$: 5}} as const satisfies SpecValues<Demo_warehouse>),
+    } as const satisfies MdModelClassSpec<Demo_warehouse>
+}
+
+export type Demo_uom = typeof demo_uom
+export class demo_uom extends md_catalog {
+    declare description$: string
+    declare code$: string
+    declare is_deleted$: boolean
+    declare static readonly kg$: demo_uom
+    declare static readonly box$: demo_uom
+    declare static readonly piece$: demo_uom
+    static spec_$: any = {
+        staticFieldValues$: () => ({include_in_interface$: sys_include_in_interface.yes$, sub_system$: demo_subsystems.stock_catalogs$, route_path$: "units-of-measure", navigation_text$: "Units and typed SKU references", code$: 3447, description$: "Units of measure"} as const satisfies SpecStaticValues<Demo_uom>),
+        instanceFields$: () => ({description$: {role: attr_standard, type: sys_string100, description$: "Unit of measure", included_in_representation$: true}, code$: {role: attr_standard, type: sys_string100, description$: "Symbol"}, is_deleted$: {role: attr_standard, type: sys_bool, description$: "Marked for deletion"}} as const satisfies SpecFields<Demo_uom>),
+        values$: () => ({kg$: {ref$: 1}, box$: {ref$: 2}, piece$: {ref$: 3}} as const satisfies SpecValues<Demo_uom>),
+    } as const satisfies MdModelClassSpec<Demo_uom>
+}
+
+export type Demo_sku_kind = typeof demo_sku_kind
+export class demo_sku_kind extends md_catalog {
+    declare description$: string
+    declare static readonly ingredient$: demo_sku_kind
+    declare static readonly product$: demo_sku_kind
+    declare static readonly material$: demo_sku_kind
+    declare static readonly good$: demo_sku_kind
+    static spec_$: any = {
+        staticFieldValues$: () => ({include_in_interface$: sys_include_in_interface.yes$, sub_system$: demo_subsystems.stock_catalogs$, route_path$: "item-kinds", navigation_text$: "Item classification, properties by kind", code$: 3448, description$: "Item kinds"} as const satisfies SpecStaticValues<Demo_sku_kind>),
+        instanceFields$: () => ({description$: {role: attr_standard, type: sys_string100, description$: "Item kind", included_in_representation$: true}} as const satisfies SpecFields<Demo_sku_kind>),
+        values$: () => ({ingredient$: {ref$: 1}, product$: {ref$: 2}, material$: {ref$: 3}, good$: {ref$: 4}} as const satisfies SpecValues<Demo_sku_kind>),
+    } as const satisfies MdModelClassSpec<Demo_sku_kind>
+}
+
+export type Demo_sku_kind_property = typeof demo_sku_kind_property
+export class demo_sku_kind_property extends md_catalog {
+    declare description$: string
+    declare owner$: Ref<demo_sku_kind>
+    declare property$: Ref<demo_sku_property>
+    declare static readonly ingredient_life$: demo_sku_kind_property
+    declare static readonly product_origin$: demo_sku_kind_property
+    declare static readonly product_organic$: demo_sku_kind_property
+    static spec_$: any = {
+        staticFieldValues$: () => ({include_in_interface$: sys_include_in_interface.yes$, sub_system$: demo_subsystems.stock_catalogs$, route_path$: "item-kind-properties", navigation_text$: "Item kind membership, reference picker", code$: 3450, description$: "Properties by item kind"} as const satisfies SpecStaticValues<Demo_sku_kind_property>),
+        instanceFields$: () => ({description$: {role: attr_standard, type: sys_string100, description$: "Assignment name", included_in_representation$: true}, owner$: {role: attr_standard, type: demo_sku_kind, description$: "Item kind"}, property$: {role: attr_ref, type: demo_sku_property, code$: 1, description$: "Property"}} as const satisfies SpecFields<Demo_sku_kind_property>),
+        values$: () => ({ingredient_life$: {ref$: 1}, product_origin$: {ref$: 2}, product_organic$: {ref$: 3}} as const satisfies SpecValues<Demo_sku_kind_property>),
+        static$: () => ({default_list_group_fields_$: () => [demo_sku_kind_property.fields_$.owner$]} as const satisfies SpecStatic<Demo_sku_kind_property>)
+    } as const satisfies MdModelClassSpec<Demo_sku_kind_property>
+}
+
+export type Demo_sku = typeof demo_sku
+export class demo_sku extends md_catalog {
+    declare description$: string
+    declare code$: number
+    declare parent$: Ref<demo_sku>
+    declare is_group$: boolean
+    declare is_deleted$: boolean
+    declare kind$: Ref<demo_sku_kind>
+    declare uom$: Ref<demo_uom>
+    declare static readonly pantry$: demo_sku
+    declare static readonly supplies$: demo_sku
+    declare static readonly oats$: demo_sku
+    declare static readonly tea$: demo_sku
+    declare static readonly carton$: demo_sku
+    static spec_$: any = {
+        staticFieldValues$: () => ({object_presentation$: "SKU", include_in_interface$: sys_include_in_interface.yes$, sub_system$: demo_subsystems.stock_catalogs$, characteristic_columns$: true, route_path$: "items", navigation_text$: "Hierarchy groups and items, runtime characteristics, tree filter", code$: 3451, description$: "Items (SKUs)"} as const satisfies SpecStaticValues<Demo_sku>),
+        instanceFields$: () => ({description$: {role: attr_standard, type: sys_string100, description$: "Item name", included_in_representation$: true}, code$: {role: attr_standard, type: sys_integer, description$: "SKU code"}, parent$: {role: attr_standard, type: demo_sku, description$: "Item folder"}, is_group$: {role: attr_standard, type: sys_bool, description$: "Folder"}, is_deleted$: {role: attr_standard, type: sys_bool, description$: "Marked for deletion"}, kind$: {role: attr_ref, type: demo_sku_kind, code$: 1, description$: "Item kind"}, uom$: {role: attr_ref, type: demo_uom, code$: 2, description$: "Unit of measure"}} as const satisfies SpecFields<Demo_sku>),
+        values$: () => ({pantry$: {ref$: 1}, supplies$: {ref$: 2}, oats$: {ref$: 3}, tea$: {ref$: 4}, carton$: {ref$: 5}} as const satisfies SpecValues<Demo_sku>),
+    } as const satisfies MdModelClassSpec<Demo_sku>
+}
+
+export type App_user = typeof app_user
+export class app_user extends md_catalog {
+    declare description$: string
+    static spec_$: any = {
+        staticFieldValues$: () => ({include_in_interface$: sys_include_in_interface.no$, code$: 1, description$: "Application user"} as const satisfies SpecStaticValues<App_user>),
+        instanceFields$: () => ({description$: {role: attr_standard, type: sys_string100}} as const satisfies SpecFields<App_user>),
+    } as const satisfies MdModelClassSpec<App_user>
+}
+
+export type Demo_stock_document = typeof demo_stock_document
+export class demo_stock_document extends md_document {
+    declare code$: string
+    declare date$: Date
+    declare is_deleted$: boolean
+    declare kind$: Ref<demo_stock_kind>
+    declare warehouse$: Ref<demo_warehouse>
+    declare destination$: Ref<demo_warehouse>
+    declare posted$: boolean
+    declare lines$: attr_table_wrapper<demo_stock_line>
+    static spec_$: any = {
+        staticFieldValues$: () => ({include_in_interface$: sys_include_in_interface.no$, route_path$: "warehouse-documents", code$: 3456, description$: "Warehouse document"} as const satisfies SpecStaticValues<Demo_stock_document>),
+        instanceFields$: () => ({code$: {role: attr_standard, type: sys_string100, description$: "Document number"}, date$: {role: attr_standard, type: sys_data_time, description$: "Date"}, is_deleted$: {role: attr_standard, type: sys_bool, description$: "Marked for deletion"}, kind$: {role: attr_ref, type: demo_stock_kind, code$: 1, description$: "Document type"}, warehouse$: {role: attr_ref, type: demo_warehouse, code$: 2, description$: "Warehouse"}, destination$: {role: attr_ref, type: demo_warehouse, code$: 3, description$: "To warehouse"}, posted$: {role: attr_scalar, type: sys_bool, code$: 4, description$: "Posted"}, lines$: {role: attr_table, type: demo_stock_line, code$: 5, description$: "Items"}} as const satisfies SpecFields<Demo_stock_document>),
+    } as const satisfies MdModelClassSpec<Demo_stock_document>
+}
+
+export type Demo_stock_kind = typeof demo_stock_kind
+export class demo_stock_kind extends md_enum {
+    declare description$: string
+    declare static readonly receipt$: demo_stock_kind
+    declare static readonly expense$: demo_stock_kind
+    declare static readonly transfer$: demo_stock_kind
+    declare static readonly audit$: demo_stock_kind
+    declare static readonly minimum$: demo_stock_kind
+    static spec_$: any = {
+        staticFieldValues$: () => ({code$: 3454, description$: "Warehouse document type"} as const satisfies SpecStaticValues<Demo_stock_kind>),
+        instanceFields$: () => ({description$: {role: attr_standard, type: sys_string100}} as const satisfies SpecFields<Demo_stock_kind>),
+        values$: () => ({receipt$: {ref$: 1, description$: "Goods receipt"}, expense$: {ref$: 2, description$: "Goods expense"}, transfer$: {ref$: 3, description$: "Transfer between warehouses"}, audit$: {ref$: 4, description$: "Warehouse audit"}, minimum$: {ref$: 5, description$: "Minimum stock level"}} as const satisfies SpecValues<Demo_stock_kind>),
+    } as const satisfies MdModelClassSpec<Demo_stock_kind>
+}
+
+export type Demo_sku_property = typeof demo_sku_property
+export class demo_sku_property extends md_characteristic_type_plan {
+    declare description$: string
+    declare type$: typeof sys_string | typeof sys_integer | typeof sys_bool
+    declare static readonly shelf_life$: demo_sku_property
+    declare static readonly origin$: demo_sku_property
+    declare static readonly organic$: demo_sku_property
+    static spec_$: any = {
+        staticFieldValues$: () => ({include_in_interface$: sys_include_in_interface.yes$, sub_system$: demo_subsystems.stock_catalogs$, route_path$: "item-properties", navigation_text$: "Runtime characteristics, typed property definitions", code$: 3449, description$: "Item properties"} as const satisfies SpecStaticValues<Demo_sku_property>),
+        instanceFields$: () => ({description$: {role: attr_standard, type: sys_string100, description$: "Property", included_in_representation$: true}, type$: {role: attr_standard, type: demo_sku_property_value, description$: "Value type"}} as const satisfies SpecFields<Demo_sku_property>),
+        values$: () => ({shelf_life$: {ref$: 1}, origin$: {ref$: 2}, organic$: {ref$: 3}} as const satisfies SpecValues<Demo_sku_property>),
+    } as const satisfies MdModelClassSpec<Demo_sku_property>
+}
+
+export type Demo_sku_minimum = typeof demo_sku_minimum
+export class demo_sku_minimum extends md_info_register {
+    declare active$: boolean
+    declare rn$: number
+    declare period$: Date
+    declare recorder$: Ref<demo_stock_document>
+    declare warehouse$: Ref<demo_warehouse>
+    declare sku$: Ref<demo_sku>
+    declare minimum$: number
+    static spec_$: any = {
+        staticFieldValues$: () => ({route_path$: "-", periodicity$: sys_info_register_periodicity.day$, enable_totals_slice_last$: true, code$: 3484, description$: "Minimum stock by warehouse and SKU"} as const satisfies SpecStaticValues<Demo_sku_minimum>),
+        instanceFields$: () => ({active$: {role: attr_standard, type: sys_bool}, rn$: {role: attr_standard, type: sys_integer}, period$: {role: attr_standard, type: sys_timestamp}, recorder$: {role: attr_standard, type: demo_stock_document}, warehouse$: {role: attr_ref, type: demo_warehouse, code$: 1, description$: "Warehouse", info_register_kind$: sys_info_register_field_kind.dimension$}, sku$: {role: attr_ref, type: demo_sku, code$: 2, description$: "SKU", info_register_kind$: sys_info_register_field_kind.dimension$}, minimum$: {role: attr_scalar, type: demo_stock_quantity, code$: 3, description$: "Minimum stock", info_register_kind$: sys_info_register_field_kind.resource$}} as const satisfies SpecFields<Demo_sku_minimum>),
+    } as const satisfies MdModelClassSpec<Demo_sku_minimum>
+}
+
+export type Demo_sku_value = typeof demo_sku_value
+export class demo_sku_value extends md_independent_info_register {
+    declare sku$: Ref<demo_sku>
+    declare property$: Ref<demo_sku_property>
+    declare value$: U<typeof demo_sku_property_value>
+    static spec_$: any = {
+        staticFieldValues$: () => ({route_path$: "sku-property-values", include_in_interface$: sys_include_in_interface.no$, code$: 3452, description$: "Item property values"} as const satisfies SpecStaticValues<Demo_sku_value>),
+        instanceFields$: () => ({sku$: {role: attr_ref, type: demo_sku, code$: 1, description$: "SKU", info_register_kind$: sys_info_register_field_kind.dimension$}, property$: {role: attr_ref, type: demo_sku_property, code$: 2, description$: "Property", info_register_kind$: sys_info_register_field_kind.dimension$}, value$: {role: attr_scalar_ref_union, type: demo_sku_property_value, code$: 3, description$: "Value", info_register_kind$: sys_info_register_field_kind.resource$}} as const satisfies SpecFields<Demo_sku_value>),
+    } as const satisfies MdModelClassSpec<Demo_sku_value>
+    static readonly characteristic_editor_$ = () => ({property$: demo_sku_value.fields_$.property$, value$: demo_sku_value.fields_$.value$})
+}
+
+export type Demo_sku_stock = typeof demo_sku_stock
+export class demo_sku_stock extends md_accumulation_register {
+    declare is_debit$: boolean
+    declare active$: boolean
+    declare rn$: number
+    declare period$: Date
+    declare recorder$: Ref<demo_stock_document>
+    declare warehouse$: Ref<demo_warehouse>
+    declare sku$: Ref<demo_sku>
+    declare quantity$: number
+    static spec_$: any = {
+        staticFieldValues$: () => ({route_path$: "stock-movements", include_in_interface$: sys_include_in_interface.yes$, sub_system$: demo_subsystems.warehouse$, navigation_text$: "Accumulation register ledger, recorder drill-down", code$: 3457, description$: "Stock movements"} as const satisfies SpecStaticValues<Demo_sku_stock>),
+        instanceFields$: () => ({is_debit$: {role: attr_standard, type: md_boolean}, active$: {role: attr_standard, type: sys_bool}, rn$: {role: attr_standard, type: sys_integer}, period$: {role: attr_standard, type: sys_timestamp}, recorder$: {role: attr_standard, type: demo_stock_document, description$: "Document"}, warehouse$: {role: attr_ref, type: demo_warehouse, code$: 1, description$: "Warehouse", info_register_kind$: sys_info_register_field_kind.dimension$}, sku$: {role: attr_ref, type: demo_sku, code$: 2, description$: "SKU", info_register_kind$: sys_info_register_field_kind.dimension$}, quantity$: {role: attr_scalar, type: demo_stock_quantity, code$: 3, description$: "Quantity", info_register_kind$: sys_info_register_field_kind.resource$}} as const satisfies SpecFields<Demo_sku_stock>),
+    } as const satisfies MdModelClassSpec<Demo_sku_stock>
+}
+
+export type Trigger = typeof trigger
+export class trigger extends md_trigger {
+    declare static readonly demo_stock_print$: trigger & {readonly in_type$: typeof demo_print_request; readonly out_type$: typeof demo_print_batch}
+    declare static readonly demo_warehouse_overview$: trigger & {readonly in_type$: typeof demo_stock_balance_input; readonly out_type$: typeof demo_warehouse_overview}
+    declare static readonly demo_stock_balance$: trigger & {readonly in_type$: typeof demo_stock_balance_input; readonly out_type$: typeof demo_stock_balance_result}
+    static spec_$: any = {
+        staticFieldValues$: () => ({code$: 203, description$: "Configuration triggers"} as const satisfies SpecStaticValues<Trigger>),
+        values$: () => ({demo_stock_print$: {code$: 121, trigger_type$: sys_trigger_type.custom_trigger$, event_source$: [], in_type$: demo_print_request, out_type$: demo_print_batch, handler$: ""}, demo_warehouse_overview$: {code$: 124, trigger_type$: sys_trigger_type.custom_trigger$, event_source$: [], in_type$: demo_stock_balance_input, out_type$: demo_warehouse_overview, handler$: ""}, demo_stock_balance$: {code$: 116, trigger_type$: sys_trigger_type.custom_trigger$, event_source$: [], in_type$: demo_stock_balance_input, out_type$: demo_stock_balance_result, handler$: ""}} as const satisfies SpecValues<Trigger>),
+    } as const satisfies MdModelClassSpec<Trigger>
+}
+/*MD>>*/

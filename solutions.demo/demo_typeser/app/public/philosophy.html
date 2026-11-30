@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta id="theme-color-dark" name="theme-color" content="#101a2b" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f6f8fc">
+  <title>How TypeSer works</title>
+  <script src="./typeser-theme.js"></script>
+  <link rel="stylesheet" href="./typeser-v2.css">
+
+  <meta name="description" content="Why the ledger, access policies and reference types live in PostgreSQL, and how developers and coding agents verify changes.">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="TypeSer">
+  <meta property="og:title" content="How TypeSer works">
+  <meta property="og:description" content="Why the ledger, access policies and reference types live in PostgreSQL, and how developers and coding agents verify changes.">
+  <meta property="og:url" content="https://typeser.com/philosophy.html">
+  <meta property="og:image" content="https://typeser.com/og-typeser.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="TypeSer connects the TypeScript model, PostgreSQL ledger and reactive UI.">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="How TypeSer works">
+  <meta name="twitter:description" content="Why the ledger, access policies and reference types live in PostgreSQL, and how developers and coding agents verify changes.">
+  <meta name="twitter:image" content="https://typeser.com/og-typeser.png">
+  <link rel="canonical" href="https://typeser.com/philosophy.html">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="manifest" href="/site.webmanifest">
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="masthead">
+    <nav class="wrap" aria-label="Main navigation">
+      <a class="brand" href="./" aria-label="TypeSer home"><picture><source type="image/webp" srcset="./assets/typeser-mark.webp"><img class="mark" src="./typeser-mark.png" width="32" height="32" alt=""></picture>TypeSer</a>
+      <div class="nav-links"><a href="https://github.com/tspoh/TypeSer">GitHub</a>
+        <a href="https://www.linkedin.com/in/mikhail-okhin-109129148/" target="_blank" rel="noopener">LinkedIn</a>
+        <a href="./#example">Examples</a>
+        <a href="./philosophy.html" aria-current="page">Philosophy</a>
+        <a href="/home">Live demo</a>
+        <button type="button" class="theme-toggle" id="theme-toggle" hidden>
+          <span id="theme-symbol" aria-hidden="true">☾</span><span id="theme-label">Dark theme</span>
+        </button>
+      </div>
+    </nav>
+  </header>
+  <main id="content">
+    <article class="wrap prose">
+      <p class="eyebrow">Platform philosophy</p>
+      <h1>TypeSer Philosophy</h1>
+      <p class="lead">A warehouse team can change its screens often. A receipt posted last month must still explain today’s stock. TypeSer keeps those accounting rules in PostgreSQL and the application model in TypeScript, where both can be reviewed.</p>
+
+      <section aria-labelledby="ledger">
+        <h2 id="ledger">Why a transactional ledger core?</h2>
+        <p>ChatGPT Sites, Lovable and Bolt can take a dashboard or lightweight application from a prompt to a hosted preview. When the same application starts accepting concurrent stock movements, its developers also need a durable record of what changed, who could change it and how corrections affect earlier transactions.</p>
+        <p>In the Warehouse demo, correcting a posted receipt replaces its movements. PostgreSQL commits the new movements and register totals together. A dated service target can change in February while a January report still reads the value in force at the time. The back office and warehouse portal read the same records. <a href="https://github.com/tspoh/TypeSer/blob/main/docs/registers-and-queries.md">Registers and queries</a></p>
+      </section>
+
+      <section aria-labelledby="primitives">
+        <h2 id="primitives">How the model changes on live data</h2>
+        <p>Catalogs, documents and fields have stable numeric codes. Rename a table or column in the model, keep its code and update the application code that refers to its old name. <strong>Save to PG</strong> matches the existing storage by code and renames it in place. A structural change copies rows into a shadow table, converts supported values and checks constraints before switching over. A conversion failure or key collision rolls back the transaction. <a href="https://github.com/tspoh/TypeSer/blob/main/docs/source-authoring.md#run-from-node">Source and publication workflow</a></p>
+        <p>For changes made in the Configurator, <strong>Save to TS</strong> writes the metadata and forms back to source for Git review. <strong>Save Sites</strong> generates a TypeScript projection for each site. A portal importing an ERP-only type from its projection gets a compiler error. Each site builds its own browser bundle. Application SQL stays on the server.</p>
+      </section>
+
+      <section aria-labelledby="postgres">
+        <h2 id="postgres">Why rules and permissions live in PostgreSQL</h2>
+        <p>The <strong>dollar sign</strong> marks TypeScript properties eligible for production minification. In source, <code>destination$</code> has the same name in the form, the model and the PostgreSQL column. Its type is a reference to a warehouse. A SQL client can inspect the corresponding UUID domain on the stored column. <a href="https://github.com/tspoh/TypeSer/blob/main/docs/architecture.md">Model and types</a></p>
+        <p>The database checks access for the current user and validates a document when it is written. A form, an HTTP endpoint and an MCP tool use the same row-level policies. The Java host serves the sites, authenticates sessions and transports calls. An application can add a JVM module when it needs one. <a href="https://github.com/tspoh/TypeSer/blob/main/docs/sql-triggers-and-rls.md">Triggers and row-level security</a></p>
+      </section>
+
+      <section aria-labelledby="ax">
+        <h2 id="ax">How developers and coding agents verify a change</h2>
+        <p>A coding agent can draft a form quickly. A reviewer still needs to know whether reposting it twice counts stock twice, or whether the warehouse portal can open another warehouse’s documents. Metadata, TSX forms and SQL handlers live in Git. A developer can inspect that same model in the Configurator.</p>
+        <p>The TypeScript compiler checks references, Save to PG checks the live schema, and database tests exercise posting and access under a selected role. These checks work for a change written by a developer or an agent. <a href="https://github.com/tspoh/TypeSer/blob/main/docs/getting-started.md">Getting started</a></p>
+      </section>
+
+      <section aria-labelledby="open-source">
+        <h2 id="open-source">Code and data ownership</h2>
+        <p>The TypeSer core uses the Apache 2.0 license. Your team owns its application sources and can operate the PostgreSQL database on its own infrastructure. A permitted SQL or BI client can query the tables, indexes and views directly, including after the front end has been retired. <a href="https://github.com/tspoh/TypeSer/blob/main/LICENSE">License</a> · <a href="https://github.com/tspoh/TypeSer/blob/main/docs/faq.md">Frequently asked questions</a></p>
+      </section>
+
+      <div class="prose-actions">
+        <a class="button" href="/home">Open the live demo</a>
+        <a class="text-link" href="./">← Back to TypeSer home</a>
+      </div>
+    </article>
+  </main>
+  <footer><div class="wrap"><span><a href="./">TypeSer</a> · Philosophy</span><span>Apache 2.0 · <a href="https://github.com/tspoh/TypeSer">GitHub</a> <a href="https://www.npmjs.com/package/typeser">npm</a> <a href="https://github.com/tspoh/TypeSer/blob/main/docs/faq.md">FAQ</a> <a href="https://www.linkedin.com/in/mikhail-okhin-109129148/" target="_blank" rel="noopener">LinkedIn</a></span></div></footer>
+</body>
+</html>

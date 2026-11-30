@@ -1,0 +1,211 @@
+import assert from "node:assert/strict"
+import {readFileSync} from "node:fs"
+import {stripTypeScriptTypes} from "node:module"
+import {parse} from "@babel/parser"
+
+function functionSource$(file$, name$) {
+    const source$ = readFileSync(file$, "utf8")
+    const declaration$ = parse(source$, {sourceType: "module", plugins: ["typescript", "jsx"]}).program.body
+        .map(node$ => node$.type === "ExportNamedDeclaration" ? node$.declaration : node$)
+        .find(node$ => node$?.type === "FunctionDeclaration" && node$.id.name === name$)
+    assert.ok(declaration$, "Exercise the implementation of " + name$)
+    return stripTypeScriptTypes(source$.slice(declaration$.start, declaration$.end)) + "\nreturn " + name$
+}
+
+async function checkCharacteristicValueEditor$() {
+    class DefinitionRef$ {
+        requests$ = []
+        metadata_$ = {empty_value_$: undefined}
+
+        get_object_$() {
+            return new Promise((resolve$, reject$) => this.requests$.push({resolve$, reject$}))
+        }
+    }
+
+    const isRef$ = value$ => value$ instanceof DefinitionRef$
+    const bind$ = new Function("isRef$", functionSource$("src/platform/ui/form/system-forms.tsx", "bindCharacteristicValueInput$"))(isRef$)
+    class Register$ {}
+    class ObjectValueDraft$ { static fields_$ = {value$: {}} }
+    const ownerChoice$ = new Function("md_independent_info_register", "sys_ui_characteristic_value_draft", "isRef$", "metadataPathFromParts$",
+        functionSource$("src/platform/runtime/choice-parameters.ts", "characteristicOwnerChoice$"))(Register$, ObjectValueDraft$, isRef$, parts$ => parts$)
+    const first$ = new DefinitionRef$()
+    const second$ = new DefinitionRef$()
+    const numericType$ = class Quantity$ {}
+    const choicesType$ = class Choices$ { static fields_$ = {owner$: {name$: "owner$"}} }
+    const binding$ = {property$: {name$: "property$"}, value$: {name$: "value$"}, choices_type$: choicesType$}
+    class PropertyValues$ extends Register$ { static characteristic_editor_$() { return binding$ } }
+    const draft$ = {property$: first$, value$: 2, metadata_$: PropertyValues$}
+    const input$ = {}
+    const propertyPath$ = {property$: true}
+    const lifecycle$ = new AbortController()
+    let change$
+    bind$({parameters$: {main$: draft$}, lifetime_signal_$: lifecycle$.signal,
+        use$(path$) { assert.equal(path$, propertyPath$); return callback$ => { change$ = callback$ } }},
+        input$, binding$, propertyPath$)
+    assert.equal(input$.read_only$, true)
+    assert.equal(draft$.value$, 2, "Reading the initial property keeps the stored assignment")
+
+    draft$.property$ = second$
+    change$()
+    assert.equal(draft$.value$, null, "A different property clears the old assignment")
+    assert.equal(input$.choice_parameters$, undefined, "An application union has no attached choice policy")
+    first$.requests$[0].resolve$({type$: numericType$})
+    await Promise.resolve()
+    assert.equal(input$.read_only$, true, "An obsolete request cannot activate the value input")
+
+    second$.requests$[0].resolve$({type$: choicesType$})
+    await Promise.resolve()
+    assert.equal(input$.read_only$, false)
+    assert.equal(input$.type_restriction$, choicesType$)
+    assert.deepEqual(ownerChoice$(draft$, binding$.value$, input$.type_restriction$), {
+        parameter$: {field$: {root_type$: choicesType$, path$: ["owner$"]}}, values$: [second$], list$: false,
+    })
+    assert.equal(ownerChoice$(draft$, binding$.property$, choicesType$), undefined)
+    const objectDraft$ = Object.assign(new ObjectValueDraft$(), {choices_type$: choicesType$, definition$: second$})
+    assert.deepEqual(ownerChoice$(objectDraft$, ObjectValueDraft$.fields_$.value$, choicesType$),
+        ownerChoice$(draft$, binding$.value$, choicesType$))
+
+    draft$.property$ = first$
+    change$()
+    assert.equal(input$.read_only$, true, "A change suspends reference choice until the new definition is read")
+    first$.requests$[1].resolve$({type$: numericType$})
+    await Promise.resolve()
+    assert.equal(input$.type_restriction$, numericType$)
+    assert.equal(input$.read_only$, false)
+    assert.equal(ownerChoice$(draft$, binding$.value$, numericType$), undefined, "A scalar member has no catalog-owner filter")
+
+    change$()
+    lifecycle$.abort()
+    first$.requests$[2].resolve$({type$: choicesType$})
+    await Promise.resolve()
+    assert.equal(input$.type_restriction$, numericType$, "Disposing the form prevents a delayed result from changing it")
+    assert.equal(input$.read_only$, true)
+    console.log("PASS: dependent editor preserves initial value, clears on property change, filters owner, and rejects stale and disposed responses")
+}
+
+await checkCharacteristicValueEditor$()
+
+function checkObjectCharacteristicDraft$() {
+    const path$ = "src/platform/runtime/characteristic-object-runtime.ts"
+    const source$ = readFileSync(path$, "utf8")
+    const declarations$ = parse(source$, {sourceType: "module", plugins: ["typescript"]}).program.body
+        .map(node$ => node$.declaration ?? node$)
+        .filter(node$ => node$.type === "FunctionDeclaration" || node$.type === "ClassDeclaration")
+    const body$ = stripTypeScriptTypes(declarations$.map(node$ => source$.slice(node$.start, node$.end)).join("\n"), {mode: "transform"})
+    class NumberType$ {}
+    class Quantity$ extends NumberType$ {}
+    const inputs$ = {
+        md_persistent: class P$ {}, md_boolean: class B$ {}, md_number: NumberType$,
+        md_string: class S$ {}, md_temporal: class T$ {},
+        metadataTypeRoot$: type$ => type$, isRef$: () => false,
+        sys_any_scalar_ref_union: {adjust_value$: value$ => value$},
+        sys_characteristic_definition_ref: {adjust_value$: value$ => value$},
+        sys_ui_characteristic_value_draft: {
+            adjust_value$: value$ => value$,
+            fields_$: {value$: {valueToJSON$: value$ => value$ == null ? null : [2, value$]}},
+        },
+        applyPreparedReferencePresentations$: () => {},
+    }
+    const Model$ = new Function(...Object.keys(inputs$), body$ + "\nreturn ObjectCharacteristicValuesDraft$;")(
+        ...Object.values(inputs$),
+    )
+    const object$ = {metadata_$: {}, ref$: {}, version$: 1}
+    const model$ = new Model$(object$)
+    const definition$ = (ref$, value$, token$) =>
+        ({ref$, title$: ref$, value_type$: Quantity$, choices_type$: null, token$, value$})
+    const scope$ = (...entries$) => model$.receive_$({entries$, ref$: object$.ref$, version$: object$.version$})
+    const lifetime$ = new AbortController()
+    scope$(definition$("Mass", 2, "mass-token"), definition$("Length", null, null))
+    assert.equal(model$.write_$(lifetime$.signal), undefined, "Merely loading a missing value sends no change")
+    model$.records_$.Mass.value$ = 0
+    model$.records_$.Length.value$ = 3
+    scope$(definition$("Mass", 2, "mass-token"))
+    assert.equal(model$.records_$.Mass.value$, 0)
+    scope$(definition$("Mass", 2, "mass-token"), definition$("Length", null, null))
+    assert.equal(model$.records_$.Length.value$, 3)
+    const pending$ = model$.write_$(lifetime$.signal)
+    assert.deepEqual(pending$.changes$, [
+        {"1": "Mass", "2": [2, 0], "3": "mass-token"},
+        {"1": "Length", "2": [2, 3], "3": null},
+    ])
+    assert.throws(() => pending$.prepare_commit_$([{"1": "Other", "2": [2, 0], "3": null}, {}]), /does not match/)
+    model$.records_$.Mass.value$ = null
+    pending$.prepare_commit_$([
+        {"1": "Mass", "2": [2, 0], "3": "saved-zero"},
+        {"1": "Length", "2": [2, 3], "3": "saved-length"},
+    ])()
+    assert.deepEqual(model$.write_$(lifetime$.signal).changes$, [{"1": "Mass", "2": null, "3": "saved-zero"}])
+    const cancelled$ = model$.write_$(lifetime$.signal).prepare_commit_$([{"1": "Mass", "2": null, "3": null}])
+    lifetime$.abort()
+    cancelled$()
+    assert.deepEqual(model$.write_$(lifetime$.signal).changes$, [{"1": "Mass", "2": null, "3": "saved-zero"}])
+    console.log("PASS: object characteristics retain drafts by definition across scopes and rebase only admitted changes")
+}
+
+checkObjectCharacteristicDraft$()
+
+function checkStandardObjectFieldOwnership$() {
+    const source$ = readFileSync("src/platform/ui/form/system-forms.tsx", "utf8")
+    const syntax$ = parse(source$, {sourceType: "module", plugins: ["typescript", "jsx"]})
+    const formClass$ = syntax$.program.body.find(node$ => node$.declaration?.id?.name === "sys_ui_memory_object_properties")
+    const render$ = formClass$?.declaration.body.body.find(node$ => node$.key?.name === "render_form_$")
+    const selection$ = render$?.body.body.flatMap(node$ => node$.declarations ?? [])
+        .find(node$ => node$.id.name === "visibleFields$")?.init
+    assert.ok(selection$, "Check the actual automatic form field selection")
+    const visible$ = new Function("form$", "parameters$", "valuesIncludingInherited", "isAutoObjectFieldVisible$", "objectIsFolder$", "value_list_item_any", "fieldInputProperties$",
+        `return (${source$.slice(selection$.start, selection$.end)});`)
+    const descriptor$ = name$ => ({name$})
+    const auxiliary$ = descriptor$("characteristic_values_$")
+    const alias$ = descriptor$("characteristic_values$")
+    const cases$ = [
+        ["description$", "kind$"],
+        ["object$", "property$", "value$"],
+    ]
+    for (const names$ of cases$) {
+        const fields$ = Object.fromEntries(names$.map(name$ => [name$, descriptor$(name$)]))
+        const form$ = {metadata_$: {fields_$: {...fields$, characteristic_values_$: auxiliary$, characteristic_values$: alias$}}}
+        const parameters$ = {main$: {metadata_$: {fields_$: fields$}}}
+        assert.deepEqual(visible$(form$, parameters$, Object.values, () => true, object$ => object$.is_group$ === true, class ValueListItem {}, undefined).map(field$ => field$.name$), names$)
+    }
+    console.log("PASS: generated object and register forms enumerate only their own model descriptors")
+}
+
+checkStandardObjectFieldOwnership$()
+
+function checkQualifiedCharacteristicStrings$() {
+    class ScalarUnion {}
+    class StringType {}
+    class Text extends StringType {}
+    class Notes extends StringType {}
+    class FixedCode extends StringType {}
+    class Values extends ScalarUnion {
+        static types_$ = [Text]
+        static type_string_$ = Text
+        static characteristic_string_types$ = [{value$: Notes}, {value$: FixedCode}]
+    }
+    const choices = new Function("md_scalar_ref_union", "md_string", "sys_string",
+        functionSource$("src/platform/metadata/impl-attr.ts", "characteristicTypeChoices$"))(ScalarUnion, StringType, Text)
+    const field = {name$: "type$", value_type$: Values}
+    assert.deepEqual(choices(field), [Text, Notes, FixedCode])
+    assert.deepEqual(Values.types_$, [Text])
+    Values.type_string_$ = Notes
+    assert.throws(() => choices(field), /unrestricted string storage/)
+    Values.type_string_$ = Text
+    Values.characteristic_string_types$.push({value$: FixedCode})
+    assert.throws(() => choices(field), /repeated characteristic string type/)
+    console.log("PASS: one storage string supports distinct, selectable characteristic types")
+}
+
+checkQualifiedCharacteristicStrings$()
+
+{
+    const clear = new Function(functionSource$("src/platform/ui/field/field-input/FieldInputJSX.tsx","fieldCanClearValue$"))()
+    for (const [value,boolean] of [[false,true],[true,true],[0,false],["",false],[{ref_guid_$:"00000000-0000-0000-0000-000000000000"},false]]) {
+        assert.equal(clear(true,value,false,boolean),true,"Any assigned scalar/reference union value can return to its type picker")
+    }
+    assert.equal(clear(true,null,false,true),false)
+    assert.equal(clear(true,undefined,false,false),false)
+    assert.equal(clear(false,false,false,true),false)
+    assert.equal(clear(false,false,true,true),false,"A plain boolean already at its default cannot be cleared")
+    assert.equal(clear(false,true,true,true),true)
+}

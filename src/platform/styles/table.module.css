@@ -1,0 +1,516 @@
+:where(.tableCoverDefault) {
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  --v-t-border-c: var(--v-border-color);
+  --v-t-focus-shadow: none;
+  --v-t-row-height: 15px;
+}
+
+.tableCoverDefault[data-active] {
+  --v-t-border-c: var(--v-focus-color);
+  --v-t-focus-shadow: var(--v-focus-shadow);
+}
+
+.tableCoverDefault[inert] { opacity: .55; }
+
+.tableViewport {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+.statusOverlay {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 2;
+  pointer-events: none;
+  padding: .45rem .8rem;
+  border: 1px solid light-dark(#aaa, #666);
+  border-radius: .3rem;
+  color: light-dark(#202020, #eee);
+  background: light-dark(#fffffff2, #292929f2);
+  box-shadow: 0 .15rem .5rem light-dark(#0002, #0006);
+}
+
+.tableContainer {
+  overflow: auto;
+  scrollbar-gutter: stable;
+  position: relative;
+  flex: 1;
+  border: 1px solid var(--v-t-border-c);
+  box-shadow: var(--v-t-focus-shadow);
+}
+
+.tableContainer table {
+  border-spacing: 0;
+  table-layout: fixed;
+  width: max-content;
+  min-width: 100%;
+  --lvl: 0;
+  background-color: var(--v-t-bg);
+}
+
+.tableContainer table:focus {
+  outline: none;
+}
+
+.tableContainer tr[data-search-match] .tableColumnPart {
+  font-weight: 700;
+}
+
+.tableContainer tr[data-search-match] > td:first-child {
+  box-shadow: inset 2px 0 var(--v-focus-color);
+}
+
+/* Count logical rows, including loading placeholders, but never virtual spacers.
+   The viewport offset keeps parity stable when cached row elements are reused. */
+.tableContainer table[data-alternating-rows] > tbody:not([data-row-offset-odd]) > tr:nth-child(even of :not([data-start], [data-end])),
+.tableContainer table[data-alternating-rows] > tbody[data-row-offset-odd] > tr:nth-child(odd of :not([data-start], [data-end])) {
+  background-color: light-dark(#0000000a, #ffffff0a);
+}
+
+.tableContainer td:has(div[data-hierarchy]) {
+  padding-left: calc((var(--lvl) * 1em) + 2px);
+}
+
+.tableContainer div[data-hierarchy] {
+  display: inline-block;
+  cursor: pointer;
+  line-height: inherit;
+  width: 1em;
+}
+
+.tableContainer div[data-hierarchy="0"]::before {
+  content: "\25B7";
+}
+
+.tableContainer div[data-hierarchy="1"]::before {
+  content: "\25BD";
+}
+
+.tableContainer tbody > tr > td {
+  position: relative;
+  isolation: isolate;
+  /* Fixed row height includes cell borders; content must not add another row height. */
+  box-sizing: border-box;
+  height: var(--v-t-row-height);
+  width: 1px;
+  overflow: hidden;
+  padding-block: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: min(1em, max(1px, calc(var(--v-t-row-height) - 2px)));
+  line-height: max(1px, calc(var(--v-t-row-height) - 2px));
+}
+
+.tableCellContent {
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.tableCellContent > :last-child {
+  flex: 1 1 0;
+}
+
+.tableRowPicture {
+  position: relative;
+  z-index: 2;
+  flex: 0 0 1em;
+  align-self: center;
+  width: 1em;
+  height: 1em;
+  object-fit: contain;
+}
+
+.tableColumnPart {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: safe var(--scalar-horizontal-justify, flex-start);
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  padding-inline: 0.2em;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Text alignment needs the available cell width, not the text's intrinsic width. */
+.tableColumnValue {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tableColumnGroup {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.tableColumnChildren {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.tableColumnGroup[data-column-layout="horizontal"] > .tableColumnChildren {
+  flex-direction: row;
+}
+
+.tableColumnGroup[data-column-layout="horizontal"] > .tableColumnChildren > .compactCheck {
+  flex: 0 0 calc(36px * var(--v-grid-scale, 1));
+  box-sizing: border-box;
+}
+
+.tableColumnGroup[data-column-layout="vertical"] > .tableColumnChildren {
+  flex-direction: column;
+}
+
+.tableColumnChildren > * {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+}
+
+.tableColumnGroup[data-column-layout="horizontal"] > .tableColumnChildren > * + * {
+  border-left: var(--v-tb);
+}
+
+.tableColumnGroup[data-column-layout="vertical"] > .tableColumnChildren > * + * {
+  border-top: var(--v-tb);
+}
+
+.tableColumnGroupTitle {
+  overflow: hidden;
+  padding-inline: 0.2em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tableColumnHeaderText {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tableColumnHeaderText[data-has-sort-indicator] {
+  padding-right: 2em;
+}
+
+.tableColumnSortButton {
+  position: absolute;
+  z-index: 1;
+  inset-block: 0;
+  right: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 1.5em;
+  padding: 0 .15em;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+}
+
+.tableColumnSortHint {
+  opacity: 0;
+}
+
+.tableColumnSortButton:hover .tableColumnSortHint,
+.tableColumnSortButton:focus-visible .tableColumnSortHint {
+  opacity: .45;
+}
+
+.tableColumnSortButton:focus-visible {
+  outline: 1px solid currentColor;
+  outline-offset: -2px;
+}
+
+.tableColumnSortPriority {
+  margin-left: .08em;
+  font-size: .7em;
+  line-height: 1;
+}
+
+.tableContainer td[data-checkbox-column] {
+  position: relative;
+  padding-inline: 0;
+}
+
+.tableContainer td[data-checkbox-column] .tableCellContent {
+  position: absolute;
+  inset: 0;
+}
+
+.tableContainer td[data-checkbox-column] label {
+  flex: 1;
+  justify-content: center;
+  margin: 0;
+}
+
+.tableContainer td {
+  border-right: var(--v-tb);
+  border-bottom: var(--v-tb);
+}
+
+.tableContainer td:first-child {
+  border-left: var(--v-tb);
+}
+
+.tableContainer tr:first-child > td {
+  border-top: var(--v-tb);
+}
+
+.tableContainer tbody > tr[aria-selected="true"] > td::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background-color: color-mix(in srgb, var(--v-row-active-bg) 38%, transparent);
+  box-shadow: inset 0 1px var(--v-row-active-bg), inset 0 -1px var(--v-row-active-bg);
+}
+
+/* Keep authored cell backgrounds below selection and foreground content above it. */
+.tableContainer tbody .tableColumnPart > :not(.tableColumnInline),
+.tableContainer tbody .tableColumnForeground,
+.tableContainer tbody div[data-hierarchy] {
+  position: relative;
+  z-index: 2;
+}
+
+.tableColumnInline {
+  /* Its appearance background must remain in the cell's normal painting layer. */
+  position: static;
+}
+
+.tableColumnPart[data-current-cell] { box-shadow: inset 0 0 0 1px var(--v-focus-color); }
+.tableContainer table[data-row-entry] tbody > tr[aria-rowindex] > td {
+  padding: 0;
+  border: 0;
+}
+/* Draw grid lines inside the cell so the active field can cover the full column and row. */
+.tableContainer table[data-row-entry] tbody > tr[aria-rowindex] > td::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-inline-end: var(--v-tb);
+  border-block-end: var(--v-tb);
+}
+.tableContainer table[data-row-entry] tbody > tr[aria-rowindex] > td:first-child::before { border-inline-start: var(--v-tb); }
+.tableContainer table[data-row-entry] tbody > tr[aria-rowindex]:first-child > td::before { border-block-start: var(--v-tb); }
+.tableContainer table[data-row-entry] td:has(div[data-hierarchy]) { padding-inline-start: calc(var(--lvl) * 1em); }
+.tableContainer table[data-row-entry] tbody .tableColumnPart { padding-inline: calc(8px * var(--v-grid-scale)); }
+.tableContainer table[data-row-entry] tbody .tableColumnPart[data-editing-cell] { padding: 0; }
+.tableContainer tbody .tableColumnPart > .inlineEditor {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  min-width: 0;
+  margin: 0;
+  text-align: inherit;
+}
+.tableContainer td.selectionCell, .tableContainer th.selectionCell {
+  width: 32px;
+  padding: 0;
+  text-align: center;
+  vertical-align: middle;
+}
+.selectionCell input { position: relative; z-index: 2; display: inline-block; margin: 0; vertical-align: middle; }
+.tableContainer table[aria-multiselectable] tr[data-active] { outline: 1px solid var(--v-focus-color); outline-offset: -1px; }
+.tableContainer tbody td.rowToolsCell {
+  position: sticky;
+  inset-inline-end: 0;
+  width: 32px;
+  min-width: 32px;
+  max-width: 32px;
+  padding: 0;
+  border: 0;
+  overflow: visible;
+  z-index: 3;
+}
+.rowTools {
+  display: none;
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  align-items: center;
+  background: var(--header-bg);
+  box-shadow: -1px 0 var(--v-border-color);
+}
+.tableContainer table[data-row-entry] td.rowToolsCell { position: relative; }
+.tableContainer tr:hover .rowTools, .tableContainer tr:focus-within .rowTools,
+.tableContainer .rowTools:has(> button[aria-expanded="true"]) { display: flex; }
+.rowTools button, .selectionBar button, .filterChips button {
+  font: inherit;
+  color: inherit;
+  background: var(--v-button-bg);
+  border: 0;
+  cursor: pointer;
+}
+.rowTools button {
+  align-self: stretch;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  padding: 0;
+  line-height: 1;
+  font-size: 1.12em;
+}
+.rowTools button:hover, .selectionBar button:hover, .filterChips button:hover { background: var(--v-button-hover-bg); }
+.selectionBar, .filterChips {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .35rem;
+  padding: .2rem .45rem;
+  color: var(--v-text-color);
+}
+.selectionBar { background: var(--header-bg); border-block: 1px solid var(--v-border-color); }
+.bulkMore { margin-inline-start: auto; }
+.selectionBar button, .filterChips button { border: 1px solid var(--v-border-color); border-radius: .3rem; padding: .15rem .45rem; }
+.filterChips button { border-radius: 1rem; }
+@media (max-width: 760px), (hover: none), (pointer: coarse) {
+  .tableContainer table[data-row-entry] td.rowToolsCell { position: sticky; }
+  .tableContainer .rowTools { display: flex; }
+  .rowTools .quickAction { display: none; }
+  .rowTools button { width: 32px; }
+}
+.tableContainer tfoot {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+  background: var(--header-bg);
+}
+
+.tableContainer tfoot td {
+  padding: 0;
+  border-top: 1px solid var(--v-border-color);
+}
+
+.tableContainer tfoot .tableColumnPart {
+  height: 100%;
+  gap: .25em;
+}
+
+.tableContainer thead {
+  position: sticky;
+  z-index: 3;
+  top: 0;
+  background-color: var(--header-bg);
+}
+
+.tableContainer thead > tr > th {
+  position: relative;
+  overflow: hidden;
+  padding: 0;
+  border-right: 1px solid var(--v-border-color);
+  /* Separate the header from the first data row. */
+  border-bottom: 1px solid var(--v-border-color);
+  font-weight: inherit;
+  text-align: start;
+}
+
+.tableColumnResizeHandle {
+  position: absolute;
+  z-index: 1;
+  inset-block: 0;
+  right: 0;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+
+.tableContainer thead > tr > th:not(:last-child) .tableColumnResizeHandle::after {
+  position: absolute;
+  inset-block: 0;
+  right: 0;
+  width: 1px;
+  background: var(--v-border-color);
+  content: "";
+}
+
+.tableContainer thead > tr > th:first-child {
+  border-left: var(--v-tb);
+}
+
+.tableContainer thead .tableColumnGroup[data-column-header] {
+  height: auto;
+  min-height: 100%;
+  overflow: visible;
+}
+
+.tableContainer thead .tableColumnGroup[data-column-header] > .tableColumnChildren {
+  flex: 0 0 auto;
+  overflow: visible;
+}
+
+.tableContainer thead .tableColumnGroup[data-column-layout="vertical"] > .tableColumnChildren > * {
+  flex: 0 0 auto;
+}
+
+.pager {
+  display: flex;
+  justify-content: flex-end;
+  flex: none;
+  gap: .15rem;
+  padding: .12rem .2rem;
+}
+.pager button {
+  font: inherit;
+  font-size: .8em;
+  min-width: 1.8rem;
+  min-height: 1.55rem;
+  color: inherit;
+  background: var(--v-button-bg);
+  border: 1px solid var(--v-border-color);
+  border-radius: .2rem;
+  cursor: pointer;
+}
+.pager button:hover:not(:disabled) { background: var(--v-button-hover-bg); }
+.pager button:disabled { opacity: .4; cursor: default; }
+
+
+.tableViewport[data-natural-size] {
+  contain: inline-size;
+  contain-intrinsic-inline-size: var(--table-preferred-width, 0px);
+  flex: 1 1 var(--table-preferred-height, auto);
+  block-size: var(--table-preferred-height, auto);
+  max-block-size: var(--table-maximum-height, none);
+}
+
+.tableCaption { flex: none; overflow-wrap: anywhere; }
+.tableContainer thead[data-wrap] .tableColumnHeaderText { white-space: normal; overflow-wrap: anywhere; }
+
+.tableColumnGroup[data-column-layout="horizontal"] > .tableColumnChildren > :not(.compactCheck) {
+  flex-grow: var(--column-part-weight, 1);
+  flex-basis: 0;
+}

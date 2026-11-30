@@ -1,0 +1,161 @@
+.markdown {
+    min-width: 0;
+    max-width: 100%;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+    text-align: start;
+}
+
+.markdown :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6, hr),
+.codeBlock, .tableScroll { margin-block: .65em; }
+.markdown :first-child { margin-block-start: 0; }
+.markdown :last-child { margin-block-end: 0; }
+.markdown p { white-space: pre-line; }
+.markdown :is(h1, h2, h3, h4, h5, h6) { line-height: 1.25; }
+.markdown :is(ul, ol) { padding-inline-start: 1.6em; }
+.markdown li + li { margin-top: .18em; }
+.markdown blockquote {
+    margin-inline: 0;
+    padding-inline-start: .85em;
+    border-inline-start: .2em solid color-mix(in srgb, currentColor 32%, transparent);
+}
+.markdown code {
+    background: color-mix(in srgb, currentColor 8%, transparent);
+    border-radius: .25em;
+    padding: .1em .3em;
+    font: .93em/1.45 ui-monospace, monospace;
+}
+.codeBlock {
+    max-width: 100%;
+    overflow: hidden;
+    border: var(--v-border);
+    border-radius: .45em;
+    background: color-mix(in srgb, currentColor 5%, var(--v-bg-base));
+}
+.codeHeader {
+    display: flex;
+    align-items: center;
+    gap: .5em;
+}
+.codeHeader {
+    padding: .25em .65em;
+    border-bottom: var(--v-border);
+    font-size: .85em;
+}
+.codeHeader button { margin-inline-start: auto; }
+.codeBlock pre {
+    overflow-x: auto;
+    padding: .7em;
+    margin: 0;
+    white-space: pre;
+}
+.codeBlock pre code { padding: 0; background: transparent; }
+.tableScroll { overflow-x: auto; }
+.markdown table { width: max-content; max-width: 100%; border-collapse: collapse; }
+.markdown :is(td, th) { border: var(--v-border); padding: .3em .65em; }
+.markdown th { background: color-mix(in srgb, currentColor 7%, transparent); }
+.markdown a { text-decoration: underline; }
+.codeHeader button {
+    font: inherit;
+    color: inherit;
+    background: transparent;
+    border: var(--v-border);
+    border-radius: .3em;
+    padding: .15em .55em;
+    cursor: pointer;
+}
+
+.editorFrame { flex: 1; min-width: 0; }
+[data-editor-height] .editorFrame { display: flex; flex-direction: column; min-height: 0; }
+.commandBar { container-type: inline-size; }
+.commandBar > section { flex: none; min-width: 0; }
+@container (max-width: 32rem) { .submenuCaption { display: none; } }
+.editorFrame > .commandBar {
+    flex: none;
+    padding: .2rem .3rem 0;
+    border-bottom: var(--v-border);
+    background-color: color-mix(in srgb, currentColor 3%, var(--v-bg-base));
+}
+.selectionToolbar {
+    position: fixed;
+    inset: auto;
+    z-index: 1000;
+    margin: 0;
+    display: block;
+    width: min(34rem, calc(100vw - 1rem));
+    box-sizing: border-box;
+    padding: .25rem;
+    overflow: visible;
+    color: var(--v-text-color);
+    background: var(--v-bg-base);
+    border: var(--v-border);
+    border-radius: .5rem;
+    box-shadow: var(--v-popup-shadow);
+    user-select: none;
+}
+.selectionToolbar button { min-height: 2rem; touch-action: manipulation; }
+.selectionToolbar .commandBar > div { margin-bottom: 0; }
+@media (any-pointer: coarse) {
+    .selectionToolbar button { min-width: min(44px, 100%); min-height: 44px; }
+}
+.editor.markdown {
+    box-sizing: border-box;
+    min-height: 4.5em;
+    max-height: min(26rem, 55vh);
+    padding: .6em .8em;
+    overflow: auto;
+    white-space: pre-wrap;
+    cursor: text;
+}
+.editor[aria-disabled="true"], .editor[aria-readonly="true"] { opacity: .65; }
+.editor.markdown p { white-space: pre-wrap; }
+.editor > p[data-markdown-trailing="empty"]:last-child { position: relative; min-height: 1.55em; }
+.editor > p[data-markdown-trailing="empty"]:last-child::before {
+    content: "Continue writing…";
+    position: absolute;
+    pointer-events: none;
+    color: color-mix(in srgb, currentColor 60%, transparent);
+}
+.editor pre {
+    margin-block: .65em;
+    padding: .6em .75em;
+    overflow-x: auto;
+    border: var(--v-border);
+    border-radius: .35em;
+    background: color-mix(in srgb, currentColor 5%, var(--v-bg-base));
+}
+.editor :is(th, td) { min-width: 1.5em; }
+
+.editorFrame textarea.sourceEditor {
+    box-sizing: border-box;
+    display: block;
+    width: 100%;
+    min-height: 0;
+    max-height: 100%;
+    padding: .6em .8em;
+    resize: vertical;
+    font: .95em/1.5 ui-monospace, monospace;
+}
+[data-editor-height] .editorFrame > :is(.editor, textarea.sourceEditor) {
+    flex: 1 1 0px;
+    min-height: 0;
+    max-height: none;
+    overflow: auto;
+    resize: none;
+}
+.linkDialog {
+    width: min(23rem, calc(100vw - 2rem));
+    box-sizing: border-box;
+    border: var(--v-border);
+    border-radius: .4rem;
+    padding: 1rem;
+    color: inherit;
+    background: var(--v-bg-base);
+    box-shadow: var(--v-popup-shadow);
+}
+.linkDialog form, .linkDialog label { display: grid; gap: .35rem; }
+.linkDialog form { gap: .85rem; }
+.linkDialog input { min-width: 0; padding: .4rem; border: var(--v-border); border-radius: .25rem; }
+.linkDialog form > div { display: flex; justify-content: flex-end; gap: .5rem; }
+.linkDialog button { padding: .35rem .7rem; border: var(--v-border); border-radius: .25rem; background: var(--v-button-bg); }
+.linkDialog button[type="submit"] { background: var(--v-button-default-bg); }

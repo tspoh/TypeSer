@@ -1,0 +1,54 @@
+.quick { display: flex; align-items: center; min-width: 0; gap: .25rem; flex: 1 1 22rem; }
+.quick input { min-width: 4rem; width: 100%; }
+.quick select { min-width: min(10ch, 45%); max-width: 45%; flex: 0 1 12rem; white-space: nowrap; text-overflow: ellipsis; }
+.quick.standalone { flex: 0 0 auto; }
+.treeSearch {
+    position: relative;
+    display: flex;
+    align-items: center;
+    width: 100%;
+    min-width: 0;
+    --tree-search-muted: color-mix(in srgb, var(--v-text-color) 74%, var(--v-t-bg));
+}
+.treeSearchIcon {
+    position: absolute;
+    inset-inline-start: .625rem;
+    width: 1rem;
+    height: 1rem;
+    color: var(--tree-search-muted);
+    pointer-events: none;
+}
+.treeSearch input {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    padding-block: .3rem;
+    padding-inline: 2rem 1.75rem;
+    border: 1px solid color-mix(in srgb, var(--v-border-color) 78%, var(--v-focus-color));
+    border-radius: .4rem;
+    background: color-mix(in srgb, var(--v-t-bg) 90%, var(--v-focus-color));
+    color: inherit;
+    font: inherit;
+}
+.treeSearch input::placeholder { color: var(--tree-search-muted); opacity: 1; }
+.treeSearch input:focus-visible { outline: 2px solid var(--v-focus-color); outline-offset: -2px; }
+.treeSearch:focus-within .treeSearchIcon { color: var(--v-focus-color); }
+.treeSearch button { position: absolute; inset-block: 0; inset-inline-end: 0; width: 1.75rem; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.quick input, .quick select, .editor input, .editor select { color: light-dark(#202020, #eee); background: light-dark(#fff, #292929); border: 1px solid light-dark(#aaa, #666); border-radius: .2rem; padding: .3rem; }
+.control {
+    position: relative;
+}
+.menu, .editor { position: absolute; right: 0; top: 100%; z-index: 20; min-width: 18rem; padding: .5rem; background: light-dark(#fff, #252525); border: 1px solid light-dark(#aaa, #666); box-shadow: 0 .2rem .8rem light-dark(#0003, #0008); }
+.menu { position: static; display: flex; flex-direction: column; }
+.menu button { text-align: left; padding: .35rem; }
+.editor { position: fixed; left: 50%; top: 50%; right: auto; transform: translate(-50%, -50%); display: flex; flex-direction: column; gap: .5rem; min-width: 0; width: min(24rem, calc(100vw - 2rem)); max-height: calc(100vh - 2rem); overflow: auto; box-sizing: border-box; }
+.editor > label, .value > label { display: flex; flex-direction: column; gap: .2rem; }
+.hostedEditor { position: absolute; top: 2.5rem; transform: translateX(-50%); width: min(24rem, calc(100% - 2rem)); max-height: calc(100% - 3.5rem); }
+.value { display: flex; flex-direction: column; gap: .4rem; }
+.editor input, .editor select { min-width: 0; }
+.editor fieldset { display: flex; flex-direction: column; gap: .25rem; }
+.actions { display: flex; justify-content: flex-end; gap: .5rem; }
+.status { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; flex: 0 0 auto; }
+.status:empty { display: none; }
+.condition { display: inline-flex; border: 1px solid light-dark(#becddc, #526575); border-radius: .2rem; background: light-dark(#eaf2fa, #283b4b); }
+.condition button { border: none; background: transparent; color: inherit; padding: .3rem; cursor: pointer; }

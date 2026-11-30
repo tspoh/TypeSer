@@ -1,0 +1,95 @@
+// auto imports here:
+/*<<MD*/
+import {md_form, sys_include_in_interface} from "typeser";
+import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "typeser/types";
+import type {FForm, Sys_ui_event} from "typeser/ui";
+import {app_site, demo_feature_ticket, demo_link_input, demo_practice_settings, demo_sku, demo_subsystems, demo_warehouse, trigger} from "../md";
+import type {Ref} from "typeser/ref";
+import {Decoration} from "typeser/ui/decoration";
+import {sys_ui_f_button, sys_ui_form_command} from "src/platform/ui/model/ui-items";
+/*MD>>*/
+// custom imports here:
+import {predefinedGuid$} from "src/platform/configurator/guid"
+import {findReferencesForm$, referenceWindow$, openSettingsRecord$} from "src/platform/ui/form/reference-tools";
+import {SystemCapability, TypeCapability} from "src/platform/runtime/live-capabilities";
+import {formCommand$, withObjectCommandErrors$} from "typeser/commands"
+import styles from "../feature-list.module.css"
+import {featureGuide$} from "../feature-guide";
+
+import {formApplicationContext$} from "src/platform/runtime/application-context";
+
+import {callCustomTrigger$} from "src/platform/runtime/custom-trigger-runtime";
+
+// auto code here:
+/*<<MD*/
+export type Form = typeof demo_feat_indexing
+export class demo_feat_indexing extends md_form {
+    declare static readonly render_form_$: typeof FormJSX
+    static spec_$: any = {
+        static$: () => ({render_form_$: FormJSX} as const satisfies SpecStatic<Form>),
+        staticFieldValues$: () => ({route_path$: "feature-indexing", include_in_interface$: sys_include_in_interface.yes$, sub_system$: demo_subsystems.model$, sites$: [app_site.app$], navigation_text$: "PostgreSQL UUID domains, representation indexes, Find references, Delete marked, settings", code$: 2633, description$: "PostgreSQL storage, metadata & admin tools"} as const satisfies SpecStaticValues<Form>),
+    } as const satisfies MdModelClassSpec<Form>
+}
+/*MD>>*/
+
+// custom code here:
+function FormJSX(form$: FForm<Form>) {
+    const {Form$, createMaterializedItems_$} = form$
+    const {Guide$, Result$, ConflictResult$} = createMaterializedItems_$(Decoration)
+    const {Inspect$, Settings$, References$, Marked$, Conflict$} = createMaterializedItems_$(sys_ui_f_button)
+    let ticket$: Ref<demo_feature_ticket> | undefined
+    const inspect$ = async () => {
+        const reply$ = await callCustomTrigger$(trigger.feature_contracts$, demo_link_input.adjust_value$({key$: "sku-storage"}))
+        const details$ = reply$.ok ? reply$.data.message$ : reply$.messages$.map(message$ => message$.text$).join("\n")
+        Result$.title$ = "configuration_version   " + JSON.stringify(formApplicationContext$(form$)?.init$.configuration_version) + "\n\n" + details$
+    }
+    const compete$ = () => withObjectCommandErrors$(form$, async () => {
+        if (!ticket$) {
+            const exercise$ = demo_feature_ticket.create_new_$()
+            exercise$.description$ = "Storage showcase · version check"
+            exercise$.owner$ = demo_warehouse.getRef$(demo_warehouse.north$.ref_guid_$)
+            await exercise$.write_$()
+            ticket$ = demo_feature_ticket.getRef$(exercise$.ref$.ref_guid_$)
+        }
+        const [first$, stale$] = await Promise.all([ticket$.get_object_$(), ticket$.get_object_$()])
+        if (!first$ || !stale$) throw new Error("The practice ticket is unavailable.")
+        const initial$ = stale$.version$
+        first$.description$ = "Storage showcase · accepted edit from v" + initial$
+        await first$.write_$()
+        stale$.description$ = "Storage showcase · stale edit"
+        try {
+            await stale$.write_$()
+        } catch (error$) {
+            if (!(error$ instanceof Error) || !error$.message.includes("changed by another session")) throw error$
+            const current$ = await ticket$.get_object_$()
+            if (!current$ || current$.version$ !== first$.version$ || current$.description$ !== first$.description$)
+                throw new Error("The saved practice ticket changed during this comparison.")
+            ConflictResult$.title$ = "Both drafts read v" + initial$ + ". The first saved v" + current$.version$ + ". PostgreSQL rejected the stale draft. Stored summary: " + current$.description$
+            return
+        }
+        throw new Error("The stale draft unexpectedly saved.")
+    }, "Compare concurrent writes")
+    return <Form$>
+        {featureGuide$(form$, {
+            source$: "forms/demo_feat_indexing.tsx",
+            proves$: "Inspect the physical storage behind an SKU and observe two edits competing for the same object version.",
+            steps$: [
+                "Choose **Inspect PostgreSQL** and compare the reference domains, index names and lookup plan.",
+                "Open **Practice settings**. With create and edit access, choose **Test version conflict** to try two writes against one version.",
+            ],
+            excerpt$: "indexing",
+            contract$: "The database checks the saved version on update. A stale write preserves the first editor's committed value.",
+        })}
+        <Guide$ title$="Inspect the physical SKU columns and the query plan chosen by PostgreSQL. The version exercise creates a practice ticket at North and saves two copies of it."/>
+        <Inspect$ command$={formCommand$("Inspect PostgreSQL", inspect$)}/>
+        <Result$ class_name$={styles.output}/>
+        <Settings$ command$={formCommand$("Open practice settings", () => openSettingsRecord$(form$, demo_practice_settings, predefinedGuid$(1, demo_practice_settings.code$)))}/>
+        <Conflict$ command$={sys_ui_form_command.adjust_value$({title$: "Test version conflict", required_capability$: {type$: demo_feature_ticket.code$, mask$: TypeCapability.create | TypeCapability.edit}, action$: compete$})}/>
+        <ConflictResult$ class_name$={styles.output}/>
+        <References$ command$={sys_ui_form_command.adjust_value$({title$: "Find references to Rolled oats",required_capability$: {system$: SystemCapability.findReferences},
+            action$: () => findReferencesForm$(form$,demo_sku.oats$.ref_guid_$,"Rolled oats")})}/>
+        <Marked$ command$={sys_ui_form_command.adjust_value$({title$: "Delete marked objects…",required_capability$: {system$: SystemCapability.deleteMarked},
+            action$: () => form$.layout_states_$.manager$?.form_class_$.standard_forms_$.sys_ui_delete_marked_objects.open_$(referenceWindow$(form$))})}/>
+
+    </Form$>
+}

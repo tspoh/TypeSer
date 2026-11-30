@@ -1,0 +1,132 @@
+/* Keep both header rows even when the caption or command bar is absent. */
+/* Scope shell geometry to its demo content slot; other configurations keep their layout. */
+div:has(> div > .header) {
+    min-height: 4.1rem;
+    align-items: flex-end;
+}
+div:has(> .header) {align-items: flex-end;}
+div:has(> div > .header) > div:last-child {
+    min-height: 2.1rem;
+    align-items: center;
+}
+.header {
+    display: grid;
+    grid-template-rows: 1rem 2.1rem;
+    row-gap: .1rem;
+    min-width: 0;
+    flex: 1;
+}
+.headerCommands {
+    grid-row: 2;
+    align-self: center;
+    align-items: center;
+    min-height: 2.1rem;
+    min-width: 0;
+    flex: 1;
+}
+.headerCommands > div {
+    flex: 0 1 auto;
+    align-items: center;
+    margin-bottom: 0;
+}
+.brand {
+    display: inline-flex;
+    align-items: center;
+    flex: 0 0 auto;
+    gap: .45rem;
+    box-sizing: border-box;
+    height: 2.1rem;
+    padding: 0 .55rem;
+    border-radius: .45rem;
+    color: light-dark(#173b63, #d5e8ff);
+    font-size: 1.1rem;
+    font-weight: 700;
+    letter-spacing: -.025em;
+    text-decoration: none;
+}
+.brand::before {
+    content: "MO";
+    display: grid;
+    place-items: center;
+    width: 1.6rem;
+    height: 1.6rem;
+    border-radius: .4rem;
+    background: light-dark(#245b94, #8ec5ff);
+    color: light-dark(#ffffff, #142b45);
+    font-size: .65rem;
+}
+.brand:hover {background: light-dark(#e4edf7, #283d55);}
+.brand:focus-visible {outline: 2px solid light-dark(#245b94, #8ec5ff); outline-offset: 2px;}
+.status {
+    grid-row: 1;
+    display: block;
+    align-self: start;
+    font-size: .875rem;
+    line-height: 1rem;
+    padding-inline-start: calc(.4rem + 1px);
+    contain: inline-size;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+.header:has(.headerCommands > div > .sectionStart:first-child) > .status {
+    padding-inline-start: calc(.65rem + .4rem + 1px);
+}
+@media (max-width: 48rem) {
+    .brand {font-size: 0; gap: 0; padding-inline: .25rem;}
+    .headerCommands > button[data-default] {display: none;}
+}
+.headerInput { }
+.primaryRoute {font-weight: 600;}
+.sectionStart {margin-inline-start: .65rem;}
+.sectionStart::before {
+    content: "";
+    position: absolute;
+    inset-inline-start: -.5rem;
+    top: .2rem;
+    bottom: .2rem;
+    width: 1px;
+    background: light-dark(#a6b1bd, #566779);
+    pointer-events: none;
+}
+:global([role="menu"]) > .sectionStart {
+    margin-inline-start: 0;
+    margin-top: .6rem;
+}
+:global([role="menu"]) > .sectionStart::before {
+    inset-inline-start: .4rem;
+    inset-inline-end: .4rem;
+    top: -.35rem;
+    bottom: auto;
+    width: auto;
+    height: 1px;
+}
+.headerInput[data-default-candidate], .headerInput[data-default-candidate] a {font-weight: 600;}
+.playbackActive { }
+.playbackDefaultWorkspace {padding: .5rem;}
+:global([data-playback-focus]) {outline: 3px solid light-dark(#255a82,#8dc8f3);outline-offset: 3px;}
+.playbackWorkspace {
+    height: auto !important;
+    max-height: 100% !important;
+    box-sizing: border-box;
+    margin-block-start: 0 !important;
+    align-self: flex-start !important;
+    margin-block-end: 0 !important;
+    scroll-padding-block: 20px;
+}
+.playbackWorkspace :global(*) {scroll-margin-block-start: 24px;}
+.playbackWorkspace > * {flex-shrink: 0;}
+.playbackNotice {
+    /* Announce the input boundary without covering the scene; the header shows the hint. */
+    position: absolute; width: 1px; height: 1px; padding: 0;
+    overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+
+/* Match the demo input boundary without intercepting events or replacing existing cursors. */
+:global(body):has(.playbackActive),
+:global(body):has(.playbackActive) *:not(.brand, .brand *, .header, .header *, :global([role="menu"]):has(.headerInput), :global([role="menu"]):has(.headerInput) *) {
+    cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Cpath d='M2 2v23l6-6 5 10 5-2-5-10h10z' fill='white' stroke='%23152036' stroke-width='1.5'/%3E%3Crect x='20' y='1' width='11' height='11' rx='2' fill='%23bd2525' stroke='white'/%3E%3Crect x='23' y='4' width='5' height='5' fill='white'/%3E%3C/svg%3E") 2 2, crosshair !important;
+}
+:global(body):has(.playbackActive) .header,
+:global(body):has(.playbackActive) :global([role="menu"]):has(.headerInput) {cursor: auto !important;}

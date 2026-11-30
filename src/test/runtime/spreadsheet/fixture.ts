@@ -1,0 +1,6 @@
+export {sys_spreadsheet_document as Sheet} from "src/platform/spreadsheet/document"
+export {readSpreadsheet} from "src/platform/spreadsheet/compiler"
+export {spreadsheetXlsx} from "src/platform/spreadsheet/xlsx"
+export {standaloneHtml} from "src/platform/spreadsheet/output"
+export {drawingSource,loadQR} from "src/platform/spreadsheet/graphics"
+export {sys_spreadsheet_orientation,sys_spreadsheet_paper_size} from "src/platform/spreadsheet/enums"

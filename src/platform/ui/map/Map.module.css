@@ -1,0 +1,7 @@
+:where(.map) { min-width: 0; margin-block: 1rem; }
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
+.toolbar button, .choices button { min-height: 44px; padding: .5rem .8rem; cursor: pointer; }
+.canvas { height: clamp(280px, 50vh, 520px); width: 100%; margin-block: .6rem; }
+.status { color: light-dark(#354052, #d0d8e4); }
+.choices { display: flex; flex-wrap: wrap; gap: .5rem; max-height: 180px; overflow-y: auto; }
+.choices button[aria-pressed="true"] { outline: 2px solid light-dark(#1557a0, #90baff); outline-offset: -2px; }

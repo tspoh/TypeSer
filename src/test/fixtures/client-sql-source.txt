@@ -1,0 +1,9 @@
+export function fixtureQuery() {
+    return {
+        custom_query$: true,
+        fields$: [{name$: "id"}, {name$: "caption"}],
+        ...__IS_DEV__ ? {query_text$: `SELECT rows.id, rows.caption, 'fixture' AS label
+FROM fixture_rows rows
+WHERE rows.id = :item`} : {},
+    };
+}

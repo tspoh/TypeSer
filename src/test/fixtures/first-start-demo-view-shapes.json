@@ -1,0 +1,190 @@
+[
+  {
+    "ref": "00000000-0000-0000-0000-00020d89ffec",
+    "fields": [
+      {
+        "name": "ref$",
+        "ordinal": 1,
+        "type_id": "0d7b",
+        "is_array": false,
+        "source_field": "ref$",
+        "source_type_id": "10d7b"
+      },
+      {
+        "name": "parent$",
+        "ordinal": 2,
+        "type_id": "0d7b",
+        "is_array": false,
+        "source_field": "parent$",
+        "source_type_id": "10d7b"
+      },
+      {
+        "name": "is_group$",
+        "ordinal": 3,
+        "type_id": "1ffda",
+        "is_array": false,
+        "source_field": "is_group$",
+        "source_type_id": "10d7b"
+      },
+      {
+        "name": "description$",
+        "ordinal": 4,
+        "type_id": "1ffd3",
+        "is_array": false,
+        "source_field": "description$",
+        "source_type_id": "10d7b"
+      },
+      {
+        "name": "code$",
+        "ordinal": 5,
+        "type_id": "1ffd8",
+        "is_array": false,
+        "source_field": "code$",
+        "source_type_id": "10d7b"
+      },
+      {
+        "name": "uom$",
+        "ordinal": 6,
+        "type_id": "0d77",
+        "is_array": false,
+        "source_field": "uom$",
+        "source_type_id": "10d7b"
+      },
+      {
+        "name": "quantity$",
+        "ordinal": 7,
+        "type_id": "10d74",
+        "is_array": false
+      },
+      {
+        "name": "is_deleted$",
+        "ordinal": 8,
+        "type_id": "1ffda",
+        "is_array": false,
+        "source_field": "is_deleted$",
+        "source_type_id": "10d7b"
+      },
+      {
+        "name": "minimum$",
+        "ordinal": 9,
+        "type_id": "10d74",
+        "is_array": false
+      },
+      {
+        "name": "has_minimum$",
+        "ordinal": 10,
+        "type_id": "1ffda",
+        "is_array": false
+      }
+    ],
+    "view_name": "demo_stock_report$rows$"
+  },
+  {
+    "ref": "00000000-0000-0000-0000-00010a3cffec",
+    "fields": [
+      {
+        "name": "warehouse$",
+        "ordinal": 1,
+        "type_id": "0d76",
+        "is_array": false,
+        "source_field": "ref$",
+        "source_type_id": "10d76"
+      },
+      {
+        "name": "count$",
+        "ordinal": 2,
+        "type_id": "1ffd8",
+        "is_array": false
+      }
+    ],
+    "view_name": "demo_feat_dashboard$rows$"
+  },
+  {
+    "ref": "00000000-0000-0000-0000-00020a3cffec",
+    "fields": [
+      {
+        "name": "ordinal$",
+        "ordinal": 1,
+        "type_id": "1ffd8",
+        "is_array": false
+      },
+      {
+        "name": "label$",
+        "ordinal": 2,
+        "type_id": "1ffd7",
+        "is_array": false
+      }
+    ],
+    "view_name": "demo_feat_dashboard$windows_rows$"
+  },
+  {
+    "ref": "00000000-0000-0000-0000-00030a3cffec",
+    "fields": [
+      {
+        "name": "bucket$",
+        "ordinal": 1,
+        "type_id": "1ffd8",
+        "is_array": false
+      },
+      {
+        "name": "ordinal$",
+        "ordinal": 2,
+        "type_id": "1ffd8",
+        "is_array": false
+      },
+      {
+        "name": "label$",
+        "ordinal": 3,
+        "type_id": "1ffd7",
+        "is_array": false
+      }
+    ],
+    "view_name": "demo_feat_dashboard$keys_rows$"
+  },
+  {
+    "ref": "00000000-0000-0000-0000-000109cbffec",
+    "fields": [
+      {
+        "name": "ref$",
+        "ordinal": 1,
+        "type_id": "0d7b",
+        "is_array": false,
+        "source_field": "ref$",
+        "source_type_id": "10d7b"
+      },
+      {
+        "name": "item_name$",
+        "ordinal": 2,
+        "type_id": "1ffd3",
+        "is_array": false,
+        "source_field": "description$",
+        "source_type_id": "10d7b"
+      },
+      {
+        "name": "sku_code$",
+        "ordinal": 3,
+        "type_id": "1ffd8",
+        "is_array": false,
+        "source_field": "code$",
+        "source_type_id": "10d7b"
+      },
+      {
+        "name": "kind_name$",
+        "ordinal": 4,
+        "type_id": "1ffd3",
+        "is_array": false,
+        "source_field": "description$",
+        "source_type_id": "10d78"
+      },
+      {
+        "name": "unit_name$",
+        "ordinal": 5,
+        "type_id": "1ffd3",
+        "is_array": false,
+        "source_field": "description$",
+        "source_type_id": "10d77"
+      }
+    ],
+    "view_name": "demo_feat_link_text_view$sku_rows$"
+  }
+]

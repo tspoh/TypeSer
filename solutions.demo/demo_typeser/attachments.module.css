@@ -1,0 +1,4 @@
+.fileList {
+    block-size: clamp(8rem, 32vh, 20rem);
+    min-inline-size: 0;
+}

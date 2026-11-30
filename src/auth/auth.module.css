@@ -1,0 +1,216 @@
+:global(*),
+:global(*::before),
+:global(*::after) {
+  box-sizing: border-box;
+}
+
+:global(html) { color-scheme: light dark; }
+
+:global(html),
+:global(body),
+:global(#root) {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
+.authContainer {
+  --font-stack: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen,
+    Ubuntu, Cantarell, "Open Sans", "Helvetica Neue", sans-serif;
+
+  --color-border: light-dark(#e5e7eb, #374151);
+  --color-text: light-dark(#111827, #f9fafb);
+  --color-muted: light-dark(#6b7280, #9ca3af);
+  --color-bg: light-dark(#f9fafb, #0f1720);
+  --color-box-bg: light-dark(#ffffff, #111827);
+  --color-button-hover-bg: light-dark(#f3f4f6, #1f2937);
+
+  display: flex;
+  width: 100%;
+  height: 100%;
+  flex-direction: column;
+  min-height: 0;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  overflow: hidden;
+  background: var(--color-bg);
+  font-family: var(--font-stack);
+  color: var(--color-text);
+}
+
+.authBox {
+  background: var(--color-box-bg);
+  padding: 2rem;
+  border: 1px solid var(--color-border);
+  border-radius: 0.75rem;
+  width: 100%;
+  max-width: 400px;
+  text-align: center;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.04);
+
+  & button > span {
+    width: 180px;
+  }
+
+  & button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.75rem;
+    width: 100%;
+    padding: 0.75rem 1rem;
+    margin-bottom: 0.75rem;
+    font-size: 0.95rem;
+    font-weight: 500;
+    border: 1px solid var(--color-border);
+    border-radius: 0.5rem;
+    background: var(--color-box-bg);
+    color: var(--color-text);
+    cursor: pointer;
+    transition: background 0.2s;
+
+    &:not(:disabled):hover {
+      background: var(--color-button-hover-bg);
+    }
+
+    &:disabled {
+      color: var(--color-muted);
+      background: var(--color-button-hover-bg);
+      cursor: not-allowed;
+      opacity: .55;
+    }
+  }
+
+  & img {
+    width: 20px;
+    height: 20px;
+  }
+}
+
+.authDebug {
+  width: 100%;
+}
+
+.authDebugField {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  margin-bottom: 0.75rem;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: 0.5rem;
+  background: var(--color-box-bg);
+  transition: border-color 0.2s, box-shadow 0.2s;
+
+  &:focus-within {
+    border-color: light-dark(#2563eb, #60a5fa);
+    box-shadow: 0 0 0 2px light-dark(rgb(37 99 235 / 18%), rgb(96 165 250 / 24%));
+  }
+
+  & input {
+    width: 100%;
+    min-width: 0;
+    flex: 1 1 auto;
+    padding: 0.75rem 0.25rem 0.75rem 1rem;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: var(--color-text);
+    font-size: 0.95rem;
+  }
+}
+
+.authDebugSuffix {
+  flex: none;
+  padding: 0.75rem 1rem 0.75rem 0;
+  color: var(--color-muted);
+  font-size: 0.95rem;
+  user-select: none;
+}
+
+.authTitle {
+  font-size: 1.25rem;
+  font-weight: 600;
+  margin-bottom: 1.5rem;
+}
+
+.authLegal {
+  margin-top: 2rem;
+  font-size: 0.85rem;
+  color: var(--color-muted);
+  display: flex;
+  gap: 1.5rem;
+
+  & a {
+    color: var(--color-muted);
+    text-decoration: none;
+
+    &:hover {
+      text-decoration: underline;
+    }
+  }
+}
+
+.privacyPage {
+  --font-stack: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen,
+    Ubuntu, Cantarell, "Open Sans", "Helvetica Neue", sans-serif;
+  --color-border: light-dark(#d8dee8, #334155);
+  --color-text: light-dark(#172033, #f8fafc);
+  --color-muted: light-dark(#526078, #b7c1d1);
+  --color-bg: light-dark(#f4f7fa, #071923);
+  --color-panel: light-dark(#ffffff, #102733);
+  --color-link: light-dark(#075985, #7dd3fc);
+
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+  padding: clamp(1rem, 3vw, 3rem);
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-stack);
+}
+
+.privacyContent {
+  width: min(100%, 760px);
+  margin: 0 auto;
+  padding: clamp(1.5rem, 4vw, 3rem);
+  border: 1px solid var(--color-border);
+  border-radius: 1rem;
+  background: var(--color-panel);
+  box-shadow: 0 1rem 3rem rgb(0 30 45 / 12%);
+  line-height: 1.65;
+
+  & h1 {
+    margin: 0 0 0.5rem;
+    font-size: clamp(1.75rem, 4vw, 2.5rem);
+    line-height: 1.2;
+  }
+
+  & h2 {
+    margin: 2rem 0 0.5rem;
+    font-size: 1.15rem;
+  }
+
+  & p {
+    margin: 0.5rem 0;
+  }
+
+  & > p:first-of-type {
+    color: var(--color-muted);
+  }
+
+  & a {
+    color: var(--color-link);
+  }
+}
+
+.privacyActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem 1.5rem;
+  margin-top: 2rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--color-border);
+}

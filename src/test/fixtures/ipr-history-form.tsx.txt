@@ -1,0 +1,69 @@
+/*<<MD*/
+import {attr_dynamic_view, md_form, sys_include_in_interface, sys_register_boundary, sys_timestamp} from "src/platform/metadata/metadata"
+import {md_dynamic_view, q_dynamic_list_key_type, q_dynamic_query_language, q_register_virtual_operation} from "src/platform/query/dynamic-view"
+import {q_parameter, q_parameter_use} from "src/platform/query/query-metadata"
+import {sys_ui_f_dynamic_view} from "src/platform/query/dynamic-view-ui"
+import type {FForm} from "src/platform/ui/contracts/types-ui"
+import type {MdModelClassSpec, SpecFields, SpecStatic, SpecStaticValues} from "src/platform/types/types"
+import {app_site, ipr_day} from "../md"
+/*MD>>*/
+
+/*<<MD*/
+function rows$() {
+    return {
+        ref$: "00000000-0000-0000-0000-0001360cffec", main_table$: null, custom_query$: true,
+        register_source$: ipr_day, register_operation$: q_register_virtual_operation.slice_last$,
+        key_type$: q_dynamic_list_key_type.row_key$, key_fields$: [{path$: [2]}],
+        fields$: [{field$: {field$: "period$", source_type$: ipr_day, source_field$: "period$"}},
+            {field$: {field$: "item$", source_type$: ipr_day, source_field$: "item$"}},
+            {field$: {field$: "price$", source_type$: ipr_day, source_field$: "price$"}}],
+        data_parameters$: [{name$: "at", value_type$: sys_register_boundary, use$: q_parameter_use.always$}],
+    } as const
+}
+function next$() {
+    return {...rows$(), ref$: "00000000-0000-0000-0000-0004360cffec",
+        register_operation$: q_register_virtual_operation.slice_first$} as const
+}
+function first$() {
+    return {
+        ref$: "00000000-0000-0000-0000-0002360cffec", main_table$: null, custom_query$: true,
+        query_language$: q_dynamic_query_language.onec$, key_type$: q_dynamic_list_key_type.row_key$, key_fields$: [{path$: [1]}],
+        data_parameters$: [{name$: "at", value_type$: sys_timestamp, use$: q_parameter_use.always$}],
+        query_text$: 'SELECT r.item$ AS item$, r.price$ AS price$ FROM РегистрСведений.ipr_day.СрезПервых(&at,) AS r',
+    } as const
+}
+function last$() {
+    return {
+        ref$: "00000000-0000-0000-0000-0003360cffec", main_table$: null, custom_query$: true,
+        query_language$: q_dynamic_query_language.onec$, key_type$: q_dynamic_list_key_type.row_key$, key_fields$: [{path$: [1]}],
+        data_parameters$: [{name$: "at", value_type$: sys_register_boundary, use$: q_parameter_use.always$}],
+        query_text$: 'SELECT r.item$ AS item$, r.price$ AS price$ FROM InformationRegister.ipr_day.SliceLast(&at, price > 0) AS r',
+    } as const
+}
+export type Form = typeof ipr_history
+export class ipr_history extends md_form {
+    declare rows$: md_dynamic_view
+    declare next$: md_dynamic_view
+    declare first$: md_dynamic_view
+    declare last$: md_dynamic_view
+    declare static readonly render_form_$: typeof FormJSX
+    static spec_$: any = {
+        static$: () => ({render_form_$: FormJSX} as const satisfies SpecStatic<Form>),
+        staticFieldValues$: () => ({code$: 13836, route_path$: "ipr-history", include_in_interface$: sys_include_in_interface.route_only$,
+            sites$: [app_site.app$], description$: "Historical prices"} as const satisfies SpecStaticValues<Form>),
+        instanceFields$: () => ({rows$: {role: attr_dynamic_view, type: rows$, code$: 1},
+            next$: {role: attr_dynamic_view, type: next$, code$: 4},
+            first$: {role: attr_dynamic_view, type: first$, code$: 2}, last$: {role: attr_dynamic_view, type: last$, code$: 3}} as const satisfies SpecFields<Form>),
+    } as const satisfies MdModelClassSpec<Form>
+}
+/*MD>>*/
+function FormJSX(form$: FForm<Form>) {
+    const {Form$, createMaterializedItems_$} = form$
+    for (const view$ of [form$.rows$, form$.next$]) {
+        if (view$.parameters$.items$.firstRow) continue
+        view$.parameters$.items$.addLast({use$: true, parameter$: q_parameter.adjust_value$({name$: "at"}),
+            boundary_value$: sys_register_boundary.adjust_value$({period$: new Date("2040-05-03T12:00:00Z"), recorder$: null, inclusive$: true})})
+    }
+    const {Prices$, NextPrices$} = createMaterializedItems_$(sys_ui_f_dynamic_view)
+    return <Form$><Prices$ data_path$={form$.path_$.rows$}/><NextPrices$ data_path$={form$.path_$.next$}/></Form$>
+}

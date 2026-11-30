@@ -1,0 +1,66 @@
+:global(html:has(#devnavigationtoggle:checked) *):has(> .devJsxModuleLocation):not([role="menu"]) {
+    position: relative;
+}
+
+.devJsxModuleLocation {
+    display: none;
+    position: absolute;
+    z-index: 1000;
+    top: 0;
+    left: 0;
+    width: max-content;
+    min-width: max-content;
+    max-width: none;
+    flex: none;
+    padding: 4px 8px;
+    border: 1px solid light-dark(#075985, #38bdf8);
+    border-radius: 4px;
+    color: #ffffff;
+    background: light-dark(#0369a1, #075985);
+    box-shadow: 0 3px 10px #0006;
+    font: 12px/1.4 sans-serif;
+    white-space: nowrap;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+}
+
+:global(html:has(#devnavigationtoggle:checked)) .devJsxModuleLocation {
+    display: block;
+}
+
+@keyframes showDevJsxModuleLocation {
+    to {
+        opacity: 1;
+        visibility: visible;
+        pointer-events: auto;
+    }
+}
+
+:global(*):hover > .devJsxModuleLocation:not(:hover) {
+    animation: showDevJsxModuleLocation 1s step-end forwards;
+}
+
+.devJsxModuleLocation:hover {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+}
+
+:global(*):hover:has(:global(*):hover > .devJsxModuleLocation) > .devJsxModuleLocation {
+    animation: none;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+}
+
+.devJsxModuleLocation a {
+    color: inherit;
+    text-decoration: none;
+}
+
+.devJsxModuleLocation:hover {
+    border-color: light-dark(#0c4a6e, #7dd3fc);
+    background: light-dark(#075985, #0c4a6e);
+    box-shadow: 0 4px 14px #0008;
+}

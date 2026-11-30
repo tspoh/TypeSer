@@ -1,0 +1,5 @@
+--<<MD
+-- Trigger type: on_configuration_pre_policies
+-- Trigger OnConfigurationPrePolicies: feature_view_ai
+--MD>>
+-- The configurator assembles the standard View AI SQL library for this configuration.

@@ -1,0 +1,20 @@
+.error {
+    min-width: 0;
+    margin: 4px;
+    padding: 8px;
+    overflow: auto;
+    border: 1px solid light-dark(#dc2626, #f87171);
+    border-radius: 4px;
+    background: light-dark(#fef2f2, #351517);
+    color: light-dark(#991b1b, #fecaca);
+}
+
+.error pre {
+    margin: 6px 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.error a {
+    color: light-dark(#075985, #7dd3fc);
+}

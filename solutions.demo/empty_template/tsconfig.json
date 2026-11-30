@@ -1,0 +1,4 @@
+{
+  "extends": "typeser/tsconfig.json",
+  "include": ["md.tsx", "md-forms.tsx", "forms", "app", "dba", "sites"]
+}
