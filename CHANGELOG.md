@@ -4,6 +4,13 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.0.1]
+
+- Java 21 is the minimum host runtime. The initializer accepts JDK 21–26 and offers separate verified or latest stable downloads for JDK 26 and PostgreSQL 18.
+- The platform ships Java sources and SQL. For a binary upgrade from 2.0.0, install `typeser@2.0.1` and `@typeser/java-host@2.0.1` together.
+- `create-typeser --java-host source` compiles platform and application sources with Maven Wrapper.
+- Database setup offers a `server` mode that provisions an application database and login on a running local PostgreSQL server and performs the first Save to PG.
+
 ## [2.0.0] · 2026-11-30
 
 The Warehouse reference configuration is distributed as `demo_typeser`. Its workspace, portal and integration site share one PostgreSQL ledger and access policies. The initializer can install the matching registry version or a local platform archive, create an application-owned configuration and connect the bundled demo.

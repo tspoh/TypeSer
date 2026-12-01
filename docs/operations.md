@@ -18,7 +18,7 @@ Open a second terminal in the same directory. Run `npm run start-demo` for the w
 
 ## Run Java from an IDE
 
-Open the checkout as a Maven project with a JDK that supports the project's Java 25 release. Start `p.App` with the Spring profile `dev` and the checkout root as its working directory. Java loads the registry and connection settings from this checkout. For a new Warehouse schema, wait for the registered DBA entry, then run `node scripts/typeser.mjs save-to-pg dev demo_typeser` once. [Java entry point](../src/java/p/App.java) · [Configuration publication](source-authoring.md#run-from-node)
+Open the checkout as a Maven project with JDK 21–26. Start `p.App` with the Spring profile `dev` and the checkout root as its working directory. Java loads the registry and connection settings from this checkout. For a new Warehouse schema, wait for the registered DBA entry, then run `node scripts/typeser.mjs save-to-pg dev demo_typeser` once. [Java entry point](../src/java/p/App.java) · [Configuration publication](source-authoring.md#run-from-node)
 
 In a terminal at the same root, preview the selected sites and then start them.
 
@@ -35,7 +35,7 @@ In a consumer project use the configuration directory created by the initializer
 
 ## Update your configuration
 
-An application with the npm dependency receives platform updates by installing the next version of `typeser` in its own repository. It retains its configuration and Java modules. For a private application linked to the platform checkout, Vite reads edits through the local dependency. [Package updates](source-authoring.md#install-the-host-and-sql-from-the-same-package)
+An application with the npm dependency receives platform updates by installing the next version of `typeser` in its own repository. It retains its configuration and Java modules. For a private application linked to the platform checkout, Vite reads edits through the local dependency. [Package updates](source-authoring.md#install-the-platform-and-its-matching-java-host)
 
 After updating the platform, restart the Java host. Regenerate sites when the form projections change. Apply changes to the model, SQL handlers or runtime SQL with an explicit Save to PG. Plan a migration before applying an incompatible storage change to data you need. Reopen a saved record to verify the result. [Publication steps](source-authoring.md#publish-a-model-change) · [Storage changes](limitations.md)
 

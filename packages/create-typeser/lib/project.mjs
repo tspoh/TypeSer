@@ -1,6 +1,6 @@
 import {execFileSync} from 'node:child_process';
 import {createHash, randomBytes} from 'node:crypto';
-import {cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
+import {chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
     readdirSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import {createServer} from 'node:net';
 import path from 'node:path';
@@ -46,7 +46,9 @@ export function inspectArchive(file) {
     if (!platform.exports?.['./local-runtime']) throw new Error('This initializer needs the platform-managed launcher from TypeSer 2.0. Select a compatible platform archive.');
     const template = manifest('solutions.demo/empty_template/package.json');
     if (!template.dependencies?.typeser || !template.devDependencies?.vite) throw new Error('The archive is missing the standalone blank application');
-    return {tgz, version: platform.version, template, optionalModules: platform.peerDependencies};
+    if (platform.typeserHost !== undefined && !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(platform.typeserHost))
+        throw new Error('Expected an exact typeserHost version in the platform manifest');
+    return {tgz, version: platform.version, typeserHost: platform.typeserHost, template, optionalModules: platform.peerDependencies};
 }
 
 export async function freePort(port) {
@@ -128,6 +130,20 @@ export function scaffold(root, archive, plan, password) {
         const manifest = archive.template;
         manifest.name = plan.name;
         manifest.dependencies.typeser = archive.tgz ? 'file:' + path.relative(root, archive.tgz).split(path.sep).join('/') : archive.version;
+        if (archive.typeserHost) {
+            manifest.typeser = {...manifest.typeser, javaHost: plan.javaHost};
+            if (plan.javaHost === 'binary') {
+                const version = archive.typeserHost;
+                if (archive.tgz) {
+                    const file = physicalPath(path.join(path.dirname(archive.tgz), 'typeser-java-host-' + version + '.tgz'));
+                    if (!statSync(file, {throwIfNoEntry: false})?.isFile()) throw new Error('Place the matching host archive beside the platform archive: ' + file);
+                    const host = JSON.parse(execFileSync('tar', ['-xOf', file, 'package/package.json'], {encoding: 'utf8', windowsHide: true}));
+                    execFileSync('tar', ['-tf', file, 'package/typeser-host.jar'], {windowsHide: true, stdio: 'ignore'});
+                    if (host.name !== '@typeser/java-host' || host.version !== version) throw new Error('Incorrect Java host archive: ' + file);
+                    manifest.dependencies['@typeser/java-host'] = 'file:' + path.relative(root, file).split(path.sep).join('/');
+                } else manifest.dependencies['@typeser/java-host'] = version;
+            }
+        }
         for (const id of [...((plan.withDemo || plan['with-qr']) ? ['qrcode'] : []),
             ...((plan.withDemo || plan['with-mcp']) ? ['@modelcontextprotocol/client', '@modelcontextprotocol/core', '@modelcontextprotocol/ext-apps'] : [])]) {
             const version = archive.optionalModules?.[id];
@@ -162,9 +178,20 @@ export function scaffold(root, archive, plan, password) {
         }
         writeFileSync(path.join(stage, 'AGENTS.md'), '# Application development\n\nRead the [TypeSer guide](node_modules/typeser/docs/README.md). Edit this application in `solutions/' + plan.schema + '/`. Use `npm run typecheck` and the configuration save scripts in package.json.\n');
         mkdirSync(path.join(stage, 'java'));
-        const pom = readFileSync(path.join(platform, 'src/maven/application-pom.xml'), 'utf8');
+        const maven = path.join(platform, 'src/maven');
+        const pom = readFileSync(path.join(maven, plan.javaHost === 'source' ? 'source-pom.xml' : 'application-pom.xml'), 'utf8');
+        if (plan.javaHost === 'source') {
+            const java = path.join(stage, 'java');
+            mkdirSync(path.join(java, '.mvn/wrapper'), {recursive: true});
+            for (const file of ['mvnw', 'mvnw.cmd']) cpSync(path.join(maven, 'wrapper', file), path.join(java, file));
+            chmodSync(path.join(java, 'mvnw'), 0o755);
+            cpSync(path.join(maven, 'wrapper/maven-wrapper.properties'), path.join(java, '.mvn/wrapper/maven-wrapper.properties'));
+            cpSync(path.join(maven, 'wrapper/NOTICE'), path.join(java, '.mvn/wrapper/NOTICE'));
+            cpSync(path.join(platform, 'LICENSE'), path.join(java, '.mvn/wrapper/LICENSE'));
+        }
         writeFileSync(path.join(stage, 'java/pom.xml'), pom.replace('<groupId>example</groupId>', '<groupId>local</groupId>')
-            .replace('<artifactId>application-module</artifactId>', '<artifactId>' + plan.name + '-module</artifactId>'));
+            .replace('<artifactId>application-module</artifactId>', '<artifactId>' + plan.name + '-module</artifactId>')
+            .replace('>HOST_VERSION<', '>' + archive.typeserHost + '<'));
         writeJson(path.join(stage, 'typeser-apps.json'), makeRegistry(platform, plan));
         writeFileSync(path.join(stage, '.gitignore'), 'node_modules/\n/secrets/\n/.local/\ndist/\ntarget/\n*.log\n');
         mkdirSync(path.join(stage, '.local'), {mode: 0o700});

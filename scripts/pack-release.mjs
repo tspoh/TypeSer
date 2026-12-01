@@ -22,8 +22,29 @@ async function packRelease() {
         return result[0];
     }
 
-    const checkout = pack(root, ['--dry-run']);
     const manifest = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
+    if (process.argv[2] === '--host') {
+        const stage = await mkdtemp(path.join(destination, '.host-'));
+        try {
+            const host = {name: '@typeser/java-host', version: manifest.typeserHost, description: 'TypeSer Java application host',
+                license: manifest.license, author: manifest.author, repository: manifest.repository, homepage: manifest.homepage,
+                files: ['typeser-host.jar', 'NOTICE'], publishConfig: {access: 'public'}};
+            await writeFile(path.join(stage, 'package.json'), JSON.stringify(host, null, 2) + '\n');
+            await writeFile(path.join(stage, 'README.md'), '# TypeSer Java host\n\nInstall the exact version specified by the platform package in typeserHost. Start with npm exec -- typeser host dev.\n');
+            for (const name of ['LICENSE', 'NOTICE']) await copyFile(path.join(root, name), path.join(stage, name));
+            execFileSync(process.execPath, [path.join(root, 'scripts/build-package-host.mjs'), stage], {cwd: root, stdio: 'inherit', windowsHide: true});
+            const release = pack(stage, ['--pack-destination', stage]);
+            assert.equal(release.filename, 'typeser-java-host-' + host.version + '.tgz');
+            assert.deepEqual(release.files.map(file => file.path).sort(), ['LICENSE', 'NOTICE', 'README.md', 'package.json', 'typeser-host.jar']);
+            await rename(path.join(stage, release.filename), path.join(destination, release.filename));
+            console.log(path.join(destination, release.filename) + '\n' + release.integrity);
+        } finally {
+            if (await realpath(stage) !== stage || path.dirname(stage) !== destination) throw new Error('Invalid host staging directory');
+            await rm(stage, {recursive: true, force: true});
+        }
+        return;
+    }
+    const checkout = pack(root, ['--dry-run']);
     assert.equal(checkout.name, 'typeser');
     assert.equal(checkout.version, manifest.version);
     const filename = 'typeser-' + checkout.version + '.tgz';
@@ -31,11 +52,8 @@ async function packRelease() {
 
     const stage = await mkdtemp(path.join(destination, '.stage-'));
     try {
-        // A running host or an IDE can hold the checkout JAR open on Windows.
         const dist = path.join(stage, 'dist');
-        for (const script of ['build-package-host.mjs', 'build-package-tools.mjs']) {
-            execFileSync(process.execPath, [path.join(root, 'scripts', script), dist], {cwd: root, stdio: 'inherit', windowsHide: true});
-        }
+        execFileSync(process.execPath, [path.join(root, 'scripts/build-package-tools.mjs'), dist], {cwd: root, stdio: 'inherit', windowsHide: true});
         const sources = checkout.files.map(file => file.path).filter(name => !name.startsWith('dist/'));
         for (const name of sources) {
             if (name === 'package.json') continue;
@@ -58,6 +76,8 @@ async function packRelease() {
                     .replace(/\]\((?![a-z]+:|#)([^)]+)\)/gi,
                         (_, relative) => '](' + github + '/blob/main/' + relative + ')');
                 await writeFile(target, absolute);
+            } else if (name.endsWith('.mjs') || name === 'src/maven/wrapper/mvnw') {
+                await writeFile(target, (await readFile(source, 'utf8')).replaceAll('\r\n', '\n'));
             } else await copyFile(source, target);
         }
 
@@ -68,6 +88,9 @@ async function packRelease() {
         await writeFile(path.join(stage, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
         const release = pack(stage, ['--pack-destination', stage]);
         assert.equal(release.filename, filename);
+        for (const file of ['bin/typeser.mjs', 'src/maven/wrapper/mvnw'])
+            assert.ok(!execFileSync('tar', ['-xOf', path.join(stage, filename), 'package/' + file]).includes(13), 'Expected LF in ' + file);
+        assert.ok(!release.files.some(file => file.path.endsWith('.jar')), 'The platform archive must be JAR-free');
         const outputs = manifest.files.filter(name => name.startsWith('dist/'));
         assert.deepEqual(release.files.map(file => file.path).sort(), [...sources, ...outputs].sort(),
             'The staged package must contain the selected sources and every declared build artifact');

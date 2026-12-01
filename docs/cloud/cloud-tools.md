@@ -1,6 +1,6 @@
 # Install the cloud demo toolchain
 
-For an explicit cloud demo deployment, check the browser's connection to the task first. These instructions target Ubuntu or Debian with Bash, a full JDK 26, Maven 3.9, Node.js LTS with npm, and a writable PostgreSQL 18 or later. The project compiles for Java 25. JDK 27.0.1.1 fails during compilation with `com.sun.tools.javac.tree.EndPosTable`. Use a JDK 26 patch for this checkout. [Cloud browser check](cloud-demo.md#check-the-browser-before-installing-anything)
+For an explicit cloud demo deployment, check the browser's connection to the task first. These instructions target Ubuntu or Debian with Bash, a full JDK 26, Maven 3.9, Node.js LTS with npm, and a writable PostgreSQL 18 or later. The project compiles for Java 21. JDK 27.0.1.1 fails during compilation with `com.sun.tools.javac.tree.EndPosTable`. Use a JDK 26 patch for this checkout. [Cloud browser check](cloud-demo.md#check-the-browser-before-installing-anything)
 
 ## Set up the tool paths
 

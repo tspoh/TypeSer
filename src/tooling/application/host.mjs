@@ -1,5 +1,8 @@
 import {spawn, spawnSync} from 'node:child_process';
-import {closeSync, openSync} from 'node:fs';
+import {closeSync, openSync, readFileSync, realpathSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
+import {binaryHost} from './binary-host.mjs';
+import {sourceClasspath} from './source-host.mjs';
 import net from 'node:net';
 import path from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -21,6 +24,12 @@ export async function startHost(root, plan, registry) {
         probe.once('error', () => reject(new Error('TypeSer port ' + port + ' is already in use')));
         probe.listen(port, '127.0.0.1', () => probe.close(resolve));
     })));
+    // First-time Maven downloads and compilation precede the Spring readiness deadline.
+    const platform = realpathSync(fileURLToPath(new URL('../../../', import.meta.url)));
+    const {typeserHost, private: checkout} = JSON.parse(readFileSync(path.join(platform, 'package.json'), 'utf8'));
+    if (JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')).typeser?.javaHost === 'source') {
+        await sourceClasspath(root, platform, typeserHost, path.resolve(root, plan.javaHome));
+    } else binaryHost(root, platform, typeserHost, checkout);
     const logFile = path.join(root, '.local/host.log');
     const log = openSync(logFile, 'a', 0o600);
     const cli = path.join(root, 'node_modules/typeser/bin/typeser.mjs');

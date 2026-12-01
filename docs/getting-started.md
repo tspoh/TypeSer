@@ -4,7 +4,7 @@ Build a small receiving application. A receipt names a supplier. The same refere
 
 ## Start the workspace
 
-Create a new workspace from npm with the following commands. To test an unpublished build, install the two local archives as described in the [initializer guide](https://github.com/tspoh/TypeSer/tree/main/packages/create-typeser).
+Create a new workspace from npm with the following commands. To test an unpublished build, install the local archives as described in the [initializer guide](https://github.com/tspoh/TypeSer/tree/main/packages/create-typeser).
 
 ~~~sh
 npm create typeser my-app -- --with-demo
@@ -12,7 +12,7 @@ cd my-app
 npm run dev
 ~~~
 
-Use `receiving` for the configuration name. Choose **new** for an isolated database, supply a password and wait for the first Save to PG. In a browser, open the Configurator URL printed by the launcher. Your editable sources live under `solutions/receiving/`. The optional Warehouse application has its own schema. Its files ship in the platform dependency.
+Use `receiving` for the configuration name. Choose **new** for a project-managed cluster or **server** to create a database on your running local PostgreSQL service. In **server** mode enter an unused database name and the password for `postgres`. The wizard creates the application login and runs the first Save to PG for your configuration and the selected Warehouse demo. In a browser, open the Configurator URL printed by the launcher. Your editable sources live under `solutions/receiving/`. Warehouse has its own schema and ships in the platform dependency.
 
 ## Add suppliers and receipts
 

@@ -83,8 +83,18 @@ public final class ApplicationRegistryInstaller {
         synchronize(source, input(registry, selection));
     }
 
+    static java.io.InputStream registrationSql() throws java.io.IOException {
+        var resource = "sql/bootstrap/0200-register-applications.sql";
+        if (ApplicationRegistry.usesInstalledPlatform()) {
+            var file = ApplicationRegistry.platformRoot(ApplicationRegistry.projectRoot()).resolve("src").resolve(resource);
+            if (!java.nio.file.Files.isRegularFile(file, java.nio.file.LinkOption.NOFOLLOW_LINKS) || !file.equals(file.toRealPath())) throw new java.io.IOException("Expected physical registration SQL: " + file);
+            return java.nio.file.Files.newInputStream(file);
+        }
+        return ApplicationRegistryInstaller.class.getResourceAsStream("/" + resource);
+    }
+
     private static void synchronize(DataSource source, Input registrations) {
-        try (var resource = ApplicationRegistryInstaller.class.getResourceAsStream("/sql/bootstrap/0200-register-applications.sql")) {
+        try (var resource = registrationSql()) {
             if (resource == null) throw new IllegalStateException("Packaged registration SQL is missing");
             var sql = new String(resource.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
             var json = new ObjectMapper().writeValueAsString(registrations);
@@ -114,7 +124,7 @@ public final class ApplicationRegistryInstaller {
     static void synchronize(DataSource source,Input input,Runnable current)throws Exception {
         java.util.Objects.requireNonNull(source);java.util.Objects.requireNonNull(input);java.util.Objects.requireNonNull(current);
         current.run();
-        try(var resource=ApplicationRegistryInstaller.class.getResourceAsStream("/sql/bootstrap/0200-register-applications.sql")){
+        try(var resource=registrationSql()){
             if(resource==null)throw new IllegalStateException("registration_sql_missing");
             var sql=new String(resource.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
             var json=new ObjectMapper().writeValueAsString(input);

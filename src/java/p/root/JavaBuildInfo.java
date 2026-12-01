@@ -18,7 +18,8 @@ public class JavaBuildInfo {
         // This bean is recreated on each DevTools restart. It never writes into the classpath.
         build = selection.authoring() && location.getProtocol().equals("file")
                 && java.nio.file.Files.isDirectory(Path.of(location.toURI()))
-                ? JavaBuildVersion.recordBuild(Path.of(location.toURI()), p.root.ApplicationRegistry.projectRoot().resolve(".local/runtime/java-build/version.properties"))
+                ? JavaBuildVersion.recordBuild(Path.of(location.toURI()), ApplicationRegistry.projectRoot().resolve(
+                        ApplicationRegistry.usesInstalledPlatform() ? ".local/java-host/version.properties" : ".local/runtime/java-build/version.properties"))
                 : JavaBuildVersion.readPackaged(JavaBuildVersion.class.getResourceAsStream("/META-INF/r1-java-build.properties"));
         System.getLogger(JavaBuildInfo.class.getName()).log(System.Logger.Level.INFO, "Java build version: " + build.version());
     }

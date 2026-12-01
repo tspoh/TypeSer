@@ -1,6 +1,6 @@
 {
   "name": "create-typeser",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Create a local TypeSer application with Java and PostgreSQL",
   "keywords": ["create", "typeser", "erp", "typescript", "postgresql"],
   "license": "Apache-2.0",
@@ -18,5 +18,5 @@
   "private": true,
   "engines": {"node": ">=24"},
   "bin": {"create-typeser": "./bin/create-typeser.mjs"},
-  "files": ["NOTICE", "bin", "lib", "scripts/toolchains/checkout.ps1", "scripts/toolchains/windows-x64.json"]
+  "files": ["NOTICE", "bin", "lib", "scripts/toolchains/checkout.ps1", "scripts/toolchains/extract-install.ps1", "scripts/toolchains/windows-x64.json"]
 }

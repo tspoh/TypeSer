@@ -55,7 +55,9 @@ async function main() {
         return process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME,'bin',command + (process.platform === 'win32' ? '.exe' : '')) : command;
     }
     function install(archive) {
-        run(process.execPath, [npm, 'install','--prefer-offline','--no-audit','--no-fund','--save-exact',archive]);
+        const {typeserHost} = JSON.parse(run('tar', ['-xOf', archive, 'package/package.json']));
+        const hosts = typeserHost ? [path.join(path.dirname(archive), 'typeser-java-host-' + typeserHost + '.tgz')] : [];
+        run(process.execPath, [npm, 'install','--prefer-offline','--no-audit','--no-fund','--save-exact',archive, ...hosts]);
     }
     install(before);
     const firstVersion = cli(['--version']).trim();
@@ -74,7 +76,7 @@ async function main() {
     const moduleRoot = path.join(app, 'java');
     const applicationPom = await readFile(path.join(root, 'src/maven/application-pom.xml'), 'utf8');
     await writeFile(path.join(moduleRoot, 'pom.xml'), applicationPom);
-    const jar = path.join(platform,'dist/typeser-host.jar');
+    const {jar} = JSON.parse(cli(['host', 'dev', '--dry-run']));
     const entries = run(jdk('jar'),['tf',jar]).split(/\r?\n/);
     assert.deepEqual(entries.filter(name=>/^BOOT-INF\/classes\/application.*\.ya?ml$/.test(name)), ['BOOT-INF/classes/application.yml']);
     const spring = entries.filter(name => /^BOOT-INF\/lib\/spring-[^/]+\.jar$/.test(name));
@@ -127,6 +129,7 @@ async function main() {
             }
         }
     }
+    await compareSources('src/maven', ['.xml', '.properties', '.cmd', '']);
     await compareSources('src/java', ['.java']);
     await compareSources('src/sql', ['.sql']);
     await compareSources('src/platform', ['.ts', '.tsx', '.sql']);

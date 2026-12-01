@@ -14,21 +14,21 @@ function probe(program, args) {
     } catch { return ''; }
 }
 
-function compatibleBin(tool, directory) {
+function compatibleBin(tool, directory, clientOnly = false) {
     if (!directory) return;
     for (const bin of [directory, path.join(directory, 'bin')]) {
-        if (!existsSync(path.join(bin, executable(tool === 'java' ? 'javac' : 'postgres')))) continue;
+        if (!existsSync(path.join(bin, executable(tool === 'java' ? 'javac' : clientOnly ? 'psql' : 'postgres')))) continue;
         if (tool === 'java') {
             const java = path.join(bin, executable('java'));
             const javac = path.join(bin, executable('javac'));
             const real = realpathSync(javac);
             if (process.platform === 'darwin' && real === '/usr/bin/javac') continue;
-            if (/^(?:openjdk|java) (?:25|26)\b/i.test(probe(java, ['--version'])) && /^javac (?:25|26)\b/.test(probe(javac, ['--version'])))
+            if (/^(?:openjdk|java) 2[1-6]\b/i.test(probe(java, ['--version'])) && /^javac 2[1-6]\b/.test(probe(javac, ['--version'])))
                 return path.dirname(real);
         } else {
-            const commands = ['postgres', 'initdb', 'pg_ctl', 'psql'];
+            const commands = clientOnly ? ['psql'] : ['postgres', 'initdb', 'pg_ctl', 'psql'];
             if (commands.every(name => Number(probe(path.join(bin, executable(name)), ['--version']).match(/PostgreSQL\) (\d+)/)?.[1]) >= 18))
-                return path.dirname(realpathSync(path.join(bin, executable('postgres'))));
+                return path.dirname(realpathSync(path.join(bin, executable(clientOnly ? 'psql' : 'postgres'))));
         }
     }
 }
@@ -37,10 +37,10 @@ export function detectedBin(tool) {
     const directories = tool === 'java' ? [process.env.JAVA_HOME] : [probe('pg_config', ['--bindir'])];
     if (process.platform === 'darwin') {
         for (const prefix of [probe('brew', ['--prefix']), '/opt/homebrew', '/usr/local'].filter(Boolean))
-            for (const formula of tool === 'java' ? ['openjdk@25','openjdk@26','openjdk'] : ['postgresql@19','postgresql@18'])
+            for (const formula of tool === 'java' ? ['openjdk@25','openjdk@26','openjdk@21','openjdk'] : ['postgresql@19','postgresql@18'])
                 directories.push(path.join(prefix, 'opt', formula, 'bin'));
         if (tool === 'java') {
-            for (const version of ['25', '26']) directories.push(probe('/usr/libexec/java_home', ['-v', version]));
+            for (const version of ['26', '25', '24', '23', '22', '21']) directories.push(probe('/usr/libexec/java_home', ['-v', version]));
             const homes = '/Library/Java/JavaVirtualMachines';
             if (existsSync(homes)) for (const jdk of readdirSync(homes)) directories.push(path.join(homes, jdk, 'Contents/Home/bin'));
         }
@@ -58,24 +58,30 @@ export function detectedBin(tool) {
     }
 }
 
-export function selectedBin(tool, value) {
+export function selectedBin(tool, value, clientOnly = false) {
     if (value === 'install') {
-        if (process.platform === 'darwin') throw new Error('Install openjdk@25 and postgresql@18 with Homebrew, then select their directories.');
+        if (process.platform === 'darwin') throw new Error('Install openjdk@21 and postgresql@18 with Homebrew, then select their directories.');
         return value;
     }
-    const bin = compatibleBin(tool, path.resolve(value));
-    if (!bin) throw new Error('Expected a JDK 25/26 or a PostgreSQL 18+ installation in the selected ' + tool + ' directory.');
+    const bin = compatibleBin(tool, path.resolve(value), clientOnly);
+    if (!bin) throw new Error('Expected a JDK 21–26 or a PostgreSQL 18+ installation in the selected ' + tool + ' directory.');
     return bin;
 }
 
-async function linuxTool(root, tool) {
+async function linuxTool(root, tool, artifact) {
     const checksums = {x64: ['64', '701f39c06f8e6a670a0e186c8479b9e5c0502a2f0cda6cef65d83bdd2875e8bd'],
         arm64: ['aarch64', '3bb56786e21b9b24024f599fe9185b4a59dc3f9f59937a42311ee583adbbb23c']};
     const [arch, checksum] = checksums[process.arch];
-    const tools = path.join(root, '.local/toolchains');
-    const prefix = path.join(tools, tool);
+    const {physicalPath} = await import('./project.mjs');
+    const tools = physicalPath(path.join(root, '.local/toolchains'));
+    const prefix = physicalPath(path.join(tools, tool + '-' + artifact.sha256));
     const existing = compatibleBin(tool, prefix);
-    if (existing) return existing;
+    function checkRecord() {
+        const name = (tool === 'java' ? 'openjdk' : 'postgresql') + '-' + artifact.version + '-' + artifact.build + '.json';
+        const record = JSON.parse(readFileSync(physicalPath(path.join(prefix, 'conda-meta', name)), 'utf8'));
+        if (record.sha256 !== artifact.sha256) throw new Error('Installed conda package differs from the saved SHA-256');
+    }
+    if (existing) { checkRecord(); return existing; }
     const manager = path.join(tools, 'micromamba');
     mkdirSync(tools, {recursive: true});
     if (!existsSync(manager)) {
@@ -90,22 +96,30 @@ async function linuxTool(root, tool) {
     if (createHash('sha256').update(readFileSync(manager)).digest('hex') !== checksum) throw new Error('Micromamba checksum mismatch');
     chmodSync(manager, 0o700);
     execFileSync(manager, ['--no-rc', 'create', '--yes', '--override-channels', '-c', 'conda-forge', '-p', prefix,
-        tool === 'java' ? 'openjdk=26' : 'postgresql=18'], {
+        artifact.spec + '[sha256=' + artifact.sha256 + ']'], {
         env: {...process.env, MAMBA_ROOT_PREFIX: path.join(tools, 'mamba')}, stdio: 'inherit',
     });
+    checkRecord();
     return path.join(prefix, 'bin');
 }
 
-export async function resolveTool(root, tool, selection) {
-    if (selection !== 'install') return selectedBin(tool, selection);
+export async function resolveTool(root, tool, selection, clientOnly = false, savedArtifact) {
+    if (selection !== 'install') return selectedBin(tool, selection, clientOnly);
     if (process.platform === 'darwin') {
         const installed = detectedBin(tool);
         if (installed) return installed;
-        throw new Error('Install openjdk@25 and postgresql@18 with Homebrew, then rerun the initializer in this project.');
+        throw new Error('Install openjdk@21 and postgresql@18 with Homebrew, then rerun the initializer in this project.');
     }
     console.log('Preparing project-local ' + tool + '...');
+    const {validateArtifact, verifiedArtifact} = await import('./install-versions.mjs');
+    const artifact = validateArtifact(tool, savedArtifact ?? verifiedArtifact(tool), process.platform, process.arch);
     let bin;
     if (process.platform === 'win32' && process.arch === 'x64') {
+        const current = verifiedArtifact(tool);
+        if (artifact.channel === 'latest' || artifact.version !== current.version || artifact.sha256 !== current.sha256 || artifact.url !== current.url) {
+            const {installWindows} = await import('./windows-install.mjs');
+            return installWindows(root, tool, artifact, selectedBin);
+        }
         const script = fileURLToPath(new URL('../scripts/toolchains/checkout.ps1', import.meta.url));
         const manifest = JSON.parse(readFileSync(path.join(path.dirname(script), 'windows-x64.json'), 'utf8'));
         const pin = manifest.tools.find(item => item.id === tool);
@@ -119,7 +133,7 @@ export async function resolveTool(root, tool, selection) {
         bin = path.join(root, '.local/toolchains', pin.directory, 'bin');
         console.log('Using ' + tool + ' ' + pin.runtimeVersion + ' from ' + bin);
     } else if (process.platform === 'linux' && ['x64', 'arm64'].includes(process.arch)) {
-        bin = await linuxTool(root, tool);
+        bin = await linuxTool(root, tool, artifact);
     } else {
         throw new Error('Automatic installation supports Windows x64 and Linux x64/arm64. Select an existing tool directory on this system.');
     }

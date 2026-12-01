@@ -1,28 +1,12 @@
 import assert from 'node:assert/strict';
-import {spawn, spawnSync} from 'node:child_process';
+import {spawnSync} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
 import {existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {tmpdir} from 'node:os';
-import {setTimeout as delay} from 'node:timers/promises';
+import {withDev} from './create-dev-session.mjs';
 import {fileURLToPath} from 'node:url';
 import {freePort} from '../../../packages/create-typeser/lib/project.mjs';
-
-async function withDev(app, npm, verify) {
-    const dev = spawn(process.execPath, [npm, 'run', 'dev'], {cwd: app, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']});
-    let log = '';
-    for (const stream of [dev.stdout, dev.stderr]) stream.on('data', chunk => { log = (log + chunk).slice(-8000); });
-    const stopped = new Promise((resolve, reject) => { dev.once('error', reject); dev.once('exit', resolve); });
-    try {
-        for (const deadline = Date.now() + 120000; Date.now() < deadline && !log.includes('Press q') && dev.exitCode === null;) await delay(250);
-        assert.match(log, /Press q/, log);
-        await verify();
-    } finally {
-        if (dev.exitCode === null) dev.stdin.end('q\n');
-        const result = await Promise.race([stopped, delay(30000, 'timeout', {ref: false})]);
-        assert.equal(result, 0, log);
-    }
-}
 
 async function check() {
     const root = fileURLToPath(new URL('../../../', import.meta.url));
@@ -195,7 +179,10 @@ async function check() {
         });
         const sources = [modern ? path.join('solutions', oldState.schema, 'md.tsx') : 'md.tsx', 'java/pom.xml', 'typeser-apps.json'];
         const originals = sources.map(file => readFileSync(path.join(legacy, file), 'utf8'));
+        const hostArchive = path.join(release, 'typeser-java-host-' + json(path.join(root, 'package.json')).typeserHost + '.tgz');
         run(legacy, ['install', '--no-audit', '--no-fund', archive]);
+        assert.ok(run(legacy, ['run', 'dev'], '', 1).includes('npm install --save-exact @typeser/java-host@' + json(path.join(root, 'package.json')).typeserHost));
+        run(legacy, ['install', '--no-audit', '--no-fund', hostArchive]);
         assert.notEqual(version(), from);
         assert.equal(version(), json(path.join(root, 'package.json')).version);
         await withDev(legacy, npm, () => {

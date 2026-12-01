@@ -20,7 +20,7 @@ cd my-app
 npm run dev
 ~~~
 
-For an unpublished build, run `npm run pack:release` and `npm run pack:create`, then pass the platform archive with `--platform`. PowerShell users can invoke `npm.cmd` to preserve arguments after `--`. [Local archive instructions](packages/create-typeser/README.md) · [First application](docs/getting-started.md)
+The wizard offers a prebuilt Java host or a source build. Select `--java-host source` to compile the platform and your application’s Java classes with Maven Wrapper. For a local test, use `npm run pack:release` and `npm run pack:create`. For the prebuilt host also run `npm run pack:host`. Pass the platform archive with `--platform`. PowerShell users can invoke `npm.cmd` to preserve arguments after `--`. [Local archive instructions](packages/create-typeser/README.md) · [First application](docs/getting-started.md)
 
 ## Try the demo
 
@@ -46,7 +46,7 @@ The stock list shows the current balance and minimum for one warehouse. The port
 
 ## Build an application
 
-An application owns its configuration, forms, registry and any Java extensions. Its `typeser` dependency supplies the platform TypeScript and Java sources, the runnable host, PostgreSQL scripts and two example configurations. Start with `empty_template` for a blank Home or study `demo_typeser` for the warehouse ERP, branded portal and MCP integration. [Application package and Java modules](docs/source-authoring.md#install-the-host-and-sql-from-the-same-package)
+An application owns its configuration, forms, registry and any Java extensions. Its `typeser` dependency supplies the platform TypeScript and Java sources, PostgreSQL scripts and two example configurations. The prebuilt host comes from `@typeser/java-host`. Start with `empty_template` for a blank Home or study `demo_typeser` for the warehouse ERP, branded portal and MCP integration. [Application package and Java modules](docs/source-authoring.md#install-the-platform-and-its-matching-java-host)
 
 The Warehouse Portal presents the same inventory through a second interface. Switch between the West and East managers to see which receipts, transfers and stock minima PostgreSQL makes visible to each account. [Warehouse demo](docs/demo.md)
 

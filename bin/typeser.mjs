@@ -1,6 +1,9 @@
 #!/usr/bin/env node
 import {spawn} from 'node:child_process';
-import {readFileSync, realpathSync, statSync} from 'node:fs';
+import {readFileSync, realpathSync, statSync, writeFileSync, renameSync, rmSync} from 'node:fs';
+import {createHash, randomUUID} from 'node:crypto';
+import {binaryHost} from '../src/tooling/application/binary-host.mjs';
+import {sourceClasspath} from '../src/tooling/application/source-host.mjs';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 
@@ -32,20 +35,39 @@ async function host(platform, profile, dryRun) {
     if (matching.length !== 1 || !/^[a-z][a-z0-9_.-]*$/.test(profile)) throw new Error('Expected one registered Spring profile: ' + profile);
     const [environment] = matching[0];
     const modules = javaModules(project, app, environment);
-    const jar = path.join(platform, 'dist/typeser-host.jar');
-    if (!statSync(jar, {throwIfNoEntry: false})?.isFile())
-        throw new Error('TypeSer host JAR missing. For a linked checkout, run npm run build:host in the platform.');
+    const {typeserHost, private: checkout} = JSON.parse(readFileSync(path.join(platform, 'package.json'), 'utf8'));
+    const mode = app.typeser?.javaHost ?? 'binary';
+    if (!['binary', 'source'].includes(mode)) throw new Error('Unknown typeser.javaHost: ' + mode);
+    if (mode === 'source' && profile !== 'dev') throw new Error('Java source mode requires the dev profile.');
+    let jar;
+    if (mode === 'binary') jar = binaryHost(project, platform, typeserHost, checkout);
+    if (dryRun) {
+        console.log(JSON.stringify({environment, profile, project, platform, mode, typeserHost, jar, sql: path.join(platform, 'src/sql'), modules}, null, 2));
+        return;
+    }
     const args = ['-Dtypeser.project-root=' + project, '-Dtypeser.platform-root=' + platform,
         '-Dspring.profiles.active=' + profile];
-    if (modules.length) {
+    if (mode === 'source') {
+        const entries = await sourceClasspath(project, platform, typeserHost);
+        const classpath = [...entries, ...modules].join(path.delimiter);
+        // A Java argfile handles long Windows classpaths and survives termination of the process tree.
+        const key = createHash('sha256').update(classpath).digest('hex');
+        const classpathFile = path.join(path.dirname(entries[0]), key + '.args');
+        if (!statSync(classpathFile, {throwIfNoEntry: false})) {
+            const temporary = classpathFile + randomUUID();
+            try {
+                writeFileSync(temporary, '-cp "' + classpath.replaceAll('\\', '\\\\').replaceAll('"', '\\"') + '"\n', {flag: 'wx', mode: 0o600});
+                renameSync(temporary, classpathFile);
+            } finally { rmSync(temporary, {force: true}); }
+        }
+        if (realpathSync(classpathFile) !== classpathFile || !statSync(classpathFile).isFile())
+            throw new Error('Expected a physical Java classpath argument file');
+        args.push('-Dspring.devtools.restart.enabled=false', '@' + classpathFile, 'p.App');
+    } else if (modules.length) {
         const urls = modules.map(file => pathToFileURL(file).href.replaceAll(',', '%2C'));
         args.push('-Dloader.path=' + urls.join(','), '-cp', jar, 'org.springframework.boot.loader.launch.PropertiesLauncher');
     } else {
         args.push('-jar', jar);
-    }
-    if (dryRun) {
-        console.log(JSON.stringify({environment, profile, project, platform, jar, sql: path.join(platform, 'src/sql'), modules}, null, 2));
-        return;
     }
     const java = process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, 'bin', process.platform === 'win32' ? 'java.exe' : 'java') : 'java';
     await runChild(java, args, project);

@@ -1,7 +1,8 @@
 import {execFileSync} from 'node:child_process';
-import {randomUUID} from 'node:crypto';
+import {createHash, createHmac, pbkdf2Sync, randomBytes, randomUUID} from 'node:crypto';
 import {existsSync, readFileSync, realpathSync, unlinkSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
+import {fileURLToPath} from 'node:url';
 
 function privateFile(root, contents, action) {
     const directory = path.join(root, 'secrets');
@@ -11,11 +12,46 @@ function privateFile(root, contents, action) {
     try { return action(file); } finally { unlinkSync(file); }
 }
 
-/** The bootstrap is only run on the cluster owned by this project. */
-export function prepareDatabase(root, plan, {dataPath, pgProgram, startDatabase, stopDatabase}) {
+function passLine(plan, user, password) {
+    const escape = value => String(value).replaceAll('\\', '\\\\').replaceAll(':', '\\:');
+    return [escape(plan.host), plan.port, '*', escape(user), escape(password)].join(':') + '\n';
+}
+
+function psql(program, plan, user, database, args, credentials) {
+    const env = {...process.env, PGCONNECT_TIMEOUT: '5', PGCLIENTENCODING: 'UTF8'};
+    for (const key of Object.keys(env)) {
+        if (['PGPASSWORD', 'PGPASSFILE', 'PGHOSTADDR', 'PGSERVICE', 'PGOPTIONS'].includes(key.toUpperCase())) delete env[key];
+    }
+    return execFileSync(program, ['-X', '-w', '-qAt', '-v', 'ON_ERROR_STOP=1',
+        '-h', plan.host, '-p', String(plan.port), '-U', user, '-d', database, ...args],
+    {env: {...env, ...credentials}, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe']}).trim();
+}
+
+// The generated application password is ASCII. Only its PostgreSQL SCRAM verifier enters role DDL.
+function scramVerifier(password) {
+    const salt = randomBytes(16);
+    const iterations = 4096;
+    const salted = pbkdf2Sync(password, salt, iterations, 32, 'sha256');
+    const key = label => createHmac('sha256', salted).update(label).digest();
+    const stored = createHash('sha256').update(key('Client Key')).digest('base64');
+    return 'SCRAM-SHA-256$' + iterations + ':' + salt.toString('base64') + '$' + stored + ':' + key('Server Key').toString('base64');
+}
+
+export function prepareDatabase(root, plan, {dataPath, pgProgram, startDatabase, stopDatabase}, adminPassword) {
     const secret = JSON.parse(readFileSync(path.join(root, 'secrets/dev-secrets.json'), 'utf8'));
     const password = secret.TYPESER_DATABASE_PASSWORD;
-    const data = dataPath(root);
+    const program = pgProgram(root, plan, 'psql');
+    if (plan.provisionId) {
+        if (plan.mode !== 'existing' || !['localhost', '127.0.0.1', '::1'].includes(plan.host) || typeof adminPassword !== 'string')
+            throw new Error('Provisioning requires a local PostgreSQL server and an administrator login.');
+        const user = plan.adminUser ?? 'postgres';
+        const provision = credentials => psql(program, plan, user, 'postgres', ['-v', 'database=' + plan.database, '-v', 'owner=' + plan.user,
+            '-v', 'setup_id=' + plan.provisionId, '-f', fileURLToPath(new URL('./provision-server.sql', import.meta.url))],
+            {...credentials, TYPESER_SETUP_VERIFIER: scramVerifier(password)});
+        if (adminPassword) privateFile(root, passLine(plan, user, adminPassword), file => provision({PGPASSFILE: file}));
+        else provision({});
+    }
+    const data = plan.mode === 'new' ? dataPath(root) : undefined;
     if (plan.mode === 'new' && !existsSync(path.join(data, 'PG_VERSION'))) {
         if (existsSync(data)) throw new Error('The data directory is incomplete. Choose a fresh project directory.');
         privateFile(root, password + '\n', file => {
@@ -27,17 +63,15 @@ export function prepareDatabase(root, plan, {dataPath, pgProgram, startDatabase,
     }
     const started = startDatabase(root, plan);
     try {
-        const escape = value => String(value).replaceAll('\\', '\\\\').replaceAll(':', '\\:');
-        const line = [escape(plan.host), plan.port, '*', escape(plan.user), escape(password)].join(':') + '\n';
-        privateFile(root, line, file => {
+        privateFile(root, passLine(plan, plan.user, password), file => {
             function sql(database, args) {
-                const env = {...process.env, PGPASSFILE: file, PGCONNECT_TIMEOUT: '5', PGCLIENTENCODING: 'UTF8'};
-                for (const key of ['PGPASSWORD', 'PGHOSTADDR', 'PGSERVICE', 'PGOPTIONS']) delete env[key];
-                return execFileSync(pgProgram(root, plan, 'psql'), ['-X', '-w', '-qAt', '-v', 'ON_ERROR_STOP=1',
-                    '-h', plan.host, '-p', String(plan.port), '-U', plan.user, '-d', database, ...args],
-                {env, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe']}).trim();
+                return psql(program, plan, plan.user, database, args, {PGPASSFILE: file});
             }
             const prepared = db => sql(db, ['-c', "SELECT to_regclass('app.entity_schema') IS NOT NULL"]) === 't';
+            if (plan.provisionId) {
+                if (!prepared(plan.database)) sql(plan.database, ['-f', path.join(root, 'node_modules/typeser/src/sql/bootstrap/0100-app.sql')]);
+                return;
+            }
             if (plan.mode === 'existing') {
                 if (sql(plan.database, ['-c', "SELECT current_setting('server_version_num')::int >= 180000 AND NOT pg_is_in_recovery()"]) !== 't'
                     || !prepared(plan.database) || sql(plan.database, ['-c', "SELECT pg_has_role(current_user,'r1_runtime','SET')"]) !== 't')

@@ -41,7 +41,7 @@ public class ApplicationRegistryTests {
             if (stamp == null) throw new IllegalStateException("Missing Java package version");
             var version = new String(stamp.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).trim();
             Files.writeString(platform.resolve("package.json"), new ObjectMapper().writeValueAsString(
-                    java.util.Map.of("name", "typeser", "version", version)));
+                    java.util.Map.of("name", "typeser", "version", "99.0.0", "typeserHost", version)));
         }
         var registry = (ObjectNode) new ObjectMapper().readTree(registryFixture());
         registry.withObject("/schemas/fixture_b").put("sourcePath", ".").put("declareStorage", true);

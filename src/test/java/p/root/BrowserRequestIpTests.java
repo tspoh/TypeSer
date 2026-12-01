@@ -5,6 +5,16 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import static org.junit.jupiter.api.Assertions.*;
 
 class BrowserRequestIpTests {
+    @Test void acceptsOnlyUnscopedAddressLiterals() {
+        var request = new MockHttpServletRequest();
+        request.setRemoteAddr("::ffff:192.0.2.1");
+        assertEquals("192.0.2.1", BrowserRequestIp.address(request));
+        for (var invalid : new String[]{"", "localhost", "01.2.3.4", "256.0.0.1", "[::1]", "::1%1", "a::b::c", ":::1", "1:2"}) {
+            request.setRemoteAddr(invalid);
+            assertThrows(IllegalArgumentException.class, () -> BrowserRequestIp.address(request), invalid);
+        }
+    }
+
     @Test void directConnectionIgnoresAllViewerHeaders() {
         var request = new MockHttpServletRequest(); request.setRemoteAddr("192.0.2.10");
         request.addHeader("X-Forwarded-For", "203.0.113.99");

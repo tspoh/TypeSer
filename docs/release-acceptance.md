@@ -1,5 +1,15 @@
 # Release acceptance
 
+## TypeSer 2.0.1 · Split Java host delivery
+
+Build `pack:release`, `pack:host` and `pack:create`. Check that the platform contains the build sources and zero JARs, and that the separate host version matches `typeserHost`. Run `npm run check:create` against these local archives. Run `npm run check:package -- <previous-platform.tgz> <candidate-platform.tgz>` with each required host archive beside its platform.
+
+Local acceptance on Windows x64 used the three 2.0.1 tarballs. The platform archive contained zero JARs. The packed CLI entry points and Unix wrapper contained zero carriage returns. Upgrading a 2.0.0 application preserved its sources and POM, loaded its Java extension and built the Warehouse demo. The source-mode wrapper ran an application JUnit test. A content digest of the installed platform matched before and after the build. CI runs the same host smoke test on Windows and Linux with `npm run check:split-host`.
+
+On a disposable PostgreSQL 18 server, the initializer used a named administrator, rejected a wrong password, published the application and demo, and resumed under trust authentication with an empty password. The external server kept its original start time throughout. A damaged source-build receipt was rebuilt, and the wrapper’s clean goal removed the cached builds after shutdown.
+
+On Windows x64, Temurin 21.0.13.1 ran the JAR built on OpenJDK 26.0.1 with class-file major version 65. Both binary and source installations completed their first Save to PG for the application and demo, started a development session and served Home. The Maven suite passed on JDK 21 and 26. Its optional PostgreSQL MIME schema test also passed on both runtimes against a disposable PostgreSQL 18.7 instance. Windows tool installation verified the JDK 26.0.2.1 and PostgreSQL 18.7 archives. A Linux x64 container installed OpenJDK 26.0.2.1 and PostgreSQL 18.7 from exact conda-forge builds.
+
 ## TypeSer 2.0.0
 
 | Surface | Reproducible acceptance check |

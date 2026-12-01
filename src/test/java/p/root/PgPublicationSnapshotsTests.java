@@ -60,6 +60,17 @@ class PgPublicationSnapshotsTests {
             assertThat(PgRuntimeInstaller.readScripts(root)).extracting(PgRuntimeInstaller.SqlScript::sql)
                     .containsExactly("first", "second");
             assertThat(PgSnapshotText.generatorHash(root)).isEqualTo(expectedHash);
+            var registrationSql = platform.resolve("src/sql/bootstrap/0200-register-applications.sql");
+            Files.createDirectories(registrationSql.getParent());
+            Files.writeString(registrationSql, "select 'npm SQL patch'");
+            // Installed SQL follows the platform package even when the host version stays fixed.
+            var priorRoot = System.setProperty("typeser.project-root", root.toString());
+            try (var input = ApplicationRegistryInstaller.registrationSql()) {
+                assertThat(new String(input.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)).isEqualTo("select 'npm SQL patch'");
+            } finally {
+                if (priorRoot == null) System.clearProperty("typeser.project-root");
+                else System.setProperty("typeser.project-root", priorRoot);
+            }
             var schema = new ApplicationCatalog(root).combined().registry().schemas().get("fixture_b");
             assertThat(schema.declareStorage()).isTrue();
             var storage = root.resolve(schema.storageDeclarationsSql());
@@ -67,7 +78,7 @@ class PgPublicationSnapshotsTests {
             Files.writeString(root.resolve("sql/0100-storage.sql"), "application SQL");
             assertThat(storage).isEqualTo(storage.toRealPath());
             assertThat(Files.readString(storage)).isEqualTo("application SQL");
-            Files.writeString(platform.resolve("package.json"), "{\"name\":\"typeser\",\"version\":\"another-version\"}");
+            Files.writeString(platform.resolve("package.json"), "{\"name\":\"typeser\",\"version\":\"99.0.0\",\"typeserHost\":\"0.0.1\"}");
             assertThatThrownBy(() -> PgRuntimeInstaller.readScripts(root)).hasMessageContaining("versions differ");
         } finally {
             if (previous == null) System.clearProperty("typeser.platform-root");

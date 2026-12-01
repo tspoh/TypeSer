@@ -4,7 +4,7 @@
 - **Storage changes.** Save to PG publishes the current model. Existing schemas from incompatible storage revisions may require a separately planned migration. Keep a backup before applying storage changes to data you need.
 - **Registration journal.** The Java host writes observed registration events to files. An end-to-end viewer for those file events is still pending. User messages have their own response channel.
 - **Integrations.** The demo ships typed MCP operations and draft-fill playback. End-to-end acceptance with an external MCP client and live identity-provider credentials is still open.
-- **Distribution.** The platform (`typeser`) and initializer (`create-typeser`) are published on npm under the Apache License 2.0. [Release procedure](https://github.com/tspoh/TypeSer/blob/main/CONTRIBUTING.md#prepare-the-npm-release)
+- **Distribution.** The npm distribution uses `typeser`, `create-typeser` and the separately versioned binary host `@typeser/java-host` under the Apache License 2.0. [Release procedure](https://github.com/tspoh/TypeSer/blob/main/CONTRIBUTING.md#prepare-the-npm-release)
 
 [Release verification](release-acceptance.md)
 

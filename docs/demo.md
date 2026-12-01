@@ -2,7 +2,7 @@
 
 Open **Home** for the developer overview. On the integration site, **Integrations → Requests** opens the shared request list and its own Home links to the MCP endpoint.
 
-In QA and production, guests and accounts without the `corp` flag can browse the data their permissions allow. Saving changes from a form or an MCP tool requires a corporate account with the usual application permissions. To try the write examples, use a writable copy of the warehouse demo configuration in your own dev environment. [Application sources and host](source-authoring.md#install-the-host-and-sql-from-the-same-package)
+In QA and production, guests and accounts without the `corp` flag can browse the data their permissions allow. Saving changes from a form or an MCP tool requires a corporate account with the usual application permissions. To try the write examples, use a writable copy of the warehouse demo configuration in your own dev environment. [Application sources and host](source-authoring.md#install-the-platform-and-its-matching-java-host)
 
 Open **Warehouse → SKU stock** to explore inventory. **Platform features** groups fifteen working examples into six sections. Search for `excel print`, `rls folder`, `markdown mask` or `mcp widget` to find examples by their controls and behavior. Each example has a collapsible Markdown guide and a source file. [Feature guide](demo-features.md)
 

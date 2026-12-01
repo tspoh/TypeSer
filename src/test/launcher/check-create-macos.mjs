@@ -11,7 +11,7 @@ import {physicalPath, registryPlatform} from '../../../packages/create-typeser/l
 test('macOS uses a real JDK and can resume an old install selection', async () => {
     const system = Object.getOwnPropertyDescriptor(process, 'platform');
     const variables = {PATH: process.env.PATH, JAVA_HOME: process.env.JAVA_HOME};
-    const jdk = '/opt/homebrew/opt/openjdk@25/bin';
+    const jdk = '/opt/homebrew/opt/openjdk@21/bin';
     const actual = '/Library/Java/JavaVirtualMachines/jdk-25.jdk/Contents/Home/bin';
     const pg = '/opt/homebrew/opt/postgresql@18/bin';
     const programs = new Set(['/usr/bin/javac', '/usr/bin/java']);
@@ -26,13 +26,14 @@ test('macOS uses a real JDK and can resume an old install selection', async () =
             readFileSync: unexpectedWrite, readdirSync: () => [], renameSync: unexpectedWrite,
             writeFileSync: unexpectedWrite, existsSync: file => programs.has(file),
             realpathSync: file => file.startsWith(jdk + '/') ? actual + '/' + path.posix.basename(file) : file}});
+        let major = 21;
         mock.module('node:child_process', {exports: {spawnSync: unexpectedWrite,
             execFileSync(file) {
                 probes.push(file);
                 if (file === 'brew') return '/opt/homebrew';
                 if (!programs.has(file)) return '';
-                return file.endsWith('/javac') ? 'javac 25.0.1' :
-                    file.endsWith('/java') ? 'openjdk 25.0.1' : 'program (PostgreSQL) 18.6';
+                return file.endsWith('/javac') ? 'javac ' + major + '.0.1' :
+                    file.endsWith('/java') ? 'openjdk ' + major + '.0.1' : 'program (PostgreSQL) 18.6';
             }}});
         const {detectedBin, selectedBin, resolveTool} = await import('../../../packages/create-typeser/lib/tools.mjs');
         assert.equal(detectedBin('java'), undefined);
@@ -41,9 +42,14 @@ test('macOS uses a real JDK and can resume an old install selection', async () =
         await assert.rejects(resolveTool('/project', 'java', 'install'), /rerun/);
         for (const name of ['java', 'javac']) programs.add(jdk + '/' + name);
         for (const name of ['postgres', 'initdb', 'pg_ctl', 'psql']) programs.add(pg + '/' + name);
+        for (major of [20, 27]) assert.throws(() => selectedBin('java', jdk), /Expected a JDK/);
+        major = 21;
         assert.equal(detectedBin('java'), actual);
         assert.equal(await resolveTool('/project', 'java', 'install'), actual);
         assert.equal(await resolveTool('/project', 'postgresql', 'install'), pg);
+        programs.delete(pg + '/postgres');
+        assert.equal(selectedBin('postgresql', pg, true), pg);
+        assert.throws(() => selectedBin('postgresql', pg), /PostgreSQL 18/);
         assert.ok(!probes.includes('/usr/bin/javac') && !probes.includes('/usr/bin/java'));
     } finally {
         mock.restoreAll();

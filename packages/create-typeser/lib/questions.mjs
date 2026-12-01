@@ -13,7 +13,7 @@ export function questions() {
     rl.once('SIGINT', () => rl.close());
     const lines = rl[Symbol.asyncIterator]();
     return {
-        async ask(label, fallback = '', {secret = false, check = value => value} = {}) {
+        async ask(label, fallback = '', {secret = false, allowEmpty = false, check = value => value} = {}) {
             for (;;) {
                 hidden = secret;
                 display.write(label + (fallback ? ' [' + fallback + ']' : '') + ': ');
@@ -23,7 +23,7 @@ export function questions() {
                 if (answer.done) throw new Error('Setup cancelled before all answers were entered.');
                 const value = secret ? answer.value : answer.value.trim() || fallback;
                 try {
-                    if (!value) throw new Error('Enter a value.');
+                    if (!value && !allowEmpty) throw new Error('Enter a value.');
                     return check(value);
                 } catch (error) {
                     if (!terminal) throw error;

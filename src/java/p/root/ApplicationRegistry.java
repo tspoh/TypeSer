@@ -60,7 +60,8 @@ public record ApplicationRegistry(int version, Map<String, DeploymentEnvironment
         var manifest = new ObjectMapper().readTree(root.resolve("package.json").toFile());
         try (var stamp = ApplicationRegistry.class.getResourceAsStream("/META-INF/typeser-package.version")) {
             if (!"typeser".equals(manifest.path("name").asText()) || stamp == null ||
-                    !manifest.path("version").asText().equals(new String(stamp.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).trim()))
+                    !manifest.path("typeserHost").isTextual() || manifest.path("typeserHost").asText().isBlank() ||
+                    !manifest.path("typeserHost").asText().equals(new String(stamp.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).trim()))
                 throw new IOException("TypeSer package and Java host versions differ; restart with the matching host");
         }
         return root;

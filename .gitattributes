@@ -1,5 +1,7 @@
 * text=auto eol=lf
 
+*.mjs text eol=lf
+src/maven/wrapper/mvnw text eol=lf
 *.ts text eol=lf
 *.tsx text eol=lf
 *.java text eol=lf
@@ -8,6 +10,7 @@
 *.json text eol=lf
 *.ps1 text eol=lf
 *.sh text eol=lf
+src/maven/wrapper/mvnw.cmd text eol=crlf
 *.png binary
 *.ico binary
 *.jpg binary
