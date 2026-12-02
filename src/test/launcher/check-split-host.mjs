@@ -10,10 +10,12 @@ import {createServer} from 'vite';
 import {verifiedArtifact} from '../../../packages/create-typeser/lib/install-versions.mjs';
 import {inspectArchive, scaffold} from '../../../packages/create-typeser/lib/project.mjs';
 
+process.env.npm_config_prefer_offline = 'true';
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const {version} = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
 const archive = path.join(root, '.local/npm-release/typeser-' + version + '.tgz');
-const temp = realpathSync(tmpdir());
+// Expand Windows 8.3 short names (e.g. RUNNER~1) so Vite's fs.allow check accepts the temp path.
+const temp = realpathSync.native(tmpdir());
 const work = mkdtempSync(path.join(temp, 'typeser host '));
 
 function digest(platform) {
@@ -115,6 +117,6 @@ try {
     }
     console.log('PASS: packed binary and source host dry runs, Maven Wrapper extension test, immutable platform.');
 } finally {
-    assert.equal(path.dirname(realpathSync(work)), temp);
+    assert.equal(path.dirname(realpathSync.native(work)), temp);
     rmSync(work, {recursive: true, force: true, maxRetries: 5, retryDelay: 100});
 }

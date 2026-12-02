@@ -24,7 +24,7 @@ function siteConfig(root, registry, app) {
 }
 
 export async function buildApplication(project, key) {
-    const root = realpathSync(project);
+    const root = realpathSync.native(project);
     const registry = registryFor(root);
     const apps = Object.entries(registry.applications).filter(([id, app]) =>
         (!key || id === key) && app.targets.dev && !['auth', 'dba'].includes(app.requestMode));
@@ -34,11 +34,11 @@ export async function buildApplication(project, key) {
 }
 
 export async function developApplication(project) {
-    const root = realpathSync(project);
+    const root = realpathSync.native(project);
     const plan = settings(root);
     if (!plan.ready) throw new Error('Finish npm create typeser for this directory before running the development application.');
     const registry = registryFor(root);
-    const platformRoot = realpathSync(fileURLToPath(new URL('../../../', import.meta.url)));
+    const platformRoot = realpathSync.native(fileURLToPath(new URL('../../../', import.meta.url)));
     const sites = [];
     let host;
     let started;

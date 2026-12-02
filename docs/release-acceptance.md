@@ -1,8 +1,8 @@
 # Release acceptance
 
-## TypeSer 2.0.2 · Blank consumer dev pre-bundling
+## TypeSer 2.0.3 · Blank consumer dev pre-bundling and Windows short-path fix
 
-Reusing `@typeser/java-host@2.0.1`, local acceptance verified `typeser-2.0.2.tgz` and `create-typeser-2.0.2.tgz` with `npm run check:split-host` (pre-bundled Vite `react` and `react-dom/client` entries across `app`, `dba` and `auth`), `npm run check:package` (`2.0.1 → 2.0.2`), `npm audit` (zero vulnerabilities), and live Chromium rendering of a freshly created `blank202` application, its configurator, authentication site and Warehouse demo (`dev:` tab titles, zero console or network errors).
+Reusing `@typeser/java-host@2.0.1`, local acceptance verified `typeser-2.0.3.tgz` and `create-typeser-2.0.3.tgz` with `npm run check:split-host` (pre-bundled Vite `react` and `react-dom/client` entries across `app`, `dba` and `auth`, plus `realpathSync.native` for Windows 8.3 short paths), `npm run check:package` (`2.0.1 → 2.0.3`), `npm audit` (zero vulnerabilities), and live Chromium rendering of a freshly created blank consumer application, its configurator, authentication site and Warehouse demo (`dev:` tab titles, zero console or network errors).
 
 ## TypeSer 2.0.1 · Split Java host delivery
 

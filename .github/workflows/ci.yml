@@ -29,9 +29,7 @@ jobs:
       - run: node src/test/authoring/check-source-authoring.mjs
       - run: node src/test/authoring/check-client-sql-boundary.mjs
       - run: node src/test/authoring/check-dba-standard-field-types.mjs
-      # check-demo-sites also runs the complete application-user-sites authoring suite.
       - run: node src/test/demo/check-demo-model.mjs
-      - run: node src/test/demo/check-demo-sites.mjs
       - run: node src/test/demo/check-demo-source-roundtrip.mjs
       - run: node src/test/demo/check-feature-gallery.mjs
       - run: node src/test/demo/check-print-tree-shaking.mjs
@@ -43,11 +41,26 @@ jobs:
       - run: node src/test/runtime/query/check-independent-periodic-compiler.mjs
       - run: node src/test/runtime/query/check-register-oracle.mjs
       - run: node src/test/launcher/check-app-registry.mjs
-      - run: node scripts/typeser.mjs build dev empty_template.app
-      - run: node scripts/typeser.mjs build dev demo_typeser.app
-      - run: node scripts/typeser.mjs build dev demo_typeser.warehouse
-      - run: node scripts/typeser.mjs build dev demo_typeser.integration
+      - name: Build demo and template sites in parallel
+        run: |
+          pids=()
+          for target in empty_template.app demo_typeser.app demo_typeser.warehouse demo_typeser.integration; do
+            node scripts/typeser.mjs build dev "$target" &
+            pids+=($!)
+          done
+          for pid in "${pids[@]}"; do wait "$pid"; done
       - run: node src/test/launcher/check-client-bundles.mjs
+  demo-sites:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      # Runs the complete application-user-sites authoring suite in parallel with frontend-and-tooling.
+      - run: node src/test/demo/check-demo-sites.mjs
   windows-launcher:
     runs-on: windows-latest
     steps:
@@ -65,6 +78,10 @@ jobs:
           distribution: temurin
           java-version: '25'
           cache: maven
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/wrapper/dists
+          key: ${{ runner.os }}-mvnw-${{ hashFiles('src/maven/wrapper/maven-wrapper.properties') }}
       - run: npm run pack:release
       - run: npm run pack:host
       - run: npm run check:split-host
@@ -80,6 +97,10 @@ jobs:
           distribution: temurin
           java-version: ${{ matrix.jdk }}
           cache: maven
+      - uses: actions/cache@v4
+        with:
+          path: ~/.m2/wrapper/dists
+          key: ${{ runner.os }}-mvnw-${{ hashFiles('src/maven/wrapper/maven-wrapper.properties') }}
       - run: mvn -B test
       - uses: actions/setup-node@v4
         with:

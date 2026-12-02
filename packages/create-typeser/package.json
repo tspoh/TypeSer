@@ -1,6 +1,6 @@
 {
   "name": "create-typeser",
-  "version": "2.0.2",
+  "version": "2.0.3",
   "description": "Create a local TypeSer application with Java and PostgreSQL",
   "keywords": ["create", "typeser", "erp", "typescript", "postgresql"],
   "license": "Apache-2.0",
