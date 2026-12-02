@@ -1,5 +1,9 @@
 # Release acceptance
 
+## TypeSer 2.0.4 · PostgreSQL `slice_last`/`slice_first` inlining and Dynamic View window optimization
+
+Reusing `@typeser/java-host@2.0.1`, local acceptance verified `typeser-2.0.4.tgz` and `create-typeser-2.0.4.tgz` with `npm run check:package` (`2.0.3 → 2.0.4`, application sources and POM preserved, TS/Java/SQL and both templates matched, application and packaged Warehouse demo built), `npm audit --include=dev --workspaces --include-workspace-root` (zero vulnerabilities), `npm run typecheck`, `npm run typecheck:tooling`, `check-register-oracle` (1,337 compiler checks), `check-independent-periodic-compiler`, `check-demo-mcp`, `check-demo-sites` (16 generator cases across 3 sites), `check-compiled-slice-pg` (compiler-generated dated and unbounded `slice_last` under `r1_runtime`), and PostgreSQL 18.6 regression suites (`check-sku-stock-perf.sql`, `check-warehouse-stock-plan.sql`, `check-hierarchy-null-groups.sql`, `check-sku-kind-filter.sql`).
+
 ## TypeSer 2.0.3 · Blank consumer dev pre-bundling and Windows short-path fix
 
 Reusing `@typeser/java-host@2.0.1`, local acceptance verified `typeser-2.0.3.tgz` and `create-typeser-2.0.3.tgz` with `npm run check:split-host` (pre-bundled Vite `react` and `react-dom/client` entries across `app`, `dba` and `auth`, plus `realpathSync.native` for Windows 8.3 short paths), `npm run check:package` (`2.0.1 → 2.0.3`), `npm audit` (zero vulnerabilities), and live Chromium rendering of a freshly created blank consumer application, its configurator, authentication site and Warehouse demo (`dev:` tab titles, zero console or network errors).

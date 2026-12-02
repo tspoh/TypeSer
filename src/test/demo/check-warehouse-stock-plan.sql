@@ -63,7 +63,7 @@ BEGIN
     IF (root->>'Actual Rows')::numeric = 0 OR buffers > 2000 OR (plan#>>'{0,Execution Time}')::numeric > 500 THEN
         RAISE EXCEPTION 'Large-pack folder plan exceeded budget: % rows, % buffers, % ms',root->>'Actual Rows',buffers,plan#>>'{0,Execution Time}';
     END IF;
-    IF EXISTS (SELECT FROM jsonb_path_query(plan,'strict $.** ? (@."Function Name" == "slice_last" || @."Relation Name" == "demo_sku_stock$balance")') n
+    IF EXISTS (SELECT FROM jsonb_path_query(plan,'strict $.** ? (@."Function Name" == "slice_last" || @."Relation Name" == "demo_sku_minimum$slice_last" || @."Relation Name" == "demo_sku_stock$balance")') n
                WHERE (n->>'Actual Loops')::numeric>0) THEN
         RAISE EXCEPTION 'Folder-only navigation must not read stock totals or minimums';
     END IF;
@@ -84,7 +84,10 @@ BEGIN
         WHERE (n->>'Actual Loops')::numeric>0 AND coalesce((n->>'Rows Removed by Filter')::numeric,0)>
             greatest(256,4*(n->>'Actual Rows')::numeric)
     ) THEN RAISE EXCEPTION 'The selected warehouse must constrain the totals scan before unrelated balances are visited'; END IF;
-    IF NOT EXISTS (SELECT FROM jsonb_path_query(plan,'strict $.** ? (@."Function Name" == "slice_last")') n
+    IF EXISTS (SELECT FROM jsonb_path_query(plan,'strict $.** ? (@."Function Name" == "slice_last")') n
+        WHERE (n->>'Actual Loops')::numeric > 0)
+    THEN RAISE EXCEPTION 'Compiled slice_last must inline instead of executing as a Function Scan'; END IF;
+    IF NOT EXISTS (SELECT FROM jsonb_path_query(plan,'strict $.** ? (@."Relation Name" == "demo_sku_minimum$slice_last")') n
         WHERE (n->>'Actual Loops')::numeric=1 AND (n->>'Actual Rows')::numeric >= 2700)
     THEN RAISE EXCEPTION 'Read the selected warehouse minimums once for a page containing SKUs'; END IF;
     RAISE NOTICE 'SKU family: % rows, % ms',plan#>>'{0,Plan,Actual Rows}',plan#>>'{0,Execution Time}';

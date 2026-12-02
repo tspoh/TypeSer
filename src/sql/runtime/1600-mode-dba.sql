@@ -241,6 +241,270 @@ END;
 $query_origins$;
 REVOKE ALL ON FUNCTION a_dynamic_query_origins(text) FROM PUBLIC;
 
+-- Prove which output columns of a published custom-query View are guaranteed
+-- NOT NULL by PostgreSQL's own rewritten Query tree and validated pg_attribute
+-- NOT NULL constraints. Only direct base-table VARs with empty varnullingrels
+-- in a flat SELECT (no aggregates, GROUP BY, grouping sets, or set operations)
+-- qualify; everything else fails closed.
+CREATE OR REPLACE FUNCTION a_dynamic_query_nonnull_columns(in_view_oid oid)
+RETURNS text[] LANGUAGE plpgsql STABLE STRICT AS $query_nonnull$
+DECLARE
+    node_tree text;
+    stack text := '';
+    token text;
+    root_seen boolean := false;
+    pending_root_field text;
+    root_fields jsonb := '{}'::jsonb;
+    expect_rtable boolean := false;
+    rtable_seen boolean := false;
+    in_rtable boolean := false;
+    expect_rte boolean := false;
+    pending_rte_field text;
+    rte_fields jsonb;
+    rte_relids oid[] := '{}'::oid[];
+    expect_targets boolean := false;
+    targets_seen boolean := false;
+    in_targets boolean := false;
+    expect_entry boolean := false;
+    pending_entry_field text;
+    entry_fields jsonb;
+    expect_expr boolean := false;
+    in_expr boolean := false;
+    expect_expr_node boolean := false;
+    expr_is_var boolean := false;
+    pending_var_field text;
+    var_fields jsonb;
+    expect_nullingrels boolean := false;
+    in_nullingrels boolean := false;
+    nullingrels_tokens text[];
+    var_nullingrels_empty boolean := false;
+    candidates jsonb := '[]'::jsonb;
+    result_cols text[] := '{}'::text[];
+    cand record;
+    cand_relid oid;
+    cand_attnum smallint;
+    cand_resno smallint;
+    cand_varno integer;
+    cand_view_name text;
+BEGIN
+    SELECT rewrite_rule.ev_action
+      INTO node_tree
+      FROM pg_rewrite rewrite_rule
+     WHERE rewrite_rule.ev_class = in_view_oid
+       AND rewrite_rule.ev_type = '1'
+       AND rewrite_rule.is_instead
+       AND rewrite_rule.ev_qual = '<>'
+     ORDER BY rewrite_rule.oid
+     LIMIT 1;
+    IF node_tree IS NULL THEN
+        RETURN '{}'::text[];
+    END IF;
+
+    FOR token IN
+        SELECT part[1]
+        FROM regexp_matches(node_tree, $tokens$(?:\\.|[^\\(){}[:space:]])+|[(){}]$tokens$, 'g') AS part
+    LOOP
+        IF token IN ('(', '{') THEN
+            IF pending_root_field IS NOT NULL THEN
+                root_fields := root_fields || jsonb_build_object(pending_root_field, 'NONEMPTY');
+                pending_root_field := NULL;
+            END IF;
+            pending_rte_field := NULL;
+            pending_entry_field := NULL;
+            pending_var_field := NULL;
+            IF expect_rtable THEN
+                IF token <> '(' THEN RETURN '{}'::text[]; END IF;
+                in_rtable := true;
+                expect_rtable := false;
+            ELSIF expect_targets THEN
+                IF token <> '(' THEN RETURN '{}'::text[]; END IF;
+                in_targets := true;
+                expect_targets := false;
+            ELSIF in_rtable AND stack = '({(' THEN
+                IF token <> '{' THEN RETURN '{}'::text[]; END IF;
+                rte_fields := '{}'::jsonb;
+                expect_rte := true;
+            ELSIF in_targets AND stack = '({(' THEN
+                IF token <> '{' THEN RETURN '{}'::text[]; END IF;
+                entry_fields := '{}'::jsonb;
+                expect_entry := true;
+                expr_is_var := false;
+                var_fields := '{}'::jsonb;
+                var_nullingrels_empty := false;
+            ELSIF expect_expr THEN
+                expect_expr := false;
+                IF token = '{' THEN
+                    in_expr := true;
+                    expect_expr_node := true;
+                END IF;
+            ELSIF expect_nullingrels THEN
+                expect_nullingrels := false;
+                IF token = '(' THEN
+                    in_nullingrels := true;
+                    nullingrels_tokens := '{}'::text[];
+                END IF;
+            END IF;
+            stack := stack || token;
+        ELSIF token IN (')', '}') THEN
+            IF right(stack, 1) IS DISTINCT FROM (CASE token WHEN ')' THEN '(' ELSE '{' END) THEN
+                RETURN '{}'::text[];
+            END IF;
+            IF in_nullingrels AND stack = '({({{(' AND token = ')' THEN
+                in_nullingrels := false;
+                var_nullingrels_empty := (nullingrels_tokens = ARRAY['b']);
+            ELSIF in_expr AND stack = '({({{' AND token = '}' THEN
+                in_expr := false;
+            ELSIF in_rtable AND stack = '({({' AND token = '}' THEN
+                rte_relids := rte_relids || CASE
+                    WHEN rte_fields ->> 'rtekind' = '0' AND coalesce(rte_fields ->> 'relid', '') ~ '^[1-9][0-9]*$'
+                    THEN (rte_fields ->> 'relid')::oid
+                    ELSE 0::oid
+                END;
+            ELSIF in_rtable AND stack = '({(' AND token = ')' THEN
+                in_rtable := false;
+            ELSIF in_targets AND stack = '({({' AND token = '}' THEN
+                IF entry_fields ->> 'resjunk' = 'false'
+                   AND expr_is_var
+                   AND var_nullingrels_empty
+                   AND var_fields ->> 'varlevelsup' = '0'
+                   AND coalesce(var_fields ->> 'varno', '') ~ '^[1-9][0-9]*$'
+                   AND coalesce(var_fields ->> 'varattno', '') ~ '^[1-9][0-9]*$'
+                   AND coalesce(entry_fields ->> 'resorigtbl', '') ~ '^[1-9][0-9]*$'
+                   AND coalesce(entry_fields ->> 'resorigcol', '') ~ '^[1-9][0-9]*$'
+                   AND coalesce(entry_fields ->> 'resno', '') ~ '^[1-9][0-9]*$'
+                THEN
+                    candidates := candidates || jsonb_build_array(jsonb_build_object(
+                        'resno', (entry_fields ->> 'resno')::smallint,
+                        'varno', (var_fields ->> 'varno')::integer,
+                        'varattno', (var_fields ->> 'varattno')::smallint,
+                        'resorigtbl', (entry_fields ->> 'resorigtbl')::oid::bigint,
+                        'resorigcol', (entry_fields ->> 'resorigcol')::smallint
+                    ));
+                END IF;
+            ELSIF in_targets AND stack = '({(' AND token = ')' THEN
+                in_targets := false;
+            END IF;
+            stack := left(stack, length(stack) - 1);
+        ELSIF stack = '({' THEN
+            IF expect_rtable OR expect_targets THEN
+                RETURN '{}'::text[];
+            END IF;
+            IF NOT root_seen THEN
+                IF token <> 'QUERY' THEN RETURN '{}'::text[]; END IF;
+                root_seen := true;
+            ELSIF pending_root_field IS NOT NULL THEN
+                root_fields := root_fields || jsonb_build_object(pending_root_field, token);
+                pending_root_field := NULL;
+            ELSIF token = ':rtable' THEN
+                IF rtable_seen THEN RETURN '{}'::text[]; END IF;
+                rtable_seen := true;
+                expect_rtable := true;
+            ELSIF token = ':targetList' THEN
+                IF targets_seen THEN RETURN '{}'::text[]; END IF;
+                targets_seen := true;
+                expect_targets := true;
+            ELSIF token IN (':hasAggs', ':groupingSets', ':groupClause', ':setOperations') THEN
+                pending_root_field := substr(token, 2);
+            END IF;
+        ELSIF in_rtable AND stack = '({({' THEN
+            IF expect_rte THEN
+                expect_rte := false;
+                IF token <> 'RANGETBLENTRY' THEN RETURN '{}'::text[]; END IF;
+            ELSIF pending_rte_field IS NOT NULL THEN
+                rte_fields := rte_fields || jsonb_build_object(pending_rte_field, token);
+                pending_rte_field := NULL;
+            ELSIF token IN (':rtekind', ':relid') THEN
+                pending_rte_field := substr(token, 2);
+            END IF;
+        ELSIF in_targets AND stack = '({({' THEN
+            IF expect_entry THEN
+                expect_entry := false;
+                IF token <> 'TARGETENTRY' THEN RETURN '{}'::text[]; END IF;
+            ELSIF expect_expr THEN
+                expect_expr := false;
+            ELSIF pending_entry_field IS NOT NULL THEN
+                entry_fields := entry_fields || jsonb_build_object(pending_entry_field, token);
+                pending_entry_field := NULL;
+            ELSIF token = ':expr' THEN
+                expect_expr := true;
+            ELSIF token IN (':resno', ':resorigtbl', ':resorigcol', ':resjunk') THEN
+                pending_entry_field := substr(token, 2);
+            END IF;
+        ELSIF in_expr AND stack = '({({{' THEN
+            IF expect_expr_node THEN
+                expect_expr_node := false;
+                expr_is_var := (token = 'VAR');
+            ELSIF NOT expr_is_var THEN
+                NULL;
+            ELSIF expect_nullingrels THEN
+                expect_nullingrels := false;
+                var_nullingrels_empty := (token = '<>');
+            ELSIF pending_var_field IS NOT NULL THEN
+                var_fields := var_fields || jsonb_build_object(pending_var_field, token);
+                pending_var_field := NULL;
+            ELSIF token = ':varnullingrels' THEN
+                expect_nullingrels := true;
+            ELSIF token IN (':varno', ':varattno', ':varlevelsup') THEN
+                pending_var_field := substr(token, 2);
+            END IF;
+        ELSIF in_nullingrels AND stack = '({({{(' THEN
+            nullingrels_tokens := nullingrels_tokens || token;
+        END IF;
+    END LOOP;
+
+    IF stack <> '' OR NOT root_seen OR NOT rtable_seen OR NOT targets_seen THEN
+        RETURN '{}'::text[];
+    END IF;
+    IF root_fields ->> 'hasAggs' IS DISTINCT FROM 'false'
+       OR root_fields ->> 'groupingSets' IS DISTINCT FROM '<>'
+       OR root_fields ->> 'groupClause' IS DISTINCT FROM '<>'
+       OR root_fields ->> 'setOperations' IS DISTINCT FROM '<>'
+    THEN
+        RETURN '{}'::text[];
+    END IF;
+
+    FOR cand IN SELECT value FROM jsonb_array_elements(candidates) LOOP
+        cand_varno := (cand.value ->> 'varno')::integer;
+        cand_relid := (cand.value ->> 'resorigtbl')::bigint::oid;
+        cand_attnum := (cand.value ->> 'resorigcol')::smallint;
+        cand_resno := (cand.value ->> 'resno')::smallint;
+        SELECT va.attname::text
+          INTO cand_view_name
+          FROM pg_attribute va
+         WHERE va.attrelid = in_view_oid
+           AND va.attnum = cand_resno
+           AND va.attnum > 0
+           AND NOT va.attisdropped;
+        IF cand_view_name IS NOT NULL
+           AND cand_varno >= 1 AND cand_varno <= coalesce(cardinality(rte_relids), 0)
+           AND rte_relids[cand_varno] = cand_relid
+           AND (cand.value ->> 'varattno')::smallint = cand_attnum
+           AND EXISTS (
+               SELECT 1
+                 FROM pg_attribute a
+                 JOIN pg_class rel ON rel.oid = a.attrelid AND rel.relkind IN ('r', 'p')
+                WHERE a.attrelid = cand_relid
+                  AND a.attnum = cand_attnum
+                  AND NOT a.attisdropped
+                  AND a.attnotnull
+                  AND NOT EXISTS (
+                      SELECT 1
+                        FROM pg_constraint c
+                       WHERE c.conrelid = a.attrelid
+                         AND c.contype = 'n'
+                         AND c.conkey = ARRAY[a.attnum]
+                         AND (NOT c.convalidated OR c.connoinherit)
+                  )
+           )
+        THEN
+            result_cols := result_cols || cand_view_name;
+        END IF;
+    END LOOP;
+    RETURN result_cols;
+END;
+$query_nonnull$;
+REVOKE ALL ON FUNCTION a_dynamic_query_nonnull_columns(oid) FROM PUBLIC;
+
 DROP PROCEDURE IF EXISTS a_call_conf CASCADE;
 CREATE PROCEDURE a_call_conf(IN ctx a_ctx, INOUT result a_result, IN in_json jsonb, INOUT out_json jsonb) AS
 $$
@@ -272,6 +536,15 @@ dynamic_view_field_type_id text;
 dynamic_view_key_fields text[];
 dynamic_view_key_type text;
 platform_role name;
+slice_function_sql text;
+slice_marker_start integer;
+slice_marker_end integer;
+slice_columns_sql text;
+slice_source_oid oid;
+slice_source_typ a_type_typ;
+slice_storage_oid oid;
+slice_storage_id text;
+slice_missing_col text;
 BEGIN
 IF ctx.proc IS DISTINCT FROM 'conf-save' THEN
     RAISE EXCEPTION 'Unsupported DBA procedure: %', ctx.proc;
@@ -898,6 +1171,7 @@ CREATE TABLE a_dynamic_view_map (
     register_operation text,
     parameter_schema jsonb NOT NULL DEFAULT '[]'::jsonb,
     source_sql text,
+    nonnull_columns text[] NOT NULL DEFAULT '{}',
     CONSTRAINT a_dynamic_view_map_pk PRIMARY KEY (view_ref),
     CONSTRAINT a_dynamic_view_map_main_type_id_ck CHECK (main_type_id IS NULL OR main_type_id ~ '^1[0-9a-f]{4}$'),
     CONSTRAINT a_dynamic_view_map_key_type_ck CHECK (key_type IN ('field_value', 'row_key') AND cardinality(key_fields) > 0),
@@ -1192,7 +1466,81 @@ LOOP
        OR r.source_type_id IS NULL OR r.result_type_id IS NULL THEN
         RAISE EXCEPTION 'Malformed generated register function for View %', r.view_ref;
     END IF;
-    EXECUTE r.function_sql;
+    slice_function_sql := r.function_sql;
+    IF r.function_name IN ('slice_last', 'slice_first') THEN
+        slice_marker_start := strpos(slice_function_sql, 'SELECT /*slice_columns*/ ');
+        IF slice_marker_start > 0 THEN
+            slice_marker_start := slice_marker_start + length('SELECT ');
+            slice_marker_end := strpos(substr(slice_function_sql, slice_marker_start), ' /*end_slice_columns*/ FROM ');
+            IF slice_marker_end <= 0 THEN
+                RAISE EXCEPTION 'Malformed slice_columns marker in generated register function % for View %',
+                    r.function_name, r.view_ref;
+            END IF;
+            slice_marker_end := slice_marker_start + slice_marker_end - 1;
+            SELECT source_type.class_oid, source_type.typ
+              INTO slice_source_oid, slice_source_typ
+              FROM a_type_map source_type
+             WHERE source_type.id = r.source_type_id
+               AND source_type.t_typ = 't'
+               AND source_type.typ IN ('md_info_register', 'md_independent_info_register');
+            slice_storage_id := CASE WHEN r.function_name = 'slice_first' THEN '3' ELSE '4' END
+                || right(r.source_type_id, 4);
+            SELECT storage_type.class_oid
+              INTO slice_storage_oid
+              FROM a_type_map storage_type
+             WHERE storage_type.id = slice_storage_id
+               AND storage_type.t_typ = 't';
+            IF slice_source_oid IS NULL OR slice_storage_oid IS NULL THEN
+                RAISE EXCEPTION 'Generated % storage relation is unavailable for source type %',
+                    r.function_name, r.source_type_id;
+            END IF;
+            -- Project physical non-dropped columns in pg_attribute.attnum order so
+            -- RETURNS SETOF <register> matches the table rowtype even after
+            -- collation ordering or ALTER TABLE ADD/DROP COLUMN.
+            SELECT src_att.attname::text
+              INTO slice_missing_col
+              FROM pg_attribute src_att
+              LEFT JOIN pg_attribute stg_att
+                ON stg_att.attrelid = slice_storage_oid
+               AND stg_att.attname = src_att.attname
+               AND stg_att.attnum > 0
+               AND NOT stg_att.attisdropped
+             WHERE src_att.attrelid = slice_source_oid
+               AND src_att.attnum > 0
+               AND NOT src_att.attisdropped
+               AND NOT (slice_source_typ = 'md_info_register' AND src_att.attname = 'active$')
+               AND (stg_att.attnum IS NULL
+                    OR stg_att.atttypid IS DISTINCT FROM src_att.atttypid
+                    OR stg_att.atttypmod IS DISTINCT FROM src_att.atttypmod)
+             ORDER BY src_att.attnum
+             LIMIT 1;
+            IF slice_missing_col IS NOT NULL THEN
+                RAISE EXCEPTION 'Slice storage table for % is missing or mismatched on column %',
+                    r.source_type_id, slice_missing_col;
+            END IF;
+            SELECT string_agg(
+                CASE
+                    WHEN slice_source_typ = 'md_info_register' AND src_att.attname = 'active$'
+                    THEN format('TRUE::%s AS %I', format_type(src_att.atttypid, src_att.atttypmod), src_att.attname)
+                    ELSE format('source.%I', src_att.attname)
+                END,
+                ', ' ORDER BY src_att.attnum
+            )
+              INTO slice_columns_sql
+              FROM pg_attribute src_att
+             WHERE src_att.attrelid = slice_source_oid
+               AND src_att.attnum > 0
+               AND NOT src_att.attisdropped;
+            IF coalesce(slice_columns_sql, '') = '' THEN
+                RAISE EXCEPTION 'Register source type % has no physical columns for %',
+                    r.source_type_id, r.function_name;
+            END IF;
+            slice_function_sql := left(slice_function_sql, slice_marker_start - 1)
+                || slice_columns_sql
+                || substr(slice_function_sql, slice_marker_end + length(' /*end_slice_columns*/'));
+        END IF;
+    END IF;
+    EXECUTE slice_function_sql;
     SELECT p.oid, p.prosecdef, p.proretset, p.prorettype, p.provolatile, p.prolang,
            p.proargtypes[0] AS first_argument_type, n.nspname AS function_schema, p.proname AS actual_name
       INTO r2
@@ -1695,11 +2043,12 @@ LOOP
             RAISE EXCEPTION 'Active custom-query security-invoker View is unavailable: %', r.view_name;
         END IF;
         INSERT INTO a_dynamic_view_map (view_ref, main_type_id, key_type, key_fields, sites, source_kind,
-            source_relation_oid, required_recorder, parameter_schema, source_sql)
+            source_relation_oid, required_recorder, parameter_schema, source_sql, nonnull_columns)
         VALUES (value_ref, r.main_type_id, dynamic_view_key_type, dynamic_view_key_fields, r.sites, 'view',
             dynamic_view_class_oid, r.required_recorder, r.parameter_schema,
             (SELECT query_view.query_text FROM jsonb_to_recordset(in_json -> 'dynamic_views') AS query_view(
-                ref text, query_text text) WHERE query_view.ref = r.view_ref));
+                ref text, query_text text) WHERE query_view.ref = r.view_ref),
+            a_dynamic_query_nonnull_columns(dynamic_view_class_oid));
     ELSIF r.register_source_type_id IS NOT NULL THEN
         INSERT INTO a_dynamic_view_map (view_ref, main_type_id, key_type, key_fields, sites, source_kind,
             source_relation_oid, required_recorder, register_source_type_id, register_result_type_id,

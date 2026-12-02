@@ -756,11 +756,17 @@ $$ LANGUAGE plpgsql;
 
 -- Build a bounded flat window. All row/anchor/count reads execute together under
 -- a_execute_rls_list_query; this compiler itself only validates and builds SQL.
+DROP FUNCTION IF EXISTS a_list_window_query_expanded(
+    jsonb, text, text, text, text, text, text, text, jsonb, boolean, text, boolean
+) CASCADE;
 CREATE OR REPLACE FUNCTION a_list_window_query_expanded(
     in_window jsonb, in_from text, in_filter text,
     in_ref text, in_key text, in_valid text, in_data text, in_source text,
     in_order_terms jsonb, in_unique_ref boolean, in_retained_predicate text,
-    in_reuse_source boolean DEFAULT false
+    in_reuse_source boolean DEFAULT false,
+    in_base_payload_sql text DEFAULT NULL,
+    in_page_data_sql text DEFAULT NULL,
+    in_page_source_sql text DEFAULT NULL
 ) RETURNS text AS $$
 DECLARE
     mode integer;
@@ -775,7 +781,7 @@ DECLARE
     term jsonb;
     term_index integer := 0;
     term_name text;
-    projection_sql text := format(', (%s) AS __retain', in_retained_predicate);
+    projection_sql text := CASE WHEN in_retained_predicate = 'false' THEN '' ELSE format(', (%s) AS __retain', in_retained_predicate) END;
     page_order_sql text := '';
     forward_sql text := '';
     reverse_sql text := '';
@@ -894,7 +900,7 @@ BEGIN
         -- equality therefore preserves it without a non-hashable null-safe join.
         base_from_sql := in_from || format(' LEFT JOIN __reference_orders AS __reference_order
             ON __reference_order.value = (%s)', reference_lookup ->> 'ref');
-        reference_projection_sql := format(', (%s) AS __retain', in_retained_predicate);
+        reference_projection_sql := CASE WHEN in_retained_predicate = 'false' THEN '' ELSE format(', (%s) AS __retain', in_retained_predicate) END;
     END IF;
     FOR term IN SELECT value FROM jsonb_array_elements(in_order_terms) LOOP
         IF term ->> 'direction' NOT IN (' ASC', ' ASC NULLS FIRST', ' DESC NULLS LAST')
@@ -1139,19 +1145,26 @@ BEGIN
             selected_sql, fallback_selected_sql, page_size);
     END IF;
     retained_sql := CASE WHEN in_retained_predicate = 'false' THEN
-        'SELECT b.ref_value, 0::bigint AS retained_position FROM __base b WHERE false'
+        'SELECT NULL::jsonb AS ref_value, 0::bigint AS retained_position WHERE false'
         ELSE format('SELECT ranked.* FROM (
             SELECT b.ref_value, b.__retain,
                 row_number() OVER (ORDER BY %s) - 1 AS retained_position FROM __base b
         ) ranked WHERE __retain
             AND NOT EXISTS (SELECT 1 FROM __selected s WHERE s.ref_value = ranked.ref_value)',
             forward_sql) END;
-    payload_projection_sql := CASE WHEN native_key_join_sql <> '' THEN '' ELSE
-        format(', %s AS key_value, %s AS data_value, %s AS source_value', in_key, in_data, in_source) END;
+    payload_projection_sql := CASE WHEN native_key_join_sql <> '' THEN ''
+        WHEN in_page_data_sql IS NOT NULL THEN
+            format(', %s AS key_value%s%s', in_key, coalesce(in_base_payload_sql, ''),
+                CASE WHEN in_page_source_sql IS NULL THEN format(', %s AS source_value', in_source) ELSE '' END)
+        ELSE format(', %s AS key_value, %s AS data_value, %s AS source_value', in_key, in_data, in_source) END;
     page_sql := CASE WHEN native_key_join_sql <> '' THEN format(
         'SELECT %s AS key_value, __selected.key_valid %s, %s AS data_value, %s AS source_value
         FROM %s JOIN __selected ON %s WHERE %s AND (SELECT valid AND NOT duplicated FROM __bounds)',
         in_key, page_order_sql, in_data, in_source, in_from, native_key_join_sql, in_filter)
+        WHEN in_page_data_sql IS NOT NULL THEN format(
+            'SELECT __selected.key_value, __selected.key_valid %s, %s AS data_value, %s AS source_value
+            FROM __selected WHERE (SELECT valid AND NOT duplicated FROM __bounds)',
+            page_order_sql, in_page_data_sql, coalesce(in_page_source_sql, '__selected.source_value'))
         ELSE format('SELECT __selected.key_value, __selected.key_valid %s,
             __selected.data_value, __selected.source_value
             FROM __selected WHERE (SELECT valid AND NOT duplicated FROM __bounds)', page_order_sql) END;

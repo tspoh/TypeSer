@@ -37,6 +37,25 @@ for (const [method, name, prefix] of [["SliceFirst","slice_first","3"],["SliceLa
     const parameterized = compileRegisterQuery$("SELECT r.price$ FROM InformationRegister.rate."+method+"(&at, item <> '') AS r",schema,[at],types)
     assert.match(parameterized.functions[0].sql,/IS NOT DISTINCT FROM NULL/)
     assert.ok(parameterized.functions[0].sql.includes('"'+storage.name+'"'))
-    assert.ok(compileRegisterBaseFunctions$(schema,types).find(f=>f.name===name).sql.includes('"'+storage.name+'"'))
+    assert.doesNotMatch(parameterized.functions[0].sql,/jsonb_populate_record|to_jsonb/)
+    assert.match(parameterized.functions[0].sql,/SELECT \/\*slice_columns\*\/ .* \/\*end_slice_columns\*\/ FROM "rate\$slice_(?:first|last)" AS source/)
+    assert.match(parameterized.functions[0].sql,/UNION ALL SELECT movement\.\* FROM \(/)
+    const baseFn = compileRegisterBaseFunctions$(schema,types).find(f=>f.name===name)
+    assert.ok(baseFn.sql.includes('"'+storage.name+'"'))
+    assert.doesNotMatch(baseFn.sql,/jsonb_populate_record|to_jsonb/)
+    assert.doesNotMatch(baseFn.sql,/"active\$"/)
 }
-console.log("PASS query conditions, calendar modes, boundary types and dimensionless SQL")
+const recorderType = {name:"limit_reg", id:"135ea", kind:"md_info_register", periodicity:"day", attributes:[
+    {name:"period$",kind:"s",typeName:"sys_timestamp",typeId:"t"},
+    {name:"recorder$",kind:"s",typeName:"doc_ref",typeId:"f"},
+    {name:"rn$",kind:"s",typeName:"sys_integer",typeId:"i"},
+    {name:"active$",kind:"s",typeName:"sys_bool",typeId:"b"},
+    {name:"item$",kind:"d",typeName:"sys_string100",typeId:"s"},
+    {name:"limit$",kind:"i",typeName:"sys_integer",typeId:"i"},
+]}
+const recorderStorage = {...recorderType, name:"limit_reg$slice_last", id:"435ea", attributes:recorderType.attributes.filter(f => f.name !== "active$")}
+const recorderBase = compileRegisterBaseFunctions$(schema, [recorderType, recorderStorage]).find(f => f.name === "slice_last")
+assert.doesNotMatch(recorderBase.sql, /jsonb_populate_record|to_jsonb/)
+assert.match(recorderBase.sql, /TRUE::"sys_bool" AS "active\$"/)
+assert.match(recorderBase.sql, /SELECT \/\*slice_columns\*\/ .* \/\*end_slice_columns\*\/ FROM "limit_reg\$slice_last" AS source/)
+console.log("PASS query conditions, calendar modes, boundary types, flat slice SQL and dimensionless SQL")

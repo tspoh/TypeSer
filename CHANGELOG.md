@@ -4,6 +4,12 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.0.4] · 2026-12-02
+
+- Inline compiled PostgreSQL `slice_last` and `slice_first` register functions by replacing `to_jsonb`/`jsonb_populate_record` with flat physical-column projections aligned to `pg_attribute.attnum` (skipping `attisdropped` columns and synthesizing `active$` for recorder-bound registers).
+- Optimize PostgreSQL Dynamic View tree windows: skip `__retained` window ranking when the retained key list is empty, defer row JSON and `has_children` evaluation from `__base` to `__page` for custom-query windows, narrow `__base AS MATERIALIZED` to register-backed, source-tree, retained, grouped-header, and search windows so wide-row flat custom queries avoid temporary disk spills, and simplify root `parent$` filters when PostgreSQL's rewritten view tree and validated inheritable `NOT NULL` constraints (`NOT connoinherit`) prove non-nullability.
+- Skip building the full `fixed_settings$` JSON serialization expression in `a_call_www_view_query` when `fixed_settings$` is empty, serializing only non-default `filter$` and `order$` parts. Reuses `@typeser/java-host@2.0.1`.
+
 ## [2.0.3] · 2026-12-01
 
 - Pre-bundle CommonJS `react` and `react-dom` entries in Vite dev mode (`optimizeDeps.include`) so blank consumer applications, their configurator (`dba`) and auth sites load cleanly without `react/index.js` export errors.

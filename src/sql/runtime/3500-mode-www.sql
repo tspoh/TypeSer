@@ -644,6 +644,17 @@ DECLARE
     v_fixed_filter_sql text;
     v_fixed_order_sql text;
     v_fixed_field record;
+    v_fixed_raw jsonb;
+    v_fixed_part record;
+    v_fixed_part_json jsonb;
+    v_published_nonnull_columns text[] := '{}';
+    v_has_register_functions boolean := false;
+    v_parent_is_not_null boolean := false;
+    v_defer_page_payload boolean := false;
+    v_base_payload_sql text := '';
+    v_column_index integer := 0;
+    v_target_expr text;
+    v_page_has_children_expr text;
 
     v_source_select_args text;
     v_source_expr text;
@@ -984,6 +995,12 @@ BEGIN
                published.register_operation,
                published.parameter_schema,
                published.source_sql,
+               published.nonnull_columns,
+               EXISTS (
+                   SELECT 1
+                     FROM a_generated_register_function_map f
+                    WHERE f.view_ref = published.view_ref
+               ),
                source_class.relname
           INTO v_published_main_type_id,
                v_published_sites,
@@ -997,6 +1014,8 @@ BEGIN
                v_register_operation,
                v_parameter_schema,
                v_published_source_sql,
+               v_published_nonnull_columns,
+               v_has_register_functions,
                v_source_relation_name
           FROM a_dynamic_view_map published
           JOIN pg_class source_class ON source_class.oid = published.source_relation_oid
@@ -1210,10 +1229,19 @@ BEGIN
     IF in_target_ref IS NOT NULL AND v_main_ref_field_name IS NULL THEN
         RAISE EXCEPTION 'Exact target refresh requires a persistent reference key';
     END IF;
-    v_source_select_args := CASE WHEN v_main_ref_field_name IS NOT NULL THEN format(
-        'jsonb_build_array(jsonb_build_array(%L, false, to_jsonb(((r).%I)::text))',
-        v_main_ref_type_id, v_main_ref_field_name
-    ) ELSE 'jsonb_build_array(' END;
+    v_defer_page_payload := v_custom_query AND (in_json ? '6');
+    IF v_defer_page_payload AND v_main_ref_field_name IS NOT NULL THEN
+        v_base_payload_sql := format(', (r).%I AS __row_ref', v_main_ref_field_name);
+        v_source_select_args := format(
+            'jsonb_build_array(jsonb_build_array(%L, false, to_jsonb((__selected.__row_ref)::text))',
+            v_main_ref_type_id
+        );
+    ELSE
+        v_source_select_args := CASE WHEN v_main_ref_field_name IS NOT NULL THEN format(
+            'jsonb_build_array(jsonb_build_array(%L, false, to_jsonb(((r).%I)::text))',
+            v_main_ref_type_id, v_main_ref_field_name
+        ) ELSE 'jsonb_build_array(' END;
+    END IF;
     FOREACH v_key_field IN ARRAY v_key_fields LOOP
         SELECT mapped_type.typ INTO v_key_field_typ
           FROM pg_attribute attribute
@@ -1268,9 +1296,27 @@ BEGIN
     IF v_auto_main_suffix IS NULL THEN
         SELECT field_name, field_type_id INTO STRICT v_fixed_field FROM a_type_field_map
         WHERE owner_id=v_view_type_id AND field_id='19';
-        EXECUTE format('SELECT %s FROM %I v WHERE %I=$1::uuid',
-            a_conf_full_json_expr(v_fixed_field.field_type_id,format('(v).%I',v_fixed_field.field_name),false),
-            v_view_table_name,v_view_ref_field_name) INTO STRICT v_fixed_settings USING v_view_ref;
+        v_fixed_raw := v_view_row -> v_fixed_field.field_name;
+        IF NOT a_www_json_is_default(v_fixed_raw) THEN
+            -- Fixed View settings only execute filter$ ('5') and order$ ('6');
+            -- avoid generating and executing the full q_settings JSON tree when empty.
+            FOR v_fixed_part IN
+                SELECT field_id, field_name, field_type_id
+                  FROM a_type_field_map
+                 WHERE owner_id = v_fixed_field.field_type_id
+                   AND field_id IN ('5', '6')
+                 ORDER BY field_id
+            LOOP
+                IF NOT a_www_json_is_default(v_fixed_raw -> v_fixed_part.field_name) THEN
+                    EXECUTE format('SELECT %s FROM %I v WHERE %I=$1::uuid',
+                        a_conf_full_json_expr(v_fixed_part.field_type_id,
+                            format('((v).%I).%I', v_fixed_field.field_name, v_fixed_part.field_name), false),
+                        v_view_table_name, v_view_ref_field_name)
+                    INTO STRICT v_fixed_part_json USING v_view_ref;
+                    v_fixed_settings := v_fixed_settings || jsonb_build_object(v_fixed_part.field_id, v_fixed_part_json);
+                END IF;
+            END LOOP;
+        END IF;
     END IF;
     v_context := v_context || jsonb_build_object('fixed_settings',v_fixed_settings,
         'view_description',CASE WHEN v_auto_main_suffix IS NULL
@@ -1370,6 +1416,13 @@ BEGIN
         v_seen_column_ids := v_seen_column_ids || v_column::text;
         CALL a_list_resolve_path(v_context, v_column, v_plan, v_resolved);
         v_field_expr := v_resolved ->> 'expr';
+        IF v_defer_page_payload THEN
+            v_column_index := v_column_index + 1;
+            v_base_payload_sql := v_base_payload_sql || format(', (%s) AS __c%s', v_field_expr, v_column_index);
+            v_target_expr := format('__selected.__c%s', v_column_index);
+        ELSE
+            v_target_expr := v_field_expr;
+        END IF;
         v_column_field_name := v_resolved ->> 'name';
         v_column_field_typ := (v_resolved ->> 'role')::a_attr_typ;
         v_column_field_type_id := v_resolved ->> 'type';
@@ -1386,17 +1439,17 @@ BEGIN
                 END IF;
                 v_child_expr := a_conf_full_json_expr(
                     v_raw_type.id,
-                    '((' || v_field_expr || ')[__u.__ordinality])::' || quote_ident(v_raw_type.type_name),
+                    '((' || v_target_expr || ')[__u.__ordinality])::' || quote_ident(v_raw_type.type_name),
                     false);
             ELSE
                 v_child_expr := a_conf_full_json_expr(
                     v_column_field_type_id,
-                    '(' || v_field_expr || ')[__u.__ordinality]',
+                    '(' || v_target_expr || ')[__u.__ordinality]',
                     false);
             END IF;
             v_column_expr := format(
                 'CASE WHEN %1$s IS NULL THEN NULL ELSE COALESCE((SELECT jsonb_agg(%2$s ORDER BY __u.__ordinality) FROM generate_subscripts(%1$s, 1) AS __u(__ordinality)), ''[]''::jsonb) END',
-                v_field_expr, v_child_expr);
+                v_target_expr, v_child_expr);
         ELSIF v_column_field_typ = 't' AND v_column_field_type_t_typ = 'f' THEN
             v_column_expr := format(
                 $SQL$
@@ -1414,7 +1467,7 @@ BEGIN
                     )
                 END
                 $SQL$,
-                v_field_expr,
+                v_target_expr,
                 repeat('0', 28) || right(v_column_field_type_id, 4)
             );
         ELSIF v_column_field_typ = 't' AND v_column_field_type_t_typ = 'd' AND EXISTS (
@@ -1426,7 +1479,7 @@ BEGIN
         ) THEN
             v_column_expr := format(
                 'a_pg_type_id_array_to_json((%s)::text[])',
-                v_field_expr);
+                v_target_expr);
         ELSIF v_column_field_typ <> 't' AND v_column_field_type_t_typ IN ('c', 's') THEN
             IF v_column_field_type_t_typ = 's' THEN
                 SELECT tm.id, tm.type_name INTO v_raw_type
@@ -1437,13 +1490,13 @@ BEGIN
                     call a_log_error(result.msg, result.failed, 'View column raw composite metadata is unavailable');
                     RETURN;
                 END IF;
-                v_child_expr := a_conf_full_json_expr(v_raw_type.id, '(' || v_field_expr || ')::' || quote_ident(v_raw_type.type_name), false);
+                v_child_expr := a_conf_full_json_expr(v_raw_type.id, '(' || v_target_expr || ')::' || quote_ident(v_raw_type.type_name), false);
             ELSE
-                v_child_expr := a_conf_full_json_expr(v_column_field_type_id, v_field_expr, false);
+                v_child_expr := a_conf_full_json_expr(v_column_field_type_id, v_target_expr, false);
             END IF;
-            v_column_expr := format('CASE WHEN %1$s IS NULL THEN NULL ELSE %2$s END', v_field_expr, v_child_expr);
+            v_column_expr := format('CASE WHEN %1$s IS NULL THEN NULL ELSE %2$s END', v_target_expr, v_child_expr);
         ELSIF v_column_field_typ <> 't' AND v_column_field_type_t_typ = 'f' THEN
-            v_column_expr := format('to_jsonb(%s)', v_field_expr);
+            v_column_expr := format('to_jsonb(%s)', v_target_expr);
         ELSIF v_column_field_typ = 'q' THEN
             IF NOT EXISTS (
                 SELECT 1
@@ -1456,9 +1509,9 @@ BEGIN
                     'View type-token field does not use sys_any_type_id: ' || v_column_field_name);
                 RETURN;
             END IF;
-            v_column_expr := format('a_pg_type_id_to_json((%s)::text)', v_field_expr);
+            v_column_expr := format('a_pg_type_id_to_json((%s)::text)', v_target_expr);
         ELSE
-            v_column_expr := a_conf_scalar_json_expr(v_column_field_type_id, v_field_expr, v_column_field_typ = 't');
+            v_column_expr := a_conf_scalar_json_expr(v_column_field_type_id, v_target_expr, v_column_field_typ = 't');
         END IF;
         v_projection_select_args := v_projection_select_args ||
             CASE WHEN v_projection_select_args = '' THEN '' ELSE ', ' END || v_column_expr;
@@ -1471,7 +1524,7 @@ BEGIN
         );
     END LOOP;
     v_data_expr := format('jsonb_build_array(0, %s%s)',
-        v_row_key_expr,
+        CASE WHEN v_defer_page_payload THEN '__selected.key_value' ELSE v_row_key_expr END,
         CASE WHEN v_projection_select_args = '' THEN '' ELSE ', ' || v_projection_select_args END);
     v_source_expr := v_source_select_args || ')';
 
@@ -1530,9 +1583,34 @@ BEGIN
                     v_branch_parent, CASE WHEN v_is_group_field_name IS NULL THEN ''
                         ELSE format(' AND (__parent).%I = true', v_is_group_field_name) END);
             ELSE
-                v_branch_filter_sql := format('(%s) AND ((r).%I IS NULL OR (r).%I = %L::uuid)',
-                    v_filter_sql, v_parent_field_name, v_parent_field_name,
-                    '00000000-0000-0000-0000-00000000' || right(v_main_type_id, 4));
+                IF NOT v_custom_query THEN
+                    SELECT a.attnotnull AND NOT EXISTS (
+                        SELECT 1 FROM pg_constraint c
+                         WHERE c.conrelid = a.attrelid
+                           AND c.contype = 'n'
+                           AND c.conkey = ARRAY[a.attnum]
+                           AND (NOT c.convalidated OR c.connoinherit)
+                    )
+                      INTO v_parent_is_not_null
+                      FROM pg_attribute a
+                     WHERE a.attrelid = v_main_relation_oid
+                       AND a.attname = v_parent_field_name
+                       AND a.attnum > 0
+                       AND NOT a.attisdropped;
+                ELSIF v_source_kind = 'view' THEN
+                    v_parent_is_not_null := (v_parent_field_name = ANY(v_published_nonnull_columns));
+                ELSE
+                    v_parent_is_not_null := false;
+                END IF;
+                IF coalesce(v_parent_is_not_null, false) THEN
+                    v_branch_filter_sql := format('(%s) AND ((r).%I = %L::uuid)',
+                        v_filter_sql, v_parent_field_name,
+                        '00000000-0000-0000-0000-00000000' || right(v_main_type_id, 4));
+                ELSE
+                    v_branch_filter_sql := format('(%s) AND ((r).%I IS NULL OR (r).%I = %L::uuid)',
+                        v_filter_sql, v_parent_field_name, v_parent_field_name,
+                        '00000000-0000-0000-0000-00000000' || right(v_main_type_id, 4));
+                END IF;
             END IF;
             -- Both the sibling rows and the expandable-child probe run in the
             -- same low-authority statement. The inner qualifier is the complete
@@ -1547,8 +1625,26 @@ BEGIN
                 v_parent_field_name,
                 v_source_from_sql, v_plan ->> 'joins',
                 v_filter_sql, v_main_ref_field_name);
-            v_branch_data_expr := format('jsonb_build_array(1, %s, %s, jsonb_build_array(%s))',
-                v_row_key_expr, v_branch_has_children_expr, v_projection_select_args);
+            IF v_defer_page_payload THEN
+                IF v_is_group_field_name IS NOT NULL THEN
+                    v_base_payload_sql := v_base_payload_sql || format(', (r).%I AS __row_is_group', v_is_group_field_name);
+                END IF;
+                v_page_has_children_expr := format('(%sEXISTS (
+                    SELECT 1 FROM (
+                        SELECT (r).%I AS parent_value
+                        FROM %s %s WHERE %s
+                    ) AS __children WHERE __children.parent_value = __selected.__row_ref))',
+                    CASE WHEN v_is_group_field_name IS NULL THEN ''
+                        ELSE '__selected.__row_is_group = true AND ' END,
+                    v_parent_field_name,
+                    v_source_from_sql, v_plan ->> 'joins',
+                    v_filter_sql);
+                v_branch_data_expr := format('jsonb_build_array(1, __selected.key_value, %s, jsonb_build_array(%s))',
+                    v_page_has_children_expr, v_projection_select_args);
+            ELSE
+                v_branch_data_expr := format('jsonb_build_array(1, %s, %s, jsonb_build_array(%s))',
+                    v_row_key_expr, v_branch_has_children_expr, v_projection_select_args);
+            END IF;
         ELSE
             IF v_main_type_id IS NULL AND v_source_kind <> 'register_virtual'
                OR jsonb_typeof(v_branch -> '3') IS DISTINCT FROM 'array'
@@ -1674,8 +1770,10 @@ BEGIN
                 -- remain exactly the published flat result's key and order.
                 v_branch_filter_sql := v_group_filter_sql;
                 v_branch_data_expr := format('jsonb_build_array(1, %s, false, jsonb_build_array(%s))',
-                    v_row_key_expr, v_projection_select_args);
+                    CASE WHEN v_defer_page_payload THEN '__selected.key_value' ELSE v_row_key_expr END,
+                    v_projection_select_args);
             ELSE
+                v_defer_page_payload := false;
                 v_group_index := jsonb_array_length(v_group_prefix);
                 v_group_norm_expr := v_group_levels -> v_group_index ->> 'norm';
                 v_group_sort_expr := v_group_levels -> v_group_index ->> 'sort';
@@ -1746,15 +1844,24 @@ BEGIN
                 END LOOP;
             END IF;
         END LOOP;
-        v_branch_retention_expr := format('(%s) AND (%L::boolean <> EXISTS (
-            SELECT 1 FROM jsonb_array_elements(%L::jsonb) AS toggled(value) WHERE value = %s))
-            AND EXISTS (SELECT 1 FROM jsonb_array_elements(%L::jsonb) AS retained(value) WHERE value = %s)',
-            CASE WHEN v_branch_mode = 1 THEN v_branch_has_children_expr
-                 WHEN v_branch_from IS NOT NULL THEN 'true' ELSE 'false' END,
-            v_initial_level = -1 OR v_initial_level = 1 AND
-                CASE WHEN v_branch_mode = 1 THEN v_branch_parent IS NULL ELSE jsonb_array_length(v_group_prefix) = 0 END,
-            v_expansion_rows::text, coalesce(v_branch_key_expr, v_row_key_expr),
-            coalesce(v_branch -> '8', '[]'::jsonb)::text, coalesce(v_branch_key_expr, v_row_key_expr));
+        IF coalesce(jsonb_array_length(v_branch -> '8'), 0) = 0
+           OR (v_branch_mode = 2 AND v_branch_from IS NULL) THEN
+            v_branch_retention_expr := 'false';
+        ELSE
+            -- Check the small retained and toggled key sets before probing
+            -- v_branch_has_children_expr so non-retained rows never trigger it.
+            v_branch_retention_expr := format('CASE WHEN EXISTS (
+                SELECT 1 FROM jsonb_array_elements(%L::jsonb) AS retained(value) WHERE value = %s
+            ) AND (%L::boolean <> EXISTS (
+                SELECT 1 FROM jsonb_array_elements(%L::jsonb) AS toggled(value) WHERE value = %s
+            )) THEN (%s) ELSE false END',
+                coalesce(v_branch -> '8', '[]'::jsonb)::text, coalesce(v_branch_key_expr, v_row_key_expr),
+                v_initial_level = -1 OR v_initial_level = 1 AND
+                    CASE WHEN v_branch_mode = 1 THEN v_branch_parent IS NULL ELSE jsonb_array_length(v_group_prefix) = 0 END,
+                v_expansion_rows::text, coalesce(v_branch_key_expr, v_row_key_expr),
+                CASE WHEN v_branch_mode = 1 THEN v_branch_has_children_expr
+                     ELSE 'true' END);
+        END IF;
     END IF;
 
     IF in_admit_only THEN out_json := v_context; RETURN; END IF;
@@ -1910,10 +2017,22 @@ BEGIN
             coalesce(v_branch_from, format('%s %s', v_source_from_sql, v_plan ->> 'joins')),
             coalesce(v_branch_filter_sql, v_filter_sql), coalesce(v_branch_key_expr, v_row_key_expr),
             coalesce(v_branch_key_expr, v_row_key_expr), coalesce(v_branch_valid_expr, v_row_key_valid_expr),
-            coalesce(v_branch_data_expr, v_data_expr), coalesce(v_branch_source_expr, v_source_expr),
+            CASE WHEN v_defer_page_payload THEN 'NULL::jsonb' ELSE coalesce(v_branch_data_expr, v_data_expr) END,
+            CASE WHEN v_defer_page_payload THEN 'NULL::jsonb' ELSE coalesce(v_branch_source_expr, v_source_expr) END,
             coalesce(v_branch_order_terms, v_plan -> 'order_terms'),
             coalesce(v_branch_unique_ref, NOT v_custom_query), v_branch_retention_expr,
-            (v_branch_mode = 2 AND v_branch_from IS NOT NULL) OR v_search_sql <> 'true'), NULL, current_schema(), v_request_bindings) AS executed;
+            (v_custom_query AND (
+                v_source_kind = 'register_virtual'
+                OR v_has_register_functions
+                OR v_branch_mode = 1
+                OR v_branch_retention_expr <> 'false'
+            ))
+            OR (v_branch_mode = 2 AND v_branch_from IS NOT NULL)
+            OR v_search_sql <> 'true',
+            CASE WHEN v_defer_page_payload THEN v_base_payload_sql ELSE NULL END,
+            CASE WHEN v_defer_page_payload THEN coalesce(v_branch_data_expr, v_data_expr) ELSE NULL END,
+            CASE WHEN v_defer_page_payload THEN coalesce(v_branch_source_expr, v_source_expr) ELSE NULL END),
+            NULL, current_schema(), v_request_bindings) AS executed;
         IF (v_rows ->> 'invalid')::boolean THEN
             RAISE EXCEPTION 'Dynamic View result contains an invalid or RLS-unavailable row key';
         END IF;

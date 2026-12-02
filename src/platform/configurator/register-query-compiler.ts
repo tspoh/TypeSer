@@ -261,20 +261,24 @@ function registerFunctionSql$(functionName: string, sourceType: RegisterQueryTyp
         const dimensions = sourceType.attributes.filter(field => field.kind === "d")
             .map(field => `source.${quoteIdentifier$(field.name)}`)
         const direction = operation === "slice_last" ? "DESC" : "ASC"
-        body = `SELECT source FROM ${source} AS source WHERE ${predicates.join(" AND ")} ` +
+        body = `SELECT ${dimensions.length ? `DISTINCT ON (${dimensions.join(", ")}) ` : ""}source.* FROM ${source} AS source WHERE ${predicates.join(" AND ")} ` +
             (dimensions.length ? `ORDER BY ${dimensions.join(", ")}, ` : "ORDER BY ") +
             `source.${quoteIdentifier$("period$")} ${direction}` +
-            (independent ? "" : `, source.${quoteIdentifier$("recorder$")} ${direction}, source.${quoteIdentifier$("rn$")} ${direction}`) + (dimensions.length ? "" : " LIMIT 1")
-        if (dimensions.length) body = body.replace("SELECT source FROM", `SELECT DISTINCT ON (${dimensions.join(", ")}) source FROM`)
+            (independent ? "" : `, source.${quoteIdentifier$("recorder$")} ${direction}, source.${quoteIdentifier$("rn$")} ${direction}`) +
+            (dimensions.length ? "" : " LIMIT 1")
         if (sliceStorage) {
             const stored = quoteIdentifier$(sliceStorage.name)
             const gate = "(SELECT use_totals FROM slice_source)"
-            const storedRecord = independent ? "to_jsonb(source)" : "to_jsonb(source) || jsonb_build_object('active$',true)"
+            const sliceColumns = sourceType.attributes.map(field =>
+                !independent && field.name === "active$"
+                    ? `TRUE::${quoteIdentifier$(field.typeName)} AS ${quoteIdentifier$(field.name)}`
+                    : `source.${quoteIdentifier$(field.name)}`
+            ).join(", ")
             const unbounded = atArg ? "(" + atArg + " IS NOT DISTINCT FROM NULL) AND " : ""
             body = "WITH slice_source AS MATERIALIZED (SELECT " + unbounded + "a_register_balance_totals_eligible(" +
                 quoteLiteral$(source) + "::regclass," + quoteLiteral$(stored) + "::regclass) AS use_totals) " +
-                "SELECT jsonb_populate_record(NULL::" + source + ", " + storedRecord + ") FROM " + stored + " source WHERE " + gate +
-                " AND (" + condition + ") UNION ALL SELECT movement.source FROM (" + body + ") movement WHERE NOT " + gate
+                "SELECT /*slice_columns*/ " + sliceColumns + " /*end_slice_columns*/ FROM " + stored + " AS source WHERE " + gate +
+                " AND (" + condition + ") UNION ALL SELECT movement.* FROM (" + body + ") AS movement WHERE NOT " + gate
         }
     } else {
         const dimensions = resultType.attributes.filter(field => field.kind === "d")
