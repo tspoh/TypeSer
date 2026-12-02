@@ -69,7 +69,18 @@ export function validateArtifact(tool, artifact, os, arch) {
     return artifact;
 }
 
-const compare = (a, b) => a.localeCompare(b, 'en', {numeric: true});
+export function compare(a, b) {
+    const parse = value => value.split(/[+-]/).map(part => part.split('.').map(Number));
+    const [aMain, aExtra = []] = parse(a);
+    const [bMain, bExtra = []] = parse(b);
+    for (const [left, right] of [[aMain, bMain], [aExtra, bExtra]]) {
+        for (let i = 0; i < Math.max(left.length, right.length); i++) {
+            const diff = (left[i] ?? 0) - (right[i] ?? 0);
+            if (diff) return diff;
+        }
+    }
+    return 0;
+}
 
 async function latestArtifact(tool, os, arch, request) {
     const signal = AbortSignal.timeout(6500);

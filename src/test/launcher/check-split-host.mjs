@@ -6,6 +6,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
+import {createServer} from 'vite';
 import {verifiedArtifact} from '../../../packages/create-typeser/lib/install-versions.mjs';
 import {inspectArchive, scaffold} from '../../../packages/create-typeser/lib/project.mjs';
 
@@ -50,6 +51,38 @@ try {
             const registry = {environments: {dev: {authoringPort: 0}}, applications: {}};
             await assert.rejects(startHost(app, {}, registry), /npm install --save-exact @typeser\/java-host@/);
             renameSync(path.join(parent, 'java-host'), host);
+            // Blank apps, their configurator and auth sites must pre-bundle CommonJS React entries in Vite dev.
+            const {typeSerSources, staticFrontPage} = await import(pathToFileURL(path.join(platform, 'src/tooling/package-sources.mjs')).href);
+            const appRegistry = JSON.parse(readFileSync(path.join(app, 'typeser-apps.json'), 'utf8'));
+            assert.match(readFileSync(path.join(platform, 'src/tooling/application/commands.mjs'), 'utf8'), /TYPESER_ENVIRONMENT['"]:\s*'"dev"'/);
+            for (const [id, entry] of Object.entries(appRegistry.applications)) {
+                const sources = typeSerSources({configurator: entry.requestMode === 'dba'});
+                const configuration = path.resolve(app, appRegistry.schemas[entry.schema].sourcePath);
+                const server = await createServer({
+                    ...sources, plugins: [...sources.plugins, staticFrontPage(entry.requestMode)], configFile: false, envDir: false,
+                    root: path.resolve(app, entry.sourcePath), publicDir: path.resolve(app, entry.assets.publicDir),
+                    cacheDir: path.join(app, 'node_modules/.vite', String(entry.targets.dev.entryPointId)),
+                    resolve: {...sources.resolve, alias: {...sources.resolve.alias,
+                        '#typeser/configuration': path.join(configuration, 'md.tsx'), '#typeser/forms': path.join(configuration, 'md-forms.tsx')}},
+                    define: {...sources.define, __IS_DEV__: 1, __DEV_TOKEN__: '""',
+                        'import.meta.env.TYPESER_ENVIRONMENT': '"dev"', 'import.meta.env.TYPESER_PACKAGE_IMPORTS': '"true"'},
+                    server: {host: '127.0.0.1', port: 0, fs: {allow: [app]}},
+                });
+                try {
+                    await server.listen();
+                    const base = 'http://127.0.0.1:' + server.httpServer.address().port + '/';
+                    const html = await (await fetch(base)).text();
+                    const mainMatch = html.match(/src="([^"]+main\.tsx)"/);
+                    if (mainMatch) await (await fetch(new URL(mainMatch[1], base))).text();
+                    const fsUrl = rel => base + '@fs/' + path.join(platform, rel).replaceAll('\\', '/').replace(/^\/+/, '');
+                    const temporalJs = await (await fetch(fsUrl('src/platform/ui/field/field-input/temporal-input.tsx'))).text();
+                    assert.doesNotMatch(temporalJs, /node_modules\/react\/index\.js/, id + ' served raw CJS react/index.js');
+                    assert.match(temporalJs, /\.vite\/.*\/deps\/react\.js/, id + ' must load pre-bundled react');
+                    const domJs = await (await fetch(fsUrl('src/platform/auth/pre-helpers.ts'))).text();
+                    assert.doesNotMatch(domJs, /node_modules\/react-dom\/client\.js/, id + ' served raw CJS react-dom/client.js');
+                    assert.match(domJs, /\.vite\/.*\/deps\/react-dom_client\.js/, id + ' must load pre-bundled react-dom/client');
+                } finally { await server.close(); }
+            }
         } else {
             const java = path.join(app, 'java');
             const tests = path.join(java, 'src/test/java/example');
@@ -83,5 +116,5 @@ try {
     console.log('PASS: packed binary and source host dry runs, Maven Wrapper extension test, immutable platform.');
 } finally {
     assert.equal(path.dirname(realpathSync(work)), temp);
-    rmSync(work, {recursive: true, force: true});
+    rmSync(work, {recursive: true, force: true, maxRetries: 5, retryDelay: 100});
 }

@@ -3,7 +3,7 @@ import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
-import {chooseArtifact, trustedFetch, validateArtifact, verifiedArtifact} from '../../../packages/create-typeser/lib/install-versions.mjs';
+import {chooseArtifact, compare, trustedFetch, validateArtifact, verifiedArtifact} from '../../../packages/create-typeser/lib/install-versions.mjs';
 import {verifyArchive} from '../../../packages/create-typeser/lib/windows-install.mjs';
 
 const checksum = 'a'.repeat(64);
@@ -66,4 +66,14 @@ test('Linux selects a stable artifact for the requested architecture and stores 
         json({files: [file, {...file, version: '19.0'}, {...file, labels: ['dev']}]}));
     assert.equal(result.spec, 'postgresql=18.7=abc_1');
     assert.equal(result.sha256, checksum);
+});
+
+test('version comparison orders multi-segment JDK and PostgreSQL patches numerically', () => {
+    assert.ok(compare('26.0.2.1+1', '26.0.2+9') > 0);
+    assert.ok(compare('26.0.2+10', '26.0.2+9') > 0);
+    assert.ok(compare('26.0.10+1', '26.0.2+9') > 0);
+    assert.ok(compare('26.0.2.1', '26.0.2') > 0);
+    assert.ok(compare('18.6-10', '18.6-5') > 0);
+    assert.ok(compare('18.7-2', '18.6-5') > 0);
+    assert.equal(compare('18.6-5', '18.6-5'), 0);
 });

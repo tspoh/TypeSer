@@ -58,6 +58,7 @@ export async function developApplication(project) {
             const site = await createServer({...config, plugins: [...config.plugins, locations.plugin],
                 css: {modules: {generateScopedName: locations.generateScopedName}},
                 define: {...config.define, __IS_DEV__: 1, __DEV_TOKEN__: JSON.stringify(token),
+                    'import.meta.env.TYPESER_ENVIRONMENT': '"dev"',
                     'import.meta.env.TYPESER_PACKAGE_IMPORTS': '"true"'},
                 server: {host: '127.0.0.1', port, strictPort: true, fs: {allow: [root],
                     deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/secrets/**',

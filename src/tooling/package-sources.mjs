@@ -106,6 +106,10 @@ export function typeSerSources({configurator = false} = {}) {
             preserveSymlinks: false,
         },
         // Generated configurations also import the same package through this prefix.
-        optimizeDeps: {exclude: ['typeser', 'src/platform']},
+        optimizeDeps: {
+            // Platform modules live inside node_modules/typeser; pre-bundle CommonJS React entries explicitly.
+            include: ['react', 'react/jsx-runtime', 'react/jsx-dev-runtime', 'react-dom', 'react-dom/client'],
+            exclude: ['typeser', 'src/platform'],
+        },
     };
 }

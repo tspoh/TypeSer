@@ -4,7 +4,13 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
-## [2.0.1]
+## [2.0.2] · 2026-12-01
+
+- Pre-bundle CommonJS `react` and `react-dom` entries in Vite dev mode (`optimizeDeps.include`) so blank consumer applications, their configurator (`dba`) and auth sites load cleanly without `react/index.js` export errors.
+- Pass `import.meta.env.TYPESER_ENVIRONMENT` (`"dev"`) in `typeser dev` so browser tab titles show `dev:` instead of `undefined:`.
+- Update `terser` to `5.51.4` (`GHSA-6jpm-p5cq-9q44`) and fix four-segment JDK version comparisons in `create-typeser`. Reuses `@typeser/java-host@2.0.1`.
+
+## [2.0.1] · 2026-12-01
 
 - Java 21 is the minimum host runtime. The initializer accepts JDK 21–26 and offers separate verified or latest stable downloads for JDK 26 and PostgreSQL 18.
 - The platform ships Java sources and SQL. For a binary upgrade from 2.0.0, install `typeser@2.0.1` and `@typeser/java-host@2.0.1` together.

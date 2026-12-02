@@ -1,5 +1,9 @@
 # Release acceptance
 
+## TypeSer 2.0.2 · Blank consumer dev pre-bundling
+
+Reusing `@typeser/java-host@2.0.1`, local acceptance verified `typeser-2.0.2.tgz` and `create-typeser-2.0.2.tgz` with `npm run check:split-host` (pre-bundled Vite `react` and `react-dom/client` entries across `app`, `dba` and `auth`), `npm run check:package` (`2.0.1 → 2.0.2`), `npm audit` (zero vulnerabilities), and live Chromium rendering of a freshly created `blank202` application, its configurator, authentication site and Warehouse demo (`dev:` tab titles, zero console or network errors).
+
 ## TypeSer 2.0.1 · Split Java host delivery
 
 Build `pack:release`, `pack:host` and `pack:create`. Check that the platform contains the build sources and zero JARs, and that the separate host version matches `typeserHost`. Run `npm run check:create` against these local archives. Run `npm run check:package -- <previous-platform.tgz> <candidate-platform.tgz>` with each required host archive beside its platform.

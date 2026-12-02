@@ -1,6 +1,6 @@
 {
   "name": "typeser",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "typeserHost": "2.0.1",
   "description": "Open-source ERP platform with a transactional PostgreSQL ledger, typed TypeScript metadata and reactive multi-site applications",
   "keywords": ["erp", "typescript", "postgresql", "ledger", "row-level-security", "inventory", "metadata"],
@@ -116,7 +116,7 @@
     "@iconify/react": "^6.0.3",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "terser": "5.51.2"
+    "terser": "5.51.4"
   },
   "peerDependencies": {
     "@modelcontextprotocol/client": "2.3.0",
