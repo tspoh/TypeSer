@@ -20,7 +20,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check:docs
-      - run: node --experimental-test-module-mocks --test src/test/launcher/check-create-macos.mjs src/test/launcher/check-install-versions.mjs
+      - run: node --experimental-test-module-mocks --test src/test/launcher/check-create-macos.mjs src/test/launcher/check-host-cleanup.mjs src/test/launcher/check-release-draft.mjs src/test/launcher/check-install-versions.mjs
       - run: npm run typecheck
       - run: npm run typecheck:tooling
       - run: npm run check-assets
@@ -78,6 +78,7 @@ jobs:
           distribution: temurin
           java-version: '25'
           cache: maven
+      - run: node --test src/test/launcher/check-host-cleanup.mjs
       - uses: actions/cache@v4
         with:
           path: ~/.m2/wrapper/dists

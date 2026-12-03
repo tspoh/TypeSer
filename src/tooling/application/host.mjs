@@ -35,18 +35,27 @@ export async function startHost(root, plan, registry) {
     const cli = path.join(root, 'node_modules/typeser/bin/typeser.mjs');
     let child;
     try {
-        child = spawn(process.execPath, [cli, 'host', 'dev'], {cwd: root, detached: process.platform === 'win32', windowsHide: true, stdio: ['ignore', log, log],
-            env: {...process.env, JAVA_HOME: path.resolve(root, plan.javaHome)}});
+        // Keep the Java host attached to the dev console on Windows (detached: false) so closing the terminal
+        // delivers CTRL_CLOSE_EVENT, and pipe stdin so any abrupt exit of this process closes the pipe and
+        // triggers immediate Java shutdown in bin/typeser.mjs.
+        child = spawn(process.execPath, [cli, 'host', 'dev'], {cwd: root, detached: false, windowsHide: true, stdio: ['pipe', log, log],
+            env: {...process.env, JAVA_HOME: path.resolve(root, plan.javaHome), TYPESER_HOST_STOP_ON_STDIN_EOF: '1'}});
     } finally { closeSync(log); }
+    child.stdin?.on('error', () => {});
     const done = new Promise(resolve => { child.once('error', resolve); child.once('exit', resolve); });
     async function stop() {
         if (!child.pid || child.exitCode !== null || child.signalCode) return;
+        try { child.stdin?.end(); } catch { /* Pipe already closed. */ }
+        if (await Promise.race([done.then(() => true), delay(process.platform === 'win32' ? 3000 : 5000, false, {ref: false})])) return;
         if (process.platform === 'win32') {
             const result = spawnSync(path.join(process.env.SystemRoot, 'System32/taskkill.exe'), ['/PID', String(child.pid), '/T', '/F'],
                 {windowsHide: true, stdio: 'ignore'});
             if (result.error) throw result.error;
-            if (result.status && await Promise.race([done.then(() => false), delay(1500, true)])) throw new Error('Could not stop the project Java host');
-        } else { child.kill('SIGTERM'); }
+            if (result.status && await Promise.race([done.then(() => false), delay(1500, true, {ref: false})])) throw new Error('Could not stop the project Java host');
+        } else {
+            child.kill('SIGTERM');
+            if (!await Promise.race([done.then(() => true), delay(5000, false, {ref: false})])) child.kill('SIGKILL');
+        }
         await done;
     }
     const configurators = Object.values(registry.applications).filter(app => app.requestMode === 'dba' && app.targets.dev);

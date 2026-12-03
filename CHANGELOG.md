@@ -4,6 +4,11 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.0.6] · 2026-12-03
+
+- Keep the development Java host attached to the dev session console (`detached: false`) and stop it automatically when the parent `typeser dev` stdin pipe closes, preventing orphaned `java` processes (`TypeSer port ... is already in use`) after closing the terminal or terminating `npm run dev` abruptly.
+- Add `.github/workflows/release-draft.yml` (`scripts/prepare-github-release.mjs`) to automatically create or update a Draft GitHub Release from `package.json` and `CHANGELOG.md` after a release PR is merged into `main`. Reuses `@typeser/java-host@2.0.1`.
+
 ## [2.0.5] · 2026-12-03
 
 - Start the project-managed PostgreSQL server directly under the Windows desktop account during setup and `npm run dev`, inheriting the parent console so worker processes do not open extra terminal windows and avoiding the `pg_ctl start` process-token error on affected machines.
