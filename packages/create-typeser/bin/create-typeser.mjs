@@ -125,6 +125,7 @@ async function finishSetup(root, setupPassword) {
         lock.listen(plan.base + 39, '127.0.0.1', resolve);
     });
     let started, host;
+    const databaseOwner = {};
     let cancelled = false;
     const cancel = () => { cancelled = true; };
     const checkCancelled = () => { if (cancelled) throw new Error('Setup interrupted. Run the same command to continue.'); };
@@ -144,7 +145,7 @@ async function finishSetup(root, setupPassword) {
         plan.pgBin = plan.postgresql === 'install' && process.platform !== 'darwin' ? path.relative(root, pgBin) : pgBin;
         checkCancelled();
         console.log('Checking PostgreSQL at ' + plan.host + ':' + plan.port + '/' + plan.database + '...');
-        started = prepareDatabase(root, plan, runtime, setupPassword);
+        started = prepareDatabase(root, plan, runtime, setupPassword, databaseOwner);
         if (plan.mode === 'new' || plan.provisionId) {
             console.log('Starting the Java host for the first Save to PG...');
             host = await runtime.startHost(root, plan, readJson(path.join(root, 'typeser-apps.json')));
@@ -165,7 +166,7 @@ async function finishSetup(root, setupPassword) {
     } finally {
         process.off('SIGINT', cancel);
         process.off('SIGTERM', cancel);
-        try { await host?.stop(); } finally { try { if (started) runtime.stopDatabase(root, plan); } finally { lock.close(); } }
+        try { await host?.stop(); } finally { try { if (started) runtime.stopDatabase(root, plan, databaseOwner); } finally { lock.close(); } }
     }
 }
 

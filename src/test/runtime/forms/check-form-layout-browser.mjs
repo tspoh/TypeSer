@@ -204,6 +204,11 @@ async function checkBrowser() {
                 process.argv.find(arg=>arg.startsWith("--stock-row="))?.slice(12),process.argv.includes("--loaded-pack"))
             return
         }
+        if (process.argv.includes("--stock-mobile")) {
+            const {checkStockMobile} = await import("../../demo/check-warehouse-portal-browser.mjs")
+            await checkStockMobile({send, evaluate, until, frames, errors}, demoOrigin)
+            return
+        }
         if (process.argv.includes("--warehouse-sign-in")) {
             const {checkWarehouseSignIn} = await import("../../demo/check-warehouse-portal-browser.mjs")
             await checkWarehouseSignIn({send,evaluate,until,errors},demoOrigin)

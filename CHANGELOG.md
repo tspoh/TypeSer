@@ -4,6 +4,12 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.0.5] · 2026-12-03
+
+- Start the project-managed PostgreSQL server directly under the Windows desktop account during setup and `npm run dev`, inheriting the parent console so worker processes do not open extra terminal windows and avoiding the `pg_ctl start` process-token error on affected machines.
+- Fix narrow-viewport choice-field button sizing and `Search commands` layout on the mobile Warehouse stock page (`/sku-stock`).
+- Add `WebSite` JSON-LD metadata and include the `TypeSer` brand in the landing page `<h1>`. Reuses `@typeser/java-host@2.0.1`.
+
 ## [2.0.4] · 2026-12-02
 
 - Inline compiled PostgreSQL `slice_last` and `slice_first` register functions by replacing `to_jsonb`/`jsonb_populate_record` with flat physical-column projections aligned to `pg_attribute.attnum` (skipping `attisdropped` columns and synthesizing `active$` for recorder-bound registers).

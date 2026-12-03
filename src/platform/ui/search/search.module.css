@@ -2,6 +2,9 @@
 .quick input { min-width: 4rem; width: 100%; }
 .quick select { min-width: min(10ch, 45%); max-width: 45%; flex: 0 1 12rem; white-space: nowrap; text-overflow: ellipsis; }
 .quick.standalone { flex: 0 0 auto; }
+@media (max-width: 760px) {
+    .quick input { flex: 1 1 12rem; width: 0; }
+}
 .treeSearch {
     position: relative;
     display: flex;

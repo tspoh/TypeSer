@@ -1,5 +1,9 @@
 # Release acceptance
 
+## TypeSer 2.0.5 · Direct Windows PostgreSQL startup and mobile layout fixes
+
+Reusing `@typeser/java-host@2.0.1`, local verification on Windows x64 with PostgreSQL 18.6 and Node 24.18 covered direct `postgres.exe` console-inheriting startup and graceful shutdown (0 extra terminal windows during setup and `npm run dev` with `pg_ctl start` blocked), `npm audit --include=dev --workspaces --include-workspace-root` (zero vulnerabilities), `npm run typecheck`, `npm run typecheck:tooling`, `npm run check:docs` (241 local links across 30 public guides), launcher unit tests (`check-create-macos.mjs`, `check-create-windows-postgres.mjs`, `check-install-versions.mjs` — 8/8 passed), and mobile `/sku-stock` and landing page checks (320/360/390/1280 px, light/dark themes, `WebSite` + `SoftwareSourceCode` JSON-LD).
+
 ## TypeSer 2.0.4 · PostgreSQL `slice_last`/`slice_first` inlining and Dynamic View window optimization
 
 Reusing `@typeser/java-host@2.0.1`, local acceptance verified `typeser-2.0.4.tgz` and `create-typeser-2.0.4.tgz` with `npm run check:package` (`2.0.3 → 2.0.4`, application sources and POM preserved, TS/Java/SQL and both templates matched, application and packaged Warehouse demo built), `npm audit --include=dev --workspaces --include-workspace-root` (zero vulnerabilities), `npm run typecheck`, `npm run typecheck:tooling`, `check-register-oracle` (1,337 compiler checks), `check-independent-periodic-compiler`, `check-demo-mcp`, `check-demo-sites` (16 generator cases across 3 sites), `check-compiled-slice-pg` (compiler-generated dated and unbounded `slice_last` under `r1_runtime`), and PostgreSQL 18.6 regression suites (`check-sku-stock-perf.sql`, `check-warehouse-stock-plan.sql`, `check-hierarchy-null-groups.sql`, `check-sku-kind-filter.sql`).
