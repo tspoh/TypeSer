@@ -37,7 +37,7 @@ function scramVerifier(password) {
     return 'SCRAM-SHA-256$' + iterations + ':' + salt.toString('base64') + '$' + stored + ':' + key('Server Key').toString('base64');
 }
 
-export function prepareDatabase(root, plan, {dataPath, pgProgram, startDatabase, stopDatabase}, adminPassword) {
+export function prepareDatabase(root, plan, {dataPath, pgProgram, startDatabase, stopDatabase}, adminPassword, databaseOwner) {
     const secret = JSON.parse(readFileSync(path.join(root, 'secrets/dev-secrets.json'), 'utf8'));
     const password = secret.TYPESER_DATABASE_PASSWORD;
     const program = pgProgram(root, plan, 'psql');
@@ -61,7 +61,7 @@ export function prepareDatabase(root, plan, {dataPath, pgProgram, startDatabase,
             {windowsHide: true, stdio: 'inherit'});
         });
     }
-    const started = startDatabase(root, plan);
+    const started = startDatabase(root, plan, databaseOwner);
     try {
         privateFile(root, passLine(plan, plan.user, password), file => {
             function sql(database, args) {
@@ -90,7 +90,7 @@ export function prepareDatabase(root, plan, {dataPath, pgProgram, startDatabase,
         });
         return started;
     } catch (error) {
-        if (started) stopDatabase(root, plan);
+        if (started) stopDatabase(root, plan, databaseOwner);
         throw error;
     }
 }

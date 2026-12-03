@@ -245,6 +245,47 @@ export async function checkStandardWorkspace({send,evaluate,until,errors,onNetwo
     console.log("PASS standard Home, list settings, reference search and receipt workbook")
 }
 
+/** The mobile choice button and search actions must fit their own controls. */
+export async function checkStockMobile({send, evaluate, until, frames, errors}, origin) {
+    const target = new URL("/sku-stock", origin)
+    assert.ok(["localhost", "127.0.0.1"].includes(target.hostname))
+    await send("Emulation.setTouchEmulationEnabled", {enabled: true})
+    await send("Emulation.setDeviceMetricsOverride", {width: 360, height: 760, deviceScaleFactor: 1.5, mobile: true})
+    await send("Page.navigate", {url: target.href})
+    const warehouseButton = `[...document.querySelectorAll('button[aria-haspopup="dialog"][aria-labelledby]')].find(button =>
+        document.getElementById(button.getAttribute('aria-labelledby'))?.textContent.trim() === 'Warehouse')`
+    const searchInput = `document.querySelector('input[aria-label="Search list"]')`
+    await until(() => evaluate(`!!(${warehouseButton}) && !!(${searchInput}) && !!document.querySelector('table[role="treegrid"] tbody td')`))
+    assert.ok(await evaluate(`[...document.querySelectorAll('button')].some(button => button.textContent.trim() === 'Log in')`))
+    for (const width of [360, 320, 390]) {
+        await send("Emulation.setDeviceMetricsOverride", {width, height: 760, deviceScaleFactor: 1.5, mobile: true})
+        await frames()
+        const measured = await evaluate(`(() => {
+            const warehouse = ${warehouseButton}
+            const field = warehouse.parentElement.getBoundingClientRect()
+            const choice = warehouse.getBoundingClientRect()
+            const search = ${searchInput}
+            const commands = document.querySelector('button[aria-label="Search commands"]')
+            const command = commands.getBoundingClientRect()
+            return {width: innerWidth, choiceHeight: choice.height, choiceBottom: choice.bottom, fieldBottom: field.bottom,
+                searchWidth: search.getBoundingClientRect().width, commandsRight: command.right,
+                commandsReachable: commands.contains(document.elementFromPoint(command.x + command.width / 2, command.y + command.height / 2))}
+        })()`)
+        assert.equal(measured.width, width)
+        assert.ok(measured.choiceHeight >= 44 && measured.choiceBottom <= measured.fieldBottom, JSON.stringify(measured))
+        assert.ok(measured.searchWidth >= 64 && measured.commandsRight <= width && measured.commandsReachable, JSON.stringify(measured))
+        console.log("PASS SKU stock mobile", JSON.stringify(measured))
+    }
+    await evaluate(`(${warehouseButton}).click()`)
+    await until(() => evaluate(`!!document.querySelector('dialog[open] input[placeholder="Search options"]')`))
+    await evaluate(`[...document.querySelectorAll('dialog[open] button')].find(button => button.textContent === 'Cancel').click()`)
+    await send("Emulation.setDeviceMetricsOverride", {width: 1280, height: 820, deviceScaleFactor: 1, mobile: false})
+    await send("Emulation.setTouchEmulationEnabled", {enabled: false})
+    await until(() => evaluate(`!(${warehouseButton}) && [...document.querySelectorAll('input[role="combobox"]')].some(input =>
+        document.getElementById(input.getAttribute('aria-labelledby'))?.textContent.trim() === 'Warehouse')`))
+    assert.deepEqual(errors, [])
+}
+
 /** Compare fresh visits to the same warehouse tree and bookmark, including server timings. */
 export async function checkStockOpening({send,evaluate,until,errors,onNetwork},origin,row,loadedPack) {
     const target = new URL("/sku-stock",origin)

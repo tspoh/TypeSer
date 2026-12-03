@@ -6,7 +6,7 @@ export async function withDev(app, npm, verify) {
     const dev = spawn(process.execPath, [npm, 'run', 'dev'], {cwd: app, detached: process.platform !== 'win32', windowsHide: true, stdio: ['pipe', 'pipe', 'pipe']});
     let log = '';
     for (const stream of [dev.stdout, dev.stderr]) stream.on('data', chunk => { log = (log + chunk).slice(-8000); });
-    const stopped = new Promise((resolve, reject) => { dev.once('error', reject); dev.once('exit', resolve); });
+    const stopped = new Promise((resolve, reject) => { dev.once('error', reject); dev.once('close', resolve); });
     try {
         for (const deadline = Date.now() + 120000; Date.now() < deadline && !log.includes('Press q') && dev.exitCode === null;) await delay(250);
         assert.match(log, /Press q/, log);
@@ -21,4 +21,5 @@ export async function withDev(app, npm, verify) {
         }
         assert.equal(result, 0, log);
     }
+    return log;
 }

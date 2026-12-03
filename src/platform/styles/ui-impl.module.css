@@ -403,6 +403,10 @@
 .fieldChoiceFooter button:is(:hover, :focus-visible) { color: var(--v-focus-color); }
 .fieldChoicePanel .fieldChoiceFooter button { min-height: 44px; }
 
+.fieldControl:has(> .fieldChoiceTrigger) {
+    min-block-size: calc(44px + 2px);
+}
+
 .fieldChoiceTrigger {
     min-height: 44px;
     font-size: 16px;

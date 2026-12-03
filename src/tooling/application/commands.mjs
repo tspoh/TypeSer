@@ -40,6 +40,7 @@ export async function developApplication(project) {
     const registry = registryFor(root);
     const platformRoot = realpathSync.native(fileURLToPath(new URL('../../../', import.meta.url)));
     const sites = [];
+    const databaseOwner = {};
     let host;
     let started;
     let input;
@@ -48,7 +49,7 @@ export async function developApplication(project) {
     process.once('SIGINT', finish);
     process.once('SIGTERM', finish);
     try {
-        started = startDatabase(root, plan);
+        started = startDatabase(root, plan, databaseOwner);
         host = await startHost(root, plan, registry);
         for (const app of Object.values(registry.applications).filter(app => app.targets.dev)) {
             const port = app.targets.dev.entryPointId;
@@ -76,6 +77,6 @@ export async function developApplication(project) {
         process.off('SIGINT', finish);
         process.off('SIGTERM', finish);
         try { await Promise.all(sites.map(site => site.close())); }
-        finally { try { await host?.stop(); } finally { if (started) stopDatabase(root, plan); } }
+        finally { try { await host?.stop(); } finally { if (started) stopDatabase(root, plan, databaseOwner); } }
     }
 }

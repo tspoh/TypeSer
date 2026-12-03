@@ -5,6 +5,7 @@ import {existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, 
 import path from 'node:path';
 import {tmpdir} from 'node:os';
 import {withDev} from './create-dev-session.mjs';
+import {withWindowsConsoleCheck} from './windows-console-check.mjs';
 import {fileURLToPath} from 'node:url';
 import {freePort} from '../../../packages/create-typeser/lib/project.mjs';
 
@@ -39,6 +40,7 @@ async function check() {
     const create = ['create', 'typeser', '../Sample app', '--', '--platform', archive, '--no-demo'];
     const output = run(client, create, ['', '', '', '', '', '', '', password, ''].join('\n'));
     assert.match(output, /First Save to PG committed/);
+    if (process.env.TYPESER_TEST_CONSOLE_PROBE) assert.match(output, /Verified shared PostgreSQL console/);
     const manifest = json(path.join(app, 'package.json'));
     assert.equal(realpathSync(path.resolve(app, manifest.dependencies.typeser.slice(5))), realpathSync(archive));
     assert.ok(existsSync(path.join(app, 'java/pom.xml')) && existsSync(path.join(app, 'node_modules/typeser/solutions.demo/demo_typeser/md.tsx')));
@@ -68,7 +70,7 @@ async function check() {
     assert.match(readFileSync(path.join(app, 'dist/index.html'), 'utf8'), /<title>sample-app<\/title>/);
     assert.ok(!existsSync(path.join(app, 'app/dist')));
 
-    await withDev(app, npm, async () => {
+    const devOutput = await withDev(app, npm, async () => {
         const registry = json(path.join(app, 'typeser-apps.json'));
         const health = await (await fetch('http://localhost:' + registry.environments.dev.authoringPort + '/api/health-status')).json();
         for (const site of Object.values(registry.applications)) {
@@ -118,6 +120,7 @@ async function check() {
         const after = await (await fetch('http://localhost:' + registry.environments.dev.authoringPort + '/api/health-status')).json();
         assert.deepEqual(after.apps, health.apps);
     });
+    if (process.env.TYPESER_TEST_CONSOLE_PROBE) assert.match(devOutput, /Verified shared PostgreSQL console/);
     for (const port of [state.port, state.base, state.base + 1, state.base + 20, state.base + 21, state.base + 32])
         assert.equal(await freePort(port), true, 'A development process still owns port ' + port);
     const training = path.join(work, 'demo-typeser');
@@ -197,4 +200,4 @@ async function check() {
     console.log('PASS: local npm create with and without the bundled demo, first PG publication, repeat setup, existing database, Save to TS/Sites, typecheck, all three demo builds and shutdown.');
 }
 
-check().catch(error => { console.error(error.message); process.exitCode = 1; });
+withWindowsConsoleCheck(check).catch(error => { console.error(error.message); process.exitCode = 1; });
