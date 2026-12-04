@@ -73,9 +73,11 @@ async function orchestration(kind) {
         AppCatalog:class {combined={registry};},readLocalDevSettings:()=>({TYPESER_DEPLOY_TOKEN:'private-fixture-capability'}),
         resolveApplication:(r,e,key)=>({target:{entryPointId:key.startsWith('empty')?(key.endsWith('dba')?16200:16220):(key.endsWith('dba')?16300:16320)}}),
         openFirstStartUrl:async(c,url)=>{opens.push(url);assert.equal(url.includes('capability'),false);if(kind==='browser')throw new Error('unavailable');if(kind==='stop')stopped=true;},
-        fetch:async(url,options)=>{
+        localHttpFetch:async(url,options)=>{
             assert.equal(url.includes('private-fixture-capability'),false);
+            assert.ok(url.startsWith('http://localhost:'),url);
             if(url.includes('/api/root/')) {
+                assert.equal(options.headers.Origin,'http://localhost:16002');
                 reads++;let observations={empty:reads===1&&kind!=='reuse'?before('empty'):good('empty'),demo:reads===1&&kind!=='reuse'?before('demo'):good('demo')};
                 if(kind==='unknown')observations={empty:before('empty'),demo:before('demo')};
                 if(kind==='ts'&&reads>1)observations.demo={...good('demo'),confirmed:false,code:'source_committed_ts_sync_failed',sourceOutcome:'committed_ts_sync_failed'};

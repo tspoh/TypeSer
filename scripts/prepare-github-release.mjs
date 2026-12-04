@@ -1,9 +1,102 @@
-import {existsSync, readFileSync} from 'node:fs';
+import {execFileSync, spawnSync} from 'node:child_process';
+import {existsSync, readFileSync, realpathSync} from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 
 const SEMVER_PATTERN = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/;
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const COMMIT_SHA_PATTERN = /^[0-9a-f]{40}$/i;
+const MAIN_REF = 'refs/heads/main';
+const RELEASE_METADATA_FILES = ['package.json', 'packages/create-typeser/package.json', 'CHANGELOG.md'];
+
+function gitOutput(root, args) {
+    try {
+        return execFileSync('git', args, {cwd: root, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'ignore']}).trim();
+    } catch {
+        return null;
+    }
+}
+
+function gitShowFile(root, commit, relativePath) {
+    const result = spawnSync('git', ['show', `${commit}:${relativePath}`], {
+        cwd: root,
+        encoding: 'utf8',
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'ignore'],
+        maxBuffer: 16 * 1024 * 1024,
+    });
+    return result.status === 0 ? result.stdout : null;
+}
+
+function checkoutHeadSha(root) {
+    const top = gitOutput(root, ['rev-parse', '--show-toplevel']);
+    if (!top) return null;
+    try {
+        if (path.relative(realpathSync.native(top), realpathSync.native(root)) !== '') return null;
+    } catch {
+        return null;
+    }
+    const sha = gitOutput(root, ['rev-parse', '--verify', 'HEAD']);
+    return sha && COMMIT_SHA_PATTERN.test(sha) ? sha.toLowerCase() : null;
+}
+
+export function findDirtyReleaseFiles(root, commit) {
+    const dirty = new Set();
+    const diff = spawnSync('git', ['diff', '--name-only', commit, '--', ...RELEASE_METADATA_FILES], {
+        cwd: root,
+        encoding: 'utf8',
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    if (diff.error || diff.status !== 0) {
+        throw new Error('Could not compare release metadata files against commit ' + commit);
+    }
+    for (const file of diff.stdout.split(/\r?\n/).map(line => line.trim()).filter(Boolean)) dirty.add(file);
+    const status = spawnSync('git', ['status', '--porcelain=v1', '--untracked-files=all', '--', ...RELEASE_METADATA_FILES], {
+        cwd: root,
+        encoding: 'utf8',
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    if (status.error || status.status !== 0) {
+        throw new Error('Could not inspect Git status of release metadata files.');
+    }
+    for (const line of status.stdout.split(/\r?\n/).filter(Boolean)) {
+        const file = line.slice(3).trim();
+        if (file) dirty.add(file);
+    }
+    return [...dirty].sort();
+}
+
+export function resolveReleaseRef({root, env = process.env}) {
+    const configured = env.GITHUB_REF?.trim();
+    if (configured) return configured;
+    return gitOutput(root, ['symbolic-ref', '-q', 'HEAD']);
+}
+
+export function assertMainReleaseRef(ref) {
+    if (ref !== MAIN_REF) {
+        throw new Error(`Draft GitHub Releases may only be prepared from ${MAIN_REF}, got: ${ref ?? 'detached HEAD'}`);
+    }
+}
+
+export function resolveTargetCommitish({root, env = process.env, requireGitCommit = false}) {
+    const headSha = checkoutHeadSha(root);
+    if (requireGitCommit && !headSha) {
+        throw new Error('Draft GitHub Releases require a Git checkout with a verified HEAD commit.');
+    }
+    const candidate = env.TYPESER_RELEASE_TARGET?.trim()
+        || env.GITHUB_SHA?.trim()
+        || headSha;
+    if (!candidate || !COMMIT_SHA_PATTERN.test(candidate)) {
+        throw new Error('Expected TYPESER_RELEASE_TARGET (or git HEAD) to be a 40-character commit SHA, got: ' + JSON.stringify(candidate ?? ''));
+    }
+    const normalized = candidate.toLowerCase();
+    if (headSha && normalized !== headSha) {
+        throw new Error(`Target commit ${normalized} does not match checkout HEAD ${headSha}. Check out the target commit before preparing a draft release.`);
+    }
+    return normalized;
+}
 
 export function extractChangelogSection(changelogText, version) {
     const lines = changelogText.replaceAll('\r\n', '\n').split('\n');
@@ -29,21 +122,51 @@ export function extractChangelogSection(changelogText, version) {
     return {notes, previousVersion};
 }
 
-export function buildReleaseDraft({root, repository = 'tspoh/TypeSer', targetCommitish = 'main'}) {
+export function buildReleaseDraft({root, repository = 'tspoh/TypeSer', targetCommitish, requireCleanGitCommit = false}) {
     if (!REPO_PATTERN.test(repository)) throw new Error('Invalid GitHub repository slug: ' + repository);
-    const manifest = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
+    const headSha = checkoutHeadSha(root);
+    if (requireCleanGitCommit && !headSha) {
+        throw new Error('Draft GitHub Releases require a Git checkout with a verified HEAD commit.');
+    }
+    const resolvedTarget = targetCommitish === undefined
+        ? resolveTargetCommitish({root, env: {}, requireGitCommit: requireCleanGitCommit})
+        : targetCommitish;
+    if (typeof resolvedTarget !== 'string' || !COMMIT_SHA_PATTERN.test(resolvedTarget)) {
+        throw new Error('Expected targetCommitish to be a 40-character commit SHA, got: ' + JSON.stringify(resolvedTarget));
+    }
+    const pinnedTarget = resolvedTarget.toLowerCase();
+    if (headSha && pinnedTarget !== headSha) {
+        throw new Error(`Target commit ${pinnedTarget} does not match checkout HEAD ${headSha}. Check out the target commit before preparing a draft release.`);
+    }
+
+    let manifestText;
+    let createManifestText;
+    let changelog;
+    if (requireCleanGitCommit) {
+        const dirty = findDirtyReleaseFiles(root, pinnedTarget);
+        if (dirty.length) {
+            throw new Error(`Release metadata files differ from commit ${pinnedTarget}: ${dirty.join(', ')}. Commit or discard local changes before preparing a draft release.`);
+        }
+        manifestText = gitShowFile(root, pinnedTarget, 'package.json');
+        if (manifestText === null) throw new Error(`Commit ${pinnedTarget} is missing package.json.`);
+        createManifestText = gitShowFile(root, pinnedTarget, 'packages/create-typeser/package.json');
+        changelog = gitShowFile(root, pinnedTarget, 'CHANGELOG.md') ?? '';
+    } else {
+        manifestText = readFileSync(path.join(root, 'package.json'), 'utf8');
+        const createManifestPath = path.join(root, 'packages/create-typeser/package.json');
+        createManifestText = existsSync(createManifestPath) ? readFileSync(createManifestPath, 'utf8') : null;
+        const changelogPath = path.join(root, 'CHANGELOG.md');
+        changelog = existsSync(changelogPath) ? readFileSync(changelogPath, 'utf8') : '';
+    }
+
+    const manifest = JSON.parse(manifestText);
     const version = manifest.version;
     if (typeof version !== 'string' || !SEMVER_PATTERN.test(version)) {
         throw new Error('Expected a semver version in package.json, got: ' + JSON.stringify(version));
     }
     const tagName = 'v' + version;
     const prerelease = version.includes('-');
-    const createManifestPath = path.join(root, 'packages/create-typeser/package.json');
-    const createVersion = existsSync(createManifestPath)
-        ? JSON.parse(readFileSync(createManifestPath, 'utf8')).version
-        : null;
-    const changelogPath = path.join(root, 'CHANGELOG.md');
-    const changelog = existsSync(changelogPath) ? readFileSync(changelogPath, 'utf8') : '';
+    const createVersion = createManifestText !== null ? JSON.parse(createManifestText).version : null;
     const {notes, previousVersion} = extractChangelogSection(changelog, version);
 
     const sections = [];
@@ -69,7 +192,7 @@ export function buildReleaseDraft({root, repository = 'tspoh/TypeSer', targetCom
     return {
         version,
         tagName,
-        targetCommitish,
+        targetCommitish: pinnedTarget,
         name: `TypeSer ${tagName}`,
         draft: true,
         prerelease,
@@ -81,10 +204,16 @@ export async function syncDraftRelease(draft, {
     apiBase = 'https://api.github.com',
     repository,
     token,
+    ref = MAIN_REF,
     fetchImpl = fetch,
 }) {
+    assertMainReleaseRef(ref);
+    if (typeof draft?.targetCommitish !== 'string' || !COMMIT_SHA_PATTERN.test(draft.targetCommitish)) {
+        throw new Error('Expected draft.targetCommitish to be a 40-character commit SHA.');
+    }
     if (!REPO_PATTERN.test(repository ?? '')) throw new Error('Expected GITHUB_REPOSITORY in owner/repo format.');
     if (!token) throw new Error('Expected GITHUB_TOKEN to prepare a draft GitHub Release.');
+    const targetCommitish = draft.targetCommitish.toLowerCase();
     const base = apiBase.replace(/\/+$/, '');
     const headers = {
         Accept: 'application/vnd.github+json',
@@ -127,7 +256,7 @@ export async function syncDraftRelease(draft, {
     const existingDraft = list.data.find(item => item?.draft === true && item?.tag_name === draft.tagName);
     const payload = {
         tag_name: draft.tagName,
-        target_commitish: draft.targetCommitish,
+        target_commitish: targetCommitish,
         name: draft.name,
         body: draft.body,
         draft: true,
@@ -135,18 +264,42 @@ export async function syncDraftRelease(draft, {
     };
 
     if (existingDraft) {
+        const existingTarget = typeof existingDraft.target_commitish === 'string'
+            ? existingDraft.target_commitish.trim().toLowerCase()
+            : '';
+        if (COMMIT_SHA_PATTERN.test(existingTarget) && existingTarget !== targetCommitish) {
+            return {
+                action: 'skipped',
+                reason: 'draft_pinned_to_other_commit',
+                id: existingDraft.id,
+                tag: draft.tagName,
+                targetCommitish: existingTarget,
+            };
+        }
         const updated = await request('PATCH', `/repos/${repository}/releases/${existingDraft.id}`, payload);
         if (!updated.ok) {
             throw new Error(`Updating draft release failed with HTTP ${updated.status}: ${updated.data?.message ?? ''}`.trim());
         }
-        return {action: 'updated', id: updated.data?.id ?? existingDraft.id, htmlUrl: updated.data?.html_url ?? '', tag: draft.tagName};
+        return {
+            action: 'updated',
+            id: updated.data?.id ?? existingDraft.id,
+            htmlUrl: updated.data?.html_url ?? '',
+            tag: draft.tagName,
+            targetCommitish,
+        };
     }
 
     const created = await request('POST', `/repos/${repository}/releases`, payload);
     if (!created.ok) {
         throw new Error(`Creating draft release failed with HTTP ${created.status}: ${created.data?.message ?? ''}`.trim());
     }
-    return {action: 'created', id: created.data?.id, htmlUrl: created.data?.html_url ?? '', tag: draft.tagName};
+    return {
+        action: 'created',
+        id: created.data?.id,
+        htmlUrl: created.data?.html_url ?? '',
+        tag: draft.tagName,
+        targetCommitish,
+    };
 }
 
 async function main() {
@@ -158,16 +311,19 @@ async function main() {
     }
     const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
     const repository = process.env.GITHUB_REPOSITORY || 'tspoh/TypeSer';
-    const targetCommitish = process.env.TYPESER_RELEASE_TARGET || 'main';
-    const draft = buildReleaseDraft({root, repository, targetCommitish});
+    const ref = resolveReleaseRef({root, env: process.env});
+    if (apply) assertMainReleaseRef(ref);
+    const targetCommitish = resolveTargetCommitish({root, env: process.env, requireGitCommit: apply});
+    const draft = buildReleaseDraft({root, repository, targetCommitish, requireCleanGitCommit: apply});
     if (dryRun) {
-        console.log(JSON.stringify(draft, null, 2));
+        console.log(JSON.stringify({...draft, ref}, null, 2));
         return;
     }
     const result = await syncDraftRelease(draft, {
         apiBase: process.env.GITHUB_API_URL || 'https://api.github.com',
         repository,
         token: process.env.GITHUB_TOKEN,
+        ref,
     });
     console.log(JSON.stringify(result));
 }

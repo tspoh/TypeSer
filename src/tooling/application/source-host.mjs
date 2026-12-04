@@ -2,9 +2,62 @@ import {execFileSync, spawn, spawnSync} from 'node:child_process';
 import {createHash, randomUUID} from 'node:crypto';
 import {existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
+import {setTimeout as delay} from 'node:timers/promises';
+
+function isLinuxProcessGroupLive(pgid) {
+    let entries;
+    try {
+        entries = readdirSync('/proc');
+    } catch {
+        return null;
+    }
+    for (const entry of entries) {
+        if (!/^\d+$/.test(entry)) continue;
+        let stat;
+        try {
+            stat = readFileSync(`/proc/${entry}/stat`, 'utf8');
+        } catch {
+            continue;
+        }
+        const closeParen = stat.lastIndexOf(') ');
+        if (closeParen === -1) continue;
+        const fields = stat.slice(closeParen + 2).split(' ');
+        if (Number(fields[2]) !== pgid) continue;
+        const state = fields[0];
+        if (state !== 'Z' && state !== 'X' && state !== 'x') return true;
+    }
+    return false;
+}
+
+function isProcessGroupAlive(pgid) {
+    try {
+        process.kill(-pgid, 0);
+    } catch (error) {
+        return error.code !== 'ESRCH';
+    }
+    if (process.platform === 'linux') {
+        const live = isLinuxProcessGroupLive(pgid);
+        if (live !== null) return live;
+    }
+    return true;
+}
+
+async function drainPosixProcessGroup(pgid, remainingGraceMs, killWaitMs = 5000) {
+    const graceDeadline = Date.now() + Math.max(0, remainingGraceMs);
+    while (isProcessGroupAlive(pgid) && Date.now() < graceDeadline) {
+        await delay(50);
+    }
+    if (!isProcessGroupAlive(pgid)) return;
+    try { process.kill(-pgid, 'SIGKILL'); } catch (error) { if (error.code !== 'ESRCH') throw error; }
+    const killDeadline = Date.now() + killWaitMs;
+    while (isProcessGroupAlive(pgid) && Date.now() < killDeadline) {
+        await delay(50);
+    }
+}
 
 // Cache compiled classes by their inputs. A failed or concurrent build cannot replace a usable classpath.
-export async function sourceClasspath(project, platform, hostVersion, javaHome = process.env.JAVA_HOME) {
+export async function sourceClasspath(project, platform, hostVersion, javaHome = process.env.JAVA_HOME, {signal, posixGraceMs = 5000} = {}) {
+    if (signal?.aborted) throw signal.reason ?? new Error('Java compilation interrupted');
     if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(hostVersion)) throw new Error('Expected an exact Java host version');
     if (process.platform === 'win32' && /[')]/.test(project)) throw new Error("Maven Wrapper on Windows requires a project path without apostrophes or closing parentheses.");
     const java = path.join(project, 'java');
@@ -55,31 +108,55 @@ export async function sourceClasspath(project, platform, hostVersion, javaHome =
         '-Dtypeser.package.version=' + hostVersion, 'compile', 'dependency:build-classpath'];
     const tempReceipt = path.join(cache, randomUUID() + '.tmp');
     try {
+        if (signal?.aborted) throw signal.reason ?? new Error('Java compilation interrupted');
         console.log('Compiling the TypeSer Java host with Maven Wrapper...');
         const windows = process.platform === 'win32';
         const child = spawn(windows ? path.join(process.env.SystemRoot, 'System32/cmd.exe') : 'sh',
             windows ? ['/d', '/c', 'mvnw.cmd', ...args] : ['mvnw', ...args],
-            {cwd: java, env, stdio: 'inherit', windowsHide: true, detached: !windows});
+            {cwd: java, env, stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true, detached: !windows});
         let interrupted = false;
-        const stop = signal => {
+        let stopRequested = false;
+        let stopRequestedAt = 0;
+        let forceTimer;
+        const stop = sig => {
             interrupted = true;
-            if (!child.pid || child.exitCode !== null || child.signalCode) return;
-            if (windows) spawnSync(path.join(process.env.SystemRoot, 'System32/taskkill.exe'), ['/PID', String(child.pid), '/T', '/F'],
-                {stdio: 'ignore', windowsHide: true});
-            else {
-                try { process.kill(-child.pid, signal); } catch (error) { if (error.code !== 'ESRCH') throw error; }
+            if (stopRequested) return;
+            stopRequested = true;
+            stopRequestedAt = Date.now();
+            if (!child.pid) return;
+            if (windows) {
+                if (child.exitCode !== null || child.signalCode) return;
+                spawnSync(path.join(process.env.SystemRoot, 'System32/taskkill.exe'), ['/PID', String(child.pid), '/T', '/F'],
+                    {stdio: 'ignore', windowsHide: true});
+            } else {
+                try { process.kill(-child.pid, sig); } catch (error) { if (error.code !== 'ESRCH') throw error; }
+                forceTimer = setTimeout(() => {
+                    if (isProcessGroupAlive(child.pid)) {
+                        try { process.kill(-child.pid, 'SIGKILL'); } catch { /* Already exited. */ }
+                    }
+                }, posixGraceMs);
+                forceTimer.unref();
             }
         };
         const interrupt = () => stop('SIGINT');
         const terminate = () => stop('SIGTERM');
+        const abort = () => stop('SIGTERM');
         process.once('SIGINT', interrupt);
         process.once('SIGTERM', terminate);
+        signal?.addEventListener('abort', abort, {once: true});
+        if (signal?.aborted) abort();
         try {
             const code = await new Promise((resolve, reject) => { child.once('error', reject); child.once('close', resolve); });
+            if (interrupted && !windows && child.pid) {
+                const remainingGrace = stopRequestedAt ? Math.max(0, stopRequestedAt + posixGraceMs - Date.now()) : posixGraceMs;
+                await drainPosixProcessGroup(child.pid, remainingGrace);
+            }
             if (interrupted || code !== 0) throw new Error(interrupted ? 'Java compilation interrupted' : 'Maven Wrapper failed: ' + code);
         } finally {
+            if (forceTimer) clearTimeout(forceTimer);
             process.off('SIGINT', interrupt);
             process.off('SIGTERM', terminate);
+            signal?.removeEventListener('abort', abort);
         }
         const ready = classpath(work);
         if (!ready) throw new Error('Maven did not produce the Java host classpath');
@@ -87,7 +164,7 @@ export async function sourceClasspath(project, platform, hostVersion, javaHome =
         renameSync(tempReceipt, receipt);
         return ready;
     } catch (error) {
-        rmSync(work, {recursive: true, force: true});
+        rmSync(work, {recursive: true, force: true, maxRetries: 10, retryDelay: 100});
         throw error;
     } finally { rmSync(tempReceipt, {force: true}); }
 }

@@ -2,10 +2,11 @@
 import {fileURLToPath} from 'node:url';
 import * as path from 'node:path';
 import {localDeployToken} from './local-settings.ts';
+import {localHttpFetch} from './application/local-http.mjs';
 import {AppCatalog} from './app-catalog.ts';
 import {LauncherPaths} from './launcher-paths.ts';
 
-export async function javaRefresh(args, registry, getToken = () => localDeployToken(args[1]), io = {fetch, setTimeout, clearTimeout}) {
+export async function javaRefresh(args, registry, getToken = () => localDeployToken(args[1]), io = {fetch: localHttpFetch, setTimeout, clearTimeout}) {
     const [action, environment, schema, ...extra] = args;
     const target = registry.environments[environment];
     if (!target || !['java-refresh', 'delete-schema'].includes(action) || extra.length) throw new Error('Expected java-refresh|delete-schema <environment> [schema]');
@@ -28,7 +29,7 @@ export async function javaRefresh(args, registry, getToken = () => localDeployTo
         });
         const checking = (async () => {
             const readiness = await io.fetch(origin + '/api/root/environment', {headers, signal: controller.signal});
-            if (!readiness.ok) throw new Error(`Java environment check failed: HTTP ${readiness.status}`);
+            if (!readiness.ok) { try { await readiness.body?.cancel(); } catch { /* Already closed or errored. */ } throw new Error(`Java environment check failed: HTTP ${readiness.status}`); }
             return await readiness.json();
         })();
         identity = await Promise.race([checking, deadline]);

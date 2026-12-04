@@ -76,9 +76,9 @@ async function packRelease() {
                     .replace(/\]\((?![a-z]+:|#)([^)]+)\)/gi,
                         (_, relative) => '](' + github + '/blob/main/' + relative + ')');
                 await writeFile(target, absolute);
-            } else if (name.endsWith('.mjs') || name === 'src/maven/wrapper/mvnw') {
-                await writeFile(target, (await readFile(source, 'utf8')).replaceAll('\r\n', '\n'));
-            } else await copyFile(source, target);
+            } else {
+                await copyFile(source, target);
+            }
         }
 
         delete manifest.private;

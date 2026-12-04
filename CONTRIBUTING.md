@@ -106,17 +106,42 @@ Before every public TypeSer release, check all project dependencies and update t
 
 ### Build and verify the release archive
 
-The maintainer runs the following command from the checkout root to prepare a local release candidate.
+Build public npm archives in a fresh checkout of the exact release commit. Git can report a clean working tree even when files on disk still have CRLF from an earlier checkout. Use an unused directory and replace `RELEASE_SHA` with the full candidate SHA. [Repository line-ending rules](.gitattributes)
 
 ```sh
+git worktree add --detach ../typeser-release-check RELEASE_SHA
+cd ../typeser-release-check
+git rev-parse HEAD
+```
+
+Confirm that `HEAD` matches the candidate SHA. Before packing, check every tracked file marked `eol=lf` for CRLF or mixed endings on disk. The Windows Maven wrapper `src/maven/wrapper/mvnw.cmd` uses CRLF by design. In Bash, the following command prints any offending paths and fails if it finds one.
+
+```bash
+set -o pipefail
+git ls-files --eol -- ':(attr:eol=lf)' |
+  awk '$2 == "w/crlf" || $2 == "w/mixed" { print; bad = 1 } END { exit bad }'
+```
+
+In PowerShell, use the following filter. Continue when Git succeeds and the filter returns no matches.
+
+```powershell
+git ls-files --eol -- ':(attr:eol=lf)' | Select-String '^i/\S+\s+w/(crlf|mixed)\s'
+```
+
+After the check passes, install dependencies and build in that checkout.
+
+```sh
+npm ci
 npm run pack:release
 ```
 
 `pack:release` packages the platform sources and builds the Node tools. The platform manifest pins the compatible Java host in `typeserHost`. For a TypeScript or compatible SQL patch, keep that pin and reuse the existing host release. When changing Java, its dependencies, or the host protocol, assign a new host version, build `npm run pack:host` and verify that archive with the platform. `npm run pack:create` builds the initializer independently. Each archive lands under `.local/npm-release/`. For a public release, make the pinned host available first, then the platform, then its initializer.
 
-Install the platform and its matching binary host tarball in a clean application and run `npm audit --omit=dev` there to check the dependency tree users receive. If the audit identifies a vulnerable dependency, apply the available fix in the platform and repeat the check with a rebuilt archive. To exercise an upgrade, run `npm run check:package -- <previous.tgz> <candidate.tgz>` from the platform checkout using the two archive paths.
+Install the platform and its matching binary host tarball in a clean application and run `npm audit --omit=dev` there to check the dependency tree users receive. If the audit identifies a vulnerable dependency, apply the available fix in the platform and repeat the check with a rebuilt archive.
 
-Once the owner approves the release, `npm publish <candidate.tgz>` uploads that same verified archive to the npm registry. The checkout command `node scripts/typeser.mjs publish <environment> ...` deploys site bundles to a TypeSer application host. [npm publish](https://docs.npmjs.com/cli/v11/commands/npm-publish/) · [Site deployment](docs/operations.md#git-revisions-for-a-site-publication)
+From the fresh checkout, run `npm run check:package -- <previous.tgz> <candidate.tgz>` with the required host archive beside each platform archive. When reviewing an existing candidate, pass the path to the exact tarball proposed for publication. If its source bytes differ because of line endings, rebuild from the fresh checkout and repeat the check on the new tarball. Record the release commit SHA and the SHA-512 of the archive that passed.
+
+Once the owner approves the release, check that the tarball matches the recorded SHA-512 and publish it with `npm publish <candidate.tgz>`. The checkout command `node scripts/typeser.mjs publish <environment> ...` deploys site bundles to a TypeSer application host. [npm publish](https://docs.npmjs.com/cli/v11/commands/npm-publish/) · [Site deployment](docs/operations.md#git-revisions-for-a-site-publication)
 
 ## Describe a change
 

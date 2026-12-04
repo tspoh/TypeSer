@@ -8,6 +8,7 @@ import {AppCatalog} from './app-catalog.ts';
 import {resolveApplication, validateRegistry} from './app-registry.ts';
 import {LauncherPaths} from './launcher-paths.ts';
 import {localDeployToken} from './local-settings.ts';
+import {localHttpFetch} from './application/local-http.mjs';
 import {devClassSourcePlugin} from './vite-dev-class-source.ts';
 
 function projectFile(root, relative) {
@@ -84,22 +85,53 @@ async function compileAuthoring(root, target, platform) {
 
 async function executeAuthoring(compiled, target, operation, token) {
     let cookie;
+    const openResponses = new Set();
     async function request(route, options) {
         const url = new URL(route, target.origin);
         if (url.origin !== target.origin || !url.pathname.startsWith('/api/')) throw new Error('Expected an API on the selected DBA origin');
         const headers = new Headers(options.headers);
         headers.set('Origin', target.origin);
         if (cookie) headers.set('Cookie', cookie);
+        // Java binds IPv4 127.0.0.1; connect directly over IPv4 without proxy while preserving logical Host and Origin.
         try {
-            return await fetch(url, {...options, headers, redirect: 'error'});
+            const response = await localHttpFetch(url, {...options, headers, redirect: 'error'});
+            const release = () => { openResponses.delete(tracked); };
+            const tracked = {
+                get status() { return response.status; },
+                get statusText() { return response.statusText; },
+                get ok() { return response.ok; },
+                get headers() { return response.headers; },
+                get url() { return response.url; },
+                get bodyUsed() { return response.bodyUsed; },
+                body: response.body ? {
+                    async cancel(...args) {
+                        release();
+                        return await response.body.cancel(...args);
+                    },
+                } : null,
+                async arrayBuffer() {
+                    try { return await response.arrayBuffer(); }
+                    finally { release(); }
+                },
+                async text() {
+                    try { return await response.text(); }
+                    finally { release(); }
+                },
+                async json() {
+                    try { return await response.json(); }
+                    finally { release(); }
+                },
+            };
+            openResponses.add(tracked);
+            return tracked;
         } catch (error) {
-            throw new Error(`Cannot reach ${url.pathname} on ${target.origin}: ${error.cause?.code ?? error.message}`);
+            throw new Error(`Cannot reach ${url.pathname} on ${target.origin}: ${error.cause?.code ?? error.code ?? error.message}`);
         }
     }
     const jsonPost = body => ({method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
     try {
         const response = await request('/api/auth/init', jsonPost({devUser: '1'}));
-        if (!response.ok) throw new Error(`DBA sign-in failed (HTTP ${response.status}) on ${target.origin}`);
+        if (!response.ok) { try { await response.body?.cancel(); } catch { /* Already closed or errored. */ } throw new Error(`DBA sign-in failed (HTTP ${response.status}) on ${target.origin}`); }
         const init = await response.json();
         if (init.ok !== 1) throw new Error('DBA sign-in refused: ' + (init.msg?.join('\n') || init.er || 'unknown response'));
         const sessions = response.headers.getSetCookie().map(value => value.split(';', 1)[0]).filter(pair => pair.startsWith('R1_SESSION_'));
@@ -118,9 +150,17 @@ async function executeAuthoring(compiled, target, operation, token) {
         if (cookie) {
             try {
                 const response = await request('/api/auth/logout', jsonPost({}));
-                if (!response.ok || (await response.json()).ok !== 1) throw new Error();
+                if (!response.ok) {
+                    try { await response.body?.cancel(); } catch { /* Already closed or errored. */ }
+                    throw new Error();
+                }
+                if ((await response.json()).ok !== 1) throw new Error();
             } catch { console.error('Could not confirm logout of the ephemeral DBA session.'); }
         }
+        for (const response of openResponses) {
+            try { await response.body?.cancel(); } catch { /* Already consumed or closed. */ }
+        }
+        openResponses.clear();
     }
 }
 

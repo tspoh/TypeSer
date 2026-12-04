@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
-import {execFileSync} from 'node:child_process';
+import {execFile, execFileSync} from 'node:child_process';
 import {cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {tmpdir} from 'node:os';
-import {fileURLToPath, pathToFileURL} from 'node:url';
+import {fileURLToPath} from 'node:url';
+import {promisify} from 'node:util';
+import {startAuthoringFixtureServer} from '../authoring/check-configuration-authoring.mjs';
 
 // Opt-in release check. The two archives are built independently by npm pack.
 async function main() {
@@ -195,15 +197,38 @@ async function main() {
     cli(['build','fixture.app'])
     assert.equal((await load(path.join(app,'node_modules/qrcode/package.json'))).version,qr)
     run(process.execPath, ['qr-consumer.mjs','present']);
-    const api = pathToFileURL(path.join(root,'src/test/authoring/check-configuration-authoring.mjs')).href;
-    const env = {NODE_OPTIONS:'--import='+api,TYPESER_DEPLOY_TOKEN:settings.TYPESER_DEPLOY_TOKEN, TEST_AUTHORING_TEMPLATE:'.',
-        TEST_AUTHORING_SCHEMA:'cli_fixture',TEST_AUTHORING_OUTCOME:'committed',TEST_AUTHORING_CALLS:path.join(work,'calls.jsonl')};
-    for (const command of ['save-to-ts','save-sites','save-to-pg']) {
-        const result = JSON.parse(cli([command, 'dev', 'cli_fixture'], env));
-        assert.equal(result.sourcePath,'.');
-        if (command === 'save-to-ts') assert.ok(result.written > 0);
-        if (command === 'save-sites') assert.ok(result.files.some(file => file.endsWith('sites/app$/forms/empty_home.tsx')));
-        if (command === 'save-to-pg') assert.equal(result.publication_outcome,'committed');
+    const authoringState = {
+        schema: 'cli_fixture',
+        outcome: 'committed',
+        template: '.',
+        views: 'empty',
+        deployToken: settings.TYPESER_DEPLOY_TOKEN,
+    };
+    const authoringServer = await startAuthoringFixtureServer({
+        root: app,
+        packaged: true,
+        state: authoringState,
+        excludedBases: new Set([32000, 32120]),
+    });
+    try {
+        const appRegistryPath = path.join(app, 'typeser-apps.json');
+        const appRegistry = await load(appRegistryPath);
+        appRegistry.applications['fixture.dba'].targets.dev.entryPointId = authoringServer.entryPointId;
+        await writeFile(appRegistryPath, JSON.stringify(appRegistry));
+        const runAsync = promisify(execFile);
+        const env = {...process.env, ...authoringServer.proxyEnv, TYPESER_DEPLOY_TOKEN: settings.TYPESER_DEPLOY_TOKEN};
+        for (const command of ['save-to-ts', 'save-sites', 'save-to-pg']) {
+            const {stdout} = await runAsync(process.execPath, [npm, 'exec', '--offline', '--', 'typeser', command, 'dev', 'cli_fixture'],
+                {cwd: app, env, encoding: 'utf8', windowsHide: true, timeout: 180000, maxBuffer: 12 * 1024 * 1024});
+            const result = JSON.parse(stdout);
+            assert.equal(result.sourcePath, '.');
+            if (command === 'save-to-ts') assert.ok(result.written > 0);
+            if (command === 'save-sites') assert.ok(result.files.some(file => file.endsWith('sites/app$/forms/empty_home.tsx')));
+            if (command === 'save-to-pg') assert.equal(result.publication_outcome, 'committed');
+        }
+        assert.deepEqual(authoringServer.proxyHits, [], 'Packaged authoring CLI must bypass HTTP_PROXY');
+    } finally {
+        await authoringServer.close();
     }
     assert.equal(path.dirname(await realpath(work)), base);
     await rm(work, {recursive: true});

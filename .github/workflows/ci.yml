@@ -20,7 +20,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check:docs
-      - run: node --experimental-test-module-mocks --test src/test/launcher/check-create-macos.mjs src/test/launcher/check-host-cleanup.mjs src/test/launcher/check-release-draft.mjs src/test/launcher/check-install-versions.mjs
+      - run: node --experimental-test-module-mocks --test src/test/launcher/check-create-macos.mjs src/test/launcher/check-host-cleanup.mjs src/test/launcher/check-local-http.mjs src/test/launcher/check-pack-release.mjs src/test/launcher/check-release-draft.mjs src/test/launcher/check-install-versions.mjs
       - run: npm run typecheck
       - run: npm run typecheck:tooling
       - run: npm run check-assets
@@ -78,7 +78,21 @@ jobs:
           distribution: temurin
           java-version: '25'
           cache: maven
-      - run: node --test src/test/launcher/check-host-cleanup.mjs
+      - uses: actions/cache@v4
+        with:
+          path: .local/toolchains
+          key: ${{ runner.os }}-pg-${{ hashFiles('scripts/toolchains/windows-x64.json') }}
+      - name: Prepare PostgreSQL 18 for Windows launcher tests
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File scripts/toolchains/checkout.ps1 prepare -Tool postgresql
+          $manifest = Get-Content -Raw 'scripts/toolchains/windows-x64.json' | ConvertFrom-Json
+          $pgDir = ($manifest.tools | Where-Object { $_.id -eq 'postgresql' }).directory
+          $pgBin = (Resolve-Path (Join-Path '.local/toolchains' (Join-Path $pgDir 'bin'))).Path
+          Add-Content -Path $env:GITHUB_PATH -Value $pgBin
+      - name: Run Windows PostgreSQL, host cleanup and local HTTP tests
+        shell: pwsh
+        run: powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File src/test/launcher/run-without-admin.ps1 node --test src/test/launcher/check-create-windows-postgres.mjs src/test/launcher/check-host-cleanup.mjs src/test/launcher/check-local-http.mjs src/test/launcher/check-pack-release.mjs
       - uses: actions/cache@v4
         with:
           path: ~/.m2/wrapper/dists
