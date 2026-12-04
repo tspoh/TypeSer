@@ -41,6 +41,7 @@ export const fetchAny = async <T extends object>(path: string, options: RequestI
     if (!response.ok) {
         const authError$ = response.status === 403 && path.startsWith("auth/oauth2/")
             ? response.headers.get("X-R1-Auth-Error") : null;
+        try { void response.body?.cancel()?.catch?.(() => {}); } catch {}
         return {ok: 0, er: authError$ ? `${authError$} (HTTP 403)` : response.statusText || `HTTP ${response.status}`};
     }
     let payload$: unknown;

@@ -7,8 +7,7 @@ import * as fs from 'fs'
 import * as path from 'path'
 import * as zlib from 'zlib'
 import {Readable} from 'node:stream'
-import * as http from 'node:http'
-import * as https from 'node:https'
+import {localHttpFetch, openHttpRequest} from "./application/local-http.mjs"
 import {devClassSourcePlugin} from "./vite-dev-class-source.ts"
 import {configurationSqlBoundary} from "./configuration-sql-boundary.mjs"
 import {runtimeBuild, staticFrontPage} from "./package-sources.mjs"
@@ -184,8 +183,7 @@ const deployJS = (options = {} as any): Plugin => {
             const response = await new Promise<{status: number, message: string, body: string}>((resolve, reject) => {
                 checkSources();
                 const target = new URL(url + "&uid=" + uid)
-                const transport = target.protocol === "https:" ? https : http
-                const request = transport.request(target, {
+                const request = openHttpRequest(target, {
                     method: "POST",
                     headers: {
                         "Content-Type": "application/octet-stream",
@@ -248,7 +246,7 @@ const deployJS = (options = {} as any): Plugin => {
             throw new Error('Vite working directory does not match the registered application')
         }
         if (!application.app.actions.includes(isDev ? 'start' : 'publish')) throw new Error('This application does not support this Vite action')
-        const local_deploy_token = options.selected ? options.selected.deployToken : publish || isDev ? localDeployToken(application.environment) : '';
+        const local_deploy_token = options.selected ? options.selected.deployToken : publish || isDev ? localDeployToken(application.environment, projectRoot) : '';
         const moduleId = application.target.entryPointId
         const deploymentOrigin = new URL(application.deployOrigin)
         const isConfigurator = application.app.requestMode === 'dba'
@@ -256,10 +254,10 @@ const deployJS = (options = {} as any): Plugin => {
         const revision = !publish ? undefined : publicationRevision(path.resolve(projectRoot), registry, application.app.schema)
         if (publish) {
             assertPublishSourcesCommitted(path.resolve(projectRoot), registry, [application.app.schema]);
-            const response = await fetch(deploymentOrigin.origin + "/api/root/deploy-state?id=" + moduleId, {
+            const response = await localHttpFetch(deploymentOrigin.origin + "/api/root/deploy-state?id=" + moduleId, {
                 headers: {"X-Deploy-Token": local_deploy_token},
             })
-            if (!response.ok) throw new Error(`Cannot capture deployment state for this build: HTTP ${response.status}`)
+            if (!response.ok) { try { await response.body?.cancel(); } catch {} throw new Error(`Cannot capture deployment state for this build: HTTP ${response.status}`) }
             const state = await response.json() as {pg_version?: unknown, public_main?: unknown}
             assertDeploymentTarget(state, application)
             if (typeof state.pg_version !== "string" || !/^(0|[1-9][0-9]*)$/.test(state.pg_version)) {

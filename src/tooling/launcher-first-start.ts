@@ -4,6 +4,7 @@ import type {LauncherCoordinator} from './quick-start.ts';
 import {AppCatalog} from './app-catalog.ts';
 import {resolveApplication} from './app-registry.ts';
 import {readLocalDevSettings} from './local-settings.ts';
+import {localHttpFetch} from './application/local-http.mjs';
 
 export interface PublicationObservation {
     confirmed: boolean; code: string; serverOutcome: string | null; sourceOutcome: string | null;
@@ -51,9 +52,9 @@ export async function observeFirstStart(coordinator: LauncherCoordinator, timeou
     const result=(status: FirstStartResult['status'],code: string): FirstStartResult=>({status,code,observedAt:new Date().toISOString(),applications});
     const rootOrigin=`http://localhost:${registry.environments.dev.authoringPort}`;
     const read=async()=>{
-        const response=await coordinator.startup(()=>fetch(rootOrigin+'/api/root/first-start-status?run_id='+coordinator.runId,
+        const response=await coordinator.startup(()=>localHttpFetch(rootOrigin+'/api/root/first-start-status?run_id='+coordinator.runId,
             {headers:{Origin:rootOrigin,'X-Deploy-Token':token},signal:AbortSignal.timeout(10000)}));
-        if(!response.ok)throw new Error('managed_status_unavailable');
+        if(!response.ok){try{await response.body?.cancel();}catch{}throw new Error('managed_status_unavailable');}
         const body=await response.json() as {ok: number;runId: string;configurations: Record<string,PublicationObservation>};
         coordinator.assertStartup();
         if(body.ok!==1 || body.runId!==coordinator.runId || !body.configurations
@@ -92,7 +93,11 @@ export async function observeFirstStart(coordinator: LauncherCoordinator, timeou
         }
     }
     for(const app of applications) {
-        try {app.runtime.http=(await coordinator.startup(()=>fetch(app.applicationUrl,{redirect:'error',signal:AbortSignal.timeout(10000)}))).status===200;}
+        try {
+            const response=await coordinator.startup(()=>localHttpFetch(app.applicationUrl,{redirect:'error',signal:AbortSignal.timeout(10000)}));
+            try { app.runtime.http=response.status===200; }
+            finally { try { await response.body?.cancel(); } catch {} }
+        }
         catch { coordinator.assertStartup();return result('attention','runtime_http_unconfirmed'); }
     }
     return result(applications.every(app=>app.runtime.http)?'complete':'attention','prepared_observations_complete_journal_pending');

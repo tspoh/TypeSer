@@ -42,7 +42,7 @@ export async function trustedFetch(input, hosts, signal, request = fetch) {
         const response = await request(url, {redirect: 'manual', signal});
         if (response.status === 200) return response;
         const location = response.headers.get('location');
-        await response.body?.cancel();
+        try { await response.body?.cancel(); } catch { /* Already closed or errored. */ }
         if (![301, 302, 303, 307, 308].includes(response.status) || !location) throw new Error('Download returned HTTP ' + response.status);
         url = allowedUrl(new URL(location, url), hosts);
     }

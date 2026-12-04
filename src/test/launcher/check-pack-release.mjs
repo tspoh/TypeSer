@@ -1,0 +1,235 @@
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {test} from 'node:test';
+import {fileURLToPath} from 'node:url';
+import {gunzipSync} from 'node:zlib';
+
+const repoRoot = realpathSync.native(fileURLToPath(new URL('../../../', import.meta.url)));
+
+function resolveNpmCli() {
+    const candidates = [
+        process.env.npm_execpath,
+        path.join(path.dirname(process.execPath), 'node_modules/npm/bin/npm-cli.js'),
+        path.resolve(path.dirname(process.execPath), '../lib/node_modules/npm/bin/npm-cli.js'),
+    ].filter(Boolean);
+    for (const candidate of candidates) {
+        if (/\.[cm]?js$/i.test(candidate) && existsSync(candidate)) return candidate;
+    }
+    throw new Error('Could not locate npm-cli.js');
+}
+
+// Parse gzip-compressed tar archives directly in Node so non-ASCII PAX entry names
+// are decoded reliably across Windows bsdtar and GNU tar locales.
+function readTarEntries(tgzPath) {
+    const tar = gunzipSync(readFileSync(tgzPath));
+    const entries = new Map();
+    let offset = 0;
+    let nextPaxPath = null;
+    while (offset + 512 <= tar.length) {
+        const header = tar.subarray(offset, offset + 512);
+        if (header.every(byte => byte === 0)) break;
+        const type = String.fromCharCode(header[156]);
+        const nameRaw = header.subarray(0, 100).toString('utf8').replace(/\0.*$/, '');
+        const prefixRaw = header.subarray(345, 500).toString('utf8').replace(/\0.*$/, '');
+        const sizeOctal = header.subarray(124, 136).toString('ascii').replace(/\0.*$/, '').trim();
+        const size = sizeOctal ? Number.parseInt(sizeOctal, 8) : 0;
+        const dataStart = offset + 512;
+        const data = tar.subarray(dataStart, dataStart + size);
+        offset = dataStart + Math.ceil(size / 512) * 512;
+        if (type === 'x') {
+            const paxText = data.toString('utf8');
+            let pos = 0;
+            while (pos < paxText.length) {
+                const space = paxText.indexOf(' ', pos);
+                if (space === -1) break;
+                const recordBytes = Number.parseInt(paxText.slice(pos, space), 10);
+                if (!Number.isFinite(recordBytes) || recordBytes <= 0) break;
+                const recordBuf = Buffer.from(paxText.slice(pos), 'utf8').subarray(0, recordBytes).toString('utf8');
+                const eq = recordBuf.indexOf('=');
+                const key = recordBuf.slice(recordBuf.indexOf(' ') + 1, eq);
+                const val = recordBuf.slice(eq + 1, -1);
+                if (key === 'path') nextPaxPath = val;
+                pos += recordBuf.length;
+            }
+            continue;
+        }
+        const entryPath = nextPaxPath ?? (prefixRaw ? `${prefixRaw}/${nameRaw}` : nameRaw);
+        nextPaxPath = null;
+        if (type === '0' || type === '\0') entries.set(entryPath, Buffer.from(data));
+    }
+    return entries;
+}
+
+test('TSR207-M01: pack-release copies tracked, modified and untracked sources and assets byte-for-byte from disk and preserves README line endings', () => {
+    const temp = realpathSync.native(tmpdir());
+    const work = mkdtempSync(path.join(temp, 'typeser-pack-release-'));
+    try {
+        mkdirSync(path.join(work, 'scripts'), {recursive: true});
+        mkdirSync(path.join(work, 'bin'), {recursive: true});
+        mkdirSync(path.join(work, 'src/maven/wrapper'), {recursive: true});
+        mkdirSync(path.join(work, 'src/java/p/dev'), {recursive: true});
+        mkdirSync(path.join(work, 'src/tooling'), {recursive: true});
+        mkdirSync(path.join(work, 'solutions.demo/demo_typeser/app/public/assets'), {recursive: true});
+
+        copyFileSync(path.join(repoRoot, 'scripts/pack-release.mjs'), path.join(work, 'scripts/pack-release.mjs'));
+        writeFileSync(path.join(work, 'scripts/build-package-tools.mjs'), [
+            'import {mkdirSync, writeFileSync} from "node:fs";',
+            'import path from "node:path";',
+            'const dist = process.argv[2];',
+            'mkdirSync(dist, {recursive: true});',
+            'writeFileSync(path.join(dist, "package-tools.mjs"), "export const ok = true;\\n");',
+        ].join('\n') + '\n');
+
+        writeFileSync(path.join(work, '.gitattributes'), [
+            '* text=auto eol=lf',
+            '*.mjs text eol=lf',
+            '*.java text eol=lf',
+            '*.md text eol=lf',
+            'src/maven/wrapper/mvnw text eol=lf',
+            'src/maven/wrapper/mvnw.cmd text eol=crlf',
+            '*.cbor binary',
+        ].join('\n') + '\n');
+
+        writeFileSync(path.join(work, 'package.json'), JSON.stringify({
+            name: 'typeser',
+            version: '2.0.7',
+            typeserHost: '2.0.1',
+            private: true,
+            type: 'module',
+            scripts: {'pack:release': 'node scripts/pack-release.mjs'},
+            files: [
+                'bin/typeser.mjs',
+                'dist/package-tools.mjs',
+                'src/maven/wrapper/mvnw',
+                'src/maven/wrapper/mvnw.cmd',
+                'src/java/p/dev/ControllerDevJavaDeployment.java',
+                'src/tooling/sample.mjs',
+                'solutions.demo/demo_typeser/app/public/assets/',
+                'README.md',
+            ],
+        }, null, 2) + '\n');
+
+        // Executable Unix scripts stay LF on disk (enforced by pack-release post-pack guard);
+        // text sources with CRLF on disk and LF in the Git index must keep disk CRLF in a local pack.
+        const readmeCrlf = '# Fixture\r\n![Logo](docs/logo.png)\r\n[Guide](docs/guide.md)\r\n';
+        const javaCrlf = Buffer.from('// Café\r\nclass ControllerDevJavaDeployment {}\r\n', 'utf8');
+        const mvnwCmdCrlf = Buffer.from('@echo off\r\necho ok\r\n', 'utf8');
+        writeFileSync(path.join(work, 'README.md'), readmeCrlf);
+        writeFileSync(path.join(work, 'bin/typeser.mjs'), '#!/usr/bin/env node\nconsole.log("ok");\n');
+        writeFileSync(path.join(work, 'src/maven/wrapper/mvnw'), '#!/bin/sh\necho ok\n');
+        writeFileSync(path.join(work, 'src/maven/wrapper/mvnw.cmd'), mvnwCmdCrlf);
+        writeFileSync(path.join(work, 'src/java/p/dev/ControllerDevJavaDeployment.java'), javaCrlf);
+        writeFileSync(path.join(work, 'src/tooling/sample.mjs'), 'export const value = 1;\r\n');
+
+        const cborBytes = Buffer.from([0x82, 0x18, 0xff, 0x61, 0x78]);
+        const autoCborSeqBytes = Buffer.from([0x82, 0x18, 0xff, 0x0d, 0x0a, 0x61, 0x78]);
+        const smallCborSeqBytes = Buffer.from([0x01, 0x0d, 0x0a, 0x02]);
+        const win1252Crlf = Buffer.concat([
+            Buffer.from('<meta charset="windows-1252">\r\n<p>Caf', 'ascii'),
+            Buffer.from([0xe9]),
+            Buffer.from('</p>\r\n', 'ascii'),
+        ]);
+        const assetsDir = path.join(work, 'solutions.demo/demo_typeser/app/public/assets');
+        writeFileSync(path.join(assetsDir, 'example.cbor'), cborBytes);
+        writeFileSync(path.join(assetsDir, 'café.cbor'), cborBytes);
+        writeFileSync(path.join(assetsDir, 'automatic.cborseq'), autoCborSeqBytes);
+        writeFileSync(path.join(assetsDir, 'small.cborseq'), smallCborSeqBytes);
+        writeFileSync(path.join(assetsDir, 'notice.html'), win1252Crlf);
+        writeFileSync(path.join(assetsDir, 'modified-image.pgm'), Buffer.from('placeholder\n', 'ascii'));
+
+        execFileSync('git', ['init'], {cwd: work, stdio: 'pipe', windowsHide: true});
+        execFileSync('git', ['add', '.'], {cwd: work, stdio: 'pipe', windowsHide: true});
+
+        // Confirm that Git stored LF in the index while the working tree still has CRLF on disk.
+        const eolCheck = execFileSync('git', [
+            'ls-files', '--eol', '--',
+            'src/java/p/dev/ControllerDevJavaDeployment.java',
+            'src/tooling/sample.mjs',
+            'solutions.demo/demo_typeser/app/public/assets/notice.html',
+        ], {cwd: work, encoding: 'utf8', windowsHide: true});
+        assert.match(eolCheck, /^i\/lf\s+w\/crlf\s+.*ControllerDevJavaDeployment\.java$/m);
+        assert.match(eolCheck, /^i\/lf\s+w\/crlf\s+.*sample\.mjs$/m);
+        assert.match(eolCheck, /^i\/lf\s+w\/crlf\s+.*notice\.html$/m);
+
+        const indexBefore = readFileSync(path.join(work, '.git/index'));
+        const objectsBefore = readdirSync(path.join(work, '.git/objects'), {recursive: true}).sort();
+
+        // TSR207-M01: modified and untracked 128x64 PGM P5 images (8,206 bytes; first NUL and 0x0d 0x0a past byte 8,000)
+        // must copy byte-for-byte from disk via copyFile without touching Git state.
+        const pgmHeader = Buffer.from('P5\n128 64\n255\n', 'ascii');
+        const pgmPixels = Buffer.alloc(128 * 64, 0x41);
+        pgmPixels[8180] = 0x00;
+        pgmPixels[8185] = 0x0d;
+        pgmPixels[8186] = 0x0a;
+        const pgmBytes = Buffer.concat([pgmHeader, pgmPixels]);
+        assert.equal(pgmBytes.length, 8206);
+        writeFileSync(path.join(assetsDir, 'modified-image.pgm'), pgmBytes);
+        writeFileSync(path.join(assetsDir, 'untracked-image.pgm'), pgmBytes);
+        writeFileSync(path.join(assetsDir, 'untracked-small.cborseq'), smallCborSeqBytes);
+
+        const npmCli = resolveNpmCli();
+        execFileSync(process.execPath, [npmCli, 'run', 'pack:release'], {cwd: work, stdio: 'pipe', windowsHide: true});
+
+        const tarball = path.join(work, '.local/npm-release/typeser-2.0.7.tgz');
+        assert.ok(existsSync(tarball), 'Expected packed platform archive');
+        const entries = readTarEntries(tarball);
+
+        const filesToMatchDisk = [
+            'bin/typeser.mjs',
+            'src/maven/wrapper/mvnw',
+            'src/maven/wrapper/mvnw.cmd',
+            'src/java/p/dev/ControllerDevJavaDeployment.java',
+            'src/tooling/sample.mjs',
+            'solutions.demo/demo_typeser/app/public/assets/example.cbor',
+            'solutions.demo/demo_typeser/app/public/assets/café.cbor',
+            'solutions.demo/demo_typeser/app/public/assets/automatic.cborseq',
+            'solutions.demo/demo_typeser/app/public/assets/small.cborseq',
+            'solutions.demo/demo_typeser/app/public/assets/notice.html',
+            'solutions.demo/demo_typeser/app/public/assets/modified-image.pgm',
+            'solutions.demo/demo_typeser/app/public/assets/untracked-image.pgm',
+            'solutions.demo/demo_typeser/app/public/assets/untracked-small.cborseq',
+        ];
+        for (const rel of filesToMatchDisk) {
+            const diskBytes = readFileSync(path.join(work, rel));
+            assert.deepEqual(entries.get('package/' + rel), diskBytes, `Archive entry ${rel} must match exact bytes on disk`);
+        }
+        assert.equal(entries.get('package/solutions.demo/demo_typeser/app/public/assets/modified-image.pgm')?.length, 8206);
+        assert.equal(entries.get('package/solutions.demo/demo_typeser/app/public/assets/untracked-image.pgm')?.length, 8206);
+        assert.equal(entries.get('package/src/java/p/dev/ControllerDevJavaDeployment.java')?.includes(Buffer.from('\r\n')), true,
+            'Tracked text file with CRLF on disk and LF in the Git index must preserve CRLF in local pack');
+        assert.equal(entries.get('package/solutions.demo/demo_typeser/app/public/assets/notice.html')?.includes(Buffer.from('\r\n')), true,
+            'Windows-1252 HTML with CRLF on disk and LF in the Git index must preserve CRLF in local pack');
+
+        assert.deepEqual(
+            entries.get('package/README.md'),
+            Buffer.from(
+                '# Fixture\r\n![Logo](https://raw.githubusercontent.com/tspoh/TypeSer/main/docs/logo.png)\r\n' +
+                '[Guide](https://github.com/tspoh/TypeSer/blob/main/docs/guide.md)\r\n',
+                'utf8',
+            ),
+            'README.md link rewriting must preserve original CRLF line endings',
+        );
+        assert.deepEqual(readFileSync(path.join(work, '.git/index')), indexBefore, 'pack:release must not modify .git/index');
+        assert.deepEqual(readdirSync(path.join(work, '.git/objects'), {recursive: true}).sort(), objectsBefore, 'pack:release must not write objects into .git/objects');
+
+        // Clean-checkout LF README.md must keep LF line endings when links are rewritten.
+        writeFileSync(path.join(work, 'README.md'), '# Fixture\n![Logo](docs/logo.png)\n[Guide](docs/guide.md)\n');
+        execFileSync(process.execPath, [npmCli, 'run', 'pack:release'], {cwd: work, stdio: 'pipe', windowsHide: true});
+        const entriesLf = readTarEntries(tarball);
+        assert.deepEqual(
+            entriesLf.get('package/README.md'),
+            Buffer.from(
+                '# Fixture\n![Logo](https://raw.githubusercontent.com/tspoh/TypeSer/main/docs/logo.png)\n' +
+                '[Guide](https://github.com/tspoh/TypeSer/blob/main/docs/guide.md)\n',
+                'utf8',
+            ),
+            'README.md link rewriting must preserve original LF line endings',
+        );
+    } finally {
+        assert.equal(path.dirname(realpathSync.native(work)), temp);
+        rmSync(work, {recursive: true, force: true, maxRetries: 10, retryDelay: 100});
+    }
+});

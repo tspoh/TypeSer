@@ -1,14 +1,77 @@
 import {execFileSync, spawn} from 'node:child_process';
-import {closeSync, lstatSync, openSync, readFileSync} from 'node:fs';
+import {closeSync, lstatSync, openSync, readFileSync, realpathSync} from 'node:fs';
 import path from 'node:path';
+
+const decodedAcpCache = new Map();
+
+function splitBufferLines(buffer) {
+    const lines = [];
+    let start = 0;
+    for (let i = 0; i < buffer.length; i++) {
+        if (buffer[i] !== 0x0a) continue;
+        const end = i > start && buffer[i - 1] === 0x0d ? i - 1 : i;
+        lines.push(buffer.subarray(start, end));
+        start = i + 1;
+    }
+    if (start <= buffer.length) {
+        const end = buffer.length > start && buffer[buffer.length - 1] === 0x0d ? buffer.length - 1 : buffer.length;
+        lines.push(buffer.subarray(start, end));
+    }
+    return lines;
+}
+
+function samePhysicalDirectory(expected, recorded) {
+    if (!recorded) return false;
+    try {
+        return path.relative(realpathSync.native(expected), realpathSync.native(recorded)) === '';
+    } catch {
+        return false;
+    }
+}
+
+function decodeWindowsAcp(rawBytes) {
+    const key = rawBytes.toString('base64');
+    if (decodedAcpCache.has(key)) return decodedAcpCache.get(key);
+    const systemRoot = process.env.SystemRoot;
+    if (!systemRoot) return null;
+    const powershell = path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    const decoded = execFileSync(powershell, [
+        '-NoProfile', '-NonInteractive', '-Command',
+        '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); [Console]::Out.Write([Text.Encoding]::Default.GetString([Convert]::FromBase64String($env:TYPESER_BYTES)))',
+    ], {
+        windowsHide: true,
+        encoding: 'utf8',
+        env: {SystemRoot: systemRoot, TYPESER_BYTES: key},
+    });
+    decodedAcpCache.set(key, decoded);
+    return decoded;
+}
+
+function decodePostmasterDirectory(data, rawBytes) {
+    if (!rawBytes) return undefined;
+    const utf8 = rawBytes.toString('utf8');
+    if (process.platform !== 'win32' || !rawBytes.some(byte => byte >= 0x80)) return utf8;
+    if (!utf8.includes('\uFFFD') && samePhysicalDirectory(data, utf8)) return utf8;
+    try {
+        const acp = decodeWindowsAcp(rawBytes);
+        if (acp) return acp;
+    } catch { /* Fall back to UTF-8 when Windows PowerShell is unavailable. */ }
+    return utf8;
+}
 
 // PostgreSQL's postmaster.pid records the PID, directory, start time, port and readiness.
 export function postmasterState(data) {
-    let contents;
-    try { contents = readFileSync(path.join(data, 'postmaster.pid'), 'utf8'); }
+    let raw;
+    try { raw = readFileSync(path.join(data, 'postmaster.pid')); }
     catch (error) { if (error.code === 'ENOENT') return null; throw error; }
-    const [pid, directory, startedAt, port, , , , status] = contents.split(/\r?\n/);
-    return {pid: Number(pid), directory, startedAt, port: Number(port), status: status?.trim()};
+    const [pid, directory, startedAt, port, , , , status] = splitBufferLines(raw);
+    return {
+        pid: Number(pid?.toString('ascii')),
+        directory: decodePostmasterDirectory(data, directory),
+        startedAt: startedAt?.toString('ascii'),
+        port: Number(port?.toString('ascii')),
+        status: status?.toString('ascii').trim(),
+    };
 }
 
 // The installed launcher exposes a synchronous start/stop API, also used by earlier initializers.
@@ -73,7 +136,7 @@ export function startWindowsPostgres({postgres, control, data, port}, running, o
             if (running && (current?.pid !== pid || current.startedAt !== previous.startedAt))
                 throw new Error('The project PostgreSQL process changed during startup.');
             if (current?.status !== 'ready' || current.pid !== pid || (!running && Number(current.startedAt) < beforeSpawn)) return;
-            if (current.port !== port || path.relative(data, current.directory) !== '')
+            if (current.port !== port || !samePhysicalDirectory(data, current.directory))
                 throw new Error('The running PostgreSQL data directory or port differs from the project settings.');
             return current;
         }, timeout, 'Timed out waiting for the project PostgreSQL server. See ' + log);

@@ -1011,7 +1011,10 @@ async function devPost$<Result$ extends object = Record<string, unknown>>(endpoi
         headers: {"Content-Type": "application/json", "X-Deploy-Token": __DEV_TOKEN__},
         body: JSON.stringify(body$),
     })
-    if (!response$.ok) throw new Error(`${endpoint$}: ${response$.status} ${response$.statusText}`)
+    if (!response$.ok) {
+        try { void response$.body?.cancel()?.catch?.(() => {}) } catch {}
+        throw new Error(`${endpoint$}: ${response$.status} ${response$.statusText}`)
+    }
     const result$ = await response$.json()
     if (result$?.ok !== 1) throw new Error(`${endpoint$}: ${JSON.stringify(result$?.msg ?? result$)}`)
     return result$ as Result$ & {ok: 1}
@@ -1030,7 +1033,10 @@ type FirstSourceBody$ = {runId: string, files: readonly SourceFileRequest$[]} | 
 async function firstSourcePost$<Result$ extends object>(step$: "ts" | "sites", body$: FirstSourceBody$): Promise<Result$> {
     const response$ = await fetch(`/api/dba/first-start/${step$}`, {method: "POST", credentials: "same-origin",
         headers: {"Content-Type": "application/json", "X-Deploy-Token": __DEV_TOKEN__}, body: JSON.stringify(body$)})
-    if (!response$.ok) throw new Error(`First ${step$} response is unconfirmed`)
+    if (!response$.ok) {
+        try { void response$.body?.cancel()?.catch?.(() => {}) } catch {}
+        throw new Error(`First ${step$} response is unconfirmed`)
+    }
     const result$ = await response$.json()
     if (result$?.ok !== 1) throw new Error(`First ${step$} was refused: ${JSON.stringify(result$.msg ?? result$.code)}`)
     return result$ as Result$

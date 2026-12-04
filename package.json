@@ -1,6 +1,6 @@
 {
   "name": "typeser",
-  "version": "2.0.6",
+  "version": "2.0.7",
   "typeserHost": "2.0.1",
   "description": "Open-source ERP platform with a transactional PostgreSQL ledger, typed TypeScript metadata and reactive multi-site applications",
   "keywords": ["erp", "typescript", "postgresql", "ledger", "row-level-security", "inventory", "metadata"],
@@ -85,7 +85,7 @@
     "pack:release": "node scripts/pack-release.mjs",
     "pack:host": "node scripts/pack-release.mjs --host",
     "pack:create": "node scripts/pack-create.mjs",
-    "check:create": "node --experimental-test-module-mocks --test src/test/launcher/check-create-macos.mjs src/test/launcher/check-create-windows-postgres.mjs src/test/launcher/check-host-cleanup.mjs src/test/launcher/check-install-versions.mjs && node src/test/launcher/check-create-typeser.mjs && npm run check:create-server",
+    "check:create": "node --experimental-test-module-mocks --test src/test/launcher/check-create-macos.mjs src/test/launcher/check-create-windows-postgres.mjs src/test/launcher/check-host-cleanup.mjs src/test/launcher/check-local-http.mjs src/test/launcher/check-pack-release.mjs src/test/launcher/check-release-draft.mjs src/test/launcher/check-install-versions.mjs && node src/test/launcher/check-create-typeser.mjs && npm run check:create-server",
     "check:split-host": "node src/test/launcher/check-split-host.mjs",
     "check:create-server": "node src/test/launcher/check-create-server.mjs",
     "check:docs": "node scripts/check-public-docs.mjs",

@@ -26,7 +26,10 @@ export async function firstStartPublication$(configuration$: Md_root, schema$: s
     let sawSourceRunning$=false
     async function status$(): Promise<PreparationStatus$ | PreparationPending$> {
         const response$=await fetch("/api/dba/first-start/status",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Deploy-Token":__DEV_TOKEN__},body:JSON.stringify({runId:runId$,payload:payload$})})
-        if (!response$.ok) throw new ConfigurationSaveError$("First preparation status is unconfirmed","reconcile_required")
+        if (!response$.ok) {
+            try { void response$.body?.cancel()?.catch?.(() => {}) } catch {}
+            throw new ConfigurationSaveError$("First preparation status is unconfirmed","reconcile_required")
+        }
         const result$=await response$.json() as PreparationStatus$ | PreparationPending$
         if (result$.ok!==1 || result$.runId!==runId$ || result$.schema!==schema$) throw new ConfigurationSaveError$("First preparation status binding changed","reconcile_required")
         if ("code" in result$) {
@@ -61,7 +64,9 @@ export async function firstStartPublication$(configuration$: Md_root, schema$: s
     let current$=await settled$()
     if (current$.preparation.phase==="confirmed") {
         const response$=await fetch("/api/dba/first-start",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json","X-Deploy-Token":__DEV_TOKEN__},body:JSON.stringify({runId:runId$,payload:payload$})})
-        const reused$=response$.ok ? await response$.json() : undefined
+        let reused$
+        if (response$.ok) reused$ = await response$.json()
+        else { try { void response$.body?.cancel()?.catch?.(() => {}) } catch {} }
         if (reused$?.ok!==1 || reused$.action!=="reuse") throw new ConfigurationSaveError$("Current publication reuse is unconfirmed","reconcile_required")
         return {phase$:"complete",code$:"already_confirmed"}
     }

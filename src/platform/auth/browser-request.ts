@@ -32,6 +32,7 @@ export const fetchAny = async <T extends object>(path: string, options: RequestI
     const headerVersion$ = configurationVersionFromHeader$(response.headers.get("X-Configuration-Version"));
     if (!response.ok) {
         if (context$ && headerVersion$) context$.observe_configuration_version$(headerVersion$);
+        try { void response.body?.cancel()?.catch?.(() => {}); } catch {}
         return {ok: 0, status: response.status, er: response.statusText || `HTTP ${response.status}`};
     }
     let payload$: unknown;
