@@ -1,5 +1,9 @@
 # Release acceptance
 
+## TypeSer 2.0.6 · Automatic dev Java host cleanup and draft release workflow
+
+Reusing `@typeser/java-host@2.0.1`, local verification on Windows x64 with JDK 26, PostgreSQL 18.6 and Node 24.18 covered `npm audit --include=dev --workspaces --include-workspace-root` (zero vulnerabilities), `npm run typecheck`, `npm run typecheck:tooling`, `npm run check:docs` (241 local links across 30 public guides), and all 13 launcher unit tests (`check-create-macos.mjs`, `check-create-windows-postgres.mjs`, `check-host-cleanup.mjs` confirming real `java.exe` unload and port release after abrupt parent `SIGKILL`, `check-release-draft.mjs` verifying `CHANGELOG.md` parsing and idempotent Draft GitHub Release API calls, and `check-install-versions.mjs`).
+
 ## TypeSer 2.0.5 · Direct Windows PostgreSQL startup and mobile layout fixes
 
 Reusing `@typeser/java-host@2.0.1`, local verification on Windows x64 with PostgreSQL 18.6 and Node 24.18 covered direct `postgres.exe` console-inheriting startup and graceful shutdown (0 extra terminal windows during setup and `npm run dev` with `pg_ctl start` blocked), `npm audit --include=dev --workspaces --include-workspace-root` (zero vulnerabilities), `npm run typecheck`, `npm run typecheck:tooling`, `npm run check:docs` (241 local links across 30 public guides), launcher unit tests (`check-create-macos.mjs`, `check-create-windows-postgres.mjs`, `check-install-versions.mjs` — 8/8 passed), and mobile `/sku-stock` and landing page checks (320/360/390/1280 px, light/dark themes, `WebSite` + `SoftwareSourceCode` JSON-LD).

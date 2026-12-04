@@ -1,6 +1,7 @@
 import {readFileSync, realpathSync} from 'node:fs';
 import path from 'node:path';
 import {createInterface} from 'node:readline';
+import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 import {build, createServer} from 'vite';
 import {staticFrontPage, typeSerSources} from '../package-sources.mjs';
@@ -45,9 +46,11 @@ export async function developApplication(project) {
     let started;
     let input;
     let finish;
-    const stopped = new Promise(resolve => { finish = resolve; });
+    let stopping = false;
+    const stopped = new Promise(resolve => { finish = () => { stopping = true; resolve(); }; });
     process.once('SIGINT', finish);
     process.once('SIGTERM', finish);
+    process.once('SIGHUP', finish);
     try {
         started = startDatabase(root, plan, databaseOwner);
         host = await startHost(root, plan, registry);
@@ -71,11 +74,20 @@ export async function developApplication(project) {
         console.log('Press q and Enter, or Ctrl+C, to stop.');
         input = createInterface({input: process.stdin, terminal: false});
         input.on('line', line => { if (line.trim().toLowerCase() === 'q') finish(); });
-        await Promise.race([stopped, host.done.then(() => { throw new Error('The Java host stopped. See .local/host.log'); })]);
+        await Promise.race([
+            stopped,
+            host.done.then(async () => {
+                if (stopping) return;
+                // On Windows Ctrl+C, the console signal can reach the shared-console Java child milliseconds before SIGINT runs here.
+                await delay(100);
+                if (!stopping) throw new Error('The Java host stopped. See .local/host.log');
+            }),
+        ]);
     } finally {
         input?.close();
         process.off('SIGINT', finish);
         process.off('SIGTERM', finish);
+        process.off('SIGHUP', finish);
         try { await Promise.all(sites.map(site => site.close())); }
         finally { try { await host?.stop(); } finally { if (started) stopDatabase(root, plan, databaseOwner); } }
     }
