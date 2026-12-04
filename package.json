@@ -1,6 +1,6 @@
 {
   "name": "typeser",
-  "version": "2.0.7",
+  "version": "2.0.8",
   "typeserHost": "2.0.1",
   "description": "Open-source ERP platform with a transactional PostgreSQL ledger, typed TypeScript metadata and reactive multi-site applications",
   "keywords": ["erp", "typescript", "postgresql", "ledger", "row-level-security", "inventory", "metadata"],

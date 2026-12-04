@@ -4,6 +4,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+- Copy initializer sources (`bin/*.mjs`, `lib/*.mjs`, `lib/provision-server.sql`) byte-for-byte (`copyFile`) in `scripts/pack-create.mjs` without manual LF/CRLF conversion while keeping the executable LF guard on `bin/create-typeser.mjs`.
+
 ## [2.0.7] · 2026-12-03
 
 - Connect local Node.js CLI requests (`save-to-ts`, `save-sites`, `save-to-pg`, `java-refresh`, first-start observation, dev host health checks, and both phases of Vite publication — `GET /api/root/deploy-state` and `POST /api/root/deploy-js`) directly over IPv4 `127.0.0.1` with a non-proxying `node:http` agent that resolves on response headers, safely cancels unneeded or non-OK response streams without masking HTTP status or auth-error headers, releases consumed response buffers promptly, and preserves logical `Host` and `Origin: http://localhost:<port>` headers. This avoids `ETIMEDOUT` / IPv6 mismatches on Windows machines where `autoSelectFamily` stalls on `::1` and prevents `NODE_USE_ENV_PROXY=1` + `NO_PROXY=localhost` from routing local `X-Deploy-Token` or `Cookie` headers through an HTTP proxy.

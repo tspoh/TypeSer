@@ -233,3 +233,81 @@ test('TSR207-M01: pack-release copies tracked, modified and untracked sources an
         rmSync(work, {recursive: true, force: true, maxRetries: 10, retryDelay: 100});
     }
 });
+
+test('TSR207-P01: pack-create copies initializer sources byte-for-byte from disk and rejects CRLF in bin/create-typeser.mjs', () => {
+    const temp = realpathSync.native(tmpdir());
+    const work = mkdtempSync(path.join(temp, 'typeser-pack-create-'));
+    try {
+        mkdirSync(path.join(work, 'scripts/toolchains'), {recursive: true});
+        mkdirSync(path.join(work, 'packages/create-typeser/bin'), {recursive: true});
+        mkdirSync(path.join(work, 'packages/create-typeser/lib'), {recursive: true});
+
+        copyFileSync(path.join(repoRoot, 'scripts/pack-create.mjs'), path.join(work, 'scripts/pack-create.mjs'));
+        writeFileSync(path.join(work, 'package.json'), JSON.stringify({
+            name: 'typeser',
+            version: '2.0.7',
+            private: true,
+            type: 'module',
+            scripts: {'pack:create': 'node scripts/pack-create.mjs'},
+        }, null, 2) + '\n');
+        writeFileSync(path.join(work, 'packages/create-typeser/package.json'), JSON.stringify({
+            name: 'create-typeser',
+            version: '2.0.7',
+            private: true,
+            type: 'module',
+            bin: {'create-typeser': 'bin/create-typeser.mjs'},
+        }, null, 2) + '\n');
+
+        writeFileSync(path.join(work, 'LICENSE'), 'Apache-2.0\n');
+        writeFileSync(path.join(work, 'NOTICE'), 'TypeSer\n');
+        writeFileSync(path.join(work, 'scripts/toolchains/windows-x64.json'), '{"tools":[]}\n');
+        writeFileSync(path.join(work, 'scripts/toolchains/checkout.ps1'), 'Write-Output "ok"\n');
+        writeFileSync(path.join(work, 'scripts/toolchains/extract-install.ps1'), 'Write-Output "ok"\n');
+
+        const readmeCrlf = Buffer.from('# create-typeser\r\nUsage guide\r\n', 'utf8');
+        const toolsCrlf = Buffer.from('export function tools() {\r\n    return true;\r\n}\r\n', 'utf8');
+        const sqlCrlf = Buffer.from('SELECT 1;\r\nSELECT 2;\r\n', 'utf8');
+        const binLf = Buffer.from('#!/usr/bin/env node\nconsole.log("ok");\n', 'utf8');
+
+        writeFileSync(path.join(work, 'packages/create-typeser/README.md'), readmeCrlf);
+        writeFileSync(path.join(work, 'packages/create-typeser/bin/create-typeser.mjs'), binLf);
+        writeFileSync(path.join(work, 'packages/create-typeser/lib/tools.mjs'), toolsCrlf);
+        writeFileSync(path.join(work, 'packages/create-typeser/lib/provision-server.sql'), sqlCrlf);
+
+        const npmCli = resolveNpmCli();
+        execFileSync(process.execPath, [npmCli, 'run', 'pack:create'], {cwd: work, stdio: 'pipe', windowsHide: true});
+
+        const tarball = path.join(work, '.local/npm-release/create-typeser-2.0.7.tgz');
+        assert.ok(existsSync(tarball), 'Expected packed initializer archive');
+        const validTarBytes = readFileSync(tarball);
+        const entries = readTarEntries(tarball);
+
+        for (const [entryPath, diskPath] of [
+            ['package/README.md', 'packages/create-typeser/README.md'],
+            ['package/LICENSE', 'LICENSE'],
+            ['package/NOTICE', 'NOTICE'],
+            ['package/bin/create-typeser.mjs', 'packages/create-typeser/bin/create-typeser.mjs'],
+            ['package/lib/tools.mjs', 'packages/create-typeser/lib/tools.mjs'],
+            ['package/lib/provision-server.sql', 'packages/create-typeser/lib/provision-server.sql'],
+            ['package/scripts/toolchains/windows-x64.json', 'scripts/toolchains/windows-x64.json'],
+            ['package/scripts/toolchains/checkout.ps1', 'scripts/toolchains/checkout.ps1'],
+            ['package/scripts/toolchains/extract-install.ps1', 'scripts/toolchains/extract-install.ps1'],
+        ]) {
+            assert.deepEqual(entries.get(entryPath), readFileSync(path.join(work, diskPath)), `${entryPath} must match disk bytes`);
+        }
+        assert.equal(entries.get('package/lib/tools.mjs')?.includes(Buffer.from('\r\n')), true, 'lib/tools.mjs must keep disk CRLF');
+        assert.equal(entries.get('package/lib/provision-server.sql')?.includes(Buffer.from('\r\n')), true, 'lib/provision-server.sql must keep disk CRLF');
+
+        // Executable LF guard must still reject CRLF in bin/create-typeser.mjs and preserve the previous archive.
+        writeFileSync(path.join(work, 'packages/create-typeser/bin/create-typeser.mjs'), '#!/usr/bin/env node\r\nconsole.log("bad");\r\n');
+        assert.throws(
+            () => execFileSync(process.execPath, [npmCli, 'run', 'pack:create'], {cwd: work, stdio: 'pipe', windowsHide: true}),
+            err => /Expected LF in package\/bin\/create-typeser\.mjs/.test(String(err.stderr ?? err.message)),
+            'pack:create must reject CRLF in bin/create-typeser.mjs',
+        );
+        assert.deepEqual(readFileSync(tarball), validTarBytes, 'Failed pack:create must leave the previous archive untouched');
+    } finally {
+        assert.equal(path.dirname(realpathSync.native(work)), temp);
+        rmSync(work, {recursive: true, force: true, maxRetries: 10, retryDelay: 100});
+    }
+});

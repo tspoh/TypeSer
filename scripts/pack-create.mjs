@@ -22,7 +22,7 @@ async function packCreate() {
             await mkdir(path.join(stage, name));
             for (const entry of await readdir(directory, {withFileTypes: true})) {
                 if (entry.isFile() && (entry.name.endsWith('.mjs') || name === 'lib' && entry.name === 'provision-server.sql'))
-                    await writeFile(path.join(stage, name, entry.name), (await readFile(path.join(directory, entry.name), 'utf8')).replaceAll('\r\n', '\n'));
+                    await copyFile(path.join(directory, entry.name), path.join(stage, name, entry.name));
             }
         }
         await mkdir(path.join(stage, 'scripts/toolchains'), {recursive: true});
