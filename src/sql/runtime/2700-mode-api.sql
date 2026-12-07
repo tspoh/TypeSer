@@ -48,7 +48,7 @@ BEGIN
                         RAISE EXCEPTION USING ERRCODE='22023', MESSAGE='API string is too long';
                     END IF;
                     IF field.spec ? 'pattern' AND (value #>> '{}') !~ (field.spec ->> 'pattern') THEN
-                        RAISE EXCEPTION USING ERRCODE='22023', MESSAGE='Invalid API reference';
+                        RAISE EXCEPTION USING ERRCODE='22023', MESSAGE='Invalid API string format';
                     END IF;
                 ELSIF field.spec ->> 'type' = 'boolean' THEN
                     IF jsonb_typeof(value) <> 'boolean' THEN RAISE EXCEPTION USING ERRCODE='22023', MESSAGE='Invalid API boolean'; END IF;

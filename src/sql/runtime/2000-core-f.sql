@@ -9,10 +9,118 @@ CREATE TABLE IF NOT EXISTS a_hierarchy_membership (
 );
 REVOKE ALL ON a_hierarchy_membership FROM PUBLIC, r1_runtime;
 
+-- An advisory lock orders writers. Its companion row also makes a first
+-- movement committed after a fixed snapshot cause a serialization retry.
+CREATE TABLE IF NOT EXISTS a_register_recorder_guard (
+    register_id text NOT NULL, recorder uuid NOT NULL, PRIMARY KEY (register_id,recorder)
+);
+REVOKE ALL ON a_register_recorder_guard FROM PUBLIC,r1_runtime;
+
+CREATE OR REPLACE PROCEDURE a_lock_register_recorder(in_type_id text, in_table name, in_recorder uuid, in_touch_guard boolean)
+LANGUAGE plpgsql AS $$
+BEGIN
+    EXECUTE format('LOCK TABLE %I.%I IN ROW EXCLUSIVE MODE',current_schema(),in_table);
+    PERFORM pg_advisory_xact_lock(hashtext(current_schema() || ':recorder:' || in_type_id),hashtext(in_recorder::text));
+    IF in_touch_guard THEN
+        INSERT INTO a_register_recorder_guard AS guard(register_id,recorder) VALUES(in_type_id,in_recorder)
+            ON CONFLICT (register_id,recorder) DO UPDATE SET recorder=excluded.recorder
+            WHERE guard.xmin <> pg_current_xact_id()::xid;
+    END IF;
+END $$;
+REVOKE ALL ON PROCEDURE a_lock_register_recorder(text,name,uuid,boolean) FROM PUBLIC,r1_runtime;
+
+CREATE OR REPLACE FUNCTION a_number_scope(in_scope text, in_row jsonb) RETURNS text
+LANGUAGE sql IMMUTABLE STRICT AS $$
+    SELECT CASE in_scope
+        WHEN 'within_owner' THEN coalesce(nullif(in_row->>'owner$','')::uuid::text,'')
+        WHEN 'within_parent' THEN
+            CASE WHEN in_row ? 'owner$' THEN coalesce(nullif(in_row->>'owner$','')::uuid::text,'') || '|' ELSE '' END || coalesce(nullif(in_row->>'parent$','')::uuid::text,'')
+        WHEN 'whole_catalog' THEN '' WHEN 'non_periodical' THEN ''
+        ELSE to_char(date_trunc(in_scope,coalesce((in_row->>'date$')::timestamp,timestamp '0001-01-01')),'YYYY-MM-DD')
+    END
+$$;
+
+-- A BeforeWrite handler can reserve a number and subsequently change the date
+-- or owner. Every member of such a series takes the same lock before any scope.
+CREATE OR REPLACE FUNCTION a_lock_number_series_for_handlers(in_series text) RETURNS void
+LANGUAGE plpgsql AS $$
+BEGIN
+    IF EXISTS (SELECT FROM a_type_map WHERE numbering_series_id=in_series AND cardinality(before_write)>0
+               AND numbering_scope NOT IN ('non_periodical','whole_catalog')) THEN
+        PERFORM pg_advisory_xact_lock(hashtextextended(current_schema() || ':numbering-series:' || in_series,0));
+    END IF;
+END $$;
+
+CREATE OR REPLACE FUNCTION a_lock_number_scopes(in_series text, in_scope text, in_previous text DEFAULT NULL)
+RETURNS void LANGUAGE plpgsql AS $$
+DECLARE scope text;
+BEGIN
+    PERFORM a_lock_number_series_for_handlers(in_series);
+    FOR scope IN SELECT DISTINCT key COLLATE "C" FROM unnest(ARRAY[in_scope,in_previous]) key
+        WHERE key IS NOT NULL ORDER BY 1 LOOP
+        PERFORM pg_advisory_xact_lock(hashtextextended(current_schema() || ':numbering:' || in_series || ':' || scope,0));
+        INSERT INTO a_number_scope_lock AS guard(series_id,scope_key) VALUES(in_series,scope)
+            ON CONFLICT(series_id,scope_key) DO UPDATE SET scope_key=excluded.scope_key
+            WHERE guard.xmin <> pg_current_xact_id()::xid;
+    END LOOP;
+END $$;
+
+CREATE OR REPLACE PROCEDURE a_sync_stored_object_number(IN in_type text, IN in_ref uuid, IN in_row jsonb)
+LANGUAGE plpgsql AS $$
+DECLARE policy record; number_value numeric; text_value text;
+BEGIN
+    SELECT numbering_series_id,numbering_scope,auto_numbering,check_unique INTO STRICT policy FROM a_type_map WHERE id=in_type;
+    IF policy.numbering_scope IS NULL OR NOT (policy.auto_numbering OR policy.check_unique) THEN RETURN; END IF;
+    CASE jsonb_typeof(in_row->'code$')
+        WHEN 'number' THEN number_value := nullif((in_row->>'code$')::numeric,0);
+        WHEN 'string' THEN text_value := nullif(rtrim(in_row->>'code$'),'');
+        ELSE NULL;
+    END CASE;
+    IF number_value IS NULL AND text_value IS NULL THEN
+        DELETE FROM a_object_number WHERE object_ref=in_ref;
+    ELSE
+        INSERT INTO a_object_number(object_ref,type_id,series_id,scope_key,code_num,code_text)
+            VALUES(in_ref,in_type,policy.numbering_series_id,a_number_scope(policy.numbering_scope,in_row),number_value,text_value)
+        ON CONFLICT(object_ref) DO UPDATE SET series_id=excluded.series_id,scope_key=excluded.scope_key,
+            code_num=excluded.code_num,code_text=excluded.code_text;
+    END IF;
+END $$;
+REVOKE ALL ON PROCEDURE a_sync_stored_object_number(text,uuid,jsonb) FROM PUBLIC,r1_runtime;
+
+CREATE OR REPLACE PROCEDURE a_rebuild_object_numbers(IN in_type_id text DEFAULT NULL)
+LANGUAGE plpgsql AS $$
+DECLARE t record;
+BEGIN
+    FOR t IN SELECT type_name FROM a_type_map WHERE numbering_scope IS NOT NULL AND
+        (in_type_id IS NULL OR id=in_type_id) ORDER BY type_name COLLATE "C" LOOP
+        EXECUTE format('LOCK TABLE %I.%I IN SHARE ROW EXCLUSIVE MODE',current_schema(),t.type_name);
+    END LOOP;
+    DELETE FROM a_object_number WHERE in_type_id IS NULL OR type_id=in_type_id;
+    FOR t IN SELECT tm.id,tm.type_name,tm.numbering_series_id,tm.numbering_scope,
+            d.typbasetype IN ('text'::regtype,'varchar'::regtype) AS is_text
+        FROM a_type_map tm JOIN pg_attribute f ON f.attrelid=tm.class_oid AND f.attname='code$' AND NOT f.attisdropped
+        JOIN pg_type d ON d.oid=f.atttypid
+        WHERE tm.numbering_scope IS NOT NULL AND (tm.auto_numbering OR tm.check_unique) AND (in_type_id IS NULL OR tm.id=in_type_id) LOOP
+        EXECUTE format('INSERT INTO a_object_number(object_ref,type_id,series_id,scope_key,%I)
+            SELECT r."ref$",$1,$2,a_number_scope($3,to_jsonb(r)),%s FROM %I.%I r WHERE %s',
+            CASE WHEN t.is_text THEN 'code_text' ELSE 'code_num' END,
+            CASE WHEN t.is_text THEN 'rtrim(r."code$")' ELSE 'r."code$"' END,current_schema(),t.type_name,
+            CASE WHEN t.is_text THEN $expr$rtrim(r."code$") <> ''$expr$ ELSE 'r."code$" <> 0' END)
+            USING t.id,t.numbering_series_id,t.numbering_scope;
+    END LOOP;
+    IF in_type_id IS NULL THEN
+        DELETE FROM a_number_scope_lock g WHERE NOT EXISTS (
+            SELECT FROM a_object_number n WHERE n.series_id=g.series_id AND n.scope_key=g.scope_key);
+    END IF;
+END $$;
+REVOKE ALL ON PROCEDURE a_rebuild_object_numbers(text) FROM PUBLIC,r1_runtime;
+
 -- Typed deletion uses the same trusted platform role as object save. Business
 -- authorization belongs to BeforeDelete, never to a new DELETE RLS policy.
-CREATE OR REPLACE PROCEDURE a_call_delete_obj(
-    IN ctx a_ctx, INOUT result a_result, IN data anyelement, OUT removed boolean
+DROP PROCEDURE IF EXISTS a_call_delete_obj CASCADE;
+CREATE PROCEDURE a_call_delete_obj(
+    IN ctx a_ctx, INOUT result a_result, IN data anyelement, OUT removed boolean,
+    IN in_load_mode boolean DEFAULT false
 ) AS $delete$
 DECLARE
     object_type record;
@@ -31,6 +139,7 @@ DECLARE
     presentation text;
     register_type record;
     register_result jsonb;
+    has_movements boolean;
 BEGIN
     removed := false;
     IF result.failed THEN RETURN; END IF;
@@ -54,12 +163,10 @@ BEGIN
         RETURN;
     END IF;
     SELECT EXISTS (SELECT FROM a_type_field_map WHERE owner_id=object_type.id AND field_id='-6') INTO hierarchical;
-    IF hierarchical THEN
+    IF hierarchical AND in_load_mode IS NOT TRUE THEN
         PERFORM pg_advisory_xact_lock(hashtextextended(current_schema() || ':hierarchy:' || object_type.id,0));
     END IF;
-    -- Number allocation and removal share the type lock: removing the maximum
-    -- makes that number available to the next save.
-    PERFORM pg_advisory_xact_lock(hashtextextended(current_schema() || ':numbering:' || object_type.id, 0));
+    CALL a_lock_written_object(object_type.id,object_ref);
     old_name := ('a_delete_old_' || replace(gen_random_uuid()::text, '-', ''))::name;
     EXECUTE format('CREATE TEMP TABLE %I ON COMMIT DROP AS SELECT * FROM %I.%I WITH NO DATA',
         old_name, current_schema(), object_type.type_name);
@@ -74,7 +181,7 @@ BEGIN
             EXECUTE format('DROP TABLE %s', old_rel);
             RETURN; -- An already removed identity is an idempotent no-op.
         END IF;
-        IF hierarchical THEN
+        IF hierarchical AND in_load_mode IS NOT TRUE THEN
             IF current_setting('transaction_isolation') IN ('repeatable read','serializable') THEN
                 INSERT INTO a_hierarchy_membership(parent,slot) SELECT object_ref,s FROM generate_series(0,7) s
                     ON CONFLICT (parent,slot) DO UPDATE SET slot=excluded.slot;
@@ -89,6 +196,9 @@ BEGIN
         EXECUTE format('INSERT INTO %s SELECT * FROM %I.%I WHERE "ref$" = $1',
             old_rel, current_schema(), object_type.type_name) USING object_ref;
         EXECUTE format('SELECT jsonb_agg(to_jsonb(r)) FROM %s r', old_rel) INTO old_snapshot;
+        IF object_type.auto_numbering OR object_type.check_unique THEN
+            PERFORM a_lock_number_scopes(object_type.numbering_series_id,a_number_scope(object_type.numbering_scope,old_snapshot->0));
+        END IF;
         IF coalesce(old_snapshot -> 0 ->> 'predefined_name$', '') <> '' THEN
             CALL a_log_error(result.msg, result.failed, 'Predefined objects cannot be deleted');
         ELSIF actual_version IS DISTINCT FROM expected_version THEN
@@ -97,7 +207,7 @@ BEGIN
         IF result.failed THEN RAISE EXCEPTION USING ERRCODE = 'R1001', MESSAGE = 'Delete refused'; END IF;
         EXECUTE format('SELECT %1$I.presentation(jsonb_populate_record(NULL::%1$I.%2$I, to_jsonb(r)))::text FROM %3$s r',
             current_schema(), object_type.type_name, old_rel) INTO presentation;
-        delete_ctx := (object_type.id, object_ref, expected_version, old_rel)::a_delete_ctx;
+        delete_ctx := (object_type.id, object_ref, expected_version, old_rel, in_load_mode IS TRUE)::a_delete_ctx;
         FOREACH handler IN ARRAY object_type.before_delete LOOP
             EXECUTE format('SELECT * FROM %I.a_before_delete_trigger_dispatch($1,$2,$3,$4)', current_schema())
                 INTO STRICT result USING handler, ctx, result, delete_ctx;
@@ -107,7 +217,7 @@ BEGIN
             END IF;
             IF result.failed THEN RAISE EXCEPTION USING ERRCODE = 'R1001', MESSAGE = 'Delete refused'; END IF;
         END LOOP;
-        IF hierarchical THEN
+        IF hierarchical AND in_load_mode IS NOT TRUE THEN
             EXECUTE format('SELECT EXISTS(SELECT FROM %I.%I WHERE "parent$"=$1)',current_schema(),object_type.type_name)
                 INTO has_children USING object_ref;
             IF has_children THEN
@@ -119,18 +229,30 @@ BEGIN
             current_schema(), object_type.type_name) USING object_ref, expected_version;
         GET DIAGNOSTICS affected = ROW_COUNT;
         IF affected <> 1 THEN RAISE EXCEPTION 'Delete CAS failed after BeforeDelete'; END IF;
+        CALL a_sync_stored_object_number(object_type.id, object_ref, NULL);
         IF hierarchical THEN DELETE FROM a_hierarchy_membership WHERE parent=object_ref; END IF;
         DELETE FROM a_blob WHERE owner = object_ref;
         FOR register_type IN
-            SELECT tm.id FROM a_type_map tm
+            SELECT tm.id, tm.type_name, fm.field_type_name FROM a_type_map tm
             JOIN a_type_field_map fm ON fm.owner_id = tm.id AND fm.field_name = 'recorder$'
             JOIN a_type_map rt ON rt.id = fm.field_type_id
             WHERE tm.typ IN ('md_info_register', 'md_accumulation_register', 'md_turnover_register')
               AND tm.t_typ = 't' AND tm.id ~ '^1[0-9a-f]{4}$' AND (rt.id = object_type.id OR object_type.id = ANY(rt.reference_type_ids))
+            ORDER BY tm.id
         LOOP
-            register_result := NULL;
-            CALL a_call_json_register_set(ctx, result, register_type.id, 'replace', object_ref, '[]'::jsonb, register_result);
-            IF result.failed THEN RAISE EXCEPTION USING ERRCODE = 'R1001', MESSAGE = 'Delete refused'; END IF;
+            CALL a_lock_register_recorder(register_type.id,register_type.type_name,object_ref,
+                current_setting('transaction_isolation') IN ('repeatable read','serializable'));
+            EXECUTE format('SELECT EXISTS (SELECT FROM %1$I.%2$I WHERE "recorder$" = $1::%1$I.%3$I)',
+                current_schema(), register_type.type_name, register_type.field_type_name) INTO has_movements USING object_ref;
+            IF has_movements THEN
+                CALL a_call_json_register_set(ctx, result, register_type.id, 'replace', object_ref, '[]'::jsonb, register_result, NULL, in_load_mode);
+                IF result.failed THEN RAISE EXCEPTION USING ERRCODE = 'R1001', MESSAGE = 'Delete refused'; END IF;
+                IF register_result <> '[]'::jsonb THEN
+                    CALL a_log_error(result.msg, result.failed, 'Register BeforeWrite cannot leave movements for a deleted recorder');
+                    RAISE EXCEPTION USING ERRCODE = 'R1001', MESSAGE = 'Delete refused';
+                END IF;
+            END IF;
+            DELETE FROM a_register_recorder_guard WHERE register_id=register_type.id AND recorder=object_ref;
         END LOOP;
         FOREACH handler IN ARRAY object_type.on_delete LOOP
             EXECUTE format('SELECT * FROM %I.a_on_delete_trigger_dispatch($1,$2,$3,$4)', current_schema())
@@ -154,135 +276,132 @@ BEGIN
 END;
 $delete$ LANGUAGE plpgsql;
 
--- Call from BeforeWrite for prefix-based numbering. The type lock lasts until commit or rollback.
+-- Increment the last Unicode scalar with a successor; the maximal scalar carries to its left.
+CREATE OR REPLACE FUNCTION a_prefix_upper_bound(in_prefix text) RETURNS text
+LANGUAGE plpgsql IMMUTABLE STRICT AS $$
+DECLARE i integer; cp integer;
+BEGIN
+    FOR i IN REVERSE char_length(in_prefix)..1 LOOP
+        cp := ascii(substr(in_prefix,i,1));
+        IF cp < 1114111 THEN RETURN left(in_prefix,i-1) || chr(CASE WHEN cp=55295 THEN 57344 ELSE cp+1 END); END IF;
+    END LOOP;
+    RETURN NULL;
+END $$;
+
+CREATE OR REPLACE FUNCTION a_next_object_code(in_type_id text, in_row jsonb,
+    in_prefix text DEFAULT '', in_suffix_width integer DEFAULT NULL) RETURNS text
+LANGUAGE plpgsql AS $$
+DECLARE t record; scope text; p text := btrim(in_prefix); upper_p text; last_code text; digits text;
+    effective text; width integer; next_digits text; query text; raw_prefix text;
+    field record; default_ref jsonb;
+BEGIN
+    SELECT tm.numbering_scope,tm.numbering_series_id,d.typbasetype IN ('text'::regtype,'varchar'::regtype) AS is_text,
+        CASE WHEN d.typtypmod>4 THEN d.typtypmod-4 END AS max_length
+        INTO STRICT t FROM a_type_map tm JOIN pg_attribute a ON a.attrelid=tm.class_oid AND a.attname='code$' AND NOT a.attisdropped
+        JOIN pg_type d ON d.oid=a.atttypid
+        WHERE tm.id=in_type_id AND tm.numbering_scope IS NOT NULL;
+    -- Partial JSON candidates use the same typed empty references as object save.
+    IF t.numbering_scope='within_owner' AND NOT (in_row ? 'owner$') OR
+       t.numbering_scope='within_parent' AND NOT (in_row ?& ARRAY['owner$','parent$']) THEN
+        FOR field IN SELECT f.field_name,f.field_type_id,f.field_typ FROM a_type_field_map f
+            WHERE f.owner_id=in_type_id AND (f.field_name='owner$' OR t.numbering_scope='within_parent' AND f.field_name='parent$')
+              AND NOT (in_row ? f.field_name) LOOP
+            EXECUTE 'SELECT to_jsonb(' || a_conf_json_value_sql('field',field.field_type_id,field.field_typ,'null'::jsonb) || ')'
+                INTO default_ref;
+            in_row := in_row || jsonb_build_object(field.field_name,default_ref);
+        END LOOP;
+    END IF;
+    scope := a_number_scope(t.numbering_scope,in_row);
+    PERFORM a_lock_number_scopes(t.numbering_series_id,scope);
+    IF NOT t.is_text THEN
+        IF p IS DISTINCT FROM '' OR in_suffix_width IS NOT NULL THEN
+            PERFORM a_raise_error('A prefix or suffix width requires a string object code');
+        END IF;
+        RETURN (SELECT (coalesce(max(n.code_num),0)+1)::text FROM a_object_number n
+            WHERE n.series_id=t.numbering_series_id AND n.scope_key=scope AND n.code_num>0);
+    END IF;
+    IF p IS NULL OR in_suffix_width < 1 OR
+        coalesce(in_suffix_width,0) > t.max_length-char_length(p) OR
+        in_suffix_width IS NULL AND char_length(p)>coalesce(t.max_length,11)
+    THEN PERFORM a_raise_error('The prefix and number must fit the object code field'); END IF;
+    upper_p := a_prefix_upper_bound(p);
+    query := 'SELECT code_text FROM a_object_number WHERE series_id=$1 AND scope_key=$2 AND code_text IS NOT NULL';
+    IF p <> '' THEN
+        query := query || ' AND code_text >= $3 COLLATE "C"';
+        IF upper_p IS NOT NULL THEN query := query || ' AND code_text < $4 COLLATE "C"'; END IF;
+    END IF;
+    IF in_suffix_width IS NOT NULL THEN
+        query := query || $filter$ AND code_text >= ($3 || repeat('0',$5)) COLLATE "C" AND code_text <= ($3 || repeat('9',$5)) COLLATE "C"
+            AND char_length(code_text)=char_length($3)+$5 AND right(code_text,$5) ~ '^[0-9]+$'$filter$;
+    END IF;
+    EXECUTE query || ' ORDER BY code_text COLLATE "C" DESC LIMIT 1' INTO last_code USING t.numbering_series_id,scope,p,upper_p,in_suffix_width;
+    effective := p;
+    IF last_code IS NOT NULL THEN
+        digits := substring(substr(last_code,char_length(p)+1) from '[0-9]+$');
+        raw_prefix := left(last_code,char_length(last_code)-coalesce(char_length(digits),0));
+        effective := rtrim(raw_prefix);
+    END IF;
+    width := coalesce(in_suffix_width,char_length(digits),coalesce(t.max_length,11)-char_length(effective));
+    next_digits := (coalesce(digits::numeric,0)+1)::text;
+    IF last_code IS NULL AND width=0 THEN RETURN p; END IF;
+    IF char_length(next_digits)>width THEN PERFORM a_raise_error('The object code series is full'); END IF;
+    IF digits IS NOT NULL AND in_suffix_width IS NULL THEN width := width+char_length(raw_prefix)-char_length(effective); END IF;
+    RETURN effective || lpad(next_digits,width,'0');
+END $$;
+
+CREATE OR REPLACE FUNCTION a_next_object_code(in_type_id text, in_candidate regclass,
+    in_prefix text DEFAULT '', in_suffix_width integer DEFAULT NULL) RETURNS text
+LANGUAGE plpgsql AS $$
+DECLARE candidate jsonb;
+BEGIN
+    EXECUTE format('SELECT to_jsonb(r) FROM %s r',in_candidate) INTO STRICT candidate;
+    RETURN a_next_object_code(in_type_id,candidate,in_prefix,in_suffix_width);
+END $$;
+
 CREATE OR REPLACE FUNCTION a_next_document_number(in_type_id text, in_date timestamp,
     in_prefix text DEFAULT '', in_suffix_width integer DEFAULT NULL) RETURNS text
-LANGUAGE plpgsql AS $string_number$
-DECLARE
-    object_type record;
-    capacity integer;
-    width integer;
-    last_number text;
-    max_suffix text;
-    next_suffix text;
-    period_filter text := 'true';
-BEGIN
-    SELECT tm.type_name, tm.numbering_scope, domain.typtypmod - 4 AS max_length INTO STRICT object_type
-    FROM a_type_map tm JOIN pg_attribute a ON a.attrelid = tm.class_oid AND a.attname = 'code$' AND NOT a.attisdropped
-    JOIN pg_type domain ON domain.oid = a.atttypid
-    WHERE tm.id = in_type_id AND tm.typ = 'md_document' AND tm.numbering_scope IS NOT NULL
-      AND domain.typbasetype IN ('text'::regtype, 'varchar'::regtype);
-    capacity := greatest(object_type.max_length, 0);
-    width := coalesce(in_suffix_width, (CASE WHEN capacity > 0 THEN capacity ELSE 11 END) - char_length(in_prefix));
-    IF in_prefix IS NULL OR width < 1 OR (capacity > 0 AND width + char_length(in_prefix) > capacity) THEN
-        PERFORM a_raise_error('The prefix and number must fit the document number field');
-    END IF;
-    PERFORM pg_advisory_xact_lock(hashtextextended(current_schema() || ':numbering:' || in_type_id, 0));
-    IF object_type.numbering_scope <> 'non_periodical' THEN
-        period_filter := format('date_trunc(%1$L, "date$") = date_trunc(%1$L, $3)', object_type.numbering_scope);
-    END IF;
-    IF in_suffix_width IS NULL THEN
-        -- Preserve the width of the previous number’s trailing digits.
-        EXECUTE format('SELECT max(rtrim("code$") COLLATE "C") FROM %I.%I WHERE %s
-            AND starts_with("code$", $1)', current_schema(), object_type.type_name, period_filter)
-            INTO last_number USING in_prefix, width, in_date;
-        IF last_number IS NOT NULL THEN
-            max_suffix := substring(substr(last_number, char_length(in_prefix) + 1) from '[0-9]+$');
-            in_prefix := left(last_number, char_length(last_number) - coalesce(char_length(max_suffix), 0));
-            width := coalesce(char_length(max_suffix), (CASE WHEN capacity > 0 THEN capacity ELSE 11 END) - char_length(in_prefix));
-        END IF;
-    ELSE
-        EXECUTE format('SELECT max(right("code$", $2) COLLATE "C") FROM %I.%I WHERE %s
-            AND char_length("code$") = char_length($1) + $2 AND left("code$", char_length($1)) = $1
-            AND right("code$", $2) ~ ''^[0-9]+$''', current_schema(), object_type.type_name, period_filter)
-            INTO max_suffix USING in_prefix, width, in_date;
-    END IF;
-    next_suffix := (coalesce(max_suffix::numeric, 0) + 1)::text;
-    IF char_length(next_suffix) > width THEN PERFORM a_raise_error('The document number series is full'); END IF;
-    RETURN in_prefix || lpad(next_suffix, width, '0');
-END;
-$string_number$;
+LANGUAGE sql VOLATILE AS $$
+    SELECT a_next_object_code(in_type_id,jsonb_build_object('date$',in_date),in_prefix,in_suffix_width)
+$$;
 
 CREATE OR REPLACE PROCEDURE a_number_candidate(IN in_type_id text, IN in_ref uuid, IN in_candidate regclass)
-AS $number$
-DECLARE
-    object_type record;
-    candidate jsonb;
-    code numeric;
-    maximum numeric;
-    code_type text;
-    string_code boolean;
-    code_text text;
-    scope_field text;
-    scope_predicate text := 'true';
-    scope_date timestamp;
-    duplicate boolean;
+LANGUAGE plpgsql AS $$
+DECLARE t record; candidate jsonb; scope text; code numeric; code_str text; duplicate boolean;
 BEGIN
-    SELECT * INTO STRICT object_type FROM a_type_map WHERE id = in_type_id;
-    IF object_type.numbering_scope IS NULL THEN RETURN; END IF;
-    SELECT format_type(attribute.atttypid, attribute.atttypmod), domain.typbasetype IN ('text'::regtype, 'varchar'::regtype)
-      INTO STRICT code_type, string_code
-      FROM pg_attribute attribute JOIN pg_type domain ON domain.oid = attribute.atttypid
-     WHERE attribute.attrelid = object_type.class_oid AND attribute.attname = 'code$'
-       AND attribute.attnum > 0 AND NOT attribute.attisdropped;
-    PERFORM pg_advisory_xact_lock(hashtextextended(current_schema() || ':numbering:' || in_type_id, 0));
-    EXECUTE format('SELECT to_jsonb(r) FROM %s r', in_candidate) INTO STRICT candidate;
-    code_text := candidate ->> 'code$';
-    IF NOT string_code THEN
-        code := coalesce(code_text::numeric, 0);
+    SELECT tm.*, d.typbasetype IN ('text'::regtype,'varchar'::regtype) AS is_text INTO t
+        FROM a_type_map tm JOIN pg_attribute f ON f.attrelid=tm.class_oid AND f.attname='code$' AND NOT f.attisdropped
+        JOIN pg_type d ON d.oid=f.atttypid WHERE tm.id=in_type_id AND tm.numbering_scope IS NOT NULL
+        AND (tm.auto_numbering OR tm.check_unique);
+    IF NOT FOUND THEN RETURN; END IF;
+    EXECUTE format('SELECT to_jsonb(r) FROM %s r',in_candidate) INTO STRICT candidate;
+    scope := a_number_scope(t.numbering_scope,candidate);
+    PERFORM a_lock_number_scopes(t.numbering_series_id,scope,(SELECT scope_key FROM a_object_number WHERE object_ref=in_ref));
+    IF t.is_text THEN
+        code_str := nullif(rtrim(candidate->>'code$'),'');
+        IF code_str IS NULL AND t.auto_numbering THEN
+            code_str := a_next_object_code(in_type_id,candidate);
+            EXECUTE format('UPDATE %s SET "code$"=$1',in_candidate) USING code_str;
+        END IF;
+    ELSE
+        code := nullif((candidate->>'code$')::numeric,0);
         IF code < 0 OR code <> trunc(code) THEN PERFORM a_raise_error('Object code must be a non-negative integer'); END IF;
-    END IF;
-    IF object_type.typ = 'md_catalog' THEN
-        IF object_type.numbering_scope = 'within_owner' THEN scope_field := 'owner$';
-        ELSIF object_type.numbering_scope = 'within_parent' THEN scope_field := 'parent$';
-        ELSIF object_type.numbering_scope <> 'whole_catalog' THEN RAISE EXCEPTION 'Invalid catalog code series';
+        IF code IS NULL AND t.auto_numbering THEN
+            code := a_next_object_code(in_type_id,candidate)::numeric;
+            EXECUTE format('UPDATE %s SET "code$"=$1',in_candidate) USING code;
         END IF;
-        IF scope_field IS NOT NULL THEN
-            scope_predicate := format('to_jsonb(target.%I) IS NOT DISTINCT FROM $2 -> %L', scope_field, scope_field);
-        END IF;
-        -- Subordinate numbering partitions by both parent and owner when the
-        -- catalog has an owner. Without ownership, parent alone defines it.
-        IF object_type.numbering_scope = 'within_parent' AND candidate ? 'owner$' THEN
-            scope_predicate := scope_predicate || ' AND to_jsonb(target."owner$") IS NOT DISTINCT FROM $2 -> ''owner$''';
-        END IF;
-    ELSIF object_type.typ = 'md_document' THEN
-        IF object_type.numbering_scope <> 'non_periodical' THEN
-            IF object_type.numbering_scope NOT IN ('year','quarter','month','day') THEN RAISE EXCEPTION 'Invalid document code period'; END IF;
-            scope_date := date_trunc(object_type.numbering_scope,
-                coalesce((candidate ->> 'date$')::timestamp, timestamp '0001-01-01'));
-            scope_predicate := format('date_trunc(%L, coalesce(target."date$"::timestamp, timestamp ''0001-01-01'')) = $3',
-                object_type.numbering_scope);
-        END IF;
-    ELSE RAISE EXCEPTION 'Numbering is only supported for catalogs and documents';
     END IF;
-    -- Earlier releases allowed duplicate manually assigned string numbers. An
-    -- unrelated edit may keep its existing number in the same period. Inserts,
-    -- renumbering and moves between periods still have to claim a unique number.
-    IF string_code AND btrim(coalesce(code_text, '')) <> '' THEN
-        EXECUTE format('SELECT EXISTS(SELECT FROM %I.%I target WHERE target."ref$" = $1
-            AND target."code$" = $4::%s AND %s)', current_schema(), object_type.type_name, code_type, scope_predicate)
-            INTO duplicate USING in_ref, candidate, scope_date, code_text;
-        IF duplicate THEN RETURN; END IF;
+    IF NOT t.check_unique OR (code IS NULL AND code_str IS NULL) THEN RETURN; END IF;
+    IF EXISTS (SELECT FROM a_object_number n WHERE n.object_ref=in_ref AND n.series_id=t.numbering_series_id AND n.scope_key=scope
+        AND n.code_num IS NOT DISTINCT FROM code AND n.code_text IS NOT DISTINCT FROM code_str) THEN RETURN; END IF;
+    IF t.is_text THEN
+        SELECT EXISTS(SELECT FROM a_object_number n WHERE n.series_id=t.numbering_series_id AND n.scope_key=scope
+            AND n.code_text=code_str AND n.object_ref<>in_ref) INTO duplicate;
+    ELSE
+        SELECT EXISTS(SELECT FROM a_object_number n WHERE n.series_id=t.numbering_series_id AND n.scope_key=scope
+            AND n.code_num=code AND n.object_ref<>in_ref) INTO duplicate;
     END IF;
-    IF string_code AND btrim(coalesce(code_text, '')) = '' THEN
-        code_text := a_next_document_number(in_type_id, (candidate ->> 'date$')::timestamp);
-        EXECUTE format('UPDATE %s SET "code$" = $1', in_candidate) USING code_text;
-    ELSIF code = 0 THEN
-        -- Keep the indexed operand native; numeric arithmetic belongs after MAX.
-        EXECUTE format('SELECT coalesce(max(target."code$")::numeric,0) FROM %I.%I target WHERE %s',
-            current_schema(), object_type.type_name, scope_predicate)
-            INTO maximum USING in_ref, candidate, scope_date;
-        code := maximum + 1;
-        -- The real field domain enforces its digit_count$/range. Never truncate.
-        EXECUTE format('UPDATE %s SET "code$" = $1', in_candidate) USING code;
-        code_text := code::text;
-    END IF;
-    EXECUTE format('SELECT EXISTS(SELECT 1 FROM %I.%I target WHERE %s AND target."code$" = $4::%s AND target."ref$" <> $1)',
-        current_schema(), object_type.type_name, scope_predicate, code_type)
-        INTO duplicate USING in_ref, candidate, scope_date, code_text;
     IF duplicate THEN PERFORM a_raise_error('Object code is already in use within its numbering series'); END IF;
-END;
-$number$ LANGUAGE plpgsql;
+END $$;
 
 CREATE OR REPLACE FUNCTION a_conf_scalar_json_expr(in_type_id text, in_expr text, in_array boolean DEFAULT false)
 RETURNS text AS $$
@@ -628,7 +747,7 @@ BEGIN
         ELSIF r_type.t_typ = 'd' AND r_type.typ IN ('md_number', 'md_blob') THEN
             RETURN format('0::%s', type_sql);
         ELSIF r_type.t_typ = 'd' AND r_type.typ = 'md_string' THEN
-            RETURN format('%L::%s', '', type_sql);
+            RETURN format('%L::%s', CASE WHEN r_type.type_name = 'sys_uuid' THEN '00000000-0000-0000-0000-000000000000' ELSE '' END, type_sql);
         ELSIF r_type.t_typ = 'd' AND r_type.typ = 'md_temporal' THEN
             RETURN format('%L::%s', '0001-01-01 00:00:00', type_sql);
         END IF;
@@ -804,6 +923,10 @@ BEGIN
        Domain/simple scalar field.
        Values are accepted as jsonb string, number, or boolean through a_jsonb_scalar_to_text.
     */
+    IF r_type.type_name = 'sys_uuid' THEN
+        IF jsonb_typeof(in_value) <> 'string' THEN RAISE EXCEPTION 'Expected a UUID string' USING ERRCODE = '22P02'; END IF;
+        RETURN format('%L::%s', a_scalar_uuid(in_value #>> '{}'), type_sql);
+    END IF;
     IF r_type.typ::text = 'md_shared_scalar' AND (jsonb_typeof(in_value) <> 'string' OR
         NOT EXISTS (SELECT FROM a_solution_scalar WHERE type_id = in_type_id AND (in_value #>> '{}') ~ wire_pattern)) THEN
         RAISE EXCEPTION 'Invalid wire value for shared scalar %', r_type.type_name;
@@ -1015,7 +1138,9 @@ CREATE PROCEDURE a_call_save_obj_rel(
     IN in_actual_ref uuid,
     IN in_expected_version bigint,
     IN in_data_rel regclass,
-    IN in_characteristic_changes jsonb DEFAULT NULL
+    IN in_characteristic_changes jsonb DEFAULT NULL,
+    IN in_params jsonb DEFAULT NULL,
+    IN in_load_mode boolean DEFAULT false
 )
 AS
 $$
@@ -1053,6 +1178,9 @@ DECLARE
     hierarchy_error text;
     hierarchy_change boolean;
     candidate_parent uuid;
+    candidate_scope text;
+    assigned_load_ref boolean := in_load_mode IS TRUE AND NOT in_is_insert;
+    current_version bigint;
     save_refused boolean := false;
 BEGIN
     IF result.failed THEN RETURN; END IF;
@@ -1064,13 +1192,11 @@ BEGIN
         RETURN;
     END IF;
 
-    expected_operation := CASE WHEN in_is_insert THEN 'insert' ELSE 'update' END;
-
     SELECT tm.id,
            tm.t_typ,
            tm.typ,
            tm.type_name,
-           tm.before_write,
+           tm.before_write, tm.numbering_scope, tm.numbering_series_id, tm.auto_numbering, tm.check_unique,
            tm.on_write
     INTO r_type
     FROM a_type_map tm
@@ -1093,9 +1219,6 @@ BEGIN
         IF hierarchy_change THEN
             PERFORM pg_advisory_xact_lock(hashtextextended(current_schema() || ':hierarchy:' || in_table_id,0));
         END IF;
-    END IF;
-    IF EXISTS (SELECT 1 FROM a_type_map WHERE id = in_table_id AND numbering_scope IS NOT NULL) THEN
-        PERFORM pg_advisory_xact_lock(hashtextextended(current_schema() || ':numbering:' || in_table_id, 0));
     END IF;
 
     SELECT f.field_name,
@@ -1150,6 +1273,27 @@ BEGIN
         RETURN;
     END IF;
 
+    IF in_actual_ref IS NULL OR right(in_actual_ref::text, 4) <> right(in_table_id, 4)
+       OR in_actual_ref <= '00000000-0000-0000-0000-00000000ffff'::uuid THEN
+        CALL a_log_error(result.msg, result.failed, 'Object save requires a non-empty reference of the declared type');
+        RETURN;
+    END IF;
+    CALL a_lock_written_object(in_table_id,in_actual_ref);
+    IF assigned_load_ref THEN
+        -- A row lock alone cannot serialize two first deliveries of the same identity.
+        PERFORM pg_advisory_xact_lock(hashtextextended(current_schema() || ':load:' || in_actual_ref::text, 0));
+        EXECUTE format('SELECT "version$" FROM %I.%I WHERE "ref$" = $1 FOR UPDATE', current_schema(), r_type.type_name)
+            INTO current_version USING in_actual_ref;
+        GET DIAGNOSTICS affected_rows = ROW_COUNT;
+        in_is_insert := affected_rows = 0;
+        IF in_is_insert OR in_expected_version IS NULL THEN
+            in_expected_version := CASE WHEN in_is_insert THEN 0 ELSE current_version END;
+            EXECUTE format('UPDATE %s SET "version$" = $1', in_data_rel) USING in_expected_version;
+        END IF;
+    END IF;
+    expected_operation := CASE WHEN in_is_insert THEN 'insert' ELSE 'update' END;
+
+    -- A bulk rebuild takes a stronger lock before reading the physical object rows.
     temp_token := replace(gen_random_uuid()::text, '-', '');
     old_data_name := ('a_write_old_' || temp_token)::name;
     EXECUTE format(
@@ -1164,7 +1308,7 @@ BEGIN
     BEGIN
         IF NOT in_is_insert THEN
             sql_cmd := format(
-                'INSERT INTO %s SELECT * FROM %I.%I WHERE %I = $1::%I',
+                'INSERT INTO %s SELECT * FROM %I.%I WHERE %I = $1::%I FOR UPDATE',
                 old_data_rel,
                 current_schema(),
                 r_type.type_name,
@@ -1189,11 +1333,17 @@ BEGIN
                 current_schema(), r_type.type_name, old_data_rel) INTO STRICT audit_presentation_before;
         END IF;
 
+        IF cardinality(r_type.before_write)>0 AND r_type.numbering_series_id IS NOT NULL THEN
+            PERFORM a_lock_number_series_for_handlers(r_type.numbering_series_id);
+        END IF;
+
         CALL a_blob_candidate(in_table_id, in_actual_ref, old_data_rel, in_data_rel, false);
-        hierarchy_error := a_object_hierarchy_error(in_table_id, r_type.type_name, in_actual_ref, in_data_rel, old_data_snapshot -> 0);
-        IF hierarchy_error IS NOT NULL THEN
-            CALL a_log_error(result.msg, result.failed, hierarchy_error);
-            EXIT write_pipeline;
+        IF in_load_mode IS NOT TRUE THEN
+            hierarchy_error := a_object_hierarchy_error(in_table_id, r_type.type_name, in_actual_ref, in_data_rel, old_data_snapshot -> 0);
+            IF hierarchy_error IS NOT NULL THEN
+                CALL a_log_error(result.msg, result.failed, hierarchy_error);
+                EXIT write_pipeline;
+            END IF;
         END IF;
 
 
@@ -1203,6 +1353,8 @@ BEGIN
         before_write_ctx.expected_version := in_expected_version;
         before_write_ctx.old_data_rel := old_data_rel;
         before_write_ctx.candidate_data_rel := in_data_rel;
+        before_write_ctx.params := in_params;
+        before_write_ctx.load_mode := in_load_mode IS TRUE;
 
         EXECUTE format(
             'SELECT %I, %I FROM %s',
@@ -1219,7 +1371,7 @@ BEGIN
             EXIT write_pipeline;
         END IF;
 
-        IF r_type.typ = 'md_document' THEN
+        IF r_type.typ = 'md_document' AND in_load_mode IS NOT TRUE THEN
             SELECT f.field_name INTO posting_field FROM a_type_field_map f
             WHERE f.owner_id = in_table_id AND f.field_type_typ = 'md_boolean'
               AND (f.field_name = 'posted$' OR (f.field_name = 'is_logged$' AND f.field_id = '-10'))
@@ -1269,6 +1421,10 @@ BEGIN
                     call a_log_error(result.msg, result.failed, 'BeforeWrite cannot change an existing object ref. trigger=' || trigger_name);
                     EXIT write_pipeline;
                 END IF;
+                IF assigned_load_ref THEN
+                    call a_log_error(result.msg, result.failed, 'BeforeWrite cannot change a preallocated load ref. trigger=' || trigger_name);
+                    EXIT write_pipeline;
+                END IF;
                 IF data_ref IS NULL
                    OR right(data_ref::text, 4) <> right(in_table_id, 4)
                    OR replace(data_ref::text, '-', '') = repeat('0', 28) || right(in_table_id, 4) THEN
@@ -1297,7 +1453,7 @@ BEGIN
             IF result.failed THEN EXIT write_pipeline; END IF;
         END LOOP;
 
-        IF cardinality(r_type.before_write) > 0 THEN
+        IF in_load_mode IS NOT TRUE AND cardinality(r_type.before_write) > 0 THEN
             hierarchy_error := a_object_hierarchy_error(in_table_id, r_type.type_name, in_actual_ref, in_data_rel, old_data_snapshot -> 0);
             IF hierarchy_error IS NOT NULL THEN
                 CALL a_log_error(result.msg, result.failed, hierarchy_error);
@@ -1311,8 +1467,15 @@ BEGIN
                 EXIT write_pipeline;
             END IF;
         END IF;
-        CALL a_validate_characteristic_definition(in_table_id, in_actual_ref, in_data_rel, old_data_rel);
-        CALL a_number_candidate(in_table_id, in_actual_ref, in_data_rel);
+        IF r_type.auto_numbering OR r_type.check_unique THEN
+            EXECUTE format('SELECT a_number_scope($1,to_jsonb(r)) FROM %s r',in_data_rel)
+                INTO STRICT candidate_scope USING r_type.numbering_scope;
+            PERFORM a_lock_number_scopes(r_type.numbering_series_id,candidate_scope,a_number_scope(r_type.numbering_scope,old_data_snapshot->0));
+        END IF;
+        IF in_load_mode IS NOT TRUE THEN
+            CALL a_validate_characteristic_definition(in_table_id, in_actual_ref, in_data_rel, old_data_rel);
+            CALL a_number_candidate(in_table_id, in_actual_ref, in_data_rel);
+        END IF;
         CALL a_blob_candidate(in_table_id, in_actual_ref, old_data_rel, in_data_rel, true);
 
         IF hierarchy_change IS NOT NULL THEN
@@ -1395,6 +1558,10 @@ BEGIN
             in_data_rel
         ) INTO stored_data_snapshot;
 
+        IF r_type.auto_numbering OR r_type.check_unique THEN
+            PERFORM a_lock_number_scopes(r_type.numbering_series_id,a_number_scope(r_type.numbering_scope,stored_data_snapshot->0));
+            CALL a_sync_stored_object_number(in_table_id,saved_ref,stored_data_snapshot->0);
+        END IF;
         CALL a_blob_store(in_table_id, in_actual_ref, in_data_rel);
 
         object_binding := a_characteristic_binding('object', in_table_id);
@@ -1410,6 +1577,8 @@ BEGIN
         on_write_ctx.expected_version := in_expected_version;
         on_write_ctx.old_data_rel := old_data_rel;
         on_write_ctx.stored_data_rel := in_data_rel;
+        on_write_ctx.params := in_params;
+        on_write_ctx.load_mode := in_load_mode IS TRUE;
 
         call a_log_debug(result.msg, ctx.is_debug, 'execute OnWrite trigger chain');
         FOREACH trigger_name IN ARRAY r_type.on_write
@@ -1509,7 +1678,9 @@ DROP PROCEDURE IF EXISTS a_call_save_obj CASCADE;
 CREATE PROCEDURE a_call_save_obj(
     IN ctx a_ctx,
     INOUT result a_result,
-    INOUT data anyelement
+    INOUT data anyelement,
+    IN in_params jsonb DEFAULT NULL,
+    IN in_load_mode boolean DEFAULT false
 )
 AS
 $$
@@ -1567,7 +1738,8 @@ BEGIN
         r_version_field.field_name
     ) INTO actual_ref, input_version USING data;
 
-    is_insert := actual_ref IS NULL;
+    is_insert := actual_ref IS NULL OR (in_load_mode IS TRUE AND
+        replace(actual_ref::text, '-', '') = repeat('0', 28) || right(r_type.id, 4));
     IF is_insert THEN
         IF input_version IS NOT NULL AND input_version <> 0 THEN
             call a_log_error(result.msg, result.failed, 'New typed object version must be null or 0');
@@ -1580,7 +1752,7 @@ BEGIN
             call a_log_error(result.msg, result.failed, 'Typed object ref does not match its composite type');
             RETURN;
         END IF;
-        IF input_version IS NULL OR input_version < 0 THEN
+        IF (input_version IS NULL AND in_load_mode IS NOT TRUE) OR input_version < 0 THEN
             call a_log_error(result.msg, result.failed, 'Typed object update requires a non-negative version');
             RETURN;
         END IF;
@@ -1616,7 +1788,9 @@ BEGIN
         is_insert,
         actual_ref,
         input_version,
-        data_rel
+        data_rel,
+        in_params => in_params,
+        in_load_mode => in_load_mode
     );
 
     IF NOT result.failed THEN
@@ -1646,7 +1820,9 @@ CREATE PROCEDURE a_call_json_save_obj(
     IN in_table_id text,
     IN in_data jsonb,
     INOUT out_data jsonb,
-    IN in_characteristic_changes jsonb DEFAULT NULL
+    IN in_characteristic_changes jsonb DEFAULT NULL,
+    IN in_params jsonb DEFAULT NULL,
+    IN in_load_mode boolean DEFAULT false
 )
 AS
 $$
@@ -1758,7 +1934,8 @@ BEGIN
         col_sqls := col_sqls || format('%I', r_field.field_name);
         IF r_field.field_name = r_ref_field.field_name THEN
             value_expr := format('%L::%I', actual_ref::text, r_ref_field.type_name);
-        ELSIF r_field.use_for = (CASE WHEN coalesce((in_data->>'-7')::boolean,false) THEN 'for_item' ELSE 'for_folder' END) THEN
+        ELSIF r_field.use_for = (CASE WHEN coalesce((in_data->>'-7')::boolean,false) THEN 'for_item' ELSE 'for_folder' END)
+              AND (in_load_mode IS NOT TRUE OR in_data ->> r_field.field_id IS NULL) THEN
             IF (in_data -> r_field.field_id) IS NOT NULL AND (in_data -> r_field.field_id) <> 'null'::jsonb AND r_field.field_id <> '-5' THEN
                 call a_log_error(result.msg, result.failed, format('Field %s is unavailable for this kind of object',r_field.field_name));
                 RETURN;
@@ -1797,7 +1974,12 @@ BEGIN
 
     EXECUTE format('SELECT %I::bigint FROM %s', r_version_field.field_name, data_rel)
     INTO STRICT input_version;
-    IF input_version IS NULL OR input_version < 0 THEN
+    -- The ordinary wire decoder defaults a missing integer to zero. A load may
+    -- omit its version to update the current row under the writer's row lock.
+    IF in_load_mode AND NOT is_insert AND in_data ->> r_version_field.field_id IS NULL THEN
+        input_version := NULL;
+    END IF;
+    IF (input_version IS NULL AND (in_load_mode IS NOT TRUE OR is_insert)) OR input_version < 0 THEN
         call a_log_error(result.msg, result.failed, 'Object version must be a non-negative integer');
         EXECUTE format('DROP TABLE IF EXISTS pg_temp.%I', data_name);
         data_rel := NULL;
@@ -1828,7 +2010,9 @@ BEGIN
         actual_ref,
         input_version,
         data_rel,
-        in_characteristic_changes
+        in_characteristic_changes,
+        in_params,
+        in_load_mode
     );
 
     IF NOT result.failed THEN
@@ -1867,7 +2051,9 @@ CREATE PROCEDURE a_call_conf_save_obj(
     IN ctx a_ctx,
     INOUT result a_result,
     IN in_json jsonb,
-    INOUT out_json jsonb
+    INOUT out_json jsonb,
+    IN in_params jsonb DEFAULT NULL,
+    IN in_load_mode boolean DEFAULT false
 )
 AS
 $$
@@ -1991,7 +2177,8 @@ BEGIN
         ORDER BY f.field_id DESC
     LOOP
         v_value := in_json -> v_index;
-        IF r_field.use_for = (CASE WHEN candidate_kind THEN 'for_item' ELSE 'for_folder' END) THEN
+        IF r_field.use_for = (CASE WHEN candidate_kind THEN 'for_item' ELSE 'for_folder' END)
+           AND (in_load_mode IS NOT TRUE OR v_value = 'null'::jsonb) THEN
             IF v_value <> 'null'::jsonb AND r_field.field_id <> '-5' THEN
                 call a_log_error(result.msg, result.failed, format('Field %s is unavailable for this kind of object',r_field.field_name));
                 RETURN;
@@ -2003,7 +2190,8 @@ BEGIN
 
         IF r_field.field_name = r_version_field.field_name THEN
             BEGIN
-                input_version := a_jsonb_scalar_to_text(v_value)::numeric;
+                input_version := CASE WHEN in_load_mode AND v_value = 'null'::jsonb THEN NULL
+                    ELSE a_jsonb_scalar_to_text(v_value)::numeric END;
             EXCEPTION WHEN others THEN
                 call a_log_error(result.msg, result.failed, 'Version must be a JSON integer number');
                 RETURN;
@@ -2023,7 +2211,7 @@ BEGIN
         v_index := v_index + 1;
     END LOOP;
 
-    IF input_version IS NULL THEN
+    IF input_version IS NULL AND (in_load_mode IS NOT TRUE OR is_insert) THEN
         call a_log_error(result.msg, result.failed, 'Version value is missing from input');
         RETURN;
     END IF;
@@ -2052,7 +2240,9 @@ BEGIN
         is_insert,
         actual_ref,
         input_version::bigint,
-        data_rel
+        data_rel,
+        in_params => in_params,
+        in_load_mode => in_load_mode
     );
 
     IF NOT result.failed THEN
@@ -2075,6 +2265,14 @@ EXCEPTION
 END;
 $$ LANGUAGE plpgsql;
 
+
+-- Browser entry points invoke these writers as the platform owner. The RLS read
+-- role must not invoke the overloads that accept trusted load mode.
+REVOKE ALL ON PROCEDURE a_call_save_obj_rel(a_ctx,a_result,text,boolean,uuid,bigint,regclass,jsonb,jsonb,boolean),
+    a_call_save_obj(a_ctx,a_result,anyelement,jsonb,boolean),
+    a_call_json_save_obj(a_ctx,a_result,text,jsonb,jsonb,jsonb,jsonb,boolean),
+    a_call_conf_save_obj(a_ctx,a_result,jsonb,jsonb,jsonb,boolean),
+    a_call_delete_obj(a_ctx,a_result,anyelement,boolean) FROM PUBLIC,r1_runtime;
 
 DROP FUNCTION IF EXISTS a_conf_union_json(text, jsonb) CASCADE;
 DROP FUNCTION IF EXISTS a_conf_union_json(text, jsonb, text) CASCADE;
@@ -2181,12 +2379,14 @@ $$ LANGUAGE plpgsql
 
 DROP FUNCTION IF EXISTS a_conf_full_json_expr(text, text, boolean) CASCADE;
 DROP FUNCTION IF EXISTS a_conf_full_json_expr(text, text, boolean, integer) CASCADE;
+DROP FUNCTION IF EXISTS a_conf_full_json_expr(text, text, boolean, integer, boolean) CASCADE;
 
 CREATE FUNCTION a_conf_full_json_expr(
     in_owner_type_id text,
     in_row_expr text,
     in_ref_first boolean,
-    in_depth integer DEFAULT 0
+    in_depth integer DEFAULT 0,
+    in_register_key_only boolean DEFAULT false
 )
     RETURNS text
 AS
@@ -2237,6 +2437,7 @@ BEGIN
         FROM a_type_field_map f
         WHERE f.owner_id = in_owner_type_id
           AND (in_ref_first OR f.field_name <> 'predefined_name$')
+          AND (NOT in_register_key_only OR f.field_typ='d' OR f.field_id='-13')
         ORDER BY CASE
                      WHEN in_ref_first AND f.field_name = 'ref$' THEN 0
                      ELSE 1

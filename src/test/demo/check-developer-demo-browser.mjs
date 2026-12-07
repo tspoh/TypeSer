@@ -73,9 +73,9 @@ export async function checkDeveloperDemo({send,evaluate,until,viewport,errors,ke
     await search("")
     await go("/demo-features?token=1")
     const expected = [
-        "/feature-print", "/features-work-turnovers", "/feature-dashboard", "/feature-grouping", "/feature-text-view",
+        "/feature-print", "/features-work-turnovers", "/feature-turnovers", "/feature-dashboard", "/feature-grouping", "/feature-text-view",
         "/feature-sites", "/feature-mcp", "/feature-notifications", "/feature-grant-paths", "/feature-characteristics",
-        "/feature-indexing", "/feature-lists", "/feature-text", "/feature-reactive", "/feature-map",
+        "/feature-indexing", "/feature-lists", "/feature-text", "/feature-reactive", "/feature-erp-controls", "/feature-map",
     ]
     const links=await until(()=>evaluate(`(()=>{const routes=${JSON.stringify(expected)}, links=[...document.querySelectorAll('a')].filter(a=>a.offsetWidth && !a.closest('[role=treegrid]')).map(a=>a.pathname).filter(p=>routes.includes(p));return links.length>=routes.length&&links})()`))
     assert.deepEqual(links,expected)
@@ -170,7 +170,7 @@ export async function checkDeveloperDemo({send,evaluate,until,viewport,errors,ke
     await until(()=>evaluate(`!!document.querySelector('input[placeholder="Search metadata"]')`))
     assert.ok(!await evaluate("document.body.innerText.includes('demo_issue')"))
     assert.deepEqual(errors,[])
-    console.log("Developer navigation, 15 routes, mobile guides, file preview, upload and deletion, guest/East/West BLOB visibility, portal and configurator passed")
+    console.log("Developer navigation, 17 routes, mobile guides, file preview, upload and deletion, guest/East/West BLOB visibility, portal and configurator passed")
 }
 
 async function checkFeaturePresentation({go, click, includes, until, evaluate, viewport, key, send}) {

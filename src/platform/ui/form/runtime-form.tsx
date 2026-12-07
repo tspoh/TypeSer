@@ -5,6 +5,7 @@ import {md_enum, md_independent_info_register} from "src/platform/metadata/metad
 import {chooseFieldReference$, findReferencesForm$, openReferenceObject$, type ReferenceFieldRequest$} from "src/platform/ui/form/reference-tools"
 import type {Ref} from "src/platform/runtime/impl-ref"
 import {attr_standard} from "src/platform/metadata/metadata"
+import {lockDataForEdit_$, renewEditLocks_$, unlockDataForEdit_$} from "src/platform/runtime/persistent-runtime-api"
 import {changeObjectStatus$, copyPersistentDraft$, objectMarked$, objectPosted$, postingField$, readPersistentObject$, replacePersistentDraft$, savedObject$, standardObjectType$, type ObjectStatusAction$} from "src/platform/runtime/persistent-standard-commands"
 import {confirmObjectAction$, persistentEditorParameters$, standardObjectCommand$, withObjectCommandErrors$} from "src/platform/ui/form/standard-object-actions"
 import {uiElementExposed$} from "src/platform/ui/contracts/ui-exposure"
@@ -12,7 +13,7 @@ import {keyNames$} from "src/platform/core/key-names"
 import type {ChoicePathInput$} from "src/platform/types/choice-parameters";
 import type {UiIntentState$} from "src/platform/runtime/ui-intent";
 import type {GoogleMapsSession$} from "src/platform/ui/map/google-maps-session";
-import {attr_dynamic_view, md_form, type Md_form, type Md_object, md_object, md_persistent, md_info_register, md_root, md_union} from "src/platform/metadata/metadata";
+import {attr_dynamic_view, md_form, type Md_form, type Md_object, md_object, md_persistent, md_info_register, md_root, md_memory_union, type PersistentWriteOptions$} from "src/platform/metadata/metadata";
 import {assign, entriesIncludingInherited, freeze, freezeAll, getProxyPrototype, hasOwn, isString, setPrototypeOf, valuesIncludingInherited} from "src/platform/core/helpers";
 import {Children, cloneElement, Component, ComponentClass, ComponentType, createContext, createElement, createRef, FC, isValidElement, type JSX, type ReactElement, type ReactNode, useLayoutEffect, useState} from "react";
 import {allowsAction$, capabilitiesFor$, permittedCommands$, TypeCapability, type LiveCapabilities$} from "src/platform/runtime/live-capabilities"
@@ -21,7 +22,7 @@ import {Sys_ui_form, sys_ui_form, type Sys_ui_form_parameters} from "src/platfor
 import {ui_enum_dialog_return_code, ui_enum_enter_key_behavior_type, ui_enum_form_view_mode, ui_enum_form_window_open_lock_mode, ui_enum_question_dialog_mode} from "src/platform/ui/model/ui-enums";
 import {skipOnDataEntry$, sys_ui_f_button, sys_ui_f_field, sys_ui_f_field_input, sys_ui_f_group_command_bar, sys_ui_f_group_page, type sys_ui_f_group_pages, sys_ui_f_item, sys_ui_f_tree, sys_ui_form_command} from "src/platform/ui/model/ui-items";
 import {objectCommandGroups$} from "src/platform/runtime/configuration-commands"
-import {characteristicOwnerChoice$, choicePathNames$, choiceParametersToWire$, choiceRuntimeSourcePath$, choiceValueIsFilled$, clearLinkedChoices$, effectiveChoicePolicy$, resolveChoiceParameters$, type ChoicePolicy$} from "src/platform/runtime/choice-parameters";
+import {choiceSourceType$, characteristicOwnerChoice$, choicePathNames$, choiceParametersToWire$, choiceRuntimeSourcePath$, choiceValueIsFilled$, clearLinkedChoices$, effectiveChoicePolicy$, resolveChoiceParameters$, type ChoicePolicy$} from "src/platform/runtime/choice-parameters";
 import {DEV_JSX_MODULE_LOCATION_$, PROXY_PATH, STORE_PATH} from "src/platform/core/constants";
 import {CreateRuntimeFormItems, DevJsxModuleLocation, type MaterializedRuntimeFormItem, RuntimeFormItem, RuntimeUiClassProps, type Sys_ui_command_event, type UiFormItemComponent} from "src/platform/ui/contracts/types-ui";
 import {PureComponent} from "react";
@@ -240,6 +241,48 @@ export class RuntimeForm<T extends RuntimeFormMetadata> {
             .finally(() => {state$.pending$ = undefined})
         state$.pending$ = pending$
         return pending$
+    }
+    readonly form_instance_id_$ = crypto.randomUUID()
+    private edit_lock_timer_$?: ReturnType<typeof setInterval>
+    private edit_lock_dispose_$?: () => void
+    private edit_lock_release_$?: () => Promise<void>
+    private edit_lock_request_$?: Promise<boolean>
+
+    readonly lock_data_for_edit_$ = (): Promise<boolean> => {
+        if (this.edit_lock_request_$) return this.edit_lock_request_$
+        const main$ = (this.parameters$ as Sys_ui_form_parameters).main$
+        if (!(main$ instanceof md_persistent) || !savedObject$(main$) || this.lifetime_signal_$.aborted)
+            return Promise.resolve(false)
+        const report$ = (err$: unknown) => {
+            if (!this.lifetime_signal_$.aborted)
+                this.show_operation_messages_$([{level$: "error", text$: err$ instanceof Error ? err$.message : String(err$)}])
+        }
+        const type$ = main$.metadata_$
+        this.edit_lock_request_$ = lockDataForEdit_$(type$,main$.ref$.ref_guid_$,this.form_instance_id_$,main$.version$)
+            .then(async () => {
+                if (this.lifetime_signal_$.aborted) { await unlockDataForEdit_$(type$,this.form_instance_id_$); return false }
+                if (this.edit_lock_timer_$ === undefined) {
+                    this.edit_lock_timer_$ = setInterval(() => {
+                        void renewEditLocks_$(type$,this.form_instance_id_$).catch(report$)
+                    }, 300_000)
+                    this.edit_lock_release_$ = () => unlockDataForEdit_$(type$,this.form_instance_id_$)
+                    this.edit_lock_dispose_$ = this.on_dispose_$(() => { void this.unlock_data_for_edit_$().catch(() => undefined) })
+                }
+                return true
+            }).catch(err$ => { report$(err$); return false }).finally(() => { this.edit_lock_request_$ = undefined })
+        return this.edit_lock_request_$
+    }
+
+    readonly unlock_data_for_edit_$ = async () => {
+        if (this.edit_lock_request_$) await this.edit_lock_request_$
+        if (this.edit_lock_timer_$ === undefined) return
+        clearInterval(this.edit_lock_timer_$)
+        this.edit_lock_timer_$ = undefined
+        this.edit_lock_dispose_$?.()
+        this.edit_lock_dispose_$ = undefined
+        const release$ = this.edit_lock_release_$
+        this.edit_lock_release_$ = undefined
+        await release$?.()
     }
     readonly write_capability_$ = () => {
         const parameters$ = this.parameters$ as Sys_ui_form_parameters
@@ -851,7 +894,7 @@ export class RuntimeForm<T extends RuntimeFormMetadata> {
             const key$ = this.fill_check_path_key_$(path$)
             const item$ = itemsByPath$.get(key$)?.[0]
             if (!item$) throw new Error("Checked attribute is not bound to a sys_ui_f_field_input in this form")
-            if (!this.item_applies_to_object_$(item$) || choiceValueIsFilled$(getFormDataByPath(this, [...path$]))) continue
+            if (!this.item_applies_to_object_$(item$) || choiceValueIsFilled$(getFormDataByPath(this, [...path$]), getAttributeByPath(this, [...path$])?.value_type$)) continue
             messages$.push({
                 text$: `Field "${this.fill_check_item_title_$(item$, path$)}" is not filled.`,
                 path$: pathByKey$.get(key$) ?? path$,
@@ -1056,32 +1099,50 @@ export class RuntimeForm<T extends RuntimeFormMetadata> {
     readonly item_read_only_$ = (item$: sys_ui_f_item | undefined) =>
         (this.Form$.read_only$ === true || this.capability_read_only_$()) && this.item_stored_data_$(item$)
     readonly notify_interactive_change_$ = (item$: sys_ui_f_item | undefined, changed$ = true) => {
+        if (!changed$) return
         const binding$ = item$ && this.choice_binding_$(item$)
+        let clearedStored$ = false
         if (binding$) {
-            const cleared$ = clearLinkedChoices$(binding$.local$, binding$.field_name$, name$ => {
-                for (const candidate$ of Object.values(this.items$)) {
-                    const candidateType$ = (candidate$ as sys_ui_f_item).metadata_$
-                    // Functional items (including the DBA property panel) have no metadata class.
-                    if (!candidateType$ || candidateType$ !== sys_ui_f_field && !(candidateType$.prototype instanceof sys_ui_f_field)) continue
-                    const candidateBinding$ = this.choice_binding_$(candidate$ as unknown as sys_ui_f_item)
-                    if (candidateBinding$ && candidateBinding$.local$ === binding$.local$ && candidateBinding$.field_name$ === name$) return candidate$ as unknown as ChoicePolicy$
-                }
-            }, binding$.local_type$, (link$, name$) => {
-                const sourcePath$ = choiceRuntimeSourcePath$(link$)
-                const changedPath$ = [...binding$.localPath$, name$]
-                return !!sourcePath$ && sourcePath$.length === changedPath$.length && sourcePath$.every((part$, index$) => part$ === changedPath$[index$])
+            const policies$ = new Map<object, Map<string, ChoicePolicy$>>()
+            const key$ = Object.keys({data_path$: 1})[0]
+            for (const candidate$ of Object.values(this.items$) as unknown as (sys_ui_f_field & {bound_path_$?(key$: string): readonly string[]})[]) {
+                if (!isSubtype$(candidate$.metadata_$, sys_ui_f_field) ||
+                    !(candidate$.choice_parameter_links$?.length || candidate$.choice_parameters$?.length)) continue
+                const path$ = candidate$.bound_path_$?.(key$)
+                if (!path$?.length) continue
+                let owner$: object | undefined
+                if (path$.length === 2 && path$[0] in {row$: 1}) {
+                    let parent$ = candidate$.parent$ as sys_ui_f_item | undefined
+                    while (parent$ && !isSubtype$(parent$.metadata_$, sys_ui_f_tree)) parent$ = parent$.parent$ as typeof parent$
+                    owner$ = (parent$ as sys_ui_f_tree | undefined)?.data_path$
+                } else owner$ = this.choice_binding_$(candidate$)?.local$
+                if (!owner$) continue
+                const map$ = policies$.get(owner$) ?? new Map<string, ChoicePolicy$>()
+                map$.set(path$.at(-1)!, candidate$)
+                policies$.set(owner$, map$)
+            }
+            const cleared$ = clearLinkedChoices$(binding$.local$, binding$.field_name$, (name$, _field$, local$) =>
+                policies$.get(local$)?.get(name$) ?? policies$.get(Reflect.get(local$, "rootRows"))?.get(name$), binding$.local_type$, {
+                root$: binding$.root$, form$: this,
+                runtime_owner_$: (path$, row$) => path$.length === 1 ? this.choice_path_owner_$(path$[0]) :
+                    getFormDataByPath(this, path$.slice(0, -1), row$),
+                cleared_$: (local$, field$, top$) => {
+                    if (binding$.local$ === this && (top$?.stored_data$ || (local$ === this ? field$.stored_data$ : !top$))) clearedStored$ = true
+                },
             })
-            changed$ ||= cleared$
+            if (cleared$) this.invalidate_form_items_$()
         }
-        if (changed$ && this.item_stored_data_$(item$)) this.modified$ = true
+        if (clearedStored$ || this.item_stored_data_$(item$)) this.modified$ = true
     }
+    private readonly choice_path_owner_$ = (name$: string) => this.form_class_$.fields_$[name$ as keyof typeof this.form_class_$.fields_$]
+        ? this : (this.parameters$ as Sys_ui_form_parameters).main$ ?? this
     readonly choice_binding_$ = (item$: sys_ui_f_item) => {
         const bound$ = (item$ as sys_ui_f_item & {bound_path_$?(key$: string): readonly string[]}).bound_path_$?.(Object.keys({data_path$: 1})[0])
         if (!bound$?.length || bound$[0] in {row$: 1}) return
         const localPath$ = bound$.slice(0, -1)
         const parameters$ = this.parameters$ as Sys_ui_form_parameters
         const main$ = parameters$.main$
-        const localValue$: unknown = localPath$.length ? getFormDataByPath(this, localPath$) : main$ ?? this
+        const localValue$: unknown = localPath$.length ? getFormDataByPath(this, localPath$) : this.choice_path_owner_$(bound$[0])
         // Collection rows retain metadata identity through their registered runtime wrapper.
         const local$ = localValue$ === this ? this : localValue$ instanceof md_object ? localValue$
             : localValue$ && typeof localValue$ === "object" && (localValue$ as md_object).metadata_$?.prototype instanceof md_object ? localValue$ as md_object : undefined
@@ -1105,20 +1166,33 @@ export class RuntimeForm<T extends RuntimeFormMetadata> {
     }
     readonly choice_parameters_$ = (item$: sys_ui_f_item & ChoicePolicy$) => {
         const binding$ = this.choice_binding_$(item$)
-        const attribute$ = binding$?.local$.metadata_$.fields_$?.[binding$.field_name$ as keyof typeof binding$.local$.metadata_$.fields_$]
+        const attribute$ = binding$?.local_type$.fields_$?.[binding$.field_name$ as keyof typeof binding$.local_type$.fields_$]
         const policy$ = effectiveChoicePolicy$(attribute$, item$)
         if (!policy$.fixed$.length && !policy$.links$.length) {
             const ownerChoice$ = binding$ && characteristicOwnerChoice$(binding$.local$, attribute$, (item$ as sys_ui_f_field).type_restriction$)
             const parameters$ = ownerChoice$ ? [ownerChoice$] : []
             return {parameters$, wire$: choiceParametersToWire$(parameters$), dependencies$: [] as string[][]}
         }
-        if (attribute$?.value_type$?.prototype instanceof md_union) throw new Error("Choice policies on union fields are not supported")
+        if (isSubtype$(attribute$?.value_type$, md_memory_union)) throw new Error("Choice policies require a reference or scalar field")
         if (!binding$) throw new Error("Choice field has no available data occurrence")
-        const parameters$ = resolveChoiceParameters$(policy$, {...binding$, form$: this, form_type$: this.form_class_$,
+        let sourceForm$: RuntimeForm<any> = this
+        const formPath$: string[] = []
+        while (sourceForm$.parameters$.choice_context_$ && sourceForm$.owner_form_$) {
+            sourceForm$ = sourceForm$.owner_form_$
+            formPath$.push(Object.keys({owner_form_$: 1})[0])
+        }
+        const parameters$ = resolveChoiceParameters$(policy$, {...binding$, form$: sourceForm$, form_type$: sourceForm$.form_class_$,
+            runtime_source_type_$: path$ => {
+                const parent$ = path$.length === 1 ? this : getFormDataByPath(this, path$.slice(0, -1))
+                const owner$ = parent$ instanceof RuntimeForm ? parent$.choice_path_owner_$(path$.at(-1)!) : parent$
+                const type$ = owner$ instanceof RuntimeForm ? owner$.form_class_$ : owner$?.metadata_$
+                const field$ = type$?.fields_$?.[path$.at(-1)!]
+                return field$?.value_type$ && choiceSourceType$(field$)
+            },
             read_runtime_source_$: path$ => getFormDataByPath(this, [...path$]),
         })
         return {parameters$, wire$: choiceParametersToWire$(parameters$), dependencies$: policy$.links$.map(link$ => choiceRuntimeSourcePath$(link$) ? [...choiceRuntimeSourcePath$(link$)!] : [
-            ...(link$.scope$ || "Local") === "Local" ? binding$.localPath$ : (link$.scope$ || "Local") === "Root" ? binding$.rootPath$ : [],
+            ...(link$.scope$ || "Local") === "Local" ? binding$.localPath$ : (link$.scope$ || "Local") === "Root" ? binding$.rootPath$ : formPath$,
             ...choicePathNames$(link$.source$ as ChoicePathInput$),
         ])}
     }
@@ -1962,7 +2036,7 @@ export class RuntimeForm<T extends RuntimeFormMetadata> {
         this.layout_states_$.close_request$ = request$
         return request$
     }
-    private readonly submit_$ = (close$: boolean, result$?: md_object, status$?: ObjectStatusAction$) => {
+    private readonly submit_$ = (close$: boolean, result$?: md_object, status$?: ObjectStatusAction$, options$?: Pick<PersistentWriteOptions$, "params$">) => {
         if (this.fill_check_state_$.accept_request$) return this.fill_check_state_$.accept_request$
         const request$ = (async () => {
             const current$ = () => !this.lifetime_signal_$.aborted && gAllOpenForms.has(this)
@@ -1988,7 +2062,7 @@ export class RuntimeForm<T extends RuntimeFormMetadata> {
                 const restore$ = status$ && value$ instanceof md_persistent ? changeObjectStatus$(value$, status$) : undefined
                 let beforeAcceptResult$
                 try {
-                    beforeAcceptResult$ = await parameters$.before_accept$?.(value$, this)
+                    beforeAcceptResult$ = await parameters$.before_accept$?.(value$, this, options$)
                     if (beforeAcceptResult$ === false) restore$?.()
                 } catch (error$) {
                     restore$?.()
@@ -2033,8 +2107,8 @@ export class RuntimeForm<T extends RuntimeFormMetadata> {
         this.fill_check_state_$.accept_request$ = request$
         return request$
     }
-    readonly accept_$ = (result$?: md_object) => this.submit_$(true, result$)
-    readonly save_$ = (result$?: md_object) => this.submit_$(false, result$)
+    readonly accept_$ = (result$?: md_object, options$?: Pick<PersistentWriteOptions$, "params$">) => this.submit_$(true, result$, undefined, options$)
+    readonly save_$ = (result$?: md_object, options$?: Pick<PersistentWriteOptions$, "params$">) => this.submit_$(false, result$, undefined, options$)
     /** Confirm each owned draft before removing a workspace tab and its children. */
     readonly request_close_tree_$ = async () => {
         const forms$ = [...collectClosingForms$(this)]

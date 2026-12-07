@@ -54,15 +54,36 @@ export function sourceOutsideMdBlocks$(source$: string) {
     return apply$(source$, sourceBlocks$(source$).map(block$ => ({start: block$.start, end: block$.end, text: ""})))
 }
 
-/** External identifier references, including TS types and JSX expressions, never literal text. */
-export function sourceReferences$(source$: string, region$: "all" | "outside-md" = "all"): ReadonlySet<string> {
-    const syntax$ = ast$(source$)
-    // Parse a complete module so an authored export can reference a binding in a generated block.
-    const omitted$ = region$ === "outside-md" ? sourceBlocks$(source$, syntax$.comments) : undefined
-    type Scope$ = {parent$?: Scope$, function$: boolean, values$: Set<string>, types$: Set<string>}
-    const scope$ = (parent$?: Scope$, function$ = false): Scope$ => ({parent$, function$, values$: new Set(), types$: new Set()})
+export type SourceReferenceAnalysis$ = {
+    readonly values$: ReadonlySet<string>
+    readonly types$: ReadonlySet<string>
+    readonly topLevelValues$: ReadonlyMap<string, "local" | "exported" | "imported">
+}
+
+function analyzeSourceReferences$(roots$: readonly {readonly syntax$: Node$, readonly omitted$?: ReturnType<typeof sourceBlocks$>}[]): SourceReferenceAnalysis$ {
+    type Scope$ = {parent$?: Scope$, varScope$: boolean, values$: Set<string>, types$: Set<string>}
+    const scope$ = (parent$?: Scope$, varScope$ = false): Scope$ => ({parent$, varScope$, values$: new Set(), types$: new Set()})
     const bindings$ = new WeakSet<Node$>()
-    const references$: {name$: string, scope$: Scope$, type$: boolean}[] = []
+    const references$: {name$: string, scope$: Scope$, lookup$: "value" | "type" | "any", erased$: boolean}[] = []
+    const topLevelValues$ = new Map<string, "local" | "exported" | "imported">()
+    const omittedTypes$ = new Set<string>()
+    const isFunction$ = (candidate$?: Node$) => !!candidate$ && [
+        "FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression",
+        "ObjectMethod", "ClassMethod", "ClassPrivateMethod",
+        "TSDeclareFunction", "TSDeclareMethod", "TSFunctionType", "TSConstructorType",
+        "TSMethodSignature", "TSCallSignatureDeclaration", "TSConstructSignatureDeclaration",
+    ].includes(candidate$.type)
+    const collectPatternNames$ = (node$: Node$ | undefined, out$: string[]): void => {
+        if (!node$) return
+        if (node$.type === "Identifier") out$.push(node$.name)
+        else if (node$.type === "ObjectPattern") {
+            for (const property$ of node$.properties) collectPatternNames$(property$.type === "RestElement" ? property$.argument : property$.value, out$)
+        } else if (node$.type === "ArrayPattern") {
+            for (const element$ of node$.elements) collectPatternNames$(element$, out$)
+        } else if (node$.type === "AssignmentPattern") collectPatternNames$(node$.left, out$)
+        else if (node$.type === "RestElement") collectPatternNames$(node$.argument, out$)
+        else if (node$.type === "TSParameterProperty") collectPatternNames$(node$.parameter, out$)
+    }
     const bind$ = (node$: Node$ | undefined, owner$: Scope$, type$ = false, value$ = true): void => {
         if (!node$) return
         if (node$.type === "Identifier") {
@@ -77,58 +98,171 @@ export function sourceReferences$(source$: string, region$: "all" | "outside-md"
         else if (node$.type === "RestElement") bind$(node$.argument, owner$)
         else if (node$.type === "TSParameterProperty") bind$(node$.parameter, owner$)
     }
-    const visit$ = (node$: Node$, owner$: Scope$, parent$?: Node$, key$ = "", type$ = false): void => {
-        if (omitted$?.some(block$ => node$.start >= block$.contentStart$ && node$.end <= block$.contentEnd$)) return
-        if (node$.type === "ImportDeclaration" || node$.type === "TSImportEqualsDeclaration" ||
-            (node$.type === "ExportNamedDeclaration" && node$.source)) return
-        if (["ClassDeclaration", "TSEnumDeclaration", "TSModuleDeclaration"].includes(node$.type)) bind$(node$.id, owner$, true)
-        if (["FunctionDeclaration", "TSDeclareFunction"].includes(node$.type)) bind$(node$.id, owner$)
-        if (["TSTypeAliasDeclaration", "TSInterfaceDeclaration"].includes(node$.type)) bind$(node$.id, owner$, true, false)
-        const function$ = ["FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression", "ObjectMethod", "ClassMethod", "ClassPrivateMethod", "TSDeclareFunction", "TSDeclareMethod", "TSFunctionType", "TSConstructorType", "TSMethodSignature", "TSCallSignatureDeclaration", "TSConstructSignatureDeclaration"].includes(node$.type)
-        if (function$ || ["ClassDeclaration", "ClassExpression", "BlockStatement", "StaticBlock", "CatchClause", "ForStatement", "ForInStatement", "ForOfStatement", "SwitchStatement", "TSTypeAliasDeclaration", "TSInterfaceDeclaration", "TSMappedType", "TSEnumDeclaration", "TSModuleDeclaration"].includes(node$.type)) {
-            owner$ = scope$(owner$, function$ || node$.type === "StaticBlock")
-        }
-        if (node$.type === "FunctionExpression") bind$(node$.id, owner$)
-        if (node$.type === "ClassExpression") bind$(node$.id, owner$, true)
-        if (function$) for (const parameter$ of node$.params ?? node$.parameters ?? []) bind$(parameter$, owner$)
-        if (node$.type === "CatchClause") bind$(node$.param, owner$)
-        if (node$.type === "VariableDeclarator") {
-            let declarationScope$ = owner$
-            if (parent$?.kind === "var") while (!declarationScope$.function$ && declarationScope$.parent$) declarationScope$ = declarationScope$.parent$
-            bind$(node$.id, declarationScope$)
-        }
-        for (const parameter$ of node$.typeParameters?.type === "TSTypeParameterDeclaration" ? node$.typeParameters.params : node$.type === "TSMappedType" ? [node$.typeParameter] : []) {
-            if (typeof parameter$.name === "string") owner$.types$.add(parameter$.name)
-            else bind$(parameter$.name, owner$, true, false)
-        }
-        if (node$.type === "Identifier" || node$.type === "JSXIdentifier") {
-            const property$ = key$ === "key" && !parent$?.computed ||
-                key$ === "property" && !parent$?.computed ||
-                parent$?.type === "TSQualifiedName" && key$ === "right" ||
-                key$ === "label" || key$ === "exported" ||
-                parent$?.type === "TSTypeParameter" && key$ === "name"
-            const jsxReference$ = node$.type !== "JSXIdentifier" ||
-                parent$?.type === "JSXMemberExpression" && key$ === "object" ||
-                ["JSXOpeningElement", "JSXClosingElement"].includes(parent$?.type ?? "") && /^[A-Z_$]/.test(node$.name)
-            if (!bindings$.has(node$) && !property$ && jsxReference$) references$.push({name$: node$.name, scope$: owner$, type$})
-        }
-        for (const [childKey$, child$] of Object.entries(node$)) {
-            if (["loc", "comments", "leadingComments", "trailingComments", "innerComments", "tokens", "errors"].includes(childKey$)) continue
-            const childType$ = node$.type === "TSTypeQuery" && childKey$ === "exprName" ? false
-                : ["typeAnnotation", "typeParameters", "typeArguments", "superTypeParameters", "superTypeArguments", "implements"].includes(childKey$) ||
-                    ["TSTypeReference", "TSExpressionWithTypeArguments", "TSClassImplements", "TSInterfaceHeritage", "TSInterfaceBody"].includes(node$.type) || type$
-            for (const item$ of Array.isArray(child$) ? child$ : [child$]) {
-                if (item$ && typeof item$ === "object" && typeof item$.type === "string") visit$(item$ as Node$, owner$, node$, childKey$, childType$)
+    for (const {syntax$, omitted$} of roots$) {
+        if (!omitted$?.length) continue
+        for (const statement$ of syntax$.program.body as Node$[]) {
+            if (!omitted$.some(block$ => statement$.start >= block$.contentStart$ && statement$.end <= block$.contentEnd$)) continue
+            const declaration$ = statement$.type === "ExportNamedDeclaration" && !statement$.source || statement$.type === "ExportDefaultDeclaration"
+                ? statement$.declaration : statement$
+            if (!declaration$) continue
+            if (["TSTypeAliasDeclaration", "TSInterfaceDeclaration", "ClassDeclaration", "TSEnumDeclaration", "TSModuleDeclaration"].includes(declaration$.type) &&
+                declaration$.id?.type === "Identifier") {
+                omittedTypes$.add(declaration$.id.name)
             }
         }
     }
-    visit$(syntax$, scope$(undefined, true))
-    return new Set(references$.filter(reference$ => {
-        for (let owner$: Scope$ | undefined = reference$.scope$; owner$; owner$ = owner$.parent$) {
-            if ((reference$.type$ ? owner$.types$ : owner$.values$).has(reference$.name$)) return false
+    const rootScope$ = scope$(undefined, true)
+    for (const {syntax$, omitted$} of roots$) {
+        for (const statement$ of syntax$.program.body as Node$[]) {
+            if (omitted$?.some(block$ => statement$.start >= block$.contentStart$ && statement$.end <= block$.contentEnd$)) continue
+            if (statement$.type === "ImportDeclaration" && statement$.importKind !== "type") {
+                for (const specifier$ of statement$.specifiers as Node$[]) {
+                    if (specifier$.importKind !== "type" && specifier$.local?.type === "Identifier") {
+                        topLevelValues$.set(specifier$.local.name, "imported")
+                    }
+                }
+                continue
+            }
+            const exported$ = statement$.type === "ExportNamedDeclaration" && !statement$.source
+            const declaration$ = exported$ || statement$.type === "ExportDefaultDeclaration" ? statement$.declaration : statement$
+            if (!declaration$) continue
+            if (declaration$.type === "TSImportEqualsDeclaration" && declaration$.importKind !== "type") {
+                if (declaration$.id?.type === "Identifier") topLevelValues$.set(declaration$.id.name, exported$ ? "exported" : "imported")
+                continue
+            }
+            const names$: string[] = []
+            if (declaration$.type === "VariableDeclaration") {
+                for (const declarator$ of declaration$.declarations) collectPatternNames$(declarator$.id, names$)
+            } else if (["FunctionDeclaration", "TSDeclareFunction", "ClassDeclaration", "TSEnumDeclaration", "TSModuleDeclaration"].includes(declaration$.type)) {
+                if (declaration$.id?.type === "Identifier") names$.push(declaration$.id.name)
+            }
+            for (const name$ of names$) topLevelValues$.set(name$, exported$ ? "exported" : "local")
         }
-        return true
-    }).map(reference$ => reference$.name$))
+        const visit$ = (node$: Node$, owner$: Scope$, parent$?: Node$, key$ = "", lookup$: "value" | "type" | "any" = "value", erased$ = false): void => {
+            if (omitted$?.some(block$ => node$.start >= block$.contentStart$ && node$.end <= block$.contentEnd$)) return
+            if (node$.type === "ImportDeclaration" || node$.type === "TSImportEqualsDeclaration" ||
+                (node$.type === "ExportNamedDeclaration" && node$.source)) return
+            if (["ClassDeclaration", "TSEnumDeclaration", "TSModuleDeclaration"].includes(node$.type)) bind$(node$.id, owner$, true)
+            if (["FunctionDeclaration", "TSDeclareFunction"].includes(node$.type)) bind$(node$.id, owner$)
+            if (["TSTypeAliasDeclaration", "TSInterfaceDeclaration"].includes(node$.type)) bind$(node$.id, owner$, true, false)
+            const function$ = isFunction$(node$)
+            const functionBody$ = node$.type === "BlockStatement" && key$ === "body" && isFunction$(parent$)
+            const outerScope$ = owner$
+            if (function$ || ["ClassDeclaration", "ClassExpression", "BlockStatement", "StaticBlock", "CatchClause", "ForStatement", "ForInStatement", "ForOfStatement", "SwitchStatement", "TSTypeAliasDeclaration", "TSInterfaceDeclaration", "TSMappedType", "TSEnumDeclaration", "TSModuleDeclaration"].includes(node$.type)) {
+                owner$ = scope$(owner$, functionBody$ || node$.type === "StaticBlock" || node$.type === "TSModuleDeclaration")
+            }
+            if (node$.type === "TSEnumDeclaration") {
+                for (const member$ of (node$.body?.members ?? node$.members ?? []) as Node$[]) {
+                    if (member$.type !== "TSEnumMember") continue
+                    if (member$.id?.type === "Identifier" && !member$.computed) bind$(member$.id, owner$, true, true)
+                    else if (member$.id?.type === "StringLiteral") {
+                        owner$.values$.add(member$.id.value)
+                        owner$.types$.add(member$.id.value)
+                    }
+                }
+            }
+            if (node$.type === "FunctionExpression") bind$(node$.id, owner$)
+            if (node$.type === "ClassExpression") bind$(node$.id, owner$, true)
+            if (function$) for (const parameter$ of node$.params ?? node$.parameters ?? []) bind$(parameter$, owner$)
+            if (node$.type === "CatchClause") bind$(node$.param, owner$)
+            if (node$.type === "VariableDeclarator") {
+                let declarationScope$ = owner$
+                if (parent$?.kind === "var") while (!declarationScope$.varScope$ && declarationScope$.parent$) declarationScope$ = declarationScope$.parent$
+                bind$(node$.id, declarationScope$)
+            }
+            for (const parameter$ of node$.typeParameters?.type === "TSTypeParameterDeclaration" ? node$.typeParameters.params : node$.type === "TSMappedType" ? [node$.typeParameter] : []) {
+                if (typeof parameter$.name === "string") owner$.types$.add(parameter$.name)
+                else bind$(parameter$.name, owner$, true, false)
+            }
+            if (node$.type === "Identifier" || node$.type === "JSXIdentifier") {
+                const property$ = key$ === "key" && !parent$?.computed ||
+                    key$ === "property" && !parent$?.computed ||
+                    parent$?.type === "TSQualifiedName" && key$ === "right" ||
+                    parent$?.type === "TSImportType" && key$ === "qualifier" ||
+                    key$ === "label" || key$ === "exported" ||
+                    parent$?.type === "TSTypeParameter" && key$ === "name"
+                const jsxReference$ = node$.type !== "JSXIdentifier" ||
+                    parent$?.type === "JSXMemberExpression" && key$ === "object" ||
+                    ["JSXOpeningElement", "JSXClosingElement"].includes(parent$?.type ?? "") && /^[A-Z_$]/.test(node$.name)
+                if (!bindings$.has(node$) && !property$ && jsxReference$) {
+                    if (parent$?.type === "ExportSpecifier" && key$ === "local") {
+                        if (erased$) {
+                            references$.push({name$: node$.name, scope$: owner$, lookup$: omittedTypes$.has(node$.name) ? "type" : "any", erased$: true})
+                        } else {
+                            references$.push({name$: node$.name, scope$: owner$, lookup$: "value", erased$: false})
+                            if (omittedTypes$.has(node$.name)) references$.push({name$: node$.name, scope$: owner$, lookup$: "type", erased$: true})
+                        }
+                    } else {
+                        references$.push({name$: node$.name, scope$: owner$, lookup$, erased$})
+                    }
+                }
+            }
+            for (const [childKey$, child$] of Object.entries(node$)) {
+                if (["loc", "comments", "leadingComments", "trailingComments", "innerComments", "tokens", "errors"].includes(childKey$)) continue
+                const childLookup$: "value" | "type" | "any" =
+                    (node$.type === "TSTypeQuery" && childKey$ === "exprName" ||
+                        node$.type === "TSTypePredicate" && childKey$ === "parameterName") ? "value"
+                    : (node$.type === "ExportNamedDeclaration" && node$.exportKind === "type" ||
+                        node$.type === "ExportSpecifier" && node$.exportKind === "type") ? "any"
+                    : (["typeAnnotation", "returnType", "typeParameters", "typeArguments", "superTypeParameters", "superTypeArguments", "implements"].includes(childKey$) ||
+                        ["TSTypeReference", "TSExpressionWithTypeArguments", "TSClassImplements", "TSInterfaceHeritage", "TSInterfaceBody", "TSTypeAnnotation", "TSTypeAliasDeclaration", "TSInterfaceDeclaration"].includes(node$.type)) ? "type"
+                    : lookup$
+                const childErased$ = erased$ || childLookup$ !== "value" ||
+                    node$.type === "TSTypeQuery" ||
+                    node$.type === "TSTypePredicate" ||
+                    node$.type === "TSDeclareFunction" ||
+                    node$.type === "TSDeclareMethod" ||
+                    node$.declare === true
+                const childOwner$ = (function$ && childKey$ === "key" ||
+                    node$.type === "SwitchStatement" && childKey$ === "discriminant" ||
+                    childKey$ === "decorators") ? outerScope$ : owner$
+                for (const item$ of Array.isArray(child$) ? child$ : [child$]) {
+                    if (item$ && typeof item$ === "object" && typeof item$.type === "string") visit$(item$ as Node$, childOwner$, node$, childKey$, childLookup$, childErased$)
+                }
+            }
+        }
+        visit$(syntax$, rootScope$)
+    }
+    const values$ = new Set<string>()
+    const types$ = new Set<string>()
+    for (const reference$ of references$) {
+        let bound$ = false
+        for (let owner$: Scope$ | undefined = reference$.scope$; owner$; owner$ = owner$.parent$) {
+            const matched$ = reference$.lookup$ === "any"
+                ? owner$.types$.has(reference$.name$) || owner$.values$.has(reference$.name$)
+                : (reference$.lookup$ === "type" ? owner$.types$ : owner$.values$).has(reference$.name$)
+            if (matched$) {
+                bound$ = true
+                break
+            }
+        }
+        if (!bound$) (reference$.erased$ ? types$ : values$).add(reference$.name$)
+    }
+    return {values$, types$, topLevelValues$}
+}
+
+/** External identifier references split into runtime value references and type-only erased references. */
+export function sourceReferenceKinds$(source$: string, region$: "all" | "outside-md" = "all"): SourceReferenceAnalysis$ {
+    const syntax$ = ast$(source$)
+    // Parse a complete module so an authored export can reference a binding in a generated block.
+    const omitted$ = region$ === "outside-md" ? sourceBlocks$(source$, syntax$.comments) : undefined
+    return analyzeSourceReferences$([{syntax$, omitted$}])
+}
+
+/** Resolve references across a projected site module combining its managed block and preserved outside-MD source. */
+export function projectedSourceReferences$(source$: string, managedBlock$: string): SourceReferenceAnalysis$ {
+    const sourceSyntax$ = ast$(source$)
+    const omitted$ = sourceBlocks$(source$, sourceSyntax$.comments)
+    return analyzeSourceReferences$([
+        {syntax$: ast$(managedBlock$)},
+        {syntax$: sourceSyntax$, omitted$},
+    ])
+}
+
+/** External identifier references, including TS types and JSX expressions, never literal text. */
+export function sourceReferences$(source$: string, region$: "all" | "outside-md" = "all"): ReadonlySet<string> {
+    const {values$, types$} = sourceReferenceKinds$(source$, region$)
+    return new Set([...values$, ...types$])
 }
 
 function text$(source$: string, node$: Node$) { return source$.slice(node$.start, node$.end) }
@@ -298,6 +432,7 @@ function packageImport$(module$: string) {
         case "src/platform/runtime/impl-ref": return "typeser/ref"
         case "src/platform/query/dynamic-view": return "typeser/query/dynamic-view"
         case "src/platform/metadata/metadata-path": return "typeser/metadata/path"
+        case "src/platform/metadata/tree-wrappers": return "typeser/tree-wrappers"
         case "src/platform/core/key-names": return "typeser/key-names"
         default: return module$
     }
@@ -356,6 +491,24 @@ export function projectSiteFormImports$(source$: string, file$: string, mainFile
     return {source$: apply$(source$, edits$), imports$: required$.join("\n")}
 }
 
+function isCompatibleWrapperTypeAlias$(canonical$: ReturnType<typeof binding$>, candidate$: ReturnType<typeof binding$>, file$: string) {
+    return candidate$.type &&
+        canonical$.imported === candidate$.imported &&
+        canonical$.imported in {
+            attr_list_wrapper: 1, attr_table_wrapper: 1, attr_tree_wrapper: 1, attr_type_list_wrapper: 1,
+            Attr_list_item: 1, Attr_list_value: 1, Attr_list_wrapper: 1, Attr_table_wrapper: 1, Attr_tree_wrapper: 1,
+        } &&
+        moduleKey$(canonical$.module, file$) === "typeser/tree-wrappers" &&
+        moduleKey$(candidate$.module, file$) === "typeser/types"
+}
+
+function sameManagedImport$(owner$: ReturnType<typeof binding$>, candidate$: ReturnType<typeof binding$>, file$: string) {
+    return owner$.imported === candidate$.imported && (
+        moduleKey$(owner$.module, file$) === moduleKey$(candidate$.module, file$) ||
+        isCompatibleWrapperTypeAlias$(owner$, candidate$, file$)
+    )
+}
+
 /** Metadata imports have one owner; unrelated manual bindings and side-effect imports keep their position. */
 export function normalizeManagedImports$(source$: string, requiredImports$: string, file$: string, blockIndex$ = 0, previousSource$ = source$, preservePreviousSideEffects$ = true, omittedBindings$?: ReadonlySet<string>) {
     const block$ = sourceBlocks$(source$)[blockIndex$]
@@ -365,8 +518,18 @@ export function normalizeManagedImports$(source$: string, requiredImports$: stri
     const required$ = new Map<string, ReturnType<typeof binding$>>()
     for (const declaration$ of imports$(requiredImports$)) for (const item$ of declaration$.specifiers) {
         const value$ = binding$(declaration$, item$), old$ = required$.get(value$.local)
-        if (old$ && (moduleKey$(old$.module, file$) !== moduleKey$(value$.module, file$) || old$.imported !== value$.imported)) {
-            throw new Error(`${file$}: incompatible generated import ${value$.local}`)
+        if (old$) {
+            if (isCompatibleWrapperTypeAlias$(old$, value$, file$)) {
+                required$.set(value$.local, {...old$, type: value$.type && old$.type})
+                continue
+            }
+            if (isCompatibleWrapperTypeAlias$(value$, old$, file$)) {
+                required$.set(value$.local, {...value$, type: value$.type && old$.type})
+                continue
+            }
+            if (moduleKey$(old$.module, file$) !== moduleKey$(value$.module, file$) || old$.imported !== value$.imported) {
+                throw new Error(`${file$}: incompatible generated import ${value$.local}`)
+            }
         }
         required$.set(value$.local, {...value$, type: value$.type && (old$?.type ?? true)})
     }
@@ -385,7 +548,7 @@ export function normalizeManagedImports$(source$: string, requiredImports$: stri
         if (declaration$.start > start$ && declaration$.end <= end$) {
             for (const item$ of declaration$.specifiers) {
                 const value$ = binding$(declaration$, item$), owner$ = required$.get(value$.local)
-                if (owner$ && (owner$.imported !== value$.imported || moduleKey$(owner$.module, file$) !== moduleKey$(value$.module, file$)))
+                if (owner$ && !sameManagedImport$(owner$, value$, file$))
                     throw new Error(`${file$}: incompatible managed import ${value$.local}`)
                 if (owner$ && !value$.type && owner$.imported === value$.imported && moduleKey$(owner$.module, file$) === moduleKey$(value$.module, file$)) owner$.type = false
             }
@@ -398,7 +561,7 @@ export function normalizeManagedImports$(source$: string, requiredImports$: stri
                 if (!omittedBindings$?.has(value$.local) || used$.has(value$.local)) retained$.push(item$)
                 continue
             }
-            if (moduleKey$(owner$.module, file$) !== moduleKey$(value$.module, file$) || owner$.imported !== value$.imported) {
+            if (!sameManagedImport$(owner$, value$, file$)) {
                 throw new Error(`${file$}: ${value$.local} imports ${value$.imported} from ${value$.module}; expected ${owner$.imported} from ${owner$.module}`)
             }
             if (!value$.type && sourceImports$.some(candidate$ => !candidate$.specifiers.length &&
@@ -544,40 +707,48 @@ export function planIdentityCodes$<T>(entries$: readonly {key$: T, name$: string
 export function completeSourceIdentities$(sources$: ReadonlyMap<string, string>) {
     const records$: {file$: string, name$: string, base$: string, spec$: Map<string, Node$>, code$: Node$, codeValue$: number, sourceOnly$: boolean}[] = []
     const edits$ = new Map<string, Edit$[]>()
-    for (const [file$, source$] of sources$) for (const class$ of classes$(source$)) {
-        const declaration$ = class$.body.body.find((node$: Node$) => key$(node$) === "spec_$")
-        if (!declaration$) continue
+    const aliases$ = new Map<string, Map<string, string>>()
+    for (const [file$, source$] of sources$) {
         const importNodes$ = imports$(source$)
-        const imported$ = new Map(importNodes$.flatMap(node$ => node$.specifiers.map((item$: Node$) => {const b$ = binding$(node$, item$); return [b$.local, b$.imported] as const})))
-        let specNode$ = unwrap$(declaration$.value)
-        const sourceOnly$ = specNode$.type === "CallExpression" && importNodes$.some(node$ =>
-            packageImport$(node$.source.value) === "typeser" && node$.specifiers.some((item$: Node$) => {
-                const b$ = binding$(node$, item$)
-                return !b$.type && b$.imported === "registerType" && b$.local === specNode$.callee.name
-            }))
-        if (sourceOnly$) {
-            if (specNode$.arguments.length !== 2 || specNode$.arguments[0].type !== "ThisExpression" ||
-                unwrap$(specNode$.arguments[1]).type !== "ObjectExpression") {
-                throw new Error(`${file$}: ${class$.id.name} requires registerType(this, literal spec)`)
-            }
-            specNode$ = specNode$.arguments[1]
+        const imported$ = new Map<string, string>()
+        for (const declaration$ of importNodes$) for (const item$ of declaration$.specifiers) {
+            const alias$ = binding$(declaration$, item$)
+            imported$.set(alias$.local, alias$.imported)
         }
-        const spec$ = properties$(specNode$), static$ = spec$.get("staticFieldValues$")
-        // Runtime wrappers (for example Decoration) inherit their platform
-        // identity. A retained registerType spec without an own code$ is not
-        // a configuration draft and must never enter the identity planner.
-        if (sourceOnly$ && (!static$ || !properties$(static$.value).has("code$"))) continue
-        if (!static$) throw new Error(`${file$}: ${class$.id.name} has no staticFieldValues$`)
-        const expression$ = properties$(static$.value).get("code$")?.value
-        const code$ = expression$ && unwrap$(expression$)
-        const base$ = imported$.get(class$.superClass?.name) ?? class$.superClass?.name
-        const sharedScalar$ = sourceOnly$ && base$ === "md_scalars" && class$.body.body.some((item$: Node$) =>
-            item$.static && key$(item$) === "shared_domain_$" && item$.value?.type === "BooleanLiteral" && item$.value.value === true)
-        const negative$ = sharedScalar$ && code$?.type === "UnaryExpression" && code$.operator === "-" && code$.argument.type === "NumericLiteral"
-        if (!code$ || (!negative$ && code$.type !== "NumericLiteral")) throw new Error(`${file$}: ${class$.id.name}.code$ must be a literal (0 for a draft)`)
-        const codeValue$ = negative$ ? -code$.argument.value : code$.value
-        if (sourceOnly$ && !codeValue$) throw new Error(`${file$}: ${class$.id.name} requires an explicit source-only identity`)
-        records$.push({file$, name$: class$.id.name, base$, spec$, code$, codeValue$, sourceOnly$})
+        aliases$.set(file$, imported$)
+        for (const class$ of classes$(source$)) {
+            const declaration$ = class$.body.body.find((node$: Node$) => key$(node$) === "spec_$")
+            if (!declaration$) continue
+            let specNode$ = unwrap$(declaration$.value)
+            const sourceOnly$ = specNode$.type === "CallExpression" && importNodes$.some(node$ =>
+                packageImport$(node$.source.value) === "typeser" && node$.specifiers.some((item$: Node$) => {
+                    const b$ = binding$(node$, item$)
+                    return !b$.type && b$.imported === "registerType" && b$.local === specNode$.callee.name
+                }))
+            if (sourceOnly$) {
+                if (specNode$.arguments.length !== 2 || specNode$.arguments[0].type !== "ThisExpression" ||
+                    unwrap$(specNode$.arguments[1]).type !== "ObjectExpression") {
+                    throw new Error(`${file$}: ${class$.id.name} requires registerType(this, literal spec)`)
+                }
+                specNode$ = specNode$.arguments[1]
+            }
+            const spec$ = properties$(specNode$), static$ = spec$.get("staticFieldValues$")
+            // Runtime wrappers (for example Decoration) inherit their platform
+            // identity. A retained registerType spec without an own code$ is not
+            // a configuration draft and must never enter the identity planner.
+            if (sourceOnly$ && (!static$ || !properties$(static$.value).has("code$"))) continue
+            if (!static$) throw new Error(`${file$}: ${class$.id.name} has no staticFieldValues$`)
+            const expression$ = properties$(static$.value).get("code$")?.value
+            const code$ = expression$ && unwrap$(expression$)
+            const base$ = imported$.get(class$.superClass?.name) ?? class$.superClass?.name
+            const sharedScalar$ = sourceOnly$ && base$ === "md_scalars" && class$.body.body.some((item$: Node$) =>
+                item$.static && key$(item$) === "shared_domain_$" && item$.value?.type === "BooleanLiteral" && item$.value.value === true)
+            const negative$ = sharedScalar$ && code$?.type === "UnaryExpression" && code$.operator === "-" && code$.argument.type === "NumericLiteral"
+            if (!code$ || (!negative$ && code$.type !== "NumericLiteral")) throw new Error(`${file$}: ${class$.id.name}.code$ must be a literal (0 for a draft)`)
+            const codeValue$ = negative$ ? -code$.argument.value : code$.value
+            if (sourceOnly$ && !codeValue$) throw new Error(`${file$}: ${class$.id.name} requires an explicit source-only identity`)
+            records$.push({file$, name$: class$.id.name, base$, spec$, code$, codeValue$, sourceOnly$})
+        }
     }
     const assign$ = <T extends Node$>(file$: string, entries$: {key$: T, name$: string, code$: number, reserved$?: number}[], floor$: number, limit$: number) => {
         for (const [node$, code$] of planIdentityCodes$(entries$, floor$, limit$)) {
@@ -591,19 +762,50 @@ export function completeSourceIdentities$(sources$: ReadonlyMap<string, string>)
         const list$ = edits$.get(record$.file$) ?? []; edits$.set(record$.file$, list$)
         list$.push({start: record$.code$.start, end: record$.code$.end, text: String(code$)})
     }
-    const roleName$ = (file$: string, local$: string) => {
-        for (const declaration$ of imports$(sources$.get(file$)!)) for (const item$ of declaration$.specifiers) {
-            const b$ = binding$(declaration$, item$); if (b$.local === local$) return b$.imported
+    const sourceName$ = (file$: string, local$: string) => aliases$.get(file$)?.get(local$) ?? local$
+    type SourceClass$ = typeof records$[number]
+    const byName$ = new Map(records$.map(record$ => [record$.name$, record$]))
+    const ancestry$ = (record$: SourceClass$): SourceClass$[] => {
+        const chain$: SourceClass$[] = []
+        for (let current$: SourceClass$ | undefined = record$; current$; current$ = byName$.get(current$.base$)) {
+            if (chain$.includes(current$)) throw new Error("Cyclic source inheritance: " + current$.name$)
+            chain$.push(current$)
         }
-        return local$
+        return chain$
     }
-    const persistent$ = (record$: typeof records$[number], visited$ = new Set<string>()): boolean => {
-        if (["md_persistent", "md_catalog", "md_document", "md_enum", "md_characteristic_type_plan"].includes(record$.base$)) return true
-        if (visited$.has(record$.name$)) throw new Error("Cyclic source inheritance: " + record$.name$)
-        visited$.add(record$.name$)
-        const base$ = records$.find(candidate$ => candidate$.name$ === record$.base$)
-        return !!base$ && persistent$(base$, visited$)
+    const property$ = (chain$: SourceClass$[], section$: string, name$: string) => {
+        for (const owner$ of chain$) {
+            const sectionNode$ = owner$.spec$.get(section$)
+            const value$ = sectionNode$ && properties$(sectionNode$.value).get(name$)?.value
+            if (value$) return {file$: owner$.file$, node$: unwrap$(value$)}
+        }
     }
+    // Compare the effective fields, including inherited declarations and import aliases.
+    for (const record$ of records$) {
+        const chain$ = ancestry$(record$)
+        if (!chain$.some(owner$ => owner$.base$ === "md_document")) continue
+        const period$ = property$(chain$, "staticFieldValues$", "codes_periodicity$")
+        if (period$?.node$.type !== "MemberExpression" || !period$.node$.object.name) continue
+        const containerName$ = sourceName$(period$.file$, period$.node$.object.name)
+        if (containerName$ === "sys_codes_periodicity") continue
+        const container$ = byName$.get(containerName$)
+        const containers$ = container$ ? ancestry$(container$) : []
+        const memberName$ = period$.node$.property.name ?? period$.node$.property.value
+        const member$ = property$(containers$, "values$", memberName$)
+        const name$ = containerName$ + "." + memberName$
+        if (!member$ || !containers$.some(type$ => type$.base$ === "md_document_numerator"))
+            throw new Error(record$.name$ + ": document numerator " + name$ + " is unavailable")
+        const sourceType$ = properties$(member$.node$).get("code_type$")?.value
+        const code$ = property$(chain$, "instanceFields$", "code$")
+        const field$ = code$?.node$
+        const fieldType$ = field$ && properties$(field$.type === "CallExpression" ? field$.arguments[0] : field$).get("type")?.value
+        const expected$ = sourceType$?.name && sourceName$(member$.file$, sourceType$.name)
+        const actual$ = code$ && fieldType$?.name && sourceName$(code$.file$, fieldType$.name)
+        if (!expected$ || actual$ !== expected$) throw new Error(record$.name$ + ": document numerator " + name$ +
+            " requires " + (expected$ || "<missing>") + ", document code$ has type " + (actual$ || "<missing>"))
+    }
+    const persistent$ = (record$: SourceClass$) => ancestry$(record$).some(owner$ =>
+        ["md_persistent", "md_catalog", "md_document", "md_enum", "md_characteristic_type_plan"].includes(owner$.base$))
     const predefined$ = new Map<string, string>()
     for (const record$ of records$) {
         const part$ = record$.spec$.get("values$")
@@ -633,15 +835,15 @@ export function completeSourceIdentities$(sources$: ReadonlyMap<string, string>)
     const operationCodes$: {key$: Node$, file$: string, name$: string, code$: number}[] = []
     for (const record$ of records$) {
         if (record$.sourceOnly$) continue
-        for (const group$ of ["instanceFields$", ...(["md_trigger", "md_api_operation"].includes(record$.base$) ? ["values$"] : [])]) {
+        for (const group$ of ["instanceFields$", ...(["md_trigger", "md_api_operation", "md_document_numerator"].includes(record$.base$) ? ["values$"] : [])]) {
             const part$ = record$.spec$.get(group$); if (!part$) continue
             const entries$ = [...properties$(part$.value)].flatMap(([name$, property$]) => {
                 let value$ = unwrap$(property$.value)
                 if (group$ === "instanceFields$") {
                     if (value$.type === "CallExpression") {
-                        if (roleName$(record$.file$, value$.callee.object?.name) === "attr_standard") return []
+                        if (sourceName$(record$.file$, value$.callee.object?.name) === "attr_standard") return []
                         value$ = value$.arguments[0]
-                    } else if (roleName$(record$.file$, properties$(value$).get("role")?.value.name) === "attr_standard") return []
+                    } else if (sourceName$(record$.file$, properties$(value$).get("role")?.value.name) === "attr_standard") return []
                 }
                 const code$ = properties$(value$).get("code$")?.value
                 if (!code$ || unwrap$(code$).type !== "NumericLiteral") throw new Error(`${record$.name$}.${name$}.code$ must be a literal`)
@@ -676,7 +878,7 @@ export function normalizeAuthoringImports$(source$: string, file$: string, sourc
             const b$ = binding$(node$, item$), module$ = catalog$.get(b$.imported)
             if (module$) required$.push(`import ${b$.type ? "type " : ""}{${b$.imported}${b$.local === b$.imported ? "" : " as " + b$.local}} from "${relativeImportPath$(file$, module$.replace(/\.tsx?$/, ""))}";`)
         }
-        if (/^src\/platform\/(?:(?:types\/types|ui\/contracts\/types-ui|metadata\/metadata|runtime\/impl-ref)(?:\.tsx?)?$|query\/)/.test(node$.source.value)) required$.push(text$(source$, node$))
+        if (/^src\/platform\/(?:(?:types\/types|ui\/contracts\/types-ui|metadata\/metadata|metadata\/tree-wrappers|runtime\/impl-ref)(?:\.tsx?)?$|query\/)/.test(node$.source.value)) required$.push(text$(source$, node$))
     }
     return normalizeManagedImports$(source$, required$.join("\n"), file$)
 }

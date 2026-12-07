@@ -271,6 +271,13 @@ async function main() {
             const input = source.types.find(type => type.id === fn.sourceTypeId), result = source.types.find(type => type.id === fn.resultTypeId);
             check(input && result, 'Actual source/result descriptors');
             check(fn.sql.startsWith('CREATE OR REPLACE FUNCTION ' + local(fn.name) + '(register_type ' + local(input.name)), 'Exact executable declaration/source context');
+            if (!before && input.kind === 'md_accumulation_register' && ['turnovers','balance_and_turnovers'].includes(fn.name)) {
+                check(fn.sql.includes('RETURNS TABLE (') && fn.sql.includes('LANGUAGE sql STABLE SECURITY INVOKER BEGIN ATOMIC'), 'Published table function with exact domains');
+                for (const suffix of ['receipt','expense','turnover',...(fn.name==='turnovers'?[]:['opening_balance','closing_balance'])])
+                    check(fn.sql.includes('"quantity_' + suffix + '$" "rq_quantity"'), 'Published stock amount '+suffix);
+                same(fn.signature, qualified(fn.name)+'('+qualified(input.name)+')','Qualified stock base overload');
+                return;
+            }
             check(fn.sql.includes('RETURNS SETOF ' + local(result.name) + ' LANGUAGE sql STABLE SECURITY INVOKER BEGIN ATOMIC '), 'Return type and SQL security/atomic body unchanged');
             check(fn.sql.includes(' FROM ' + local(input.name) + ' AS source WHERE source."active$" AND ('), 'Exact executable relation and active predicate');
             const expectedSignature = qualified(fn.name) + '(' + [qualified(input.name), ...parameters.map(parameter => qualified(parameter.typeName)),
@@ -281,16 +288,32 @@ async function main() {
                 check(fn.sql.includes('DISTINCT ON (source."item$")'), 'Slice dimension identity');
                 check(fn.sql.includes('ORDER BY source."item$", source."period$" ' + direction + ', source."recorder$" ' + direction + ', source."rn$" ' + direction), 'Slice complete tie ordering');
             } else {
-                check(fn.sql.includes('jsonb_populate_record(NULL::' + local(result.name)), 'Actual result record cast');
+                if (before) check(fn.sql.includes('jsonb_populate_record(NULL::' + local(result.name)), 'Actual result record cast');
+                else check(!fn.sql.includes('jsonb_populate_record') && fn.sql.includes('/*result_columns*/'), 'Direct typed result projection without jsonb_populate_record');
                 check(fn.sql.includes('::' + local('rq_quantity')), 'Actual signed resource type cast');
                 check(fn.sql.includes(' HAVING '), 'Nonzero result HAVING preserved');
                 if (fn.name === 'balance') {
-                    check(fn.sql.includes('sum(CASE WHEN source."is_debit$" THEN source."quantity$" ELSE -source."quantity$" END)'), 'Signed balance aggregate');
-                    if (!before) {
+                    if (before) {
+                        check(fn.sql.includes('sum(CASE WHEN source."is_debit$" THEN source."quantity$" ELSE -source."quantity$" END)'), 'Signed balance aggregate');
+                    } else {
+                        check(fn.sql.includes('sum(CASE WHEN source."is_debit$" THEN source."quantity$"::numeric ELSE -(source."quantity$"::numeric) END)'),
+                            'Signed balance aggregate widens operand to numeric before negation');
                         check(fn.sql.includes('a_register_balance_totals_eligible(') && fn.sql.includes('SELECT source.* FROM ' + local(result.name)),
                             'Compiled balance can read the maintained totals under equivalent policies');
-                        if (parameters.some(p => ['sys_timestamp','sys_register_boundary','sys_register_document_position'].includes(p.typeName)))
-                            check(fn.sql.includes('IS NULL AND a_register_balance_totals_eligible('), 'A dated balance uses visible movements');
+                        if (parameters.some(p => ['sys_timestamp','sys_register_boundary','sys_register_document_position'].includes(p.typeName))) {
+                            check(fn.sql.includes('WITH balance_eligible AS MATERIALIZED (')
+                                && fn.sql.includes('a_register_balance_prefer_tail(')
+                                && fn.sql.includes('at_ts IS NULL FROM balance_source) AND source."period$" = timestamp \'3999-11-01\'')
+                                && fn.sql.includes('THEN -(source."quantity$"::numeric) ELSE source."quantity$"::numeric END')
+                                && fn.sql.includes('FROM balance_source AS bs JOIN ')
+                                && fn.sql.includes('WHERE bs.at_ts IS NOT NULL AND NOT bs.use_tail'),
+                                'A dated balance chooses between totals-minus-tail and indexed forward movements via materialized eligibility and balance_source');
+                            if (parameters.some(p => p.typeName === 'sys_register_boundary')) {
+                                check(fn.sql.includes('(source."period$", source."recorder$") > (bs.at_ts, bs.rec_incl)')
+                                    && fn.sql.includes('(source."period$", source."recorder$") < (bs.at_ts, bs.rec_excl)'),
+                                    'A sys_register_boundary balance pushes strict > and < tuple comparisons into Index Cond');
+                            }
+                        }
                     }
                 }
                 else check(fn.sql.includes('sum(source."quantity$")'), 'Turnover aggregate');
@@ -321,8 +344,10 @@ async function main() {
                     check(sql.includes('."inclusive$", FALSE)'), 'Explicit boundary inclusivity ' + item.id);
                 }
                 if (item.id.includes('sys_register_document_position') || item.id === 'owner-first') {
-                    check(sql.includes("'00000000-0000-0000-0000-000000000000'::uuid"), 'Typed recorder zero normalization ' + item.id);
                     const recorder = source.attributes.find(field => field.name === 'recorder$');
+                    if (before) check(sql.includes("'00000000-0000-0000-0000-000000000000'::uuid"), 'Historical zero normalization ' + item.id);
+                    else check(sql.includes('a_register_recorder_value(') && sql.includes('NULL::' + local(recorder.typeName) + ', TRUE)'),
+                        'Document position requires a nonempty recorder of the published type ' + item.id);
                     check(sql.includes('::' + local(recorder.typeName)), 'Typed concrete recorder cast ' + item.id);
                 }
                 if (item.id.endsWith('-day') || item.id === 'turnovers-open-begin') check(sql.includes("date_trunc('day', source.\"period$\")") && sql.includes('THEN '), 'Day bucket and start clipping ' + item.id);
@@ -347,6 +372,8 @@ async function main() {
             check(changed.discriminatorName !== result.cases.find(item => item.id === 'balance-sys_register_boundary').functions[0].discriminatorName, 'Different conditions retain distinct shapes');
         }
         if (!before) {
+            const union = execute('fixture_rq_alpha', 'polymorphic');
+            check(union.checks.includes('Four joined virtual tables validate the recorder domain'), 'Polymorphic metadata, Save, document positions, navigation and joined virtual tables');
             same(outputs[0].base.map(fn => fn.sql), outputs[1].base.map(fn => fn.sql), 'Raw base SQL equal across selected schemas');
             same(outputs[0].cases.map(item => ({query:item.query,functions:item.functions.map(fn=>({sql:fn.sql,shape:fn.discriminatorName,source:fn.sourceTypeId,result:fn.resultTypeId}))})),
                 outputs[1].cases.map(item => ({query:item.query,functions:item.functions.map(fn=>({sql:fn.sql,shape:fn.discriminatorName,source:fn.sourceTypeId,result:fn.resultTypeId}))})), 'Raw query/function/shape output equal across schemas');

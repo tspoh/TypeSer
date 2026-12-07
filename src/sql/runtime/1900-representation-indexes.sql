@@ -4,6 +4,13 @@ CREATE OR REPLACE FUNCTION a_conf_validate_standard_fields(in_types jsonb) RETUR
 DECLARE
     missing_field record;
 BEGIN
+    IF EXISTS (
+        SELECT FROM jsonb_array_elements(in_types) t(body)
+        CROSS JOIN LATERAL jsonb_array_elements(t.body -> 'attributes') f(body)
+        JOIN jsonb_array_elements(in_types) target(body) ON target.body ->> 'id' = f.body ->> 'new_type'
+        WHERE t.body ->> 't_typ' = 't' AND f.body ->> 'id' IN ('-2','-3') AND target.body ->> 'new_base' = 'uuid'
+          AND target.body ->> 'typ' = 'md_string'
+    ) THEN RAISE EXCEPTION 'sys_uuid is unavailable for standard code$ and description$ fields'; END IF;
     FOR missing_field IN
         SELECT t.body ->> 'new_name' AS owner_name, required.field_name, required.field_id
         FROM jsonb_array_elements(in_types) t(body)
@@ -71,7 +78,7 @@ BEGIN
             RAISE EXCEPTION '%.%: scalar-only representation requires an ordinary String, Number, Boolean or Temporal field; role %, value type %',
                 invalid_field.owner_name, invalid_field.field_name, invalid_field.role, invalid_field.value_type;
         END IF;
-        IF invalid_field.value_type = 'md_string' AND NOT coalesce(
+        IF invalid_field.value_type = 'md_string' AND invalid_field.base IS DISTINCT FROM 'uuid' AND NOT coalesce(
             substring(invalid_field.base FROM '^varchar\(([0-9]+)\)$')::integer BETWEEN 1 AND 1024, false) THEN
             RAISE EXCEPTION '%.%: representation string must have length between 1 and 1024; found %',
                 invalid_field.owner_name, invalid_field.field_name, invalid_field.base;
@@ -89,7 +96,7 @@ BEGIN
                    ('md_boolean','md_number','md_string','md_temporal','md_scalar_ref_union','md_shared_scalar'), false) OR
                target.body ->> 'typ' = 'md_shared_scalar' AND (f.body ->> 'indexing' <> 'Yes' OR
                    NOT EXISTS (SELECT FROM a_solution_scalar s WHERE s.type_id = target.body ->> 'id' AND s.index_method IS NOT NULL)) OR
-               target.body ->> 'typ' = 'md_string' AND NOT coalesce(
+               target.body ->> 'typ' = 'md_string' AND target.body ->> 'new_base' IS DISTINCT FROM 'uuid' AND NOT coalesce(
                    substring(target.body ->> 'new_base' FROM '^varchar\(([0-9]+)\)$')::integer * 12 + 48 <=
                    least(2400,current_setting('block_size')::integer/3-256), false))
     LOOP
@@ -99,7 +106,8 @@ BEGIN
         WITH types AS (SELECT value AS body FROM jsonb_array_elements(in_types)), fields AS (
             SELECT t.body ->> 'new_name' AS owner_name, f.body ->> 'new_name' AS field_name,
                 CASE target.body ->> 'typ'
-                    WHEN 'md_string' THEN substring(target.body ->> 'new_base' FROM '^varchar\(([0-9]+)\)$')::integer * 12 + 16
+                    WHEN 'md_string' THEN CASE WHEN target.body ->> 'new_base' = 'uuid' THEN 24
+                        ELSE substring(target.body ->> 'new_base' FROM '^varchar\(([0-9]+)\)$')::integer * 12 + 16 END
                     WHEN 'md_boolean' THEN 9
                     WHEN 'md_temporal' THEN 16
                     WHEN 'md_number' THEN CASE WHEN target.body ->> 'new_base' = 'integer' THEN 12
@@ -166,6 +174,7 @@ DECLARE
     key_type text;
     index_mode text;
     is_representation boolean;
+    family_union boolean;
     key_bytes integer;
     total_bytes integer;
     key_count integer;
@@ -226,8 +235,13 @@ BEGIN
                 END IF;
                 CONTINUE;
             END IF;
+            family_union := field.field_type_typ = 'md_scalar_ref_union' AND EXISTS (
+                SELECT FROM a_type_field_map branch JOIN a_type_map target ON target.id = branch.field_type_id
+                WHERE branch.owner_id = field.field_type_id AND branch.field_id = 'r' AND target.reference_family
+            );
             IF field.field_type_typ = 'md_scalar_ref_union' AND EXISTS (
                 SELECT 1 FROM a_type_field_map branch WHERE branch.owner_id = field.field_type_id
+                AND NOT (family_union AND branch.field_id = 's' AND a_conf_representation_key_bytes(branch.field_type_id) IS NULL)
                 AND (a_conf_representation_key_bytes(branch.field_type_id) IS NULL OR
                      a_conf_representation_key_bytes(branch.field_type_id) + 32 > least(2400,max_bytes))
             ) THEN
@@ -246,14 +260,17 @@ BEGIN
                      WHERE fm.owner_id = field.field_type_id AND fm.field_id = family;
                 END IF;
                 key_bytes := a_conf_representation_key_bytes(key_type);
-                IF key_bytes IS NULL OR key_bytes + 32 > least(2400, max_bytes) THEN
+                -- SP-GiST can split an unbounded text key. Its branch has no ordered B-tree.
+                IF (key_bytes IS NULL AND NOT (family_union AND family = 's')) OR key_bytes + 32 > least(2400, max_bytes) THEN
                     IF field.indexing IN ('Yes','WithAdditionalOrdering') THEN
                         RAISE EXCEPTION '%.%: declared type is too large or unbounded for indexing', owner.type_name, field.field_name;
                     END IF;
                     CONTINUE;
                 END IF;
                 keys := keys || jsonb_build_array(jsonb_build_object(
-                    'id', field.field_id || '_' || family, 'expr', value_plan ->> family,
+                    'id', field.field_id || '_' || family,
+                    'expr', CASE WHEN family = 's' AND value_plan ? 'uuid' THEN value_plan ->> 'uuid' ELSE value_plan ->> family END,
+                    'prefix_expr', CASE WHEN family = 's' THEN value_plan ->> 's' END,
                     'rank', value_plan ->> 'rank', 'family', family,
                     'mode', index_mode, 'representation', is_representation,
                     'native', field.field_type_typ <> 'md_scalar_ref_union',
@@ -267,7 +284,7 @@ BEGIN
                 specs := specs || jsonb_build_array(jsonb_build_object(
                     'name', 'a_repr_' || owner.id || '_' || (key ->> 'id') || '_prefix',
                     'table', owner.type_name, 'method', 'spgist',
-                    'keys', '(' || (key ->> 'expr') || ')'));
+                    'keys', '(' || (key ->> 'prefix_expr') || ')'));
             END IF;
             key_bytes := (key ->> 'bytes')::integer;
             IF key_bytes IS NULL OR key_bytes > max_bytes THEN CONTINUE; END IF;

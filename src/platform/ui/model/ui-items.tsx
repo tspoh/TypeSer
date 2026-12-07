@@ -1,6 +1,7 @@
 import {formItemLayout$} from "src/platform/ui/group/group-usual/group-layout"
 import buttonStyles from "src/platform/ui/common/buttons.module.css"
 import {allowsAction$, typeAllows$} from "src/platform/runtime/live-capabilities"
+import {invalidateUI} from "src/platform/runtime/globals"
 import {isSubtype$} from "src/platform/core/utils"
 import type {ChoiceFixedInput$, ChoiceLinkInput$} from "src/platform/types/choice-parameters";
 import type {attr_table_wrapper} from "src/platform/metadata/tree-wrappers";
@@ -147,6 +148,9 @@ import {
 import {STORE_PATH} from "src/platform/core/constants";
 import {MaterializedTreeJSX} from "src/platform/ui/tree/tree";
 import {MaterializedFieldInputJSX} from "src/platform/ui/field/field-input/FieldInputJSX";
+export {sys_standard_period, sys_standard_period_variant, resolveStandardPeriod$, shiftStandardPeriod$, formatStandardPeriod$} from "src/platform/ui/field/field-period/standard-period";
+import {MaterializedFieldRadioJSX} from "src/platform/ui/field/field-radio/FieldRadioJSX";
+import {MaterializedFieldPeriodJSX} from "src/platform/ui/field/field-period/FieldPeriodJSX";
 import {MaterializedFieldCheckBoxJSX} from "src/platform/ui/field/field-check-box/FieldCheckBoxJSX";
 import {FormLabelJSX, formItemFontStyle$} from "src/platform/ui/field/form-label/FormLabelJSX";
 import {FormGroupUsualJSX} from "src/platform/ui/group/group-usual/FormGroupUsualJSX";
@@ -211,7 +215,7 @@ export class sys_ui_f_item extends md_object_with_empty {
             horizontal_align$: {role: attr_memory, type: ui_enum_item_horizontal_location},
             vertical_align$: {role: attr_memory, type: ui_enum_item_vertical_align},
             title_location$: {role: attr_memory, type: ui_enum_form_item_title_location},
-            vertical_align_in_group$: {role: attr_memory, type: ui_enum_item_vertical_align}, visible$: {role: attr_scalar_ref_union, type: sys_bool_null}, horizontal_align_in_group$: {role: attr_memory, type: ui_enum_item_horizontal_location}, enabled$: {role: attr_scalar_ref_union, type: sys_bool_null}, title$: {role: attr_scalar, type: sys_string}, name$: {role: attr_scalar, type: sys_string}, settings_identity$: {role: attr_scalar, type: sys_string}, tooltip_representation$: {role: attr_memory, type: ui_enum_tooltip_representation}, tooltip$: {role: attr_scalar, type: sys_string}, extended_tooltip$: {role: attr_scalar, type: sys_todo}, display_importance$: {role: attr_memory, type: ui_enum_display_importance}} as const satisfies SpecFields<Sys_ui_f_item>),
+            vertical_align_in_group$: {role: attr_memory, type: ui_enum_item_vertical_align}, visible$: {role: attr_scalar_ref_union, type: sys_bool_null}, horizontal_align_in_group$: {role: attr_memory, type: ui_enum_item_horizontal_location}, enabled$: {role: attr_scalar_ref_union, type: sys_bool_null}, title$: {role: attr_scalar, type: sys_string}, name$: {role: attr_scalar, type: sys_string}, settings_identity$: {role: attr_scalar, type: sys_string}, tooltip_representation$: {role: attr_memory, type: ui_enum_tooltip_representation}, tooltip$: {role: attr_scalar, type: sys_string}, extended_tooltip$: {role: attr_scalar, type: sys_string}, display_importance$: {role: attr_memory, type: ui_enum_display_importance}} as const satisfies SpecFields<Sys_ui_f_item>),
     } as const satisfies MdModelClassSpec<Sys_ui_f_item>)
 }
 
@@ -629,6 +633,8 @@ export function skipOnDataEntry$(item$: {skip_on_input$?: U<Sys_bool_null>; warn
 
 export type Sys_ui_f_field = typeof sys_ui_f_field
 export class sys_ui_f_field extends sys_ui_f_item {
+    declare password_mode$: U<Sys_bool_null>
+    declare mark_negatives$: U<Sys_bool_null>
     declare sort_interaction_$?: import("src/platform/ui/contracts/ui-interaction").UiTreePressTarget$<HTMLButtonElement>
 
     declare use_always$: boolean
@@ -682,7 +688,7 @@ export class sys_ui_f_field extends sys_ui_f_item {
     declare footer_font$: sys_ui_font
     static spec_$ = /* @__PURE__ */ registerType(this, {
         staticFieldValues$: () => ({description$: "Form Field"} as const satisfies SpecStatic<Sys_ui_f_field>),
-        instanceFields$: () => ({width$: {role: attr_scalar, type: sys_integer, code$: 2}, horizontal_stretch$: {role: attr_scalar_ref_union, type: sys_bool_null, code$: 3}, use_always$: {role: attr_scalar, type: sys_bool, code$: 1}, choice_parameters$: {role: attr_unknown, type: null}, choice_parameter_links$: {role: attr_unknown, type: null}, html_id$: {role: attr_scalar, type: sys_string}, custom_table_cell$: {role: attr_unknown, type: null}, auto_cell_height$: {role: attr_scalar_ref_union, type: sys_bool_null}, auto_width_in_table$: {role: attr_scalar_ref_union, type: sys_bool_null}, default_item$: {role: attr_scalar_ref_union, type: sys_bool_null}, cell_hyperlink_display_variant$: {role: attr_scalar, type: sys_todo}, type$: {role: attr_memory, type: ui_enum_form_field_type}, cell_hyperlink$: {role: attr_scalar_ref_union, type: sys_bool_null}, footer_horizontal_align$: {role: attr_memory, type: ui_enum_item_horizontal_location}, header_horizontal_align$: {role: attr_memory, type: ui_enum_item_horizontal_location}, context_menu$: {role: attr_scalar, type: sys_todo}, cell_mark$: {role: attr_scalar, type: sys_todo}, show_in_card$: {role: attr_scalar_ref_union, type: sys_bool_null}, show_in_footer$: {role: attr_scalar_ref_union, type: sys_bool_null}, show_in_header$: {role: attr_scalar_ref_union, type: sys_bool_null}, show_title_in_card$: {role: attr_scalar_ref_union, type: sys_bool_null}, cell_hyperlink_representation$: {role: attr_scalar, type: sys_todo}, warning_on_edit_representation$: {role: attr_memory, type: ui_enum_warning_on_edit_representation}, appearance_in_card$: {role: attr_memory, type: ui_enum_appearance_variant_in_card}, on_main_server_unavalable_behavior$: {role: attr_memory, type: ui_enum_on_main_server_unavalable_behavior}, warning_on_edit$: {role: attr_scalar, type: sys_string}, skip_on_input$: {role: attr_scalar_ref_union, type: sys_bool_null}, data_path$: {role: attr_data_path, type: sys_string}, footer_data_path$: {role: attr_data_path, type: sys_string}, edit_mode$: {role: attr_memory, type: ui_enum_column_edit_mode}, table$: {role: attr_scalar, type: sys_todo}, footer_text$: {role: attr_scalar, type: sys_string}, read_only$: {role: attr_scalar_ref_union, type: sys_bool_null}, fixing_in_table$: {role: attr_memory, type: ui_enum_fixing_in_table}, fix_in_card$: {role: attr_scalar_ref_union, type: sys_bool_null}, width_in_card$: {role: attr_scalar, type: sys_integer}, footer_picture$: {role: attr_memory, type: sys_ui_picture}, header_picture$: {role: attr_memory, type: sys_ui_picture}, type_restriction$: {role: attr_type, type: md_root}, shortcut$: {role: attr_memory, type: sys_ui_shortcut}, title_text_color$: {role: attr_memory, type: sys_ui_color}, footer_text_color$: {role: attr_memory, type: sys_ui_color}, title_back_color$: {role: attr_memory, type: sys_ui_color}, footer_back_color$: {role: attr_memory, type: sys_ui_color}, title_font$: {role: attr_memory, type: sys_ui_font}, footer_font$: {role: attr_memory, type: sys_ui_font}} as const satisfies SpecFields<Sys_ui_f_field>),
+        instanceFields$: () => ({password_mode$: {role: attr_scalar_ref_union, type: sys_bool_null}, mark_negatives$: {role: attr_scalar_ref_union, type: sys_bool_null}, width$: {role: attr_scalar, type: sys_integer, code$: 2}, horizontal_stretch$: {role: attr_scalar_ref_union, type: sys_bool_null, code$: 3}, use_always$: {role: attr_scalar, type: sys_bool, code$: 1}, choice_parameters$: {role: attr_unknown, type: null}, choice_parameter_links$: {role: attr_unknown, type: null}, html_id$: {role: attr_scalar, type: sys_string}, custom_table_cell$: {role: attr_unknown, type: null}, auto_cell_height$: {role: attr_scalar_ref_union, type: sys_bool_null}, auto_width_in_table$: {role: attr_scalar_ref_union, type: sys_bool_null}, default_item$: {role: attr_scalar_ref_union, type: sys_bool_null}, cell_hyperlink_display_variant$: {role: attr_scalar, type: sys_todo}, type$: {role: attr_memory, type: ui_enum_form_field_type}, cell_hyperlink$: {role: attr_scalar_ref_union, type: sys_bool_null}, footer_horizontal_align$: {role: attr_memory, type: ui_enum_item_horizontal_location}, header_horizontal_align$: {role: attr_memory, type: ui_enum_item_horizontal_location}, context_menu$: {role: attr_scalar, type: sys_todo}, cell_mark$: {role: attr_scalar, type: sys_todo}, show_in_card$: {role: attr_scalar_ref_union, type: sys_bool_null}, show_in_footer$: {role: attr_scalar_ref_union, type: sys_bool_null}, show_in_header$: {role: attr_scalar_ref_union, type: sys_bool_null}, show_title_in_card$: {role: attr_scalar_ref_union, type: sys_bool_null}, cell_hyperlink_representation$: {role: attr_scalar, type: sys_todo}, warning_on_edit_representation$: {role: attr_memory, type: ui_enum_warning_on_edit_representation}, appearance_in_card$: {role: attr_memory, type: ui_enum_appearance_variant_in_card}, on_main_server_unavalable_behavior$: {role: attr_memory, type: ui_enum_on_main_server_unavalable_behavior}, warning_on_edit$: {role: attr_scalar, type: sys_string}, skip_on_input$: {role: attr_scalar_ref_union, type: sys_bool_null}, data_path$: {role: attr_data_path, type: sys_string}, footer_data_path$: {role: attr_data_path, type: sys_string}, edit_mode$: {role: attr_memory, type: ui_enum_column_edit_mode}, table$: {role: attr_scalar, type: sys_todo}, footer_text$: {role: attr_scalar, type: sys_string}, read_only$: {role: attr_scalar_ref_union, type: sys_bool_null}, fixing_in_table$: {role: attr_memory, type: ui_enum_fixing_in_table}, fix_in_card$: {role: attr_scalar_ref_union, type: sys_bool_null}, width_in_card$: {role: attr_scalar, type: sys_integer}, footer_picture$: {role: attr_memory, type: sys_ui_picture}, header_picture$: {role: attr_memory, type: sys_ui_picture}, type_restriction$: {role: attr_type, type: md_root}, shortcut$: {role: attr_memory, type: sys_ui_shortcut}, title_text_color$: {role: attr_memory, type: sys_ui_color}, footer_text_color$: {role: attr_memory, type: sys_ui_color}, title_back_color$: {role: attr_memory, type: sys_ui_color}, footer_back_color$: {role: attr_memory, type: sys_ui_color}, title_font$: {role: attr_memory, type: sys_ui_font}, footer_font$: {role: attr_memory, type: sys_ui_font}} as const satisfies SpecFields<Sys_ui_f_field>),
     } as const satisfies MdModelClassSpec<Sys_ui_f_field>)
 
     render$(): ReactNode { return null }
@@ -740,7 +746,6 @@ export class sys_ui_f_field_input extends sys_ui_f_field {
     declare quick_choice$: U<Sys_bool_null>
     declare choose_type$: U<Sys_bool_null>
     declare selected_text$: string
-    declare mark_negatives$: U<Sys_bool_null>
 
     declare choice_list_height$: number
     declare multiple_values_hyperlink$: U<Sys_bool_null>
@@ -778,7 +783,6 @@ export class sys_ui_f_field_input extends sys_ui_f_field {
     declare text_edit$: U<Sys_bool_null>
     declare time_choice_mode$: string //todo
     declare list_choice_mode$: U<Sys_bool_null>
-    declare password_mode$: U<Sys_bool_null>
 
     declare type_link$: string //todo
     declare choice_list$: RuntimeAttrTable<value_list_item_any>
@@ -814,7 +818,7 @@ export class sys_ui_f_field_input extends sys_ui_f_field {
     declare on_screen_keyboard_return_key_text$: ui_enum_on_screen_keyboard_return_key_text
     static spec_$ = /* @__PURE__ */ registerType(this, {
         staticFieldValues$: () => ({description$: "Form Field Text Box"} as const satisfies SpecStatic<Sys_ui_f_field_input>),
-        instanceFields$: () => ({auto_complete$: {role: attr_event, type: null, code$: 6}, on_choice_processing$: {role: attr_event, type: null, code$: 7}, auto_choice_incomplete$: {role: attr_scalar_ref_union, type: sys_bool_null}, auto_max_width$: {role: attr_scalar_ref_union, type: sys_bool_null, code$: 4}, auto_mark_incomplete$: {role: attr_scalar_ref_union, type: sys_bool_null}, auto_show_clear_button$: {role: attr_scalar_ref_union, type: sys_bool_null}, wrap$: {role: attr_scalar_ref_union, type: sys_bool_null}, quick_choice$: {role: attr_scalar_ref_union, type: sys_bool_null}, choose_type$: {role: attr_scalar_ref_union, type: sys_bool_null}, selected_text$: {role: attr_scalar, type: sys_string}, mark_negatives$: {role: attr_scalar_ref_union, type: sys_bool_null}, choice_list_height$: {role: attr_scalar, type: sys_integer}, multiple_values_hyperlink$: {role: attr_scalar_ref_union, type: sys_bool_null}, choice_button_title$: {role: attr_scalar, type: sys_string}, choice_button$: {role: attr_scalar_ref_union, type: sys_bool_null}, drop_list_button$: {role: attr_scalar_ref_union, type: sys_bool_null}, open_button$: {role: attr_scalar_ref_union, type: sys_bool_null}, clear_button$: {role: attr_scalar_ref_union, type: sys_bool_null}, spin_button$: {role: attr_scalar_ref_union, type: sys_bool_null}, create_button$: {role: attr_scalar_ref_union, type: sys_bool_null}, choice_list_button$: {role: attr_scalar_ref_union, type: sys_bool_null}, max_width$: {role: attr_scalar, type: sys_integer, code$: 3}, max_value$: {role: attr_scalar, type: sys_integer}, mask$: {role: attr_scalar, type: sys_string}, min_value$: {role: attr_scalar, type: sys_integer}, multi_line$: {role: attr_scalar_ref_union, type: sys_bool_null}, mark_incomplete$: {role: attr_scalar_ref_union, type: sys_bool_null}, mark_required_complete$: {role: attr_scalar_ref_union, type: sys_bool_null}, show_check_boxes_in_drop_list_when_input_multiple_values$: {role: attr_scalar_ref_union, type: sys_bool_null}, auto_fill_hint$: {role: attr_scalar, type: sys_string}, input_hint$: {role: attr_scalar, type: sys_string}, drop_list_hint$: {role: attr_scalar, type: sys_string}, multiple_value_value_data_path$: {role: attr_data_path, type: sys_string}, multiple_value_picture_data_path$: {role: attr_data_path, type: sys_string}, multiple_value_presentation_data_path$: {role: attr_data_path, type: sys_string}, text_size$: {role: attr_scalar, type: sys_integer}, allow_input_empty_multiple_values$: {role: attr_scalar_ref_union, type: sys_bool_null}, allow_multiple_values_duplicates$: {role: attr_scalar_ref_union, type: sys_bool_null}, type_domain_enabled$: {role: attr_scalar_ref_union, type: sys_bool_null}, horizontal_stretch$: {role: attr_scalar_ref_union, type: sys_bool_null, code$: 5}, extended_edit$: {role: attr_scalar_ref_union, type: sys_bool_null}, multiple_values_extended_edit$: {role: attr_scalar_ref_union, type: sys_bool_null}, text_edit$: {role: attr_scalar_ref_union, type: sys_bool_null}, time_choice_mode$: {role: attr_scalar, type: sys_todo}, list_choice_mode$: {role: attr_scalar_ref_union, type: sys_bool_null}, password_mode$: {role: attr_scalar_ref_union, type: sys_bool_null}, type_link$: {role: attr_scalar, type: sys_todo}, choice_list$: {role: attr_table, type: value_list_item_any}, multiple_value_picture_shape$: {role: attr_scalar, type: sys_todo}, choice_form$: {role: attr_scalar, type: sys_string}, format$: {role: attr_scalar, type: sys_string}, edit_format$: {role: attr_scalar, type: sys_string}, width$: {role: attr_scalar, type: sys_integer, code$: 1}, drop_list_width$: {role: attr_scalar, type: sys_integer}, available_types$: {role: attr_type_list, type: md_root}, picture$: {role: attr_memory, type: sys_ui_picture}, choice_button_picture$: {role: attr_memory, type: sys_ui_picture}, multiple_values_picture$: {role: attr_memory, type: sys_ui_picture}, border_color$: {role: attr_memory, type: sys_ui_color}, text_color$: {role: attr_memory, type: sys_ui_color}, multiple_values_text_color$: {role: attr_memory, type: sys_ui_color}, back_color$: {role: attr_memory, type: sys_ui_color}, multiple_values_back_color$: {role: attr_memory, type: sys_ui_color}, font$: {role: attr_memory, type: sys_ui_font, code$: 2}, multiple_values_font$: {role: attr_memory, type: sys_ui_font}, multiple_value_picture_size$: {role: attr_memory, type: ui_enum_picture_size}, auto_capitalization_on_text_input$: {role: attr_memory, type: ui_enum_auto_capitalization_on_text_input}, auto_correction_on_text_input$: {role: attr_memory, type: ui_enum_auto_correction_on_text_input}, auto_show_open_button$: {role: attr_memory, type: ui_enum_auto_show_open_button_mode}, height_control_variant$: {role: attr_memory, type: ui_enum_item_height_control_variant}, choice_folders_and_items$: {role: attr_memory, type: ui_enum_folders_and_items}, choice_history_on_input$: {role: attr_memory, type: ui_enum_choice_history_on_input}, edit_text_update$: {role: attr_memory, type: ui_enum_edit_text_update}, choice_button_representation$: {role: attr_memory, type: ui_enum_choice_button_representation}, spell_checking_on_text_input$: {role: attr_memory, type: ui_enum_spell_checking_on_text_input}, incomplete_choice_mode$: {role: attr_memory, type: ui_enum_incomplete_choice_mode}, special_text_input_mode$: {role: attr_memory, type: ui_enum_special_text_input_mode}, on_screen_keyboard_return_key_text$: {role: attr_memory, type: ui_enum_on_screen_keyboard_return_key_text}} as const satisfies SpecFields<Sys_ui_f_field_input>),
+        instanceFields$: () => ({auto_complete$: {role: attr_event, type: null, code$: 6}, on_choice_processing$: {role: attr_event, type: null, code$: 7}, auto_choice_incomplete$: {role: attr_scalar_ref_union, type: sys_bool_null}, auto_max_width$: {role: attr_scalar_ref_union, type: sys_bool_null, code$: 4}, auto_mark_incomplete$: {role: attr_scalar_ref_union, type: sys_bool_null}, auto_show_clear_button$: {role: attr_scalar_ref_union, type: sys_bool_null}, wrap$: {role: attr_scalar_ref_union, type: sys_bool_null}, quick_choice$: {role: attr_scalar_ref_union, type: sys_bool_null}, choose_type$: {role: attr_scalar_ref_union, type: sys_bool_null}, selected_text$: {role: attr_scalar, type: sys_string}, choice_list_height$: {role: attr_scalar, type: sys_integer}, multiple_values_hyperlink$: {role: attr_scalar_ref_union, type: sys_bool_null}, choice_button_title$: {role: attr_scalar, type: sys_string}, choice_button$: {role: attr_scalar_ref_union, type: sys_bool_null}, drop_list_button$: {role: attr_scalar_ref_union, type: sys_bool_null}, open_button$: {role: attr_scalar_ref_union, type: sys_bool_null}, clear_button$: {role: attr_scalar_ref_union, type: sys_bool_null}, spin_button$: {role: attr_scalar_ref_union, type: sys_bool_null}, create_button$: {role: attr_scalar_ref_union, type: sys_bool_null}, choice_list_button$: {role: attr_scalar_ref_union, type: sys_bool_null}, max_width$: {role: attr_scalar, type: sys_integer, code$: 3}, max_value$: {role: attr_scalar, type: sys_integer}, mask$: {role: attr_scalar, type: sys_string}, min_value$: {role: attr_scalar, type: sys_integer}, multi_line$: {role: attr_scalar_ref_union, type: sys_bool_null}, mark_incomplete$: {role: attr_scalar_ref_union, type: sys_bool_null}, mark_required_complete$: {role: attr_scalar_ref_union, type: sys_bool_null}, show_check_boxes_in_drop_list_when_input_multiple_values$: {role: attr_scalar_ref_union, type: sys_bool_null}, auto_fill_hint$: {role: attr_scalar, type: sys_string}, input_hint$: {role: attr_scalar, type: sys_string}, drop_list_hint$: {role: attr_scalar, type: sys_string}, multiple_value_value_data_path$: {role: attr_data_path, type: sys_string}, multiple_value_picture_data_path$: {role: attr_data_path, type: sys_string}, multiple_value_presentation_data_path$: {role: attr_data_path, type: sys_string}, text_size$: {role: attr_scalar, type: sys_integer}, allow_input_empty_multiple_values$: {role: attr_scalar_ref_union, type: sys_bool_null}, allow_multiple_values_duplicates$: {role: attr_scalar_ref_union, type: sys_bool_null}, type_domain_enabled$: {role: attr_scalar_ref_union, type: sys_bool_null}, horizontal_stretch$: {role: attr_scalar_ref_union, type: sys_bool_null, code$: 5}, extended_edit$: {role: attr_scalar_ref_union, type: sys_bool_null}, multiple_values_extended_edit$: {role: attr_scalar_ref_union, type: sys_bool_null}, text_edit$: {role: attr_scalar_ref_union, type: sys_bool_null}, time_choice_mode$: {role: attr_scalar, type: sys_todo}, list_choice_mode$: {role: attr_scalar_ref_union, type: sys_bool_null}, type_link$: {role: attr_scalar, type: sys_todo}, choice_list$: {role: attr_table, type: value_list_item_any}, multiple_value_picture_shape$: {role: attr_scalar, type: sys_todo}, choice_form$: {role: attr_scalar, type: sys_string}, format$: {role: attr_scalar, type: sys_string}, edit_format$: {role: attr_scalar, type: sys_string}, width$: {role: attr_scalar, type: sys_integer, code$: 1}, drop_list_width$: {role: attr_scalar, type: sys_integer}, available_types$: {role: attr_type_list, type: md_root}, picture$: {role: attr_memory, type: sys_ui_picture}, choice_button_picture$: {role: attr_memory, type: sys_ui_picture}, multiple_values_picture$: {role: attr_memory, type: sys_ui_picture}, border_color$: {role: attr_memory, type: sys_ui_color}, text_color$: {role: attr_memory, type: sys_ui_color}, multiple_values_text_color$: {role: attr_memory, type: sys_ui_color}, back_color$: {role: attr_memory, type: sys_ui_color}, multiple_values_back_color$: {role: attr_memory, type: sys_ui_color}, font$: {role: attr_memory, type: sys_ui_font, code$: 2}, multiple_values_font$: {role: attr_memory, type: sys_ui_font}, multiple_value_picture_size$: {role: attr_memory, type: ui_enum_picture_size}, auto_capitalization_on_text_input$: {role: attr_memory, type: ui_enum_auto_capitalization_on_text_input}, auto_correction_on_text_input$: {role: attr_memory, type: ui_enum_auto_correction_on_text_input}, auto_show_open_button$: {role: attr_memory, type: ui_enum_auto_show_open_button_mode}, height_control_variant$: {role: attr_memory, type: ui_enum_item_height_control_variant}, choice_folders_and_items$: {role: attr_memory, type: ui_enum_folders_and_items}, choice_history_on_input$: {role: attr_memory, type: ui_enum_choice_history_on_input}, edit_text_update$: {role: attr_memory, type: ui_enum_edit_text_update}, choice_button_representation$: {role: attr_memory, type: ui_enum_choice_button_representation}, spell_checking_on_text_input$: {role: attr_memory, type: ui_enum_spell_checking_on_text_input}, incomplete_choice_mode$: {role: attr_memory, type: ui_enum_incomplete_choice_mode}, special_text_input_mode$: {role: attr_memory, type: ui_enum_special_text_input_mode}, on_screen_keyboard_return_key_text$: {role: attr_memory, type: ui_enum_on_screen_keyboard_return_key_text}} as const satisfies SpecFields<Sys_ui_f_field_input>),
     } as const satisfies MdModelClassSpec<Sys_ui_f_field_input>)
 
     render$() {
@@ -835,14 +839,13 @@ export class sys_ui_f_field_input extends sys_ui_f_field {
 
 export type Sys_ui_f_field_label = typeof sys_ui_f_field_label
 export class sys_ui_f_field_label extends sys_ui_f_field {
+    declare formatted_value$?: import("src/platform/ui/field/decoration/formatted-string").FormattedString$
     declare markdown$: U<Sys_bool_null>
 
-    declare mark_negatives$: U<Sys_bool_null>
 
     declare hyperlink$: U<Sys_bool_null>
     declare use_copy$: U<Sys_bool_null>
 
-    declare password_mode$: U<Sys_bool_null>
     declare format$: string
 
     declare border$: sys_ui_border
@@ -852,7 +855,7 @@ export class sys_ui_f_field_label extends sys_ui_f_field {
 
     static spec_$ = /* @__PURE__ */ registerType(this, {
         staticFieldValues$: () => ({description$: "Form Field Label"} as const satisfies SpecStatic<Sys_ui_f_field_label>),
-        instanceFields$: () => ({markdown$: {role: attr_scalar_ref_union, type: sys_bool_null, code$: 3}, mark_negatives$: {role: attr_scalar_ref_union, type: sys_bool_null}, hyperlink$: {role: attr_scalar_ref_union, type: sys_bool_null}, use_copy$: {role: attr_scalar_ref_union, type: sys_bool_null}, password_mode$: {role: attr_scalar_ref_union, type: sys_bool_null}, format$: {role: attr_scalar, type: sys_string}, width$: {role: attr_scalar, type: sys_integer, code$: 1}, border$: {role: attr_memory, type: sys_ui_border}, border_color$: {role: attr_memory, type: sys_ui_color}, text_color$: {role: attr_memory, type: sys_ui_color}, back_color$: {role: attr_memory, type: sys_ui_color}, font$: {role: attr_memory, type: sys_ui_font, code$: 2}} as const satisfies SpecFields<Sys_ui_f_field_label>),
+        instanceFields$: () => ({formatted_value$: {role: attr_unknown, type: null}, markdown$: {role: attr_scalar_ref_union, type: sys_bool_null, code$: 3}, hyperlink$: {role: attr_scalar_ref_union, type: sys_bool_null}, use_copy$: {role: attr_scalar_ref_union, type: sys_bool_null}, format$: {role: attr_scalar, type: sys_string}, width$: {role: attr_scalar, type: sys_integer, code$: 1}, border$: {role: attr_memory, type: sys_ui_border}, border_color$: {role: attr_memory, type: sys_ui_color}, text_color$: {role: attr_memory, type: sys_ui_color}, back_color$: {role: attr_memory, type: sys_ui_color}, font$: {role: attr_memory, type: sys_ui_font, code$: 2}} as const satisfies SpecFields<Sys_ui_f_field_label>),
     } as const satisfies MdModelClassSpec<Sys_ui_f_field_label>)
 
     render$() {
@@ -912,7 +915,7 @@ export class sys_ui_f_field_radio extends sys_ui_f_field {
     declare columns_count$: number
     declare equal_columns_width$: U<Sys_bool_null>
 
-    declare choice_list$: string //todo
+    declare choice_list$: RuntimeAttrTable<value_list_item_any>
     declare item_width$: number
     declare border_color$: sys_ui_color
     declare text_color$: sys_ui_color
@@ -924,8 +927,10 @@ export class sys_ui_f_field_radio extends sys_ui_f_field {
 
     static spec_$ = /* @__PURE__ */ registerType(this, {
         staticFieldValues$: () => ({description$: "Form Field Radio Button"} as const satisfies SpecStatic<Sys_ui_f_field_radio>),
-        instanceFields$: () => ({item_title_height$: {role: attr_scalar, type: sys_integer}, item_height$: {role: attr_scalar, type: sys_integer}, columns_count$: {role: attr_scalar, type: sys_integer}, equal_columns_width$: {role: attr_scalar_ref_union, type: sys_bool_null}, choice_list$: {role: attr_scalar, type: sys_todo}, item_width$: {role: attr_scalar, type: sys_integer}, border_color$: {role: attr_memory, type: sys_ui_color}, text_color$: {role: attr_memory, type: sys_ui_color}, back_color$: {role: attr_memory, type: sys_ui_color}, radio_button_variant$: {role: attr_memory, type: ui_enum_radio_button_variant}, tumbler_representation$: {role: attr_memory, type: ui_enum_tumbler_representation}, orientation$: {role: attr_memory, type: ui_enum_orientation}} as const satisfies SpecFields<Sys_ui_f_field_radio>),
+        instanceFields$: () => ({item_title_height$: {role: attr_scalar, type: sys_integer}, item_height$: {role: attr_scalar, type: sys_integer}, columns_count$: {role: attr_scalar, type: sys_integer}, equal_columns_width$: {role: attr_scalar_ref_union, type: sys_bool_null}, choice_list$: {role: attr_table, type: value_list_item_any}, item_width$: {role: attr_scalar, type: sys_integer}, border_color$: {role: attr_memory, type: sys_ui_color}, text_color$: {role: attr_memory, type: sys_ui_color}, back_color$: {role: attr_memory, type: sys_ui_color}, radio_button_variant$: {role: attr_memory, type: ui_enum_radio_button_variant}, tumbler_representation$: {role: attr_memory, type: ui_enum_tumbler_representation}, orientation$: {role: attr_memory, type: ui_enum_orientation}} as const satisfies SpecFields<Sys_ui_f_field_radio>),
     } as const satisfies MdModelClassSpec<Sys_ui_f_field_radio>)
+
+    render$() { return <MaterializedFieldRadioJSX item$={this}/> }
 }
 
 export type Sys_ui_f_field_check_box = typeof sys_ui_f_field_check_box
@@ -963,6 +968,8 @@ export class sys_ui_f_field_period extends sys_ui_f_field {
         staticFieldValues$: () => ({description$: "Form Field Period"} as const satisfies SpecStatic<Sys_ui_f_field_period>),
         instanceFields$: () => ({border$: {role: attr_memory, type: sys_ui_border}, border_color$: {role: attr_memory, type: sys_ui_color}} as const satisfies SpecFields<Sys_ui_f_field_period>),
     } as const satisfies MdModelClassSpec<Sys_ui_f_field_period>)
+
+    render$() { return <MaterializedFieldPeriodJSX item$={this}/> }
 }
 
 // Geometry reads descendant settings during React layout. Register those same dependencies
@@ -982,6 +989,19 @@ function dependOnGroupLayout$(owner$: RuntimeItem<any>, container$: sys_ui_f_ite
 export type Sys_ui_f_group_usual = typeof sys_ui_f_group_usual
 export class sys_ui_f_group_usual extends sys_ui_f_group {
     declare keep_mounted_when_hidden_$?: boolean
+    /** Runtime popover visibility managed by FormGroupUsualJSX; intentionally excluded from instanceFields$. */
+    declare private popup_open_value_$?: boolean
+
+    get popup_open_$(): boolean {
+        return !!this.popup_open_value_$
+    }
+
+    set popup_open_$(value$: boolean) {
+        const next$ = !!value$
+        if (this.popup_open_value_$ === next$) return
+        this.popup_open_value_$ = next$
+        invalidateUI()
+    }
 
     declare padding_enabled$: boolean
 
@@ -1103,12 +1123,22 @@ export class sys_ui_f_group_pages extends sys_ui_f_group {
         instanceFields$: () => ({all_actions_text$: {role: attr_scalar_ref_union, type: sys_string_null}, on_close_page$: {role: attr_event, type: null}, onTabActivated$: {role: attr_event, type: null}, current_page$: {role: attr_unknown, type: null}, current_row_use$: {role: attr_memory, type: ui_enum_current_row_use}, associated_table$: {role: attr_scalar, type: sys_todo}, pages_representation$: {role: attr_memory, type: ui_enum_form_pages_representation}, current_pages_state$: {role: attr_memory, type: ui_enum_form_pages_state}, pages_mode$: {role: attr_memory, type: sys_ui_pages_mode}, show_titles$: {role: attr_scalar_ref_union, type: sys_bool_null}} as const satisfies SpecFields<Sys_ui_f_group_pages>),
     } as const satisfies MdModelClassSpec<Sys_ui_f_group_pages>)
 
+    effective_visible_page_$(): sys_ui_f_group_page | undefined {
+        if (this.visible$ === false || this.pages_mode$ === sys_ui_pages_mode.only_tabs$ ||
+            this.current_pages_state$ === ui_enum_form_pages_state.titles$) return undefined
+        const visiblePages$ = this.child_items_$.filter(child$ =>
+            child$.visible$ !== false && isSubtype$(child$.metadata_$, sys_ui_f_group_page)) as unknown as sys_ui_f_group_page[]
+        if (this.pages_mode$ === sys_ui_pages_mode.single_page$) return visiblePages$[0]
+        return visiblePages$.find(page$ => page$ === this.current_page$) ?? visiblePages$[0]
+    }
+
     after_set_value_$(key$: string, previous$: any, value$: any) {
         if (key$ in {current_page$: 1}) {
             previous$?.update_$()
             value$?.update_$()
         }
-        if (key$ in {pages_mode$: 1, show_titles$: 1}) for (const child$ of this.child_items_$) (child$ as typeof child$ & {update_$(): void}).update_$()
+        if (key$ in {pages_mode$: 1, show_titles$: 1, current_pages_state$: 1})
+            for (const child$ of this.child_items_$) (child$ as typeof child$ & {update_$(): void}).update_$()
     }
 
     render$() {
@@ -1151,6 +1181,15 @@ export class sys_ui_f_group_page extends sys_ui_f_group {
     set active$(value$: boolean) {
         const parent$ = this.parent$ as sys_ui_f_group_pages | undefined
         if (value$ && parent$ && parent$.current_page$ !== this) parent$.current_page$ = this
+    }
+
+    after_set_value_$(key$: string) {
+        if (key$ in {visible$: 1} && this.parent$ && isSubtype$(this.parent$.metadata_$, sys_ui_f_group_pages)) {
+            const parent$ = this.parent$ as sys_ui_f_group_pages & {update_$(): void}
+            parent$.update_$()
+            for (const child$ of parent$.child_items_$)
+                if (child$ as unknown !== this) (child$ as typeof child$ & {update_$(): void}).update_$()
+        }
     }
 
     render$() { return <GroupTab item$={this}/> }

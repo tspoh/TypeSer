@@ -39,7 +39,7 @@ import {assertMdJsonModeAvailable$, isMdTsSourceMode$, requireMdTsSourceContext$
 import type {FormFieldRuntime, MetadataClass} from "src/platform/types/types-todo";
 import {mdAlignUnion$, mdFormatUnion$, mdNewBoolean, mdNewInstance, mdNewNumber, mdNewString, mdNewTemporal, mdNewTemporalFormat$, mdNewUnion} from "src/platform/metadata/impl-metadata";
 import {formatNumber$, parseNumberFormat$, formatTemporal$} from "src/platform/core/format";
-import {attrFieldGetDescriptor, attrFieldToJSON$, metadataTypeRoot$} from "src/platform/metadata/impl-attr";
+import {attrFieldGetDescriptor, attrFieldToJSON$, metadataTypeByCode$, metadataTypeRoot$} from "src/platform/metadata/impl-attr";
 import type {AnyStringRecord, DollarKey, Guid} from "src/platform/core/constants";
 import {defineOwnSymbolObjectStorage, freeze} from "src/platform/core/helpers";
 import type {JSX} from "react";
@@ -468,7 +468,7 @@ export class md_number extends md_scalars {
     static readonly empty_value_$ = 0
 
     static format_value_$(value$: unknown): string {
-        return value$ == null ? "" : formatNumber$(Number(value$), this.precision$ || 0, parseNumberFormat$(this.format$))
+        return value$ == null ? "" : formatNumber$(Number(value$), this.digit_count$ ? this.precision$ : 0, parseNumberFormat$(this.format$))
     }
 
     static spec_$ = /* @__PURE__ */ registerType(this, {
@@ -493,7 +493,7 @@ export class md_string extends md_scalars {
     declare static readonly multi_line$: boolean
     declare static readonly mode$: sys_string_mode
     static readonly adjust_value$ = mdNewString
-    static readonly empty_value_$ = ""
+    static readonly empty_value_$: string = ""
     declare static readonly regexp$: string
 
 
@@ -686,15 +686,22 @@ export class md_command extends md_object {
     } as const satisfies MdModelClassSpec<Md_command>)
 }
 
+export type PersistentWriteOptions$ = {
+    readonly params$?: unknown
+    readonly characteristics$?: PersistentCharacteristicWrite$
+}
+
 export type Md_persistent = typeof md_persistent
 export class md_persistent extends md_object_with_empty {
+    /** A projected site contract can carry this identity without exposing the table. */
+    declare static readonly reference_only_$?: true
     #capabilities$?: import("src/platform/runtime/live-capabilities").ObjectCapabilities$
     get object_capabilities_$() { return this.#capabilities$ }
     set object_capabilities_$(value$: import("src/platform/runtime/live-capabilities").ObjectCapabilities$ | undefined) { this.#capabilities$ = value$ }
     // Private slots remain writable after md_root freezes the public object shell.
     // They are never descriptor storage, business fields, or canonical-copy payload.
     #write_state_$?: {pending_write$?: Promise<Sys_ui_operation_result>, creation_key$?: string}
-    #write_operation_$?: (characteristics$?: PersistentCharacteristicWrite$, source$?: "form") => Promise<Sys_ui_operation_result>
+    #write_operation_$?: md_persistent["write_$"]
 
     static writeOperation_$(value$: md_persistent) {
         if (isRef$(value$) || isReadonlyPersistentReceiver$(value$)) return undefined
@@ -717,7 +724,7 @@ export class md_persistent extends md_object_with_empty {
     declare static readonly main_choice_form$: Md_form
     declare static readonly main_folder_form$: Md_form
     declare static readonly main_folder_choice_form$: Md_form
-    declare readonly write_$: (characteristics$?: PersistentCharacteristicWrite$, source$?: "form") => Promise<Sys_ui_operation_result>
+    declare readonly write_$: (options$?: PersistentWriteOptions$ | PersistentCharacteristicWrite$, source$?: "form") => Promise<Sys_ui_operation_result>
     declare readonly delete_$: () => Promise<Sys_ui_operation_result>
 
     static getRef$<Class extends Md_persistent>(this: Class, value$?: string | number | Ref<InstanceType<Class>>): Ref<InstanceType<Class>> {
@@ -848,6 +855,8 @@ export class md_catalog extends md_persistent {
     declare static readonly include_in_interface$: sys_include_in_interface
     declare static readonly sub_system$: md_subsystem
     declare static readonly sites$: attr_list_wrapper<typeof md_site>
+    declare static readonly auto_numbering$: boolean | null
+    declare static readonly check_unique$: boolean | null
     declare static readonly codes_series$: sys_codes_series
     declare static readonly characteristics_binding_$?: () => CatalogCharacteristicsBinding$
     declare static readonly characteristic_columns$: boolean
@@ -864,6 +873,8 @@ export class md_catalog extends md_persistent {
             sub_system$: {role: attr_memory, type: md_subsystem},
             sites$: {role: attr_ref_list, type: md_site},
             characteristic_columns$: {role: attr_scalar, type: sys_bool},
+            auto_numbering$: {role: attr_scalar, type: sys_bool_null, description$: "Auto numbering"},
+            check_unique$: {role: attr_scalar, type: sys_bool_null, description$: "Check unique"},
             codes_series$: {role: attr_memory, type: sys_codes_series}
         } as const satisfies SpecStaticFields<Md_catalog>),
         instanceFields$: () => ({predefined_name$: {role: attr_scalar, type: sys_pg_name_dollar}} as const satisfies SpecFields<Md_catalog>),
@@ -880,7 +891,9 @@ export class md_document extends md_persistent {
     declare static readonly include_in_interface$: sys_include_in_interface
     declare static readonly sub_system$: md_subsystem
     declare static readonly sites$: attr_list_wrapper<typeof md_site>
-    declare static readonly codes_periodicity$: sys_codes_periodicity
+    declare static readonly auto_numbering$: boolean | null
+    declare static readonly check_unique$: boolean | null
+    declare static readonly codes_periodicity$: sys_codes_periodicity | md_document_numerator
 
 
     static spec_$ = /* @__PURE__ */ registerType(this, {
@@ -893,7 +906,9 @@ export class md_document extends md_persistent {
             include_in_interface$: {role: attr_memory, type: sys_include_in_interface},
             sub_system$: {role: attr_memory, type: md_subsystem},
             sites$: {role: attr_ref_list, type: md_site},
-            codes_periodicity$: {role: attr_memory, type: sys_codes_periodicity}
+            auto_numbering$: {role: attr_scalar, type: sys_bool_null, description$: "Auto numbering"},
+            check_unique$: {role: attr_scalar, type: sys_bool_null, description$: "Check unique"},
+            codes_periodicity$: {role: attr_memory, type: sys_document_codes_periodicity, description$: "Codes periodicity"}
         } as const satisfies SpecStaticFields<Md_document>),
     } as const satisfies MdModelClassSpec<Md_document>)
 }
@@ -920,6 +935,8 @@ export class md_characteristic_type_plan extends md_persistent {
     declare static readonly include_in_interface$: sys_include_in_interface
     declare static readonly sub_system$: md_subsystem
     declare static readonly sites$: attr_list_wrapper<typeof md_site>
+    declare static readonly auto_numbering$: boolean | null
+    declare static readonly check_unique$: boolean | null
     declare static readonly codes_series$: sys_codes_series
 
 
@@ -929,6 +946,8 @@ export class md_characteristic_type_plan extends md_persistent {
             include_in_interface$: {role: attr_memory, type: sys_include_in_interface},
             sub_system$: {role: attr_memory, type: md_subsystem},
             sites$: {role: attr_ref_list, type: md_site},
+            auto_numbering$: {role: attr_scalar, type: sys_bool_null, description$: "Auto numbering"},
+            check_unique$: {role: attr_scalar, type: sys_bool_null, description$: "Check unique"},
             codes_series$: {role: attr_memory, type: sys_codes_series}
         } as const satisfies SpecStaticFields<Md_characteristic_type_plan>),
         instanceFields$: () => ({predefined_name$: {role: attr_scalar, type: sys_pg_name_dollar}} as const satisfies SpecFields<Md_characteristic_type_plan>),
@@ -1419,6 +1438,47 @@ export class md_command_group extends md_object_with_empty {
     } as const satisfies MdModelClassSpec<typeof md_command_group>)
 }
 
+export class md_document_numerator extends md_object_with_empty {
+    declare predefined_name$: string
+    declare code$: number
+    declare description$: string
+    declare code_type$: Md_scalars | null
+    declare codes_periodicity$: sys_codes_periodicity
+    declare check_unique$: boolean | null
+    static spec_$ = /* @__PURE__ */ registerType(this, {
+        staticFieldValues$: () => ({code$: -2590, description$: "Document numerator", icon$: fileDocument}),
+        static$: () => ({to_string$: descriptionRepresentation$}),
+        instanceFields$: () => ({
+            predefined_name$: {role: attr_scalar, type: sys_pg_name_dollar, description$: "Name"},
+            code$: {role: attr_scalar, type: sys_integer},
+            description$: {role: attr_scalar, type: sys_string100, description$: "Synonym"},
+            code_type$: {role: attr_type, type: md_scalars, description$: "Code type"},
+            codes_periodicity$: {role: attr_memory, type: sys_codes_periodicity, description$: "Codes periodicity"},
+            check_unique$: {role: attr_scalar, type: sys_bool_null, description$: "Check unique"},
+        } as const satisfies SpecFields<typeof md_document_numerator>),
+    } as const satisfies MdModelClassSpec<typeof md_document_numerator>)
+}
+
+/** A metadata choice between a system enumeration member and a configuration-owned numerator. */
+export class sys_document_codes_periodicity extends md_root {
+    static get empty_value_$() { return sys_codes_periodicity.non_periodical$ }
+    static readonly adjust_value$ = (value$?: unknown, root$?: Md_root) => {
+        if (value$ == null) return sys_codes_periodicity.non_periodical$
+        if (Array.isArray(value$) && value$.length === 2) {
+            const owner$ = value$[0] === sys_codes_periodicity.code$ ? sys_codes_periodicity
+                : metadataTypeByCode$(value$[0], md_document_numerator, root$)
+            const match$ = Object.values(owner$.values_$).find(member$ => member$ instanceof md_document_numerator
+                ? member$.code$ === value$[1] : member$ instanceof sys_codes_periodicity && member$.id$ === value$[1])
+            if (match$ instanceof md_document_numerator || match$ instanceof sys_codes_periodicity) return match$
+        }
+        if (value$ instanceof md_document_numerator || value$ instanceof sys_codes_periodicity) return value$
+        throw new Error("Expected a codes periodicity or a document numerator")
+    }
+    static spec_$ = /* @__PURE__ */ registerType(this, {
+        staticFieldValues$: () => ({code$: -2591, description$: "Document codes periodicity"}),
+    } as const satisfies MdModelClassSpec<typeof sys_document_codes_periodicity>)
+}
+
 export class sys_template_kind extends sys_enum {
     declare static readonly spreadsheet$: sys_template_kind
     static spec_$ = /* @__PURE__ */ registerType(this, {
@@ -1663,6 +1723,21 @@ export class sys_string extends md_string {
     } as const satisfies MdModelClassSpec<Sys_string>)
 }
 
+export type Sys_uuid = typeof sys_uuid
+export class sys_uuid extends md_string {
+    static readonly folder_$ = "sys"
+    static readonly empty_value_$ = "00000000-0000-0000-0000-000000000000"
+    static readonly pattern_$ = /^$|^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$/
+    static spec_$ = /* @__PURE__ */ registerType(this, {
+        staticFieldValues$: () => ({code$: -69, description$: "UUID", length$: 36, regexp$: sys_uuid.pattern_$.source} as const satisfies SpecStatic<Sys_uuid>),
+    } as const satisfies MdModelClassSpec<Sys_uuid>)
+}
+
+export function isEmptyUuidValue$(value$: unknown, type$?: Md_root | null): boolean {
+    return value$ === sys_uuid.empty_value_$ && (type$ === sys_uuid ||
+        !!type$ && type$.prototype instanceof md_scalar_ref_union && (type$ as Md_scalar_ref_union).type_string_$ === sys_uuid)
+}
+
 export type Sys_todo = typeof sys_todo
 export class sys_todo extends md_string {
     static readonly folder_$ = "sys"
@@ -1764,11 +1839,11 @@ export class sys_timestamp extends md_temporal {
 export type Sys_any_number = typeof sys_any_number
 export class sys_any_number extends md_number {
     static readonly folder_$ = "sys"
-    declare static readonly digit_count$: 20
-    declare static readonly precision$: 10
+    declare static readonly digit_count$: 15
+    declare static readonly precision$: 5
 
     static spec_$ = /* @__PURE__ */ registerType(this, {
-        staticFieldValues$: () => ({code$: -56, description$: "Any Number", digit_count$: 20, precision$: 10} as const satisfies SpecStatic<Sys_any_number>),
+        staticFieldValues$: () => ({code$: -56, description$: "Any Number", digit_count$: 15, precision$: 5} as const satisfies SpecStatic<Sys_any_number>),
     } as const satisfies MdModelClassSpec<Sys_any_number>)
 }
 
@@ -1928,6 +2003,7 @@ export class q_persistent_save_api_req extends md_memory_object {
     declare views$: Record<string, unknown>[]
     declare creation_key$: string | null
     declare characteristics$: PersistentCharacteristicWrite$["changes$"]
+    declare params$?: unknown
 
     static spec_$ = /* @__PURE__ */ registerType(this, {
         staticFieldValues$: () => ({code$: -1404, description$: "Persistent Save API Request"} as const satisfies SpecStatic<Q_persistent_save_api_req>),
@@ -1937,6 +2013,7 @@ export class q_persistent_save_api_req extends md_memory_object {
             views$: {role: attr_unknown, type: null, code$: 3},
             creation_key$: {role: attr_unknown, type: null, code$: 4},
             characteristics$: {role: attr_unknown, type: null, code$: 5},
+            params$: {role: attr_unknown, type: null, code$: 6},
         } as const satisfies SpecFields<Q_persistent_save_api_req>),
     } as const satisfies MdModelClassSpec<Q_persistent_save_api_req>)
 }
@@ -2024,7 +2101,7 @@ export class attr_field extends md_object {
     declare stored_data$: boolean
     declare info_register_kind$: sys_info_register_field_kind
     declare single_field_prevent_children$: boolean
-    declare default_value$?: U<Sys_any_scalar_ref_union>
+    declare default_value$?: U<Sys_any_scalar_ref_union> | Ref<md_persistent>
 
     declare readonly getDescriptor$: typeof attrFieldGetDescriptor
 
@@ -2483,12 +2560,56 @@ export class attr_register_resource extends attr_field {
 export type Sys_register_recorder_ref = typeof sys_register_recorder_ref
 export class sys_register_recorder_ref extends md_ref_union {
     static readonly folder_$ = "sys/registers"
-    declare static types$: typeof md_persistent
+    declare static types$: Md_document
 
     static spec_$ = /* @__PURE__ */ registerType(this, {
         staticFieldValues$: () => ({code$: -2100, description$: "Register Recorder Reference"} as const satisfies SpecStatic<Sys_register_recorder_ref>),
-        types$: () => ([md_persistent] as const satisfies SpecTypes<Sys_register_recorder_ref>),
+        types$: () => ([md_document] as const satisfies SpecTypes<Sys_register_recorder_ref>),
     } as const satisfies MdModelClassSpec<Sys_register_recorder_ref>)
+}
+
+export type Sys_any_document_ref = typeof sys_any_document_ref
+export class sys_any_document_ref extends md_ref_union {
+    static readonly folder_$ = "sys"
+    declare static types$: Md_document
+
+    static spec_$ = /* @__PURE__ */ registerType(this, {
+        staticFieldValues$: () => ({code$: -2105, description$: "Any Document Reference"} as const satisfies SpecStatic<Sys_any_document_ref>),
+        types$: () => ([md_document] as const satisfies SpecTypes<Sys_any_document_ref>),
+    } as const satisfies MdModelClassSpec<Sys_any_document_ref>)
+}
+
+export type Sys_any_catalog_ref = typeof sys_any_catalog_ref
+export class sys_any_catalog_ref extends md_ref_union {
+    static readonly folder_$ = "sys"
+    declare static types$: Md_catalog
+
+    static spec_$ = /* @__PURE__ */ registerType(this, {
+        staticFieldValues$: () => ({code$: -2106, description$: "Any Catalog Reference"} as const satisfies SpecStatic<Sys_any_catalog_ref>),
+        types$: () => ([md_catalog] as const satisfies SpecTypes<Sys_any_catalog_ref>),
+    } as const satisfies MdModelClassSpec<Sys_any_catalog_ref>)
+}
+
+export type Sys_any_enum_ref = typeof sys_any_enum_ref
+export class sys_any_enum_ref extends md_ref_union {
+    static readonly folder_$ = "sys"
+    declare static types$: Md_enum
+
+    static spec_$ = /* @__PURE__ */ registerType(this, {
+        staticFieldValues$: () => ({code$: -2107, description$: "Any Enumeration Reference"} as const satisfies SpecStatic<Sys_any_enum_ref>),
+        types$: () => ([md_enum] as const satisfies SpecTypes<Sys_any_enum_ref>),
+    } as const satisfies MdModelClassSpec<Sys_any_enum_ref>)
+}
+
+export type Sys_any_ref = typeof sys_any_ref
+export class sys_any_ref extends md_ref_union {
+    static readonly folder_$ = "sys"
+    declare static types$: Md_persistent
+
+    static spec_$ = /* @__PURE__ */ registerType(this, {
+        staticFieldValues$: () => ({code$: -2108, description$: "Any Reference"} as const satisfies SpecStatic<Sys_any_ref>),
+        types$: () => ([md_persistent] as const satisfies SpecTypes<Sys_any_ref>),
+    } as const satisfies MdModelClassSpec<Sys_any_ref>)
 }
 
 /** A saved characteristic path can refer only to a concrete plan's definition. */

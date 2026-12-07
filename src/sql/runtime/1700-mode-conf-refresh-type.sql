@@ -41,6 +41,7 @@ BEGIN
         class_oid      oid,
         presentation_function_oid oid,
         reference_type_ids text[] NOT NULL DEFAULT '{}',
+        reference_family boolean NOT NULL DEFAULT false,
 
         sites          a_site_ref[] NOT NULL DEFAULT '{}',
         before_write   text[]           NOT NULL DEFAULT '{}',
@@ -49,6 +50,9 @@ BEGIN
         before_delete text[] NOT NULL DEFAULT '{}',
         on_delete text[] NOT NULL DEFAULT '{}',
         numbering_scope text,
+        numbering_series_id text,
+        auto_numbering boolean,
+        check_unique boolean,
 
         CONSTRAINT a_type_map_pk PRIMARY KEY (id),
         CONSTRAINT a_type_map_hex_id_ck CHECK (id ~ '^([0-9a-f]{4}|[1-6][0-9a-f]{4})$'),
@@ -154,7 +158,7 @@ BEGIN
         sites,
         before_write,
         on_write,
-        register_periodicity, before_delete, on_delete, numbering_scope
+        register_periodicity, before_delete, on_delete, numbering_scope, numbering_series_id, auto_numbering, check_unique
     )
     WITH raw_types AS (
 
@@ -256,7 +260,8 @@ BEGIN
         nullif(c[8], '')      AS register_periodicity,
         coalesce(string_to_array(nullif(c[9], ''), ','), '{}'::text[]) AS before_delete,
         coalesce(string_to_array(nullif(c[10], ''), ','), '{}'::text[]) AS on_delete,
-        nullif(c[11], '') AS numbering_scope
+        nullif(c[11], '') AS numbering_scope, nullif(c[12], '') AS numbering_series_id,
+        nullif(c[13], '')::boolean AS auto_numbering, nullif(c[14], '')::boolean AS check_unique
 
     FROM raw_types
     ORDER BY
@@ -537,7 +542,7 @@ BEGIN
             WHERE owner_id=item.id;
     END LOOP;
     FOR item IN SELECT * FROM a_dynamic_view_map LOOP
-        IF item.source_kind='view' THEN
+        IF item.source_kind='view' OR item.source_kind='register_virtual' AND item.source_sql IS NOT NULL THEN
             SELECT c.oid INTO STRICT new_relation FROM pg_class c WHERE c.relnamespace=current_schema()::regnamespace
                 AND c.relkind='v' AND obj_description(c.oid,'pg_class')='R1 custom Dynamic View '||item.view_ref;
         ELSE
@@ -563,6 +568,14 @@ BEGIN
             SELECT * FROM jsonb_populate_record(NULL::a_generated_register_function_map,
                 to_jsonb(item)||jsonb_build_object('function_oid',new_function));
     END LOOP;
+    IF EXISTS (
+        SELECT 1 FROM pg_proc
+         WHERE pronamespace = current_schema()::regnamespace
+           AND proname = 'a_refresh_balance_policy_projection'
+           AND prokind = 'p' AND pronargs = 0
+    ) THEN
+        EXECUTE format('CALL %I.a_refresh_balance_policy_projection()', current_schema());
+    END IF;
 END;
 $restore$;
 REVOKE ALL ON PROCEDURE a_refresh_restored_type_map() FROM PUBLIC,r1_runtime;

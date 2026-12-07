@@ -1,3 +1,5 @@
+import {metadataTypeRoot$} from "src/platform/metadata/impl-attr"
+import {unionReferenceTypeByCode$} from "src/platform/metadata/impl-metadata"
 import {fieldAppliesToObject$, objectIsFolder$} from "src/platform/metadata/hierarchy"
 import {objectCapabilities$} from "./live-capabilities"
 import {configurationRequestContext$} from "src/platform/runtime/configuration-version"
@@ -17,7 +19,7 @@ import {
     md_blob,
     sys_mime_type,
     md_persistent,
-    md_scalar_ref_union,
+    md_ref_union, md_scalar_ref_union, type Md_union, type Md_root,
     md_temporal,
     q_persistent_get_api_req,
     q_persistent_get_api_res,
@@ -27,6 +29,7 @@ import {
     q_persistent_delete_api_res,
     type attr_field,
     type Md_persistent,
+    type PersistentWriteOptions$,
 } from "src/platform/metadata/metadata"
 import {
     hydrateVersionedRefPresentation$,
@@ -61,7 +64,6 @@ type StrictMetadataType$ = {
     readonly code$?: number
     readonly name$?: string
     readonly fields_$?: Record<DollarKey, attr_field>
-    readonly types_refs_$?: readonly Md_persistent[]
     readonly getRef$?: (value$: string) => unknown
 }
 
@@ -147,22 +149,13 @@ function failedSaveResponse$(
     throw operationResponseError$(response$, "Save object request failed", path$ => decodedMessagePath$(type$, path$))
 }
 
-function strictUnionReference$(type$: StrictMetadataType$, value$: unknown, path$: string) {
-    if (!Array.isArray(value$) || value$.length !== 2 || value$[0] !== 0 || typeof value$[1] !== "string") return false
-    let matched$ = 0
-    for (const allowedType$ of type$.types_refs_$ ?? []) {
-        try {
-            strictReferenceGuidForType$(allowedType$, value$[1], path$)
-            matched$++
-        } catch {
-            // The suffix belongs to another allowed type or is malformed.
-        }
-    }
-    if (matched$ !== 1) throw new Error(`${path$} contains a reference with an unknown or ambiguous type suffix`)
-    return true
+function strictUnionReference$(type$: Md_union, guid$: unknown, root$: Md_root, path$: string) {
+    const target$ = typeof guid$ === "string" && unionReferenceTypeByCode$(type$, parseInt(guid$.slice(-4), 16), root$)
+    if (!target$) throw new Error(path$ + " contains a reference with an unknown or ambiguous type suffix")
+    strictReferenceGuidForType$(target$, guid$, path$)
 }
 
-function strictWireValue$(field$: attr_field, value$: unknown, path$: string): unknown {
+function strictWireValue$(field$: attr_field, value$: unknown, path$: string, root$: Md_root): unknown {
     if (value$ === null) return value$
     const valueType$ = field$.value_type$ as unknown as StrictMetadataType$ | undefined
     if (!valueType$) return value$
@@ -170,14 +163,14 @@ function strictWireValue$(field$: attr_field, value$: unknown, path$: string): u
         if (!Array.isArray(value$)) throw new Error(`${path$} must be an array`)
         const valueField$ = valueType$.fields_$?.value$
         if (!valueField$) throw new Error(`${path$} collection item metadata is unavailable`)
-        return value$.map((item$, index$) => strictWireValue$(valueField$, item$, `${path$}[${index$}]`))
+        return value$.map((item$, index$) => strictWireValue$(valueField$, item$, `${path$}[${index$}]`, root$))
     }
     if (field$ instanceof attr_table || field$ instanceof attr_tree) {
         if (!Array.isArray(value$)) throw new Error(`${path$} must be an array`)
         const rowType$ = field$.value_type$ as unknown as StrictMetadataType$
         const tree$ = field$ instanceof attr_tree
         return value$.map((row$, index$) => {
-            const decoded$ = strictObjectJson$(rowType$, row$, `${path$}[${index$}]`, tree$)
+            const decoded$ = strictObjectJson$(rowType$, row$, `${path$}[${index$}]`, root$, tree$)
             if (!tree$) return decoded$.json$
             const parentPosition$ = (row$ as Record<string, unknown>)[String(standardAttributeIds.parent_id$)]
             if (parentPosition$ !== undefined && parentPosition$ !== null &&
@@ -195,7 +188,15 @@ function strictWireValue$(field$: attr_field, value$: unknown, path$: string): u
         Array.isArray(value$) && value$.length === 2 && value$[0] === 4) {
         return normalizeServerTemporalJson$(field$.value_type$, value$, path$)
     }
-    if (strictUnionReference$(valueType$, value$, path$)) return value$
+    const union$ = field$.value_type$
+    if (union$?.prototype instanceof md_ref_union || union$?.prototype instanceof md_scalar_ref_union) {
+        if (Array.isArray(value$) && value$.length === 2 && value$[0] === 0) {
+            strictUnionReference$(union$ as Md_union, value$[1], root$, path$)
+        } else if (union$.prototype instanceof md_ref_union) {
+            strictUnionReference$(union$ as Md_union, value$, root$, path$)
+        }
+        return value$
+    }
     const persistentType$ = valueType$ as unknown as Md_persistent
     if (persistentType$ === md_persistent || persistentType$.prototype instanceof md_persistent) {
         if (Array.isArray(value$)) {
@@ -212,15 +213,16 @@ function strictWireValue$(field$: attr_field, value$: unknown, path$: string): u
     if (objectType$ !== md_object && !(objectType$.prototype instanceof md_object)) return value$
     if (!valueType$.fields_$) return value$
     if (Array.isArray(value$)) {
-        return value$.map((item$, index$) => strictObjectJson$(valueType$, item$, `${path$}[${index$}]`).json$)
+        return value$.map((item$, index$) => strictObjectJson$(valueType$, item$, `${path$}[${index$}]`, root$).json$)
     }
-    return strictObjectJson$(valueType$, value$, path$).json$
+    return strictObjectJson$(valueType$, value$, path$, root$).json$
 }
 
 function strictObjectJson$(
     type$: StrictMetadataType$,
     json$: unknown,
     path$: string,
+    root$: Md_root,
     allowTreeParent$: boolean = false,
 ): {json$: Record<string, unknown>, suppliedFields$: string[]} {
     if (!json$ || typeof json$ !== "object" || Array.isArray(json$)) throw new Error(`${path$} must be an ID-mode object`)
@@ -233,7 +235,7 @@ function strictObjectJson$(
         }
         const {field$, name$} = fieldByWireId$(type$, wireFieldId$(key$, path$), path$)
         if (suppliedFields$.includes(name$)) throw new Error(`${path$} contains duplicate field identity ${key$}`)
-        normalized$[key$] = field$ ? strictWireValue$(field$, value$, `${path$}.${key$}`) : value$
+        normalized$[key$] = field$ ? strictWireValue$(field$, value$, `${path$}.${key$}`, root$) : value$
         suppliedFields$.push(name$)
     }
     return {json$: normalized$, suppliedFields$}
@@ -283,7 +285,7 @@ function strictPersistentData$<T extends md_persistent>(
     type$: PersistentMetadata$<T>,
     data$: Record<string, unknown>,
 ): StrictDecodedPersistent$<T> {
-    const {json$, suppliedFields$} = strictObjectJson$(type$, data$, type$.name$ || "Persistent object")
+    const {json$, suppliedFields$} = strictObjectJson$(type$, data$, type$.name$ || "Persistent object", metadataTypeRoot$(type$))
     if (!suppliedFields$.some(name$ => name$ in {ref$: 1})) throw new Error("Persistent response has no ref field")
     if (!suppliedFields$.some(name$ => name$ in {version$: 1})) throw new Error("Persistent response has no version field")
     return {value$: type$.adjust_value$(json$), supplied_fields$: suppliedFields$}
@@ -358,6 +360,25 @@ function admitRefTargetPatches$<T extends md_persistent>(
     return hydrateVersionedRefPresentation$(ref$, decoded$.value$.version$, decodedPatches$(decoded$))
 }
 
+async function editLockRequest$(type$: Md_root, request$: Record<string, unknown>) {
+    const response$ = await fetchPost<Record<string, unknown>>("runtime/edit_lock",request$,configurationRequestContext$(type$))
+    return strictResponseData$(response$,"Edit lock request failed")
+}
+
+export async function lockDataForEdit_$(type$: Md_root, key$: string | Record<string, unknown>, formId$: string, version$?: number) {
+    const info$ = await editLockRequest$(type$, {operation:"lock",form_id:formId$,type_id:"1" + (type$.code$ & 0xffff).toString(16).padStart(4,"0"),
+        key:key$, ...(version$ === undefined ? {} : {version:version$})})
+    if (info$.locked !== true) throw new Error("Edit lock was not acquired")
+}
+
+export async function unlockDataForEdit_$(type$: Md_root, formId$: string) {
+    await editLockRequest$(type$,{operation:"unlock",form_id:formId$})
+}
+
+export async function renewEditLocks_$(type$: Md_root, formId$: string) {
+    await editLockRequest$(type$,{operation:"renew",form_id:formId$})
+}
+
 export async function persistentObjectDelete$(this: md_persistent): Promise<Sys_ui_operation_result> {
     if (isReadonlyPersistentReceiver$(this)) throw new Error("Deletion requires an editable persistent object")
     const type$ = this.metadata_$ as unknown as PersistentMetadata$
@@ -408,12 +429,33 @@ export async function persistentReferenceGetObject$<T extends md_persistent>(thi
     return decoded$.value$
 }
 
+/** Copy the JSON value at submission. JSON.stringify alone silently drops or coerces invalid members. */
+function snapshotWriteParams$(value$: unknown, ancestors$ = new Set<object>()): unknown {
+    if (value$ === null || typeof value$ === "string" || typeof value$ === "boolean" || Number.isFinite(value$)) return value$
+    if (typeof value$ !== "object" || ancestors$.has(value$)) throw new TypeError("Save params must be an acyclic JSON value")
+    const array$ = Array.isArray(value$)
+    const prototype$ = Object.getPrototypeOf(value$)
+    if ((!array$ && prototype$ !== null && Object.getPrototypeOf(prototype$) !== null) ||
+        Object.getOwnPropertySymbols(value$).length || (array$ && Object.keys(value$).length !== value$.length)) {
+        throw new TypeError("Save params must contain only JSON objects and arrays")
+    }
+    ancestors$.add(value$)
+    const copy$ = array$ ? Array.from(value$, item$ => snapshotWriteParams$(item$, ancestors$)) :
+        Object.fromEntries(Object.entries(value$).map(([key$, item$]) => [key$, snapshotWriteParams$(item$, ancestors$)]))
+    ancestors$.delete(value$)
+    return copy$
+}
+
 export function persistentObjectWrite$(this: md_persistent,
     state$: {pending_write$?: Promise<Sys_ui_operation_result>, creation_key$?: string},
-    characteristics$?: PersistentCharacteristicWrite$, source$?: "form"): Promise<Sys_ui_operation_result> {
+    input$?: PersistentWriteOptions$ | PersistentCharacteristicWrite$, source$?: "form"): Promise<Sys_ui_operation_result> {
     if (isReadonlyPersistentReceiver$(this)) throw new Error("Writing requires an editable persistent object")
     if (state$.pending_write$) return state$.pending_write$
-    const pending$ = performPersistentObjectWrite$.call(this, state$, characteristics$, source$)
+    const options$: PersistentWriteOptions$ | undefined =
+        input$ && (input$ as PersistentCharacteristicWrite$).changes$ !== undefined
+            ? {characteristics$: input$ as PersistentCharacteristicWrite$}
+            : input$ as PersistentWriteOptions$ | undefined
+    const pending$ = performPersistentObjectWrite$.call(this, state$, options$, source$)
     state$.pending_write$ = pending$
     // Both branches release ownership; a rejected continuation must not become unhandled.
     void pending$.then(() => {delete state$.pending_write$}, () => {delete state$.pending_write$})
@@ -421,7 +463,8 @@ export function persistentObjectWrite$(this: md_persistent,
 }
 
 async function performPersistentObjectWrite$(this: md_persistent, state$: {creation_key$?: string},
-    characteristics$?: PersistentCharacteristicWrite$, source$?: "form"): Promise<Sys_ui_operation_result> {
+    options$?: PersistentWriteOptions$, source$?: "form"): Promise<Sys_ui_operation_result> {
+    const {params$, characteristics$} = options$ ?? {}
     const type$ = this.metadata_$ as unknown as PersistentMetadata$<md_persistent>
     const typeRef$ = type$.empty_value_$
     if (!isRef$(typeRef$)) throw new Error("Persistent object type has no empty reference")
@@ -440,6 +483,7 @@ async function performPersistentObjectWrite$(this: md_persistent, state$: {creat
         [String(q_persistent_save_api_req.fields_$.views$.code$)]: [],
         [String(q_persistent_save_api_req.fields_$.creation_key$.code$)]: isCreation$ ? state$.creation_key$ : null,
         ...(characteristics$ ? {[String(q_persistent_save_api_req.fields_$.characteristics$.code$)]: characteristics$.changes$} : {}),
+        ...(params$ === undefined ? {} : {[String(q_persistent_save_api_req.fields_$.params$.code$)]: snapshotWriteParams$(params$)}),
     }
     const operations$: {field_id: number, clear: boolean, mime?: Guid}[] = []
     const multipart$ = new FormData()

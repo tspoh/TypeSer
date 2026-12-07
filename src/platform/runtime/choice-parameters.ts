@@ -1,9 +1,11 @@
 import {metadataPathFromParts$, metadataPathParts$} from "src/platform/metadata/metadata-path";
 import type {ChoiceFixedInput$, ChoiceLinkInput$, ChoicePathInput$, ChoiceTargetInput$} from "src/platform/types/choice-parameters";
-import {attr_collection_list, attr_ref, attr_standard, md_boolean, md_independent_info_register, md_number, md_object, md_persistent, md_string, md_temporal, md_union, sys_any_scalar_ref_union, sys_ui_characteristic_value_draft, type attr_field, type Md_root} from "src/platform/metadata/metadata";
-import {valuesIncludingInherited} from "src/platform/core/helpers";
+import {attr_collection_list, attr_memory, attr_memory_union, attr_persistent, attr_ref, attr_ref_union, attr_scalar_ref_union, attr_standard, attr_table, attr_tree, isEmptyUuidValue$, md_boolean, md_independent_info_register, md_number, md_object, md_persistent, md_string, md_temporal, md_memory_union, md_ref_union, md_scalar_ref_union, sys_any_scalar_ref_union, sys_ui_characteristic_value_draft, sys_uuid, type attr_field, type Md_root} from "src/platform/metadata/metadata";
+import {expandUnionMemberTypes$} from "src/platform/metadata/reference-family";
+import {isSubtype$} from "src/platform/core/utils";
+import {getProxyPrototype, valuesIncludingInherited} from "src/platform/core/helpers";
 import {isRef$, strictPersistentGuidForType$} from "src/platform/runtime/impl-ref";
-import {metadataPathToJSON$, metadataPathFromJSON$} from "src/platform/metadata/impl-attr";
+import {metadataTypeRoot$, metadataPathToJSON$, metadataPathFromJSON$} from "src/platform/metadata/impl-attr";
 import {Tree} from "src/platform/metadata/impl-tree";
 import {fieldAppliesToObject$, objectIsFolder$} from "src/platform/metadata/hierarchy";
 import {PROXY_PATH} from "src/platform/core/constants";
@@ -18,6 +20,7 @@ export type ChoiceOccurrence$ = {
     readonly root$: md_object
     readonly form$: object
     readonly form_type$: Md_root
+    readonly runtime_source_type_$?: (path$: readonly string[]) => Md_root | undefined
     readonly read_runtime_source_$?: (path$: readonly string[]) => unknown
 }
 export type EffectiveChoiceParameter$ = {
@@ -70,8 +73,17 @@ export function choiceRuntimeSourcePath$(link$: ChoiceLinkInput$): readonly stri
     return path$?.[PROXY_PATH]
 }
 
-export function choiceValueIsFilled$(value$: unknown): boolean {
-    if (value$ == null) return false
+/** A modal edits its row copy, while authored form paths continue to point at the owning form. */
+export function rowEditorChoiceLink$(link$: ChoiceLinkInput$, rowType$: Md_root): ChoiceLinkInput$ {
+    const path$ = choiceRuntimeSourcePath$(link$)
+    if (!path$?.length) return link$
+    if (path$[0] in {row$: 1}) return {...link$, scope$: "Local", source$: {root_type$: rowType$, path$: metadataPathFromParts$(path$.slice(1))}}
+    const owner$ = (getProxyPrototype(PROXY_PATH) as {owner_form_$: Record<string, any>}).owner_form_$
+    return {...link$, source$: path$.reduce((value$, key$) => value$[key$], owner$)}
+}
+
+export function choiceValueIsFilled$(value$: unknown, type$?: Md_root | null): boolean {
+    if (value$ == null || isEmptyUuidValue$(value$, type$)) return false
     if (typeof value$ === "boolean") return true
     if (typeof value$ === "number") return value$ !== 0
     if (typeof value$ === "string") return value$.trim().length > 0
@@ -88,7 +100,36 @@ export function choiceParameterKey$(parameter$: ChoiceTargetInput$): string {
         : choiceParameterName$(parameter$)
 }
 
-export function validateChoiceValue$(type$: Md_root, value$: unknown): void {
+export function choiceUnionType$(type$: Md_root | null | undefined): type$ is typeof md_ref_union | typeof md_scalar_ref_union {
+    return isSubtype$(type$, md_ref_union) || isSubtype$(type$, md_scalar_ref_union)
+}
+
+/** Explicit choice rows keep their authored values. A UUID field stores its canonical spelling. */
+export function choiceValueMatchesField$(option$: unknown, stored$: unknown, type$?: Md_root | null): boolean {
+    if (Object.is(option$, stored$)) return true
+    const stringType$ = isSubtype$(type$, md_scalar_ref_union) ? type$.type_string_$ : type$
+    return stringType$ === sys_uuid && typeof stored$ === "string" && typeof option$ === "string" &&
+        (option$ === "" || option$.length === 36 && sys_uuid.pattern_$.test(option$)) &&
+        sys_uuid.adjust_value$(option$) === stored$
+}
+
+function choiceValueBranch$(type$: Md_root, value$: unknown, root$?: Md_root): Md_root | undefined {
+    const union$ = choiceUnionType$(type$)
+    const members$ = union$ ? expandUnionMemberTypes$(type$, root$, isRef$(value$) ? value$.metadata_$ : undefined) : [type$]
+    return members$.find(member$ => isRef$(value$) ? (union$ ? value$.metadata_$ === member$ : isSubtype$(value$.metadata_$, member$))
+        : typeof value$ === "boolean" ? isSubtype$(member$, md_boolean)
+        : typeof value$ === "number" ? isSubtype$(member$, md_number)
+        : typeof value$ === "string" ? isSubtype$(member$, md_string)
+        : value$ instanceof Date && isSubtype$(member$, md_temporal))
+}
+
+export function validateChoiceValue$(type$: Md_root, value$: unknown, root$?: Md_root): void {
+    if (choiceUnionType$(type$)) {
+        if (value$ === null) return
+        const branch$ = choiceValueBranch$(type$, value$, root$)
+        if (!branch$) throw new Error(`Incompatible choice value for ${type$.name}`)
+        return validateChoiceValue$(branch$, value$, root$)
+    }
     if (type$.prototype instanceof md_persistent) {
         if (!isRef$(value$) || value$.metadata_$ !== type$ && !(value$.metadata_$.prototype instanceof type$)) throw new Error(`Choice value must be a reference to ${type$.name}`)
         if (value$ === value$.metadata_$.empty_value_$) return
@@ -118,15 +159,22 @@ export function choiceSourceType$(field$: attr_field): Md_root {
     return result$
 }
 
-export function choiceTypeAssignable$(source$: Md_root, target$: Md_root): boolean {
-    if (source$.prototype instanceof md_union || target$.prototype instanceof md_union) return false
+export function choiceTypeAssignable$(source$: Md_root, target$: Md_root, root$?: Md_root): boolean {
+    if (isSubtype$(source$, md_memory_union) || isSubtype$(target$, md_memory_union)) return false
+    if (choiceUnionType$(source$)) return expandUnionMemberTypes$(source$, root$, target$).some(member$ => choiceTypeAssignable$(member$, target$, root$))
+    if (choiceUnionType$(target$)) {
+        const members$ = expandUnionMemberTypes$(target$, root$, source$)
+        return isSubtype$(source$, md_persistent) ? members$.includes(source$) : members$.some(member$ => choiceTypeAssignable$(source$, member$, root$))
+    }
     if (source$ === target$ || target$.prototype.isPrototypeOf(source$.prototype)) return true
     return [md_boolean, md_number, md_string, md_temporal].some(type$ => (source$ === type$ || source$.prototype instanceof type$) && (target$ === type$ || target$.prototype instanceof type$))
 }
 
 export function validateChoicePolicy$(policy$: ChoicePolicy$, owner$?: Md_root) {
     const {fixed$, links$} = effectiveChoicePolicy$(policy$)
-    if ((fixed$.length || links$.length) && (policy$ as attr_field).value_type$?.prototype instanceof md_union) throw new Error("Choice policies on union fields are not supported")
+    if (!fixed$.length && !links$.length) return
+    if (isSubtype$((policy$ as attr_field).value_type$, md_memory_union)) throw new Error("Choice policies require a reference or scalar field")
+    const root$ = owner$ && metadataTypeRoot$(owner$)
     const fixedKeys$ = new Set<string>(), linkKeys$ = new Set<string>()
     for (const entry$ of fixed$) {
         const key$ = choiceParameterKey$(entry$.parameter$)
@@ -135,7 +183,7 @@ export function validateChoicePolicy$(policy$: ChoicePolicy$, owner$?: Md_root) 
         const type$ = choiceParameterType$(entry$.parameter$)
         const values$ = entry$.list$ ? entry$.values$ : [entry$.value$]
         if (values$.length > 256) throw new Error("Choice parameter list exceeds 256 values")
-        for (const value$ of values$) validateChoiceValue$(type$, value$)
+        for (const value$ of values$) validateChoiceValue$(type$, value$, root$)
     }
     for (const link$ of links$) {
         const key$ = choiceParameterKey$(link$.parameter$)
@@ -147,7 +195,7 @@ export function validateChoicePolicy$(policy$: ChoicePolicy$, owner$?: Md_root) 
             continue
         }
         const source$ = choicePathLeaf$(link$.source$ as ChoicePathInput$)
-        if (!choiceTypeAssignable$(choiceSourceType$(source$), choiceParameterType$(link$.parameter$))) throw new Error(`Incompatible choice link: ${choiceParameterName$(link$.parameter$)}`)
+        if (!choiceTypeAssignable$(choiceSourceType$(source$), choiceParameterType$(link$.parameter$), root$ ?? metadataTypeRoot$((link$.source$ as ChoicePathInput$).root_type$))) throw new Error(`Incompatible choice link: ${choiceParameterName$(link$.parameter$)}`)
         const fallback$ = fixed$.find(fixed$ => choiceParameterKey$(fixed$.parameter$) === key$)
         if (fallback$ && choiceParameterType$(fallback$.parameter$) !== choiceParameterType$(link$.parameter$)) throw new Error(`Choice fallback type mismatch: ${choiceParameterName$(link$.parameter$)}`)
         if (owner$ && (link$.scope$ || "Local") === "Local" && (link$.source$ as ChoicePathInput$).root_type$ !== owner$) throw new Error(`Choice source must belong to ${owner$.name}`)
@@ -185,14 +233,20 @@ export function resolveChoiceParameters$(policy$: ReturnType<typeof effectiveCho
             ? occurrence$.read_runtime_source_$ ? occurrence$.read_runtime_source_$(runtimePath$) : (() => {throw new Error("A form path requires its form field context")})()
             : readChoicePath$(link$.source$ as ChoicePathInput$, source$, (link$.scope$ || "Local") === "Form" ? occurrence$.form_type$ : (link$.scope$ || "Local") === "Local" ? occurrence$.local_type$ : undefined)
         const key$ = choiceParameterKey$(link$.parameter$)
-        if (value$ == null || !choiceValueIsFilled$(value$) && result$.has(key$)) continue
+        if (value$ == null || result$.has(key$) && !choiceValueIsFilled$(value$, choiceParameterType$(link$.parameter$))) continue
         const list$ = value$ instanceof Tree || Array.isArray(value$)
-        result$.set(key$, {parameter$: link$.parameter$, list$, values$: value$ instanceof Tree
-            ? [...value$].map(row$ => Reflect.get(row$, Object.keys({value$: 1})[0])) : Array.isArray(value$) ? value$ : [value$]})
+        const target$ = choiceParameterType$(link$.parameter$)
+        const sourceType$ = runtimePath$ ? occurrence$.runtime_source_type_$?.(runtimePath$) : choiceSourceType$(choicePathLeaf$(link$.source$ as ChoicePathInput$))
+        let values$ = value$ instanceof Tree ? [...value$].map(row$ => Reflect.get(row$, Object.keys({value$: 1})[0])) : Array.isArray(value$) ? value$ : [value$]
+        if (choiceUnionType$(sourceType$)) {
+            values$ = values$.filter(entry$ => choiceValueBranch$(target$, entry$, metadataTypeRoot$(occurrence$.form_type$)))
+            if (!values$.length) continue
+        }
+        result$.set(key$, {parameter$: link$.parameter$, list$, values$})
     }
     for (const result of result$.values()) {
         if (result.values$.length > 256) throw new Error("Choice parameter list exceeds 256 values")
-        for (const value$ of result.values$) validateChoiceValue$(choiceParameterType$(result.parameter$), value$)
+        for (const value$ of result.values$) validateChoiceValue$(choiceParameterType$(result.parameter$), value$, metadataTypeRoot$(occurrence$.form_type$))
     }
     return [...result$.values()]
 }
@@ -236,26 +290,77 @@ export function matchesChoiceParameters$(candidate$: unknown, type$: Md_root, pa
     return true
 }
 
-/** Clear only fields in the edited occurrence; it does not traverse embedded objects or rows. */
-export function clearLinkedChoices$(object$: md_object, sourceName$: string, override$: (name$: string, field$: attr_field) => ChoicePolicy$ | undefined, ownerType$: Md_root = object$.metadata_$,
-    matchesRuntimeSource$?: (link$: ChoiceLinkInput$, sourceName$: string) => boolean): boolean {
+type CascadeContext$ = {
+    root$?: md_object
+    form$?: md_object
+    runtime_owner_$?: (path$: readonly string[], local$: md_object) => unknown
+    cleared_$?: (object$: md_object, field$: attr_field, topField$?: attr_field) => void
+}
+
+/** Walk owned data only. Each row has its own Local scope, even when rows share metadata. */
+export function clearLinkedChoices$(object$: md_object, sourceName$: string,
+    override$: (name$: string, field$: attr_field, local$: md_object) => ChoicePolicy$ | undefined,
+    ownerType$: Md_root = object$.metadata_$, context$: CascadeContext$ = {}): boolean {
+    type Occurrence$ = {object$: md_object, type$: Md_root, topField$?: attr_field}
+    const start$ = {object$, type$: ownerType$}
+    const queue$: {source$: Occurrence$, name$: string}[] = [{source$: start$, name$: sourceName$}]
+    const visited$ = new Map<md_object, Set<string>>()
+    let descendants$: Occurrence$[] | undefined
     let changed$ = false
-    const queue$ = [sourceName$], visited$ = new Set<string>()
-    while (queue$.length) {
-        const source$ = queue$.shift()!
-        if (visited$.has(source$)) continue
-        visited$.add(source$)
-        for (const field$ of valuesIncludingInherited(ownerType$.fields_$)) {
-            if (!(field$ instanceof attr_ref) && !(field$ instanceof attr_standard && field$.value_type$?.prototype instanceof md_persistent)) continue
-            const {links$} = effectiveChoicePolicy$(field$, override$(field$.name$, field$))
-            if (!links$.some(link$ => (link$.change_mode$ || "Clear") === "Clear" && (choiceRuntimeSourcePath$(link$)
-                ? matchesRuntimeSource$?.(link$, source$)
-                : (link$.scope$ || "Local") === "Local" && (link$.source$ as ChoicePathInput$).root_type$ === ownerType$ && choicePathNames$(link$.source$ as ChoicePathInput$).length === 1 && choicePathNames$(link$.source$ as ChoicePathInput$)[0] === source$))) continue
-            const empty$ = field$.value_type$!.empty_value_$
-            if (Object.is(Reflect.get(object$, field$.name$), empty$)) continue
-            Reflect.set(object$, field$.name$, empty$)
-            changed$ = true
-            queue$.push(field$.name$)
+    function collect$() {
+        const result$: Occurrence$[] = [], seen$ = new Set<md_object>()
+        function visit$(local$: md_object, type$: Md_root, topField$?: attr_field) {
+            if (seen$.has(local$)) return
+            seen$.add(local$)
+            result$.push({object$: local$, type$, topField$})
+            for (const field$ of valuesIncludingInherited(type$.fields_$)) {
+                const top$ = topField$ ?? (local$ === context$.form$ ? field$ : undefined)
+                if (field$ instanceof attr_table || field$ instanceof attr_tree) {
+                    const rows$ = Reflect.get(local$, field$.name$)
+                    if (rows$ instanceof Tree) for (const row$ of rows$.iterate(true)) visit$(row$ as unknown as md_object, field$.value_type$, top$)
+                } else if (field$ instanceof attr_memory || field$ instanceof attr_memory_union ||
+                    local$ === context$.form$ && field$ instanceof attr_persistent) {
+                    const child$ = Reflect.get(local$, field$.name$)
+                    if (child$ instanceof md_object) visit$(child$, child$.metadata_$, top$)
+                }
+            }
+        }
+        visit$(object$, ownerType$)
+        if (object$ === context$.form$ && context$.root$) visit$(context$.root$, context$.root$.metadata_$)
+        return result$
+    }
+    for (const {source$, name$} of queue$) {
+        let fields$ = visited$.get(source$.object$)
+        if (!fields$) visited$.set(source$.object$, fields$ = new Set())
+        if (fields$.has(name$)) continue
+        fields$.add(name$)
+        const rootChange$ = source$.object$ === context$.root$, formChange$ = source$.object$ === context$.form$
+        const occurrences$ = rootChange$ || formChange$ ? descendants$ ??= collect$() : [source$]
+        for (const target$ of occurrences$) {
+            for (const field$ of valuesIncludingInherited(target$.type$.fields_$)) {
+                if (!(field$ instanceof attr_ref || field$ instanceof attr_ref_union || field$ instanceof attr_scalar_ref_union ||
+                    field$ instanceof attr_standard && (isSubtype$(field$.value_type$, md_persistent) || choiceUnionType$(field$.value_type$)))) continue
+                const links$ = effectiveChoicePolicy$(field$, override$(field$.name$, field$, target$.object$)).links$
+                const matches$ = links$.some(link$ => {
+                    if (link$.change_mode$ === "DontChange") return false
+                    const runtimePath$ = choiceRuntimeSourcePath$(link$)
+                    if (runtimePath$) return runtimePath$.at(-1) === name$ && context$.runtime_owner_$?.(runtimePath$, target$.object$) === source$.object$
+                    const path$ = link$.source$ as ChoicePathInput$
+                    if (path$.root_type$ !== source$.type$) return false
+                    const names$ = choicePathNames$(path$)
+                    if (names$.length !== 1 || names$[0] !== name$) return false
+                    if (link$.scope$ === "Root") return rootChange$
+                    if (link$.scope$ === "Form") return formChange$
+                    return target$.object$ === source$.object$
+                })
+                if (!matches$) continue
+                const empty$ = field$.value_type$!.empty_value_$
+                if (Object.is(Reflect.get(target$.object$, field$.name$), empty$)) continue
+                Reflect.set(target$.object$, field$.name$, empty$)
+                queue$.push({source$: target$, name$: field$.name$})
+                context$.cleared_$?.(target$.object$, field$, target$.topField$)
+                changed$ = true
+            }
         }
     }
     return changed$
@@ -281,6 +386,6 @@ export function choiceParameterName$(parameter$: ChoiceTargetInput$) {
 export function choiceParameterType$(parameter$: ChoiceTargetInput$): Md_root {
     const type$ = parameter$.field$?.root_type$ ? choicePathLeaf$(parameter$.field$).value_type$ : parameter$.value_type$
     if (!choiceParameterName$(parameter$).trim() || !type$) throw new Error("Choice parameter needs a name and a value type")
-    if (![md_persistent, md_boolean, md_number, md_string, md_temporal].some(base$ => type$.prototype instanceof base$)) throw new Error(`Unsupported choice parameter type: ${type$.name}`)
+    if (!choiceUnionType$(type$) && ![md_persistent, md_boolean, md_number, md_string, md_temporal].some(base$ => type$.prototype instanceof base$)) throw new Error(`Unsupported choice parameter type: ${type$.name}`)
     return type$
 }

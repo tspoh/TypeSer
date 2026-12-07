@@ -64,12 +64,12 @@ export function decodeDynamicViewExpansion$(value$: unknown, mode$: 1 | 2,
 
 /** The server resolves the current placement under the same filter, parameters and RLS as the branch. */
 export function decodeDynamicViewBranchFocus$(value$: unknown, mode$: 1 | 2,
-    levels$: readonly (readonly number[])[], targetRef$: string,
+    levels$: readonly (readonly number[])[], targetKey$: string | readonly unknown[],
     validateRef$: (ref$: string) => void): readonly string[] | readonly DynamicViewGroupKeyPart$[] | null {
     if (value$ === null) return null
     if (!Array.isArray(value$)) throw new Error("Dynamic View focus path must be an array")
     if (mode$ === 1) {
-        if (!value$.length || value$.length > 64 || value$.at(-1) !== targetRef$ ||
+        if (!value$.length || value$.length > 64 || value$.at(-1) !== targetKey$ ||
             value$.some((ref$: unknown) => typeof ref$ !== "string"))
             throw new Error("Invalid Dynamic View source focus path")
         const refs$ = value$ as string[]

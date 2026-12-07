@@ -31,14 +31,13 @@ import alignmentStyles from "src/platform/styles/value-alignment.module.css";
 import {invalidateUI} from "src/platform/runtime/globals";
 import {identifierCaption$} from "src/platform/metadata/metadata-representations"
 import {md_boolean, md_catalog, md_characteristic_type_plan, md_document, md_enum, md_number, md_object, md_persistent, sys_command_parameter_usage_mode, sys_number_mode, type Md_root} from "src/platform/metadata/metadata";
-import {ui_enum_current_row_use, ui_enum_column_edit_mode, ui_enum_table_row_input_mode, ui_enum_columns_group, ui_enum_form_view_mode, ui_enum_form_window_open_lock_mode, ui_enum_form_item_addition_type, ui_enum_item_horizontal_location, ui_enum_search_string_location, ui_enum_view_status_location} from "src/platform/ui/model/ui-enums";
+import {ui_enum_fixing_in_table, ui_enum_current_row_use, ui_enum_column_edit_mode, ui_enum_table_row_input_mode, ui_enum_columns_group, ui_enum_form_view_mode, ui_enum_form_window_open_lock_mode, ui_enum_form_item_addition_type, ui_enum_item_horizontal_location, ui_enum_search_string_location, ui_enum_view_status_location} from "src/platform/ui/model/ui-enums";
 import type {RuntimeTreeCell, Sys_ui_f_tree_row_props, UiTreeCommandActions} from "src/platform/ui/contracts/types-ui";
 import type {Sys_ui_f_tree_view_on_user_click_event} from "src/platform/ui/contracts/types-ui-events";
 import {getDevItemLocationJSX$, getItemJSX$} from "src/platform/ui/form/getItemChildren";
 import fieldStyles from "src/platform/styles/ui-impl.module.css";
 import {console_log} from "src/platform/auth/pre-helpers";
-import {metadataPathFromParts$} from "src/platform/metadata/metadata-path";
-import {choiceRuntimeSourcePath$} from "src/platform/runtime/choice-parameters";
+import {rowEditorChoiceLink$} from "src/platform/runtime/choice-parameters";
 import {effectiveFormScalePercent$} from "src/platform/ui/form/form-width-units";
 import {layoutTableColumnRegions$, type TableColumnLayoutResult$} from "src/platform/ui/tree/table-column-layout";
 import {aggregateTableColumnWidthPolicies$, measureTableColumnHeaderFloor$, tableFieldColumnWidthPolicy$, type TableColumnWidthPolicy$} from "src/platform/ui/tree/table-column-width";
@@ -143,6 +142,9 @@ type TreeColumnPlan<R extends object> = {
     readonly columns$: TreeColumnNode<R>[]
     readonly fields$: TreeColumnFieldNode<R>[]
     readonly automatic$: boolean
+    readonly fixing$: readonly ("left" | "right" | undefined)[]
+    readonly leftEdge$: number
+    readonly rightEdge$: number
 }
 
 type TreeColumnRuntimeItem = RuntimeItem<any> & sys_ui_f_item
@@ -219,10 +221,13 @@ function compileTreeColumnPlan$<R extends object>(item$: TreeRuntimeItem<R>): Tr
             const node$ = compileTreeColumnNode$<R>(child$ as unknown as TreeColumnRuntimeItem)
             return node$ ? [node$] : []
         })
+    const fixing$ = columns$.map(({item$}) => item$.fixing_in_table$ === ui_enum_fixing_in_table.left$ ? "left" :
+        item$.fixing_in_table$ === ui_enum_fixing_in_table.right$ ? "right" : undefined)
     return {
         columns$,
         fields$: columns$.flatMap(column$ => column$.type$ === "field" ? [column$] : column$.fields$),
         automatic$: declaredColumns$.length === 0,
+        fixing$, leftEdge$: fixing$.lastIndexOf("left"), rightEdge$: fixing$.indexOf("right"),
     }
 }
 
@@ -237,7 +242,7 @@ function sameTreeColumnNode$<R extends object>(left$: TreeColumnNode<R>, right$:
 
 function sameTreeColumnPlan$<R extends object>(left$: TreeColumnPlan<R>, right$: TreeColumnPlan<R>): boolean {
     return left$.automatic$ === right$.automatic$ && left$.columns$.length === right$.columns$.length &&
-        left$.columns$.every((column$, index$) => sameTreeColumnNode$(column$, right$.columns$[index$]))
+        left$.columns$.every((column$, index$) => left$.fixing$[index$] === right$.fixing$[index$] && sameTreeColumnNode$(column$, right$.columns$[index$]))
 }
 
 function treeColumnLayoutName$(group$: TreeColumnGroupNode<any>): "horizontal" | "vertical" | "in-cell" {
@@ -439,7 +444,7 @@ function FooterField$({field$}: {field$: TreeColumnFieldNode<any>}) {
     if (column$.show_in_footer$ === false) return null
     const value$ = path$ ? column$.footer_data_path$ : undefined
     const type$ = column$.attributes$?.footer_data_path$?.value_type$
-    const text$ = path$ ? tableCellText$(value$, type$ ?? (typeof value$ === "number" ? treeColumnValueType$(field$) : undefined)) : column$.footer_text$
+    const text$ = column$.password_mode$ && typeof value$ === "string" && value$ ? "••••••••" : path$ ? tableCellText$(value$, type$ ?? (typeof value$ === "number" ? treeColumnValueType$(field$) : undefined)) : column$.footer_text$
     const align$ = explicitHorizontalAlignment$(column$.footer_horizontal_align$) ?? (typeof value$ === "number" ? "right" : "left")
     const rgb$ = (key$: "footer_text_color$" | "footer_back_color$") => {
         const color$ = column$[key$]
@@ -448,7 +453,7 @@ function FooterField$({field$}: {field$: TreeColumnFieldNode<any>}) {
     }
     const icon$ = column$.footer_picture$?.icon$
     const picture$ = Array.isArray(icon$) ? icon$[0] : icon$
-    return <div className={styles.tableColumnPart} style={{...formItemFontStyle$(column$.footer_font$), color: rgb$(Object.keys({footer_text_color$: 1})[0] as "footer_text_color$"),
+    return <div data-negative={column$.mark_negatives$ && typeof value$ === "number" && value$ < 0 ? "1" : undefined} className={styles.tableColumnPart} style={{...formItemFontStyle$(column$.footer_font$), color: rgb$(Object.keys({footer_text_color$: 1})[0] as "footer_text_color$"),
         backgroundColor: rgb$(Object.keys({footer_back_color$: 1})[0] as "footer_back_color$"), textAlign: align$, justifyContent: align$ === "right" ? "flex-end" : align$ === "center" ? "center" : "flex-start"}}>
         {picture$ && (typeof picture$ === "string" && /^(?:https?:|data:image\/|blob:|\/)/.test(picture$)
             ? <img className={styles.tableRowPicture} alt="" src={picture$}/> : <Icon icon={picture$} aria-hidden="true"/>)}
@@ -703,7 +708,7 @@ export class TreeTableState<R extends object = any> {
     searchRows$?: TreeSearchRows$<R>
     searchRefreshRequest$?: unknown
     data_path$!: Tree<R>
-    column_plan$: TreeColumnPlan<R> = {columns$: [], fields$: [], automatic$: true}
+    column_plan$: TreeColumnPlan<R> = {columns$: [], fields$: [], automatic$: true, fixing$: [], leftEdge$: -1, rightEdge$: -1}
     column_width_policy_key$ = ""
     column_width_policies$: readonly TableColumnWidthPolicy$[] = []
     column_layout_key$ = ""
@@ -1126,22 +1131,15 @@ export class TreeTableState<R extends object = any> {
                         !isSubtype$(metadata$, sys_ui_f_field)) return []
                     const autoMark$ = isSubtype$(metadata$, sys_ui_f_field_input)
                         ? (column$.item$ as sys_ui_f_field_input & RuntimeItem<any>).auto_mark_incomplete$ : undefined
-                    return [[path$[1], {auto_mark_incomplete$: autoMark$, read_only$: column$.item$.read_only$}]] as const
+                    return [[path$[1], {auto_mark_incomplete$: autoMark$, read_only$: column$.item$.read_only$,
+                        password_mode$: column$.item$.password_mode$, mark_negatives$: column$.item$.mark_negatives$}]] as const
                 })),
                 choice_context_$: this.form$.choice_editor_context_$(this.item$, copy$, () => this.data_path$.contains_current_row$(row$)),
                 choice_fields_$: new Map(this.column_plan$.fields$.flatMap(column$ => {
                     const path$ = proxyPath$(column$.path$)
                     if (path$?.length !== 2 || !(path$[0] in {row$: 1})) return []
                     const {choice_parameters$, choice_parameter_links$, type_restriction$, choice_folders_and_items$} = column$.item$
-                    return [[path$[1], {choice_folders_and_items$, choice_parameters$, type_restriction$, choice_parameter_links$: choice_parameter_links$?.map(link$ => {
-                        const sourcePath$ = choiceRuntimeSourcePath$(link$)
-                        if (!sourcePath$?.length || !(sourcePath$[0] in {row$: 1})) return link$
-                        // The property form edits a standalone copy, not the table's current row.
-                        return {...link$, scope$: "Local" as const, source$: {
-                            root_type$: object$.metadata_$,
-                            path$: metadataPathFromParts$(sourcePath$.slice(1)),
-                        }}
-                    })}] as const]
+                    return [[path$[1], {choice_folders_and_items$, choice_parameters$, type_restriction$, choice_parameter_links$: choice_parameter_links$?.map(link$ => rowEditorChoiceLink$(link$, object$.metadata_$))}] as const]
                 })),
                 title$: object$.metadata_$.description$ || object$.metadata_$.name$ || "Row",
                 window_opening_mode$: ui_enum_form_window_open_lock_mode.lock_owner$,
@@ -1972,10 +1970,36 @@ export class TreeTableState<R extends object = any> {
             : this.column_plan$.automatic$ ? <col key="auto$"/> : null}{this.rowTools$ && <col style={{width: this.rowToolsWidth$}}/>}</colgroup>
     }
 
+    // Cached virtual rows inherit live pixel offsets from the table during a drag.
+    fixedOffsets$() {
+        const sides$ = this.column_plan$.fixing$
+        const css$: Record<string, string> = {}
+        for (const side$ of ["left", "right"] as const) {
+            let offset$ = side$ === "left" ? this.selection$.width$ : this.rowToolsWidth$
+            for (let step$ = 0; step$ < sides$.length; step$++) {
+                const index$ = side$ === "left" ? step$ : sides$.length - 1 - step$
+                if (sides$[index$] !== side$) continue
+                css$["--ts-fixed-" + index$] = offset$ + "px"
+                offset$ += this.column_layout$.columns$[index$]?.actual_css_pixels$ ?? 0
+            }
+        }
+        return css$
+    }
+
+    fixedCellProps$(index$: number | "selection" | "tools") {
+        const sides$ = this.column_plan$.fixing$
+        const side$ = index$ === "selection" ? "left" : index$ === "tools" ? "right" : sides$[index$]
+        if (!side$) return
+        const edge$ = side$ === "left" ? this.column_plan$.leftEdge$ : this.column_plan$.rightEdge$
+        if (edge$ < 0) return
+        return {"data-fixed": side$, "data-fixed-edge": index$ === edge$ ? "1" : undefined,
+            style: {[side$]: typeof index$ === "number" ? "var(--ts-fixed-" + index$ + ")" : 0}}
+    }
+
     THead$ = () => {
         const columns$ = this.column_plan$.columns$
         if (this.item$.header$ === false || !columns$.length && !this.selection$.enabled$) return null
-        return <thead data-wrap={this.item$.header_height$ > 1 || columns$.some(column$ => column$.item$.title_height$ > 1) || undefined}><tr aria-rowindex={1} style={{height: this.headerHeight$}}>{this.selection$.width$ > 0 && <th className={styles.selectionCell}><SelectRowsHeader$ table$={this}/></th>}{columns$.map((column$, index$) => <th key={column$.item$.name$}
+        return <thead data-wrap={this.item$.header_height$ > 1 || columns$.some(column$ => column$.item$.title_height$ > 1) || undefined}><tr aria-rowindex={1} style={{height: this.headerHeight$}}>{this.selection$.width$ > 0 && <th {...this.fixedCellProps$("selection")} className={styles.selectionCell}><SelectRowsHeader$ table$={this}/></th>}{columns$.map((column$, index$) => <th key={column$.item$.name$} {...this.fixedCellProps$(index$)}
             className={this.selection$.reusedCheck$ === column$ ? styles.selectionCell : undefined}
             data-column-id={__IS_DEV__ ? column$.item$.name$ : undefined}
             aria-label={column$.type$ === "field" && column$.check_box$ && column$.item$.show_in_header$ === false ? "Selected" : undefined}
@@ -1994,7 +2018,7 @@ export class TreeTableState<R extends object = any> {
                 onPointerUp={this.onColumnResizePointerUp$}
                 onPointerCancel={this.onColumnResizePointerCancel$}
                 onLostPointerCapture={this.onColumnResizeLostCapture$}/>}
-        </th>)}{!columns$.length && this.column_plan$.automatic$ && <th/>}{this.rowTools$ && <th aria-hidden="true"/>}</tr></thead>
+        </th>)}{!columns$.length && this.column_plan$.automatic$ && <th/>}{this.rowTools$ && <th {...this.fixedCellProps$("tools")} aria-hidden="true"/>}</tr></thead>
     }
 
     get bodyHeight$() {
@@ -2054,9 +2078,11 @@ export class TreeTableState<R extends object = any> {
                 // Placeholders have no Tree row, subscriptions, click or animation.
                 rows$.push(<tr key={`loading-${index$}`} data-loading-row="" aria-rowindex={index$ + 1 + t.headerRows$} aria-label="Loading row"
                     style={{height: height$ + "px", "--v-t-row-height": height$ + "px"} as React.CSSProperties}>
+                    {t.selection$.width$ > 0 && <td {...t.fixedCellProps$("selection")}/>}
                     {(t.column_plan$.columns$.length ? t.column_plan$.columns$.map(column$ => column$.item$.name$)
-                        : t.column_plan$.automatic$ ? ["auto$"] : []).map(key$ =>
-                        <td key={key$}><div className={styles.tableCellContent}><div className={styles.tableColumnPart}>…</div></div></td>)}
+                        : t.column_plan$.automatic$ ? ["auto$"] : []).map((key$, index$) =>
+                        <td key={key$} {...t.fixedCellProps$(index$)}><div className={styles.tableCellContent}><div className={styles.tableColumnPart}>…</div></div></td>)}
+                    {t.rowTools$ && <td {...t.fixedCellProps$("tools")}/>}
                 </tr>)
             }
         }
@@ -2288,6 +2314,7 @@ function TreeTableRow<R extends object>({tableState$, row$, index$}: {tableState
         },
         style: {
             ...trProps?.style,
+            "--ts-fixed-row-bg": trProps?.style?.backgroundColor,
             height: fixed_row_height$ + "px",
             "--v-t-row-height": fixed_row_height$ + "px",
         },
@@ -2474,6 +2501,8 @@ function TreeTableRow<R extends object>({tableState$, row$, index$}: {tableState
             </label>
     }
     const renderField$ = (field$: TreeColumnFieldNode<R>, inCell$ = false): ReactNode => {
+        const raw$ = fieldValues$.get(field$)
+        if (field$.item$.password_mode$ && typeof raw$ === "string") return raw$ ? "••••••••" : ""
         if (!inCell$ && field$.custom_cell$) return field$.custom_cell$(use$, rowPath$)
         if (!inCell$ && field$.check_box$) return tableState$.selection$.reusedCheck$ === field$
             ? <RowCheck$ table$={tableState$} row$={row$} index$={index$}/> : renderCheckBox$(field$)
@@ -2490,8 +2519,12 @@ function TreeTableRow<R extends object>({tableState$, row$, index$}: {tableState
         }
         return text$()
     }
+    const negative$ = (field$: TreeColumnFieldNode<R>) => {
+        const value$ = fieldValues$.get(field$)
+        return field$.item$.mark_negatives$ && typeof value$ === "number" && value$ < 0 ? "1" : undefined
+    }
     const renderColumn$ = (column$: TreeColumnNode<R>): ReactNode => {
-        if (column$.type$ === "field") return <div ref={appearanceRef$(column$)} style={columnPartStyle$(column$)}
+        if (column$.type$ === "field") return <div ref={appearanceRef$(column$)} data-negative={negative$(column$)} style={columnPartStyle$(column$)}
             onPointerDown={() => {tableState$.contextField$ = column$.item$}}
             onContextMenu={e$ => {if (tableState$.openRowMenu$(row$, column$.item$, e$.currentTarget, {x: e$.clientX, y: e$.clientY})) {e$.preventDefault(); e$.stopPropagation()}}}
             data-editing-cell={tableState$.inline$.session$?.row$ === row$ && tableState$.inline$.session$?.field$.item$ === column$.item$ || undefined}
@@ -2517,7 +2550,7 @@ function TreeTableRow<R extends object>({tableState$, row$, index$}: {tableState
                 .map(field$ => ({field$, value$: renderField$(field$, true)}))
                 .filter(value$ => value$.value$ != null)
             return <div className={styles.tableColumnGroup} style={columnPartStyle$(column$)} data-column-layout={layoutName$}>
-                <div className={styles.tableColumnPart}>{values$.map(({field$, value$}, index$) => <span className={styles.tableColumnInline} ref={appearanceRef$(field$)} key={field$.item$.name$}>
+                <div className={styles.tableColumnPart}>{values$.map(({field$, value$}, index$) => <span className={styles.tableColumnInline} data-negative={negative$(field$)} ref={appearanceRef$(field$)} key={field$.item$.name$}>
                     <span className={styles.tableColumnForeground}>{index$ > 0 && ", "}{value$}</span>
                 </span>)}</div>
             </div>
@@ -2540,8 +2573,8 @@ function TreeTableRow<R extends object>({tableState$, row$, index$}: {tableState
     const hierarchyCellIndex$ = Math.max(0, cells$.findIndex(cell$ => !cell$.compact$))
 
     return <tr {...rowProps}>
-        {tableState$.selection$.width$ > 0 && <td className={styles.selectionCell}><RowCheck$ table$={tableState$} row$={row$} index$={index$}/></td>}
-        {cells$.map(({key$, content$, compact$}, index$) => <td key={key$} data-checkbox-column={compact$ || undefined}
+        {tableState$.selection$.width$ > 0 && <td {...tableState$.fixedCellProps$("selection")} className={styles.selectionCell}><RowCheck$ table$={tableState$} row$={row$} index$={index$}/></td>}
+        {cells$.map(({key$, content$, compact$}, index$) => <td key={key$} {...tableState$.fixedCellProps$(index$)} data-checkbox-column={compact$ || undefined}
                                                                      className={tableState$.selection$.reusedCheck$?.item$.name$ === key$ ? styles.selectionCell : undefined}
                                                                      onPointerEnter={updateCellOverflowTooltip$}>
             <div className={styles.tableCellContent}>
@@ -2550,7 +2583,7 @@ function TreeTableRow<R extends object>({tableState$, row$, index$}: {tableState
                 {content$}
             </div>
         </td>)}
-        {tableState$.rowTools$ && (tableState$.inline$.session$ ? <td role="presentation"/> : <RowTools$ table$={tableState$} row$={row$} active$={hot$}/>)}
+        {tableState$.rowTools$ && (tableState$.inline$.session$ ? <td {...tableState$.fixedCellProps$("tools")} role="presentation"/> : <RowTools$ table$={tableState$} row$={row$} active$={hot$}/>)}
     </tr>
 }
 
@@ -2687,6 +2720,7 @@ function TreeRenderer<DataPath$>({item$, props$}: {
                    data-layout-unused={__IS_DEV__ ? tableH.column_layout$.unused_css_pixels$ || undefined : undefined}
                    data-layout-overflow={__IS_DEV__ ? tableH.column_layout$.overflow_css_pixels$ || undefined : undefined}
                    style={tableH.column_layout$.columns$.length ? {
+                       ...tableH.fixedOffsets$(),
                        width: tableH.column_layout$.actual_table_css_pixels$ + tableH.selection$.width$ + tableH.rowToolsWidth$,
                        minWidth: tableH.column_layout$.actual_table_css_pixels$ + tableH.selection$.width$ + tableH.rowToolsWidth$,
                        maxWidth: tableH.column_layout$.actual_table_css_pixels$ + tableH.selection$.width$ + tableH.rowToolsWidth$,
@@ -2702,10 +2736,10 @@ function TreeRenderer<DataPath$>({item$, props$}: {
                 <THead$/>
                 {item$.window_controller_$ ? <WindowBody$/> : <Tbody$/>}
                 {item$.footer$ && <tfoot><tr style={{height: tableH.footerHeight$}} aria-rowindex={viewport$.total$ + tableH.headerRows$ + 1}>
-                    {tableH.selection$.width$ > 0 && <td/>}
-                    {tableH.column_plan$.columns$.length ? tableH.column_plan$.columns$.map(column$ =>
-                        <td key={column$.item$.name$}><FooterColumn$ column$={column$}/></td>) : <td/>}
-                    {tableH.rowTools$ && <td aria-hidden="true"/>}
+                    {tableH.selection$.width$ > 0 && <td {...tableH.fixedCellProps$("selection")}/>}
+                    {tableH.column_plan$.columns$.length ? tableH.column_plan$.columns$.map((column$, index$) =>
+                        <td {...tableH.fixedCellProps$(index$)} key={column$.item$.name$}><FooterColumn$ column$={column$}/></td>) : <td/>}
+                    {tableH.rowTools$ && <td {...tableH.fixedCellProps$("tools")} aria-hidden="true"/>}
                 </tr></tfoot>}
             </table>
           </div>

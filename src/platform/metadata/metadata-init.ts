@@ -222,7 +222,8 @@ export function initPredefinedValues$(md: Md_root, confMode: boolean) {
         const emptyTarget$ = (
             isPersistent ? refTarget$(empty_value_$ as Ref<md_persistent>) : empty_value_$
         ) as (md_root & {readonly [STORE_PATH]: AnyStringRecord}) | null | undefined
-        if (!processedEmpty$ && emptyTarget$?.[STORE_PATH]) {
+        // A composite metadata choice may use an enum member as its default. Its declaring type owns initialization.
+        if (!processedEmpty$ && emptyTarget$?.[STORE_PATH] && emptyTarget$.metadata_$ === md) {
             if (!isPersistent) ownCanonicalSingletonFields$(emptyTarget$)
             if (!__IS_DEV__ || !confMode) {
                 materializeFieldsBeforeFreeze$(emptyTarget$)

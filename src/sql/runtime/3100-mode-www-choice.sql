@@ -117,11 +117,12 @@ BEGIN
         END IF;
         type_id := a_www_type_suffix_from_code((parameter ->> 'type')::integer);
         IF (parameter ->> 'type')::integer NOT BETWEEN -32768 AND 65535 THEN RAISE EXCEPTION 'Invalid choice type identity'; END IF;
-        SELECT * INTO descriptor FROM a_type_map WHERE id IN (type_id, '1' || type_id) ORDER BY length(id) LIMIT 1;
+        SELECT * INTO descriptor FROM a_type_map WHERE id IN (type_id, '1' || type_id)
+            AND (t_typ IN ('d','f','u') OR (t_typ = 'c' AND typ = 'md_scalar_ref_union')) ORDER BY length(id) LIMIT 1;
         IF NOT FOUND THEN RAISE EXCEPTION 'Unpublished choice parameter type'; END IF;
         type_id := descriptor.id;
         field := jsonb_build_object('expr', format('NULL::%I.%I', current_schema(), descriptor.type_name),
-            'type', type_id, 'role', CASE WHEN descriptor.t_typ IN ('f','u') THEN 'r' ELSE 's' END,
+            'type', type_id, 'role', CASE descriptor.t_typ WHEN 'f' THEN 'r' WHEN 'u' THEN 'a' WHEN 'c' THEN 'a' ELSE 's' END,
             'storage', descriptor.t_typ);
         applicable := false;
         key := parameter ->> 'name';
@@ -183,6 +184,10 @@ DECLARE
     plan jsonb := '{"joins":"","paths":{},"join_keys":{}}';
     field jsonb;
     expression text;
+    words text[];
+    search_word text;
+    search_fields jsonb[] := '{}';
+    alternatives text[];
     clauses text[] := '{}';
     projection text;
     rows jsonb;
@@ -229,6 +234,8 @@ BEGIN
     END IF;
     source_id := '1' || (in_json ->> 'type');
     search_text := btrim(in_json ->> 'text');
+    words := array_remove(string_to_array(search_text, ' '), '');
+    IF cardinality(words) > 20 THEN RAISE EXCEPTION 'Search exceeds 20 words'; END IF;
     CALL a_www_require_type_site(ctx, result, source_id);
     IF result.failed THEN RETURN; END IF;
     SELECT * INTO source_type FROM a_type_map WHERE id = source_id AND pg_object_kind = 'table';
@@ -284,9 +291,16 @@ BEGIN
             dependency.owner_typ = 'md_catalog' AND dependency.field_name = 'description$' OR
             dependency.owner_typ = 'md_document' AND dependency.field_name IN ('code$', 'date$')) THEN
             CALL a_list_table_path(context, source_id, 'r', jsonb_build_array(dependency.field_id::integer), plan, field);
-            CALL a_list_search_field(context, field, jsonb_build_array(3, search_text), 1, true, 0, plan, expression);
-            clauses := clauses || expression;
+            search_fields := array_append(search_fields, field);
         END IF;
+    END LOOP;
+    FOREACH search_word IN ARRAY words LOOP
+        alternatives := '{}';
+        FOREACH field IN ARRAY search_fields LOOP
+            CALL a_list_search_field(context, field, jsonb_build_array(3, search_word), 1, true, 0, plan, expression);
+            alternatives := alternatives || expression;
+        END LOOP;
+        clauses := clauses || ('(' || coalesce(nullif(array_to_string(alternatives, ' OR '), ''), 'false') || ')');
     END LOOP;
     CALL a_list_compile_order(context, jsonb_build_object('5', order_items), plan, order_sql);
     -- The identity tie-breaker makes equal presentations and NULLs unambiguous.
@@ -351,7 +365,7 @@ BEGIN
                 + (SELECT count(*) FROM anchor) + (SELECT count(*) FROM first_page) > 50)
     $choice$, ref_name, projection, order_projection, current_schema(), source_type.type_name,
         plan ->> 'joins', '00000000-0000-0000-0000-00000000ffff',
-        '(' || parameter_sql || ') AND (' || CASE WHEN search_text = '' THEN 'true' ELSE coalesce(nullif(array_to_string(clauses, ' OR '), ''), 'false') END || ')',
+        '(' || parameter_sql || ') AND (' || CASE WHEN search_text = '' THEN 'true' ELSE coalesce(nullif(array_to_string(clauses, ' AND '), ''), 'false') END || ')',
         anchor, preceding_candidates, following_candidates, reverse_sql, forward_sql, first_candidates
     ), NULL, current_schema(),bindings) q;
     out_json := rows;

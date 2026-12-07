@@ -54,10 +54,10 @@ function shortcutProps$({command$, shortcut$ = command$.shortcut$}: TableCommand
 
 export function RowTools$<R extends object>({table$, row$, active$}: {table$: TreeTableState<R>; row$: Row<R>; active$: boolean}) {
     const options$ = table$.rowOptions$(row$)
-    if (!options$.length && !table$.filterColumn$(row$)) return <td role="presentation" className={styles.rowToolsCell}/>
+    if (!options$.length && !table$.filterColumn$(row$)) return <td {...table$.fixedCellProps$("tools")} role="presentation" className={styles.rowToolsCell}/>
     // A desktop row keeps its less frequent actions in the menu. Touch exposes every action there.
     const quick$ = active$ ? table$.quickActions$(options$) : []
-    return <td role="presentation" className={styles.rowToolsCell}>
+    return <td {...table$.fixedCellProps$("tools")} role="presentation" className={styles.rowToolsCell}>
         <div className={styles.rowTools} onClick={e$ => e$.stopPropagation()} onDoubleClick={e$ => e$.stopPropagation()}>
             {quick$.map(option$ => <button key={option$.key$} type="button" className={styles.quickAction}
                 aria-label={option$.command$.title$} {...shortcutProps$(option$)} onClick={() => table$.invokeRow$(row$, option$.key$)}>

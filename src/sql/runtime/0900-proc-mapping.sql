@@ -120,7 +120,7 @@ $$
 BEGIN
     if result.failed then return; end if;
 
-    IF ctx.proc IN ('view', 'choice', 'get_obj', 'save_obj', 'delete_obj', 'info_register', 'characteristics', 'reference_tools', 'capabilities', 'print_template') THEN
+    IF ctx.proc IN ('view', 'choice', 'get_obj', 'save_obj', 'delete_obj', 'edit_lock', 'info_register', 'characteristics', 'reference_tools', 'capabilities', 'print_template') THEN
         RETURN;
     END IF;
 

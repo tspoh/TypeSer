@@ -77,6 +77,8 @@ final class PgSnapshotText {
         return List.of(
                 "src/java/p/root/PgSnapshotText.java", "src/java/p/root/PgRuntimeInstaller.java",
                 "src/platform/configurator/save-to-pg.ts", "src/platform/configurator/register-query-compiler.ts",
+                "src/platform/configurator/document-numbering.ts",
+                "src/platform/metadata/reference-family.ts",
                 "src/platform/configurator/guid.ts", "src/platform/configurator/field-indexing.ts",
                 "src/platform/configurator/publication-source-result.ts", "src/platform/metadata/configuration-commands.ts",
                 "src/platform/configurator/save-validation.ts", "src/platform/configurator/class-source.ts",

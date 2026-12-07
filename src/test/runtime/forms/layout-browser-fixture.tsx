@@ -1,3 +1,4 @@
+import {erp_editor, erp_fixture} from "./erp-controls-browser-fixture"
 import {sys_ui_f_field_blob_file} from "src/platform/ui/field/FieldFile"
 import {sys_ui_f_field_blob_picture} from "src/platform/ui/field/FieldPicture"
 import {sys_ui_f_field_spreadsheet_document} from "src/platform/spreadsheet/field"
@@ -198,6 +199,15 @@ function mountFixture() {
         request_$: async () => {throw Error("Unexpected network call in layout fixture")},
     }})
     installUiIntentGuards$()
+    if (new URLSearchParams(location.search).has("erp")) {
+        initMetadata(erp_fixture)
+        const form$ = new RuntimeForm(erp_editor, {}, manager$)
+        Object.assign(window, {erpFixture: form$})
+        const boundary$ = document.getElementById("boundary")!
+        form$.layout_states_$.rect$ = {left$: 550, top$: 540, width$: 940, height$: 1050}
+        rootReact.render(<FormPortal form$={form$} manager$={manager$ as FForm<typeof shell>} visible$ zIndex$={2} boundary$={boundary$}/>)
+        return
+    }
     if (scenario !== null) {
         const nested = scenario === "nested"
         const gridForm$ = new RuntimeForm(grid_editor, {trace: [], nested,

@@ -80,7 +80,9 @@ CREATE TYPE a_before_write_ctx AS (
     ref uuid,
     expected_version bigint,
     old_data_rel regclass,
-    candidate_data_rel regclass
+    candidate_data_rel regclass,
+    params jsonb,
+    load_mode boolean
 );
 
 DROP TYPE IF EXISTS a_on_write_ctx CASCADE;
@@ -90,7 +92,9 @@ CREATE TYPE a_on_write_ctx AS (
     ref uuid,
     expected_version bigint,
     old_data_rel regclass,
-    stored_data_rel regclass
+    stored_data_rel regclass,
+    params jsonb,
+    load_mode boolean
 );
 
 DROP TYPE IF EXISTS a_register_before_write_ctx CASCADE;
@@ -99,7 +103,8 @@ CREATE TYPE a_delete_ctx AS (
     type_id text,
     ref uuid,
     expected_version bigint,
-    old_data_rel regclass
+    old_data_rel regclass,
+    load_mode boolean
 );
 
 CREATE TYPE a_register_before_write_ctx AS (
@@ -107,7 +112,10 @@ CREATE TYPE a_register_before_write_ctx AS (
     type_id text,
     old_data_rel regclass,
     candidate_data_rel regclass,
-    original_keys jsonb
+    original_keys jsonb,
+    recorder uuid,
+    params jsonb,
+    load_mode boolean
 );
 
 DROP TYPE IF EXISTS a_register_on_write_ctx CASCADE;
@@ -117,7 +125,10 @@ CREATE TYPE a_register_on_write_ctx AS (
     old_data_rel regclass,
     stored_data_rel regclass,
     original_keys jsonb,
-    final_keys jsonb
+    final_keys jsonb,
+    recorder uuid,
+    params jsonb,
+    load_mode boolean
 );
 
 DROP TYPE IF EXISTS a_query_parts CASCADE;
@@ -150,3 +161,32 @@ create type a_conf_attrs_restruct as (
 );
 
 --
+
+-- Numbering belongs to the published schema and participates in the object transaction.
+CREATE TABLE IF NOT EXISTS a_object_number (
+    object_ref uuid PRIMARY KEY,
+    type_id text NOT NULL,
+    series_id text NOT NULL,
+    scope_key text NOT NULL,
+    code_num numeric(15,0),
+    code_text text COLLATE "C",
+    CHECK ((code_num IS NOT NULL) <> (code_text IS NOT NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS a_object_number_num_idx
+    ON a_object_number(series_id,scope_key,code_num,object_ref) WHERE code_num IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS a_object_number_text_idx
+    ON a_object_number(series_id,scope_key,code_text COLLATE "C",object_ref) WHERE code_text IS NOT NULL;
+CREATE INDEX IF NOT EXISTS a_object_number_type_idx ON a_object_number(type_id);
+CREATE TABLE IF NOT EXISTS a_numerator_map (
+    id text PRIMARY KEY CHECK (id ~ '^n[1-9][0-9]*$'),
+    name text NOT NULL,
+    code_type text NOT NULL,
+    periodicity text NOT NULL CHECK (periodicity IN ('non_periodical','year','quarter','month','day')),
+    check_unique boolean NOT NULL
+);
+-- Updating a scope also makes a stale REPEATABLE READ snapshot retry its allocation.
+CREATE TABLE IF NOT EXISTS a_number_scope_lock (
+    series_id text NOT NULL, scope_key text NOT NULL,
+    PRIMARY KEY(series_id,scope_key)
+);
+REVOKE ALL ON a_object_number, a_numerator_map, a_number_scope_lock FROM PUBLIC,r1_runtime;

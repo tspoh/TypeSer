@@ -5,6 +5,8 @@ export function checkSourceAuthoring$(api$: {
     replaceSourceBlocks$: (source$: string, blocks$: readonly string[]) => string,
     completeSourceIdentities$: (sources$: ReadonlyMap<string, string>) => Map<string, string>,
     sourceReferences$: (source$: string) => ReadonlySet<string>,
+    sourceReferenceKinds$?: (source$: string, region$?: "all" | "outside-md") => {readonly values$: ReadonlySet<string>, readonly types$: ReadonlySet<string>, readonly topLevelValues$?: ReadonlyMap<string, "local" | "exported" | "imported">},
+    projectedSourceReferences$?: (source$: string, managedBlock$: string) => {readonly values$: ReadonlySet<string>, readonly types$: ReadonlySet<string>, readonly topLevelValues$: ReadonlyMap<string, "local" | "exported" | "imported">},
     sourceModulePaths$: (source$: string) => string[],
     sourceMdBlockContents$: (source$: string, expectedCount$?: number) => string[],
     sourceOutsideMdBlocks$: (source$: string) => string,
@@ -40,6 +42,91 @@ export function checkSourceAuthoring$(api$: {
         'function helper$(fixture_entity: string, value$: Ref<fixture_entity>) { return value$ }',
     ]) assert$(api$.sourceReferences$(source$).has("fixture_entity"), "Keep real class reference: " + source$)
     reject$(() => api$.sourceReferences$('const broken$ = {'), "Invalid TypeScript fails AST parsing")
+    if (api$.sourceReferenceKinds$) {
+        const aliasOnly$ = api$.sourceReferenceKinds$('export class item { static text_limit$(type$: Review_text) { return type$.length$ } }')
+        assert$(aliasOnly$.types$.has("Review_text") && !aliasOnly$.values$.has("Review_text") &&
+            !aliasOnly$.types$.has("type$") && !aliasOnly$.values$.has("type$"),
+            "Method signature type alias is recorded as type-only reference")
+        const queryAndGeneric$ = api$.sourceReferenceKinds$('export class item { static meta$(type$: typeof review_text): Ref<review_hidden> { return type$ as unknown as Ref<review_hidden> } }')
+        assert$(queryAndGeneric$.types$.has("review_text") && queryAndGeneric$.types$.has("review_hidden") && queryAndGeneric$.types$.has("Ref") &&
+            !queryAndGeneric$.values$.has("review_text") && !queryAndGeneric$.values$.has("review_hidden"),
+            "typeof query, return generic, and as-assertion stay type-only")
+        const predicate$ = api$.sourceReferenceKinds$('export class item { static is_hidden$(value$: unknown): value$ is review_hidden { return false } }')
+        assert$(predicate$.types$.has("review_hidden") && !predicate$.values$.has("review_hidden") &&
+            !predicate$.types$.has("value$") && !predicate$.values$.has("value$"),
+            "Type predicate binds value parameter and keeps target type-only")
+        const runtimeValue$ = api$.sourceReferenceKinds$('export class item extends review_base implements Review_iface { static bad$(arg$: Review_text) { return review_text.length$ } }')
+        assert$(runtimeValue$.values$.has("review_base") && runtimeValue$.values$.has("review_text") &&
+            runtimeValue$.types$.has("Review_iface") && runtimeValue$.types$.has("Review_text") &&
+            !runtimeValue$.values$.has("Review_iface") && !runtimeValue$.values$.has("Review_text"),
+            "Superclass and method body references remain runtime values while implements/annotations stay type-only")
+        const exportType$ = api$.sourceReferenceKinds$('/*<<MD*/ export type Review_text = typeof review_text; /*MD>>*/\nconst local$ = 1; export type {local$, Review_text};', "outside-md")
+        assert$(exportType$.types$.has("Review_text") && !exportType$.values$.has("Review_text") &&
+            !exportType$.types$.has("local$") && !exportType$.values$.has("local$"),
+            "Type-only export outside MD resolves local values and marks omitted MD symbols type-only")
+        for (const paramCase$ of [
+            'export class item { static aux$(value$: number = review_text.length$) { var review_text = 0; return value$ + review_text; } }',
+            'export class item { static aux$(value$: number = review_text.length$) { if (true) { var review_text = 0; } return value$ + review_text; } }',
+            'export class item { static aux$(value$: () => number = () => review_text.length$) { const review_text = 0; return value$() + review_text; } }',
+            'export class item { static aux$(value$: number = review_text()) { function review_text() { return 0; } return value$ + review_text(); } }',
+            'export class item { static [review_text.code$](review_text: number) { return review_text; } }',
+        ]) {
+            const scoped$ = api$.sourceReferenceKinds$(paramCase$)
+            assert$(scoped$.values$.has("review_text"), "Body or parameter binding must not shadow outer initializer/key dependency: " + paramCase$)
+        }
+        const siblingParam$ = api$.sourceReferenceKinds$('export class item { static aux$(review_text: number = 1, next$: number = review_text) { return next$; } }')
+        assert$(!siblingParam$.values$.has("review_text"), "Earlier parameter still binds later parameter default")
+        const switchDiscriminant$ = api$.sourceReferenceKinds$('export class item { static aux$() { switch (review_text.length$) { case 0: const review_text = 3; return review_text; default: return 1; } } }')
+        assert$(switchDiscriminant$.values$.has("review_text"), "Switch discriminant resolves in outer scope, not case-block scope")
+        const localEnum$ = api$.sourceReferenceKinds$('export class item { static aux$() { enum Local { review_text = 1, valid = review_text + 1 } return Local.valid; } }')
+        assert$(!localEnum$.values$.has("review_text") && !localEnum$.types$.has("review_text"), "Local enum member names bind inside enum initializers")
+        const stringEnum$ = api$.sourceReferenceKinds$('export class item { static aux$() { enum Local { "review_text" = 1, valid = review_text + 1 } return Local.valid; } }')
+        assert$(!stringEnum$.values$.has("review_text"), "String-named enum member binds inside enum initializers")
+        const enumOuterRef$ = api$.sourceReferenceKinds$('export class item { static aux$() { enum Local { a = 1, b = review_text.length$ } return Local.b; } }')
+        assert$(enumOuterRef$.values$.has("review_text"), "Genuine external reference inside enum initializer remains a runtime dependency")
+        const enumAfterRef$ = api$.sourceReferenceKinds$('export class item { static aux$() { enum Local { review_text = 1, valid = review_text + 1 } return Local.valid + review_text.length$; } }')
+        assert$(enumAfterRef$.values$.has("review_text"), "External reference after enum declaration is not shadowed by enum members")
+    }
+    if (api$.projectedSourceReferences$) {
+        const outsideRuntime$ = api$.projectedSourceReferences$(
+            '/*<<MD*/export type Review_text = typeof review_text; export class review_text {} export class portal_item { static aux$() { return review_length$(); } }/*MD>>*/\nexport function review_length$() { return review_text.length$; }',
+            'export class portal_item { static aux$() { return review_length$(); } }',
+        )
+        assert$(outsideRuntime$.values$.has("review_text") && !outsideRuntime$.values$.has("review_length$"),
+            "Projected analysis flags runtime references in outside-MD helpers while resolving helper bindings")
+        const outsideType$ = api$.projectedSourceReferences$(
+            '/*<<MD*/export type Review_text = typeof review_text; export class review_text {} export class portal_item {}/*MD>>*/\nexport function review_length$(type$: Review_text) { return type$.length$; }',
+            'export class portal_item {}',
+        )
+        assert$(outsideType$.types$.has("Review_text") && !outsideType$.values$.has("Review_text") && !outsideType$.values$.has("review_text"),
+            "Projected analysis keeps type-only outside-MD parameter annotations in types$")
+        const mergedValue$ = api$.projectedSourceReferences$(
+            '/*<<MD*/export type Review_text = typeof review_text; export class review_text {} export class item { static lim$(t$: Review_text) { return t$.length$; } static aux$() { return Review_text(); } }/*MD>>*/\nexport const Review_text = () => 64;',
+            'export class item { static lim$(t$: Review_text) { return t$.length$; } static aux$() { return Review_text(); } }',
+        )
+        assert$(!mergedValue$.values$.has("Review_text") && mergedValue$.types$.has("Review_text") &&
+            mergedValue$.topLevelValues$.get("Review_text") === "exported",
+            "Projected analysis binds outside-MD value Review_text in value namespace while tracking type-namespace reference and export kind")
+        const reexportedType$ = api$.projectedSourceReferences$(
+            '/*<<MD*/export type Review_text = typeof review_text; export class review_text {} export class portal_item {}/*MD>>*/\nexport const Review_text = () => 64;\nexport type {Review_text as PublicScalar};',
+            'export class portal_item {}',
+        )
+        assert$(!reexportedType$.values$.has("Review_text") && reexportedType$.types$.has("Review_text") &&
+            reexportedType$.topLevelValues$.get("Review_text") === "exported",
+            "Re-exported canonical type preserves type-space reference alongside same-named value export")
+        const importedValue$ = api$.projectedSourceReferences$(
+            '/*<<MD*/export type Review_text = typeof review_text; export class review_text {} export class item { static lim$(t$: Review_text) { return t$.length$; } }/*MD>>*/\nimport {keyNames$ as Review_text} from "src/platform/core/key-names";',
+            'export class item { static lim$(t$: Review_text) { return t$.length$; } }',
+        )
+        assert$(importedValue$.types$.has("Review_text") && importedValue$.topLevelValues$.get("Review_text") === "imported",
+            "Top-level value import is tracked for merged canonical type emission")
+        const declaredFn$ = api$.projectedSourceReferences$(
+            '/*<<MD*/export type Review_text = typeof review_text; export class review_text {} export class item { static lim$(t$: Review_text) { return t$.length$; } }/*MD>>*/\nexport declare function Review_text(): number;',
+            'export class item { static lim$(t$: Review_text) { return t$.length$; } }',
+        )
+        assert$(declaredFn$.types$.has("Review_text") && declaredFn$.topLevelValues$.get("Review_text") === "exported",
+            "Top-level ambient declare function is tracked for merged canonical type emission")
+    }
     const fakeMarkers$ = `const message$ = "/*<<MD*/ fixture_entity /*MD>>*/";
         const query$ = \`select '/*<<MD*/', '/*MD>>*/'\`;
         function FormJSX() {return <div title="/*<<MD*/ fixture_entity /*MD>>*/">/*&lt;&lt;MD*/ fixture_entity /*MD&gt;&gt;*/</div>}`
@@ -177,6 +264,31 @@ export function checkSourceAuthoring$(api$: {
     reject$(() => api$.normalizeManagedImports$(source$.replace('/*<<MD*/' + required$, '/*<<MD*/').replace('import type {model}', 'import "./barrier"; import {model}'), required$, "src/test/fixtures/source/forms/form.tsx"), "Unsafe move across side-effect import fails before write")
     reject$(() => api$.normalizeManagedImports$(source$.replace('from "../md"', 'from "src/wrong/md"'), required$, "src/test/fixtures/source/forms/form.tsx"), "Wrong-module metadata binding fails")
     reject$(() => api$.normalizeManagedImports$(source$.replace('{model} from "../md"', '{other as model} from "../md"'), required$, "src/test/fixtures/source/forms/form.tsx"), "Wrong export alias fails")
+    const wrapperRequired$ = `import {attr_list_wrapper, attr_table_wrapper, attr_tree_wrapper} from "src/platform/metadata/tree-wrappers";
+        import type {attr_type_list_wrapper} from "src/platform/metadata/tree-wrappers";
+        import {md_catalog} from "src/platform/metadata/metadata";`
+    const consumerWrapperSource$ = `/*<<MD*/import {md_catalog} from "typeser";
+        import type {attr_table_wrapper, attr_type_list_wrapper} from "typeser/types";/*MD>>*/
+        import type {attr_list_wrapper} from "typeser/types";
+        /*<<MD*/export class sample extends md_catalog {
+            declare lines$: attr_table_wrapper<object>;
+            declare tree$: attr_tree_wrapper<object>;
+            declare refs$: attr_list_wrapper<typeof md_catalog>;
+            declare static readonly types$: attr_type_list_wrapper<typeof md_catalog>;
+        }/*MD>>*/`
+    const normalizedWrappers$ = api$.normalizeManagedImports$(
+        api$.replaceSourceBlocks$(consumerWrapperSource$, [wrapperRequired$, api$.sourceMdBlockContents$(consumerWrapperSource$, 2)[1]]),
+        wrapperRequired$, "src/test/fixtures/source/md.tsx", 0, consumerWrapperSource$,
+    )
+    assert$(normalizedWrappers$.includes('import {attr_list_wrapper, attr_table_wrapper, attr_tree_wrapper} from "typeser/tree-wrappers";') &&
+        normalizedWrappers$.includes('import type {attr_type_list_wrapper} from "typeser/tree-wrappers";') &&
+        !normalizedWrappers$.includes('src/platform/metadata/tree-wrappers') &&
+        !normalizedWrappers$.includes('from "typeser/types"'),
+        "Consumer package mode normalizes tree-wrappers imports to typeser/tree-wrappers and reconciles type-only typeser/types aliases")
+    reject$(() => api$.normalizeManagedImports$(
+        consumerWrapperSource$.replace('import type {attr_list_wrapper} from "typeser/types";', 'import {attr_list_wrapper} from "typeser/types";'),
+        wrapperRequired$, "src/test/fixtures/source/md.tsx", 0, consumerWrapperSource$,
+    ), "Value import of tree wrapper from typeser/types is rejected")
     assert$(api$.replaceSourceBlocks$(source$, [required$, "changed"]).includes("/*<<MD*/\nchanged\n/*MD>>*/"), "Replace exact managed regions")
     const descriptor$ = (name$: string, code$: number, fieldCode$ = 0) => `export class ${name$} extends md_memory_object {
         static spec_$ = {staticFieldValues$: () => ({code$: ${code$}}), instanceFields$: () => ({field$: {role: attr_scalar, type: sys_integer, code$: ${fieldCode$}}})}

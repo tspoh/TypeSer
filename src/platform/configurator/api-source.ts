@@ -1,4 +1,4 @@
-import {attr_ref, attr_scalar, attr_table, md_boolean, md_memory_object, md_number, md_string, md_site, type Md_memory_object} from "src/platform/metadata/metadata";
+import {attr_ref, attr_scalar, attr_table, md_boolean, md_memory_object, md_number, md_string, md_site, sys_uuid, type Md_memory_object} from "src/platform/metadata/metadata";
 import {isRef$, persistentGuid$, refTarget$} from "src/platform/runtime/impl-ref";
 import type {Ref} from "src/platform/runtime/impl-ref";
 import {md_dynamic_view} from "src/platform/query/dynamic-view";
@@ -53,13 +53,15 @@ export function apiMemoryObjectContract$(type$: Md_memory_object, attributes$: r
                     throw new Error(`Unsupported API field ${name$}: only scalar, typed reference and Memory Object table fields are supported`);
                 } else if (valueType$.prototype instanceof md_boolean) {
                     schema$ = {type: "boolean"};
+                } else if (valueType$ === sys_uuid) {
+                    schema$ = {type: "string", maxLength: 36, pattern: sys_uuid.regexp$};
                 } else if (valueType$.prototype instanceof md_string) {
                     const stringType$ = valueType$ as typeof md_string;
                     if (stringType$.regexp$ || stringType$.fixed_char$) throw new Error(`Unsupported API string qualifiers for ${name$}`);
                     schema$ = {type: "string", maxLength: stringType$.length$ || 1000};
                 } else if (valueType$.prototype instanceof md_number) {
                     const numberType$ = valueType$ as typeof md_number;
-                    schema$ = {type: numberType$.precision$ ? "number" : "integer"};
+                    schema$ = {type: numberType$.digit_count$ && numberType$.precision$ ? "number" : "integer"};
                     if (numberType$.min_value$ != null) schema$.minimum = numberType$.min_value$;
                     if (numberType$.max_value$ != null) schema$.maximum = numberType$.max_value$;
                 } else {
@@ -91,7 +93,7 @@ export function siteHttpContract$(type$: Md_memory_object, attributes$: readonly
         }
         if (name$ !== "status$" && ((valueType$ as typeof md_string).length$ || (valueType$ as typeof md_string).regexp$ || (valueType$ as typeof md_string).fixed_char$))
             throw new Error(`HTTP CustomTrigger ${name$} requires unrestricted text; transport bounds apply before dispatch`);
-        if (name$ === "status$" && (valueType$ as typeof md_number).precision$) throw new Error("HTTP status requires an integer");
+        if (name$ === "status$" && (valueType$ as typeof md_number).digit_count$ && (valueType$ as typeof md_number).precision$) throw new Error("HTTP status requires an integer");
         fields$[name$.slice(0, -1)] = String(attribute$.id);
     }
     return fields$;

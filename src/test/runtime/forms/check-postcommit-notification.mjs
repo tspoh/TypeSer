@@ -58,14 +58,16 @@ async function check$() {
     let object$ = {metadata_$: {empty_value_$: emptyRef$, fields_$: {}}, ref$: emptyRef$, [storage$]: {}, toJSON: () => ({})}
     const host$ = {exports: {}, gAllOpenForms: forms$, console: {error: (...args$) => errors$.push(args$)},
         isReadonlyPersistentReceiver$: () => false, isRef$: value$ => !!value$?.ref_guid_$,
-        md_blob: class {}, FormData, STORE_PATH: storage$, crypto, q_persistent_save_api_req: {fields_$: {object_type$: {code$: 1}, data$: {code$: 2}, views$: {code$: 3}, creation_key$: {code$: 4}}},
+        md_blob: class {}, FormData, STORE_PATH: storage$, crypto, q_persistent_save_api_req: {fields_$: {object_type$: {code$: 1}, data$: {code$: 2}, views$: {code$: 3}, creation_key$: {code$: 4}, characteristics$: {code$: 5}, params$: {code$: 6}}},
         metadataFieldId$: field$ => field$.code$,
-        configurationRequestContext$: () => ({}), persistentApiEndpoint$: () => "save", fetchPost: () => server$.promise$,
+        configurationRequestContext$: () => ({}), fetchPost: () => server$.promise$,
         strictSaveObjectResponse$: (_type$, response$) => {if (response$.ok !== 1) throw new Error("write rejected"); return {decoded$: {value$: saved$}, views$: [], messages$: ["committed"]}},
         decodedPatches$: () => saved$, admitRefTargetPatches$: () => events$.push("canonical patched"),
         patchObjectStorage$: () => events$.push("draft patched"), invalidateUI: () => events$.push("invalidated")}
     execute$(`${function$(notificationFile$, "notifyChanged$")}\n${function$(writeFile$, "persistentObjectWrite$")}
         ${function$(writeFile$, "performPersistentObjectWrite$")}
+        ${function$(writeFile$, "snapshotWriteParams$")}
+        ${function$(writeFile$, "persistentApiEndpoint$")}
         ${function$("src/platform/runtime/app-manager.tsx", "runLongOperation$")}
         class FrozenBase$ {
             constructor(values$) {
@@ -131,8 +133,9 @@ async function check$() {
     const transport$ = deferred$(), creationRequests$ = []
     host$.fetchPost = (_endpoint$, request$) => {creationRequests$.push(structuredClone(request$)); return transport$.promise$}
     const firstWrite$ = object$.write_$()
-    assert.equal(object$.write_$(), firstWrite$, "Concurrent writes on one editable instance share one request and Promise")
+    assert.equal(object$.write_$({params$: "second submit"}), firstWrite$, "A concurrent submit joins the first operation, including its params")
     assert.equal(creationRequests$.length, 1)
+    assert.deepEqual(Object.keys(creationRequests$[0]), ["1","2","3","4"])
     const key$ = creationRequests$[0][4]
     assert.match(key$, /^[0-9a-f-]{36}$/)
     transport$.reject$(Error("Response lost after server commit"))
@@ -141,6 +144,28 @@ async function check$() {
     await assert.rejects(object$.write_$(), /write rejected/)
     assert.equal(creationRequests$.at(-1)[4], key$, "An unknown create outcome retains its server deduplication key")
     assert.equal(events$.length, 0, "Lost/rejected responses do not admit client patches")
+    host$.fetchPost = async (endpoint$, request$) => {
+        assert.equal(endpoint$, "runtime/save_obj")
+        creationRequests$.push(structuredClone(request$))
+        return {ok: 0}
+    }
+    for (const params$ of [null, false, true, 0, -1.25, "", "text", [1, null], {source: "UI", load_mode: true}, undefined]) {
+        await assert.rejects(object$.write_$({params$}), /write rejected/)
+        assert.equal(Object.hasOwn(creationRequests$.at(-1), "6"), params$ !== undefined)
+        assert.deepEqual(creationRequests$.at(-1)[6], params$)
+    }
+    const shared$ = {id: 1}, circular$ = {}; circular$.child = circular$
+    await assert.rejects(object$.write_$({params$: [shared$,shared$], characteristics$: {changes$: []}}), /write rejected/)
+    assert.deepEqual(creationRequests$.at(-1)[6], [shared$,shared$]); assert.deepEqual(creationRequests$.at(-1)[5], [])
+    assert.deepEqual(Object.keys(creationRequests$.at(-1)), ["1","2","3","4","5","6"])
+    await assert.rejects(object$.write_$({changes$: []}), /write rejected/)
+    assert.deepEqual(Object.keys(creationRequests$.at(-1)), ["1","2","3","4","5"])
+    const beforeInvalid$ = creationRequests$.length
+    for (const params$ of [circular$, 1n, Symbol("x"), () => {}, NaN, Infinity, {bad: undefined}, [undefined], Array(2), new Map(), new Date()]) {
+        await assert.rejects(object$.write_$({params$}), /Save params/)
+    }
+    assert.equal(creationRequests$.length, beforeInvalid$, "Invalid JSON never reaches transport")
+    console.log("PASS save params: all JSON shapes, omission, concurrent submits, legacy characteristics, invalid input before transport")
     const secondObject$ = new host$.exports.Editable$({...object$, [storage$]: {}})
     await assert.rejects(secondObject$.write_$(), /write rejected/)
     assert.notEqual(creationRequests$.at(-1)[4], key$, "A different editable instance has its own creation identity")
@@ -185,29 +210,33 @@ async function check$() {
 
     class Persistent$ {}
     const record$ = Object.assign(new Persistent$(), {ref$: savedRef$})
-    const viewFrame$ = () => {
+    const viewFrame$ = (secondary$ = false) => {
         const close$ = deferred$(), requests$ = [], owner$ = {Form$: {}, lifetime_signal_$: {aborted: false}, request_row_$: (...args$) => requests$.push(args$)}
-        const item$ = {form$: owner$, update_on_data_change$: "auto", notify_writing_new_$: () => {}}
-        owner$.main_field_$ = item$
+        const mainTable$ = {}
+        const item$ = {form$: owner$, data_path$: {main_table$: mainTable$}, update_on_data_change$: "auto", notify_writing_new_$: () => {}}
+        owner$.main_field_$ = secondary$ ? {} : item$
         let parameters$
         const viewHost$ = {exports: {}, md_persistent: Persistent$, md_catalog: class Catalog$ extends Persistent$ {}, isRef$: host$.isRef$,
             ui_enum_update_on_data_change: {dont_update$: "manual"}, ui_enum_form_window_open_lock_mode: {lock_owner$: 1}, ui_enum_form_view_mode: {floating$: 1},
             persistentObjectForm$: () => ({form$: {open_$: value$ => {parameters$ = value$; return close$.promise$}},
                 manager$: {run_long_operation_$: operation$ => operation$()}})}
         execute$(`${function$("src/platform/ui/form/standard-object-actions.ts", "persistentEditorParameters$")}\n${function$(viewFile$, "openPersistentObjectForm$")}\nexports.open$ = openPersistentObjectForm$`, viewHost$)
-        const opened$ = viewHost$.exports.open$(item$, {}, record$)
+        const opened$ = viewHost$.exports.open$(item$, mainTable$, record$)
         return {opened$, close$, requests$, owner$, item$, parameters$: () => parameters$}
     }
     const accepted$ = viewFrame$()
+    let editorWrite$
+    record$.write_$ = (options$, source$) => {editorWrite$ = [structuredClone(options$), source$]; return true}
+    await accepted$.parameters$().before_accept$(record$, {}, {params$: ["from list"]})
+    assert.deepEqual(editorWrite$, [{params$: ["from list"], characteristics$: undefined}, "form"])
     await flush$(); assert.equal(accepted$.requests$.length, 0, "Save without closing does not start OK positioning")
     accepted$.close$.resolve$(record$); await accepted$.opened$
     assert.equal(accepted$.requests$.length, 1)
     assert.equal(accepted$.requests$[0][0].row$, savedRef$)
     assert.equal(accepted$.requests$[0][1], true, "OK identifies a committed saved-row request")
     for (const mode$ of ["cancel", "closed owner", "secondary View", "DontUpdate"]) {
-        const frame$ = viewFrame$()
+        const frame$ = viewFrame$(mode$ === "secondary View")
         if (mode$ === "closed owner") frame$.owner$.lifetime_signal_$.aborted = true
-        if (mode$ === "secondary View") frame$.owner$.main_field_$ = {}
         if (mode$ === "DontUpdate") frame$.item$.update_on_data_change$ = "manual"
         frame$.close$.resolve$(mode$ === "cancel" ? undefined : record$); await frame$.opened$
         assert.equal(frame$.requests$.length, 0, mode$)

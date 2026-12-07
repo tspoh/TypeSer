@@ -1,9 +1,12 @@
 import type {MdModelClassSpec, N, SpecFields, SpecStaticValues, SpecTypes, U} from "src/platform/types/types"
+import {formatNumber$, numberFixedText$, parseNumberFormat$} from "src/platform/core/format"
 import {STORE_PATH} from "src/platform/core/constants"
 import {initMetadata} from "src/platform/metadata/metadata-init"
 import {attr_memory, attr_scalar, attr_scalar_list, attr_scalar_ref_union, attr_scalar_ref_union_list, attr_table, attr_tree, md_memory_object, md_number, md_scalar_ref_union, registerType, sys_string} from "src/platform/metadata/metadata"
 import type {attr_list_wrapper, attr_table_wrapper, attr_tree_wrapper} from "src/platform/metadata/tree-wrappers"
+import {validateConfigurationSave$} from "src/platform/configurator/save-validation"
 import {numberRuntimeQualifiers$} from "src/platform/metadata/impl-metadata"
+import {numberingCodeType$} from "src/platform/configurator/document-numbering"
 
 /** Real descriptor initialization/accessors/copy/JSON round trips; no server requests or persisted changes. */
 export function checkNumberMaterialization$(): string[] {
@@ -17,6 +20,8 @@ export function checkNumberMaterialization$(): string[] {
         try {run$()} catch (caught$) {error$ = caught$}
         assert$(error$ instanceof Error && error$.message.includes(message$), name$)
     }
+    rejects$(() => numberFixedText$(1, 16), "Invalid number precision", "Fixed-scale text rejects precision 16")
+    rejects$(() => formatNumber$(0, 16, parseNumberFormat$("zero=''")), "Invalid number precision", "A custom zero display still validates its scale")
     const scenarios$: {digits$: number, precision$: number, min$?: number, max$?: number, values$: readonly (readonly [unknown, number])[]}[] = [
         {digits$: 6, precision$: 2, values$: [
             [0.29, 0.29], [0.58, 0.58], [1.13, 1.13], [8.03, 8.03],
@@ -30,11 +35,22 @@ export function checkNumberMaterialization$(): string[] {
         ]},
         {digits$: 3, precision$: 0, values$: [[12.99, 12], [-12.99, -12], [999, 999], [-999, -999], [1000, 999], [-1000, -999]]},
         {digits$: 2, precision$: 2, values$: [[0.99, 0.99], [-0.99, -0.99], [1, 0.99], [-1, -0.99], [0.00999, 0], [-0.00999, 0]]},
-        {digits$: 28, precision$: 28, values$: [[1e-28, 1e-28], [-1e-28, -1e-28], [1.29e-28, 1e-28], [-1.29e-28, -1e-28], [1e-29, 0], [-1e-29, 0], [0.12345678901234567, 0.12345678901234567]]},
-        {digits$: 28, precision$: 2, values$: [[1e21, 1e21], [-1e21, -1e21], [1e26, 1e26], [-1e26, -1e26], [1e27, 1e26], [-1e27, -1e26], [123456789012345.67, 123456789012345.67]]},
+        ...[0, 2, 3, 5, 10, 15].map(precision$ => {
+            const integer$ = "9".repeat(15 - precision$) || "0"
+            const last$ = integer$ + (precision$ ? "." + "9".repeat(precision$) : "")
+            const maximum$ = Number(last$)
+            const previous$ = Number(last$.slice(0, -1) + "8")
+            const overflow$ = 10 ** (15 - precision$)
+            assert$(previous$ < maximum$ && maximum$ < overflow$, `Distinct upper neighbors at numeric(15,${precision$})`)
+            return {digits$: 15, precision$, values$: [
+                [previous$, previous$], [maximum$, maximum$], [overflow$, maximum$],
+                [-previous$, -previous$], [-maximum$, -maximum$], [-overflow$, -maximum$],
+            ] as const}
+        }),
+        {digits$: 15, precision$: 15, values$: [[1e-15, 1e-15], [-1e-15, -1e-15], [1.29e-15, 1e-15], [-1.29e-15, -1e-15], [1e-16, 0], [-1e-16, 0]]},
         {digits$: 6, precision$: 2, min$: -12, max$: 12, values$: [[-13, -12], [13, 12], [-11.239, -11.23], [11.239, 11.23], [null, 0]]},
         // Zero digit_count means the existing default integer descriptor, including ignoring valid precision.
-        {digits$: 0, precision$: 28, values$: [[1.29, 1], [-1.29, -1], [1e10, 9999999999], [-1e10, -9999999999]]},
+        {digits$: 0, precision$: 15, values$: [[1.29, 1], [-1.29, -1], [1e10, 9999999999], [-1e10, -9999999999]]},
     ]
     for (const [index$, scenario$] of scenarios$.entries()) {
         const {digits$, precision$, min$, max$, values$} = scenario$
@@ -77,6 +93,7 @@ export function checkNumberMaterialization$(): string[] {
         }
         initMetadata(container$)
         const qualifiers$ = numberRuntimeQualifiers$(numeric$)
+        assert$(numberingCodeType$(numeric$) === (qualifiers$.precision$ === 0), `Numbering type for p=${digits$}, s=${precision$}`)
         assert$(qualifiers$.digit_count$ === (digits$ || 10) && qualifiers$.precision$ === (digits$ ? precision$ : 0), `Qualifiers p=${digits$}, s=${precision$}`)
         for (const [input$, expected$] of values$) {
             const label$ = `p=${digits$}, s=${precision$}, input=${String(input$)}`
@@ -106,7 +123,7 @@ export function checkNumberMaterialization$(): string[] {
         for (const value$ of [-1, -0.1, 0.5, NaN, Infinity, -Infinity, null, "2"]) {
             class invalid$ extends md_number {
                 // Deliberately invalid raw source boundary: must fail before sys_integer hydration.
-                static spec_$ = registerType(this, {staticFieldValues$: () => ({code$: 63100, digit_count$: 6, precision$: 2, [key$]: value$})})
+                static spec_$ = registerType(this, {staticFieldValues$: () => ({code$: 63200, digit_count$: 6, precision$: 2, [key$]: value$})})
             }
             rejects$(() => initMetadata(invalid$), `${key$} must be a finite non-negative integer`, `Source rejects ${key$}=${String(value$)} before sys_integer adjustment`)
             class raw$ extends md_number {}
@@ -114,16 +131,27 @@ export function checkNumberMaterialization$(): string[] {
             rejects$(() => numberRuntimeQualifiers$(raw$), `${key$} must be a finite non-negative integer`, `Compiler rejects ${key$}=${String(value$)}`)
         }
     }
-    for (const [digits$, precision$, message$] of [[29, 0, "digit_count > 28"], [2, 3, "precision > digit_count"]] as const) {
-        class invalid$ extends md_number {static spec_$ = registerType(this, {staticFieldValues$: () => ({code$: 63101, digit_count$: digits$, precision$: precision$} satisfies SpecStaticValues<typeof invalid$>)} satisfies MdModelClassSpec<typeof invalid$>)}
+    for (const [digits$, precision$, message$] of [[16, 0, "digit_count > 15"], [29, 0, "digit_count > 15"], [15, 16, "precision > 15"], [0, 16, "precision > 15"], [2, 3, "precision > digit_count"]] as const) {
+        class invalid$ extends md_number {static spec_$ = registerType(this, {staticFieldValues$: () => ({code$: 63201, digit_count$: digits$, precision$: precision$} satisfies SpecStaticValues<typeof invalid$>)} satisfies MdModelClassSpec<typeof invalid$>)}
         rejects$(() => initMetadata(invalid$), message$, `Existing limits p=${digits$}, s=${precision$}`)
     }
-    class default$ extends md_number {static spec_$ = registerType(this, {staticFieldValues$: () => ({code$: 63102, digit_count$: undefined, precision$: undefined} satisfies SpecStaticValues<typeof default$>)} satisfies MdModelClassSpec<typeof default$>)}
+    class draft$ extends md_number {
+        static spec_$ = registerType(this, {staticFieldValues$: () => ({code$: 63204, digit_count$: 15, precision$: 5})})
+    }
+    initMetadata(draft$, true)
+    const snapshot$ = [{class$: draft$, fields$: [], values$: []}]
+    validateConfigurationSave$(snapshot$)
+    const settings$ = draft$ as {digit_count$: number, precision$: number}
+    settings$.digit_count$ = 16
+    rejects$(() => validateConfigurationSave$(snapshot$), "digit_count > 15", "An edited digit count is rejected before saving")
+    settings$.digit_count$ = 4
+    rejects$(() => validateConfigurationSave$(snapshot$), "precision > digit_count", "An edited scale is rejected before saving")
+    class default$ extends md_number {static spec_$ = registerType(this, {staticFieldValues$: () => ({code$: 63202, digit_count$: undefined, precision$: undefined} satisfies SpecStaticValues<typeof default$>)} satisfies MdModelClassSpec<typeof default$>)}
     initMetadata(default$)
     assert$(numberRuntimeQualifiers$(default$).digit_count$ === 10 && numberRuntimeQualifiers$(default$).precision$ === 0 && default$.adjust_value$(-12.99) === -12, "Undefined qualifiers preserve default integer behavior")
     class ordinary$ extends md_memory_object {
         declare static readonly precision$: number
-        static spec_$ = registerType(this, {staticFieldValues$: () => ({code$: 63103, precision$: -1} satisfies SpecStaticValues<typeof ordinary$>), staticFields$: () => ({precision$: {role: attr_scalar, type: default$}})} satisfies MdModelClassSpec<typeof ordinary$>)
+        static spec_$ = registerType(this, {staticFieldValues$: () => ({code$: 63203, precision$: -1} satisfies SpecStaticValues<typeof ordinary$>), staticFields$: () => ({precision$: {role: attr_scalar, type: default$}})} satisfies MdModelClassSpec<typeof ordinary$>)
     }
     // A same-named field on an ordinary object is outside the Number qualifier contract.
     initMetadata(ordinary$)

@@ -52,7 +52,7 @@ npm run build --workspace=typeser-empty-template
 
 To develop a private application, copy the template to `TypeSer/solutions/my-app/` and run `npm install --no-install-links` there. The same relative dependency points to the platform checkout. If the application lives next to the TypeSer checkout instead, run `npm install --no-install-links ../TypeSer` from the application directory to record its actual path. The platform's `.gitignore` excludes the separate `solutions/` repository. After V2 is published to npm, installing a released version writes a version requirement in the same `dependencies.typeser` field. [Publishing with two repositories](operations.md#git-revisions-for-a-site-publication)
 
-From the application directory, `npm run dev` starts Vite and `npm run build` builds the browser client. The template imports its application manager from `typeser/app-manager`. Metadata can import from `typeser` and types from `typeser/types`. Existing `src/platform/*` imports resolve to the same files and share class identity. [Vite config](../solutions.demo/empty_template/vite.config.mjs) · [TypeScript config](../solutions.demo/empty_template/tsconfig.json) · [Run the application host](#install-the-platform-and-its-matching-java-host)
+From the application directory, `npm run dev` starts Vite and `npm run build` builds the browser client. The template imports its application manager from `typeser/app-manager`. Metadata can import from `typeser`, specification types from `typeser/types`, collection wrappers from `typeser/tree-wrappers`, and `Ref` from `typeser/ref`. Existing `src/platform/*` imports resolve to the same files and share class identity. [Package entry points](platform-utilities.md#package-entry-points) · [Vite config](../solutions.demo/empty_template/vite.config.mjs) · [TypeScript config](../solutions.demo/empty_template/tsconfig.json) · [Run the application host](#install-the-platform-and-its-matching-java-host)
 
 With the local link, saving a platform or application source file updates the running page. Vite transforms the imported source into JavaScript as the browser requests it. For a distribution check, install the archive produced by `npm run pack:release` in place of the link and build the same application. The archive contains a snapshot of the platform sources. [Vite linked dependencies](https://vite.dev/guide/dep-pre-bundling.html#monorepos-and-linked-dependencies)
 
@@ -126,9 +126,43 @@ For a catalog or characteristic type plan, declare each predefined member and it
 
 **Save Sites** writes only the member name and `ref$` for predefined catalogs, characteristic type plans and settings. A form or list filter that displays a catalog or characteristic reference obtains its current presentation under the user's database permissions. To read business fields, load the object with `get_object_$()` or query the field explicitly.
 
+### Site projection dependency contracts
+
+When projecting a site into `sites/<site>/md.tsx`, every configuration-owned dependency reachable from that site must be available on the same site:
+
+- **Direct type dependencies:** Any custom scalar (`md_string`, `md_number`, `md_temporal`, `md_boolean`), reference target (`md_catalog`, `md_document`, `md_enum`, `md_characteristic_type_plan`), union member of an `md_union` / `md_scalar_ref_union`, or tabular-section row type (`md_memory_object`) used by an object or form on a site must either list that site in its `sites$` or reuse a contract stub already projected onto that site as described below (system types with `code$ < 0` and shared scalars are always available). See also [Row types and Memory Objects ownership](architecture.md#row-types-and-memory-objects-ownership) and [String lengths and index budgets](architecture.md#string-lengths-and-index-budgets).
+- **`app_user` and public `CustomTrigger` output contracts:** `app_user` is projected onto every site. Types referenced through `app_user` fields or through a projected `CustomTrigger`'s `out_type$` are emitted as identity-only contract stubs (`static readonly reference_only_$ = true as const`, `code$` and scalar qualifiers, without fields, predefined values or commands on persistent targets) when they are not otherwise assigned to that site. Other fields (`Ref<T>`), `in_type$` payloads and `md_ref_union` / `md_scalar_ref_union` members on the same site may reuse that projected contract stub as a typed reference identity (for example, passing `ref_guid_$` or predefined `Ref<T>` values). Because persistent contract stubs omit their own fields and full metadata, code on that site cannot read `T`'s own fields, and `T` cannot serve as a form `owner$`, template `owner$`, or Dynamic View table/field source unless `T` is explicitly assigned to the site in `sites$`.
+- **Excluded items when targets are outside the site:** **Save Sites** omits `md_command` entries whose owner, `parameter_types$`, `creation_target$`, `list_target$` or `custom_trigger$` is unavailable on that site; `CustomTrigger` or API operations whose `in_type$` or `out_type$` is missing from the site; `characteristic_string_types$` entries whose string type is not on the site; and `md_subsystem` branches with no visible items on the site.
+- **Preflight and verification:** **Save Sites** validates every site's dependency graph (including Dynamic View fields and form owners) before clearing or writing any `sites/<site>/` file and fails with `Site <site>: <owner>.<location> references <target> - missing` if any dependency lacks site membership. After editing canonical `md.tsx` or forms, always re-run **Save Sites** followed by `npm run typecheck` to keep `sites/<site>/md.tsx` synchronized and catch missing references (`TS2304`) in custom form code even when Vite has not executed lazy callbacks.
+
 ## Run from Node
 
-Install the checkout's Node dependencies with `npm ci` and start the local authoring Java host against its prepared PostgreSQL database. Run the commands below from the checkout root, substituting the environment and registered schema for your target. The CLI bundles the canonical `md.tsx` and `md-forms.tsx` in memory. It opens a fresh local DBA session as `1@localhost` through the registered DBA origin and closes it after the command. Java enforces the same access and source-write rules as the configurator. The commands run without a browser or a Vite dev server. [Run the Java host from an IDE](operations.md#run-java-from-an-ide)
+Every save CLI invocation bundles canonical `md.tsx` and `md-forms.tsx` in memory, opens a fresh local DBA session as `1@localhost` through the registered DBA origin, runs the requested operation with the same Java access and source-write rules as the Configurator, and closes the session — without a browser or Vite dev server.
+
+Use the command form that matches your workspace:
+
+**Consumer application project (installed from npm `typeser`):**
+
+`scripts/typeser.mjs` exists only in a platform checkout. In a consumer project, run the `package.json` scripts created by the initializer or invoke the installed `typeser` binary via `npm exec`:
+
+```sh
+npm run save:ts
+npm run save:sites
+npm run save:pg
+```
+
+Or explicitly with an environment and registered schema (for example `dev` and `my_schema`):
+
+```sh
+npm exec -- typeser save-to-pg dev my_schema --dry-run
+npm exec -- typeser save-to-ts dev my_schema
+npm exec -- typeser save-sites dev my_schema
+npm exec -- typeser save-to-pg dev my_schema
+```
+
+**Platform checkout (working inside the TypeSer source repository):**
+
+Install dependencies with `npm ci` and start the local authoring Java host against its prepared PostgreSQL database, then run from the checkout root: [Run the Java host from an IDE](operations.md#run-java-from-an-ide)
 
 ```sh
 node scripts/typeser.mjs save-to-pg dev demo_typeser --dry-run
@@ -137,19 +171,30 @@ node scripts/typeser.mjs save-sites dev demo_typeser
 node scripts/typeser.mjs save-to-pg dev demo_typeser
 ```
 
-Run the operations your change requires and check each exit status. Every invocation reads fresh source files. Save any unsaved editor work before switching to the CLI. A draft that exists in an open configurator must first be saved from that configurator. For a direct TypeScript change with new draft codes, run `node scripts/typeser.mjs tool complete-metadata-source <source-directory>/md.tsx --write` and repeat with `--check` before loading the model.
+Run the operations your change requires and check each exit status. Every invocation reads fresh source files from disk. Save any unsaved editor work before switching to the CLI. A draft that exists in an open Configurator must first be saved from that Configurator. In a platform checkout, after direct TypeScript edits with new draft codes, you can also run `node scripts/typeser.mjs tool complete-metadata-source <source-directory>/md.tsx --write` and repeat with `--check` before loading the model (in a consumer project, run `save-to-ts` to allocate draft `code$: 0` values).
 
 The CLI identifies the configuration by its exported subclass of `md_metadata`. Its class name can differ from both the registered schema and the source directory. Custom form modules can import TSX, styles and raw SQL. Keep code that accesses the DOM inside a render, event handler or effect. Node evaluates the form modules to load their classes and never mounts the forms.
 
 | Command | Effect and result |
 | --- | --- |
-| `save-to-ts` | Validates the model with the configurator's field rules and completes the controlled source write. Reports written, created and renamed counts. |
-| `save-sites` | Writes the assigned types, forms and commands to each site’s isolated `sites/<site>/` projection. Type checking catches references to missing exports. The site build produces its own browser bundle and excludes server SQL. Edit canonical sources and regenerate. |
+| `save-to-ts` | Validates the model with the configurator's field rules, allocates draft `code$: 0` values, normalizes missing mandatory standard fields, and completes the controlled source write. Reports written, created and renamed counts. |
+| `save-sites` | Validates [site projection dependencies](#site-projection-dependency-contracts) and writes the assigned types, forms and commands to each site’s isolated `sites/<site>/` projection. Follow with `npm run typecheck` to verify custom form references. The site build produces its own browser bundle and excludes server SQL. Edit canonical sources and regenerate. |
 | `save-to-pg` | Matches tables and columns by stable numeric codes and renames them in place. Structural changes copy and convert rows in shadow tables, check constraints and rebuild affected register totals and slices in one transaction. Publication also synchronizes returned Dynamic View fields to TypeScript. Success reports `publication_outcome: committed` and the synchronized view count. |
 
 `--dry-run` prints the registry selection without signing in, generating files or publishing. The dev host and CLI use the checkout's local deploy-token settings. Other local authoring environments use `TYPESER_DEPLOY_TOKEN`. A nonzero exit stops the sequence. If PG reports a committed outcome followed by a snapshot or TS synchronization failure, reconcile that step before issuing another publication. For `commit_unknown`, check the server's publication state before retrying.
 
 The Warehouse template includes its canonical sources and three runtime site projections. Publish the registered configuration once with `save-to-pg`, then start its dev sites. After a form edit, regenerate the projections with `save-sites`. In a hosted environment, the separate `publish <environment> --configuration <schema>` operation uploads bundles for the committed PG version. If only site publication was interrupted, resume the pending sites against that version. [Site publication](operations.md#git-revisions-for-a-site-publication)
+
+### Clean-tree and save diagnostics
+
+| Message or symptom | Cause | Where to inspect | Fix |
+| --- | --- | --- | --- |
+| `Expected a clean tree from the configuration sources` | The configurator loader had to mutate the model in memory — most often because a mandatory standard field is missing (for example `md_enum` without explicit `description$: {role: attr_standard, type: sys_string100}`, `md_catalog` without `description$`, or `md_document` without `code$`/`date$`). | The owner and field names listed in the error message, in canonical `md.tsx`. | Declare the missing standard field explicitly in `instanceFields$` (or run `save-to-ts` first so it writes the normalized mandatory standard fields), then re-run `save-sites` / `save-to-pg`. |
+| Missing or duplicate `code$` or `ref$` | A handwritten class, field or trigger has an invalid/colliding `code$`, or two predefined entries share a `ref$`. | The named class, field or `values$` entry in `md.tsx`. | Set new drafts to `code$: 0` and run `save-to-ts` (or in a checkout, `complete-metadata-source --write` and `--check`); keep positive codes and predefined `ref$` values unique and stable. |
+| Representation or additional-ordering index exceeds `2400 bytes` / `32 keys` | Declared string lengths or combined representation fields exceed the worst-case B-tree key budget. | The reported owner type and its `included_in_representation$` / `indexing$` fields in `md.tsx`. | Shorten the bounded presentation string `length$` (see [String lengths and index budgets](architecture.md#string-lengths-and-index-budgets)) or move long text to an unbounded field with `indexing$: sys_field_indexing.no$`. |
+| `Trigger class must be named "trigger"`, `Configuration has more than one trigger class`, invalid `event_source$`, or SQL header error | Multiple `md_trigger` subclasses, wrong container class name, mismatched `event_source$`, or a broken `--<<MD … --MD>>` block. | `class trigger extends md_trigger` in `md.tsx` and the corresponding `triggers/*.sql` file. | Consolidate all triggers and RLS policies into one `class trigger extends md_trigger`, match `event_source$` to the single persistent owner (empty for global triggers), and restore the managed `--<<MD … --MD>>` header. |
+| `Site <site>: … references … - missing` or `TS2304` in `sites/<site>/md.tsx` | A type or form assigned to a site references a custom scalar, target type, union member or row type omitted from that site's `sites$`, or site files are stale after a canonical edit. | The named owner/field and referenced class in `md.tsx`, plus `sites/<site>/md.tsx`. | Add the target site to the referenced class's `sites$`, re-run `save-sites`, and verify with `npm run typecheck`. |
+| CLI ignores live Configurator edits (or Configurator shows stale metadata) | The source CLI reads files directly from disk and requires a clean tree; it does not see unsaved in-memory browser drafts. | Open Configurator tab vs saved `md.tsx` / `forms/*.tsx` on disk. | Save and reload inside the Configurator before running CLI saves, or reload the Configurator tab after direct disk edits. |
 
 ## Publish a model change
 

@@ -1,6 +1,8 @@
 import type {Md_temporal, sys_temporal_format, sys_temporal_format_component, sys_temporal_kind} from "src/platform/metadata/metadata";
 import {STORE_PATH, STR_impl_$} from "src/platform/core/constants";
 
+export const MAX_SAFE_NUMBER_DIGITS$ = 15
+
 /** Parsed R1 number presentation. The external keys are deliberately not metadata keys. */
 export type NumberFormat$ = {
     group_separator$: string
@@ -50,7 +52,7 @@ export function parseNumberFormat$(source$: string = ""): NumberFormat$ {
 /** Fixed scale from the canonical decimal wire value, with PostgreSQL numeric tie rounding. */
 export function numberFixedText$(value$: number, precision$: number): string {
     if (!Number.isFinite(value$)) throw new Error("Cannot format a non-finite number")
-    if (!Number.isInteger(precision$) || precision$ < 0 || precision$ > 28) throw new Error("Invalid number precision")
+    if (!Number.isInteger(precision$) || precision$ < 0 || precision$ > MAX_SAFE_NUMBER_DIGITS$) throw new Error("Invalid number precision")
     const [mantissa$, exponent$ = "0"] = String(Math.abs(value$)).toLowerCase().split("e")
     const [integer$, fraction$ = ""] = mantissa$.split(".")
     const coefficient$ = BigInt(integer$ + fraction$)
@@ -68,8 +70,8 @@ export function numberFixedText$(value$: number, precision$: number): string {
 }
 
 export function formatNumber$(value$: number, precision$: number, format$: NumberFormat$): string {
-    if (value$ === 0 && format$.presentation_of_zero$ !== undefined) return format$.presentation_of_zero$
     const [integer$, fraction$] = numberFixedText$(value$, precision$).split(".")
+    if (value$ === 0 && format$.presentation_of_zero$ !== undefined) return format$.presentation_of_zero$
     const grouped$ = integer$.replace(/\B(?=(\d{3})+(?!\d))/g, () => format$.group_separator$)
     return grouped$ + (fraction$ === undefined ? "" : format$.decimal_separator$ + fraction$)
 }

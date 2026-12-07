@@ -15,8 +15,8 @@ DECLARE
     position integer;
     negative boolean;
 BEGIN
+    IF in_precision IS NULL OR in_precision NOT BETWEEN 0 AND 15 THEN RAISE EXCEPTION 'Invalid presentation precision %', in_precision; END IF;
     IF in_value IS NULL THEN RETURN ''; END IF;
-    IF in_precision < 0 OR in_precision > 28 THEN RAISE EXCEPTION 'Invalid presentation precision %', in_precision; END IF;
     IF in_value = 0 AND in_zero_presentation IS NOT NULL THEN RETURN in_zero_presentation; END IF;
     negative := in_value < 0;
     raw := round(abs(in_value), in_precision)::text;
@@ -122,7 +122,8 @@ DECLARE
     format_kind text;
     temporal_value_sql text;
 BEGIN
-    UPDATE a_type_map tm SET reference_type_ids = ARRAY(
+    UPDATE a_type_map tm SET reference_family = coalesce((source.value ->> 'reference_family')::boolean, false),
+        reference_type_ids = ARRAY(
         SELECT jsonb_array_elements_text(source.value -> 'reference_type_ids')
     ) FROM jsonb_array_elements(in_types) source(value)
     WHERE tm.id = source.value ->> 'id' AND tm.t_typ IN ('f', 'u');
@@ -157,7 +158,7 @@ BEGIN
         expression_sql := '';
         required_sql := '';
         FOR presentation_part IN
-            SELECT part.value, part.ordinality, fm.field_name, fm.field_typ, fm.field_type_typ, fm.use_for
+            SELECT part.value, part.ordinality, fm.field_name, fm.field_typ, fm.field_type_typ, fm.field_type_name, fm.use_for
               FROM jsonb_array_elements(source_type.value -> 'presentation_template') WITH ORDINALITY part(value, ordinality)
               LEFT JOIN a_type_field_map fm ON fm.owner_id = source_type.id AND fm.field_id = part.value ->> 'field_id'
              ORDER BY part.ordinality
@@ -214,7 +215,11 @@ BEGIN
                     source_type.type_name, presentation_part.field_name;
             END IF;
             CASE format_kind
-                WHEN 'string' THEN value_sql := format('coalesce((r).%I::text, %L)', presentation_part.field_name, '');
+                WHEN 'string' THEN
+                    value_sql := format('coalesce((r).%I::text, %L)', presentation_part.field_name, '');
+                    IF presentation_part.field_type_name = 'sys_uuid' THEN
+                        value_sql := format('coalesce(nullif(%s, %L), %L)', value_sql, '00000000-0000-0000-0000-000000000000', '');
+                    END IF;
                 WHEN 'boolean' THEN value_sql := format(
                     'CASE WHEN (r).%1$I IS NULL THEN %2$L WHEN (r).%1$I THEN %3$L ELSE %4$L END',
                     presentation_part.field_name, '', presentation_part.value #>> '{format,true_text}',

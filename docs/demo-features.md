@@ -9,7 +9,8 @@ Follow a posted document into balances, turnovers, dated rates and a printable w
 | ERP need | Platform primitive | Live demo | Source |
 | --- | --- | --- | --- |
 | Inspect a posted warehouse document and reconcile its lines with an inventory workbook. | SpreadsheetDocument, print templates, QR and XLSX | [Print, spreadsheets & XLSX](https://typeser.com/feature-print) | [Form](../solutions.demo/demo_typeser/forms/demo_feat_print.tsx) · [Implementation](../solutions.demo/demo_typeser/warehouse-print.ts) |
-| Record work against warehouse capacity, or price storage by effective day independently of a document. | Document posting, turnover register, independent daily register and first/last slices | [Turnovers, slices & locks](https://typeser.com/features-work-turnovers) | [Form](../solutions.demo/demo_typeser/forms/demo_feat_work_turnovers.tsx) · [Implementation](../solutions.demo/demo_typeser/work-features.tsx) |
+| Record work against warehouse capacity, or price storage by effective day independently of a document. | Document posting, register OnWrite balance guard, turnover register, independent daily register and first/last slices | [Turnovers, slices & locks](https://typeser.com/features-work-turnovers) | [Form](../solutions.demo/demo_typeser/forms/demo_feat_work_turnovers.tsx) · [Implementation](../solutions.demo/demo_typeser/work-features.tsx) |
+| Query opening balance, receipts, expenses, net turnover and closing balance with a standard reporting period and list filter. | Compiled `BalanceAndTurnovers`, `IN (&list)`, dynamic periodicity and standard period picker | [Balance, turnovers & periods](https://typeser.com/feature-turnovers) | [Form](../solutions.demo/demo_typeser/forms/demo_feat_stock_turnovers.tsx) |
 
 ## Lists, queries & AI views
 
@@ -46,7 +47,7 @@ Add a typed item property, inspect storage and reproduce a stale write.
 | ERP need | Platform primitive | Live demo | Source |
 | --- | --- | --- | --- |
 | Give ingredients and finished goods different typed properties while keeping their catalog in one table. | Characteristic type plan, assignment catalog, independent value register and hierarchy | [SKU characteristics & hierarchy](https://typeser.com/feature-characteristics) | [Form](../solutions.demo/demo_typeser/forms/demo_feat_characteristics.tsx) · [Implementation](../solutions.demo/demo_typeser/md.tsx) |
-| Inspect the physical storage behind an SKU and observe two edits competing for the same object version. | Reference domains, query plans, settings, reference search and object versions | [PostgreSQL storage, metadata & admin tools](https://typeser.com/feature-indexing) | [Form](../solutions.demo/demo_typeser/forms/demo_feat_indexing.tsx) |
+| Inspect the physical storage behind an SKU, reproduce a stale write and exercise pessimistic form edit locks. | Reference domains, query plans, settings, reference search, object versions and `LockDataForEdit` | [PostgreSQL storage, metadata & admin tools](https://typeser.com/feature-indexing) | [Form](../solutions.demo/demo_typeser/forms/demo_feat_indexing.tsx) |
 
 ## Managed forms, UX & maps
 
@@ -54,9 +55,10 @@ Edit union values, react to a field change, use a shortcut and locate a warehous
 
 | ERP need | Platform primitive | Live demo | Source |
 | --- | --- | --- | --- |
-| Edit a sign-off, its inspection and the checklist step inside it. Accept or cancel at each level. | Typed unions, dependent choice, a checklist tree and two-tier table cells | [Unions, choices & inline tables](https://typeser.com/feature-lists) | [Form](../solutions.demo/demo_typeser/forms/demo_feat_ui_lists.tsx) |
+| Edit a sign-off, its inspection and the checklist step inside it. Accept or cancel at each level. | Typed unions, union choice policies, cascading table clear, prefix search, checklist tree and two-tier table cells | [Unions, choices & inline tables](https://typeser.com/feature-lists) | [Form](../solutions.demo/demo_typeser/forms/demo_feat_ui_lists.tsx) |
 | Use metadata to control length, numeric precision, dates, Markdown and required values on a form. | Bound scalar types, Markdown, input masks and validation | [Inputs, Markdown, masks & validation](https://typeser.com/feature-text) | [Form](../solutions.demo/demo_typeser/forms/demo_feat_ui_text.tsx) |
 | Edit a handoff note from two fields, select a release and a workstream, then edit their acceptance checks. | Two-way bindings, nested editable tables, keyboard shortcuts and floating forms | [Reactive forms, tabs & popups](https://typeser.com/feature-reactive) | [Form](../solutions.demo/demo_typeser/forms/demo_feat_ui_reactive.tsx) |
+| Use segmented radio switches, standard reporting periods, formatted captions, field hints, negative highlights, pinned columns, UUIDs and family unions. | Radio/tumbler, `sys_standard_period`, `FormattedString`, `fixing_in_table$`, `sys_uuid` and `sys_any_*_ref` | [ERP controls, periods & pinned columns](https://typeser.com/feature-erp-controls) | [Form](../solutions.demo/demo_typeser/forms/demo_feat_erp_controls.tsx) |
 | Let a dispatcher select the same visit from a marker or a list. | Map elements, geographic coordinates and markers | [Interactive map](https://typeser.com/feature-map) | [Form](../solutions.demo/demo_typeser/forms/demo_feat_link_map.tsx) |
 
 ## From source to a working application

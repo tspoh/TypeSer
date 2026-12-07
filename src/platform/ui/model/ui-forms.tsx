@@ -1,5 +1,6 @@
 import {MdModelClassSpec, SpecCommands, SpecFields, SpecStatic, U} from "src/platform/types/types";
 import type {ObjectCharacteristicValuesDraft$} from "src/platform/runtime/characteristic-object-runtime";
+import type {PersistentWriteOptions$} from "src/platform/metadata/metadata";
 import {attr_event, attr_memory, attr_scalar, attr_scalar_ref_union, attr_unknown, md_form, md_object, md_memory_object, registerType, sys_bool, Sys_bool_null, sys_bool_null, sys_integer, sys_string, sys_todo} from "src/platform/metadata/metadata";
 import {
     ui_enum_auto_save_form_data_in_settings,
@@ -56,6 +57,7 @@ export type Sys_ui_form_parameters = {
     before_accept$?: (
         value$: md_object,
         form$?: {readonly modified$: boolean, readonly lifetime_signal_$?: AbortSignal},
+        options$?: Pick<PersistentWriteOptions$, "params$">,
     ) => boolean | Sys_ui_operation_result | Promise<boolean | Sys_ui_operation_result>
     title$?: string
     parent$?: unknown
@@ -67,6 +69,9 @@ export type Sys_ui_form_parameters = {
 }
 export type Sys_ui_form = typeof sys_ui_form
 export class sys_ui_form extends md_object {
+    declare readonly form_instance_id_$: string
+    declare lock_data_for_edit_$: () => Promise<boolean>
+    declare unlock_data_for_edit_$: () => Promise<void>
     declare readonly child_items_$: readonly UiFormItemComponent[]
     declare class_name$?: string
     declare on_before_close$?: Sys_ui_form_on_before_close_event<this>

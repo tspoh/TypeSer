@@ -1,4 +1,5 @@
-import {useCallback, useContext, useId, useState} from "react"
+import {ExtendedTooltipJSX, useExtendedTooltip$} from "src/platform/ui/common/ExtendedTooltipJSX"
+import {useCallback, useContext, useEffect, useId, useState} from "react"
 import {identifierCaption$} from "src/platform/metadata/metadata-representations"
 import type {sys_ui_f_group_usual} from "src/platform/ui/model/ui-items"
 import {getItemsJSX$} from "src/platform/ui/form/getItemChildren"
@@ -10,21 +11,23 @@ type UsualGroup$ = sys_ui_f_group_usual & {update_$(): void, set_cover_element_$
 
 export function FormGroupUsualJSX({item$}: {item$: sys_ui_f_group_usual}) {
     const group$ = item$ as UsualGroup$
+    const tip$ = useExtendedTooltip$(group$)
     if (group$.visible$ === false && !group$.keep_mounted_when_hidden_$) return null
     const Context$ = group$.form$.group_layout_context_$
-    if (group$.class_name$) return <div ref={group$.set_cover_element_$} className={group$.class_name$}
+    if (group$.class_name$) return <ExtendedTooltipJSX tip$={tip$}><div aria-describedby={tip$.id$} role={tip$.id$ ? "group" : undefined} ref={group$.set_cover_element_$} className={group$.class_name$}
         hidden={group$.visible$ === false} style={group$.visible$ === false ? {display: "none"} : undefined}>
         <Context$.Provider value={{axis$: "vertical"}}>{getItemsJSX$(group$)}</Context$.Provider>
-    </div>
-    return <ManagedGroup item$={group$}/>
+    </div></ExtendedTooltipJSX>
+    return <ManagedGroup item$={group$} tip$={tip$}/>
 }
 
 
-function ManagedGroup({item$}: {item$: UsualGroup$}) {
+function ManagedGroup({item$, tip$}: {item$: UsualGroup$, tip$: ReturnType<typeof useExtendedTooltip$>}) {
     const Context$ = item$.form$.group_layout_context_$, parent$ = useContext(Context$)
     const layout$ = useGroupContext$(item$, parent$), contentId$ = useId()
     const collapsed$ = item$.collapsed$
     const [popupOpen$, setPopupOpen$] = useState(false)
+    useEffect(() => () => { item$.popup_open_$ = false }, [item$])
     const registerPopover$ = useCallback((element$: HTMLDivElement | null) => {
         if (!element$) return
         const registered$ = item$.form$.native_popovers_$
@@ -42,7 +45,7 @@ function ManagedGroup({item$}: {item$: UsualGroup$}) {
     if (item$.padding_enabled$) style$.padding = ".5rem"
     const placement$ = groupItemStyle$(item$, parent$, item$.form$.Form$.scale$)
     if (collapsible$ && collapsed$ && parent$.axis$ === "vertical") placement$.flexGrow = 0
-    return <div ref={item$.set_cover_element_$} className={styles.group} hidden={item$.visible$ === false}
+    return <ExtendedTooltipJSX tip$={tip$}><div role={tip$.id$ ? "group" : undefined} aria-describedby={tip$.id$} ref={item$.set_cover_element_$} className={styles.group} hidden={item$.visible$ === false}
         style={placement$} data-separation={separator$} data-indent={item$.show_left_margin$ || undefined}>
         {popup$ ? <button type="button" className={styles.title} popoverTarget={contentId$}
             aria-controls={contentId$} aria-expanded={popupOpen$}>{title$}</button> :
@@ -55,10 +58,11 @@ function ManagedGroup({item$}: {item$: UsualGroup$}) {
         {popup$ ? <div id={contentId$} ref={registerPopover$} popover="auto" className={styles.popup}
             onToggle={event$ => {
                 const open$ = event$.newState === "open"
+                item$.popup_open_$ = open$
                 setPopupOpen$(open$)
                 if (open$) item$.form$.init_focus_$(item$)
             }}><div style={style$}>{contents$}</div></div> :
             <div id={contentId$} className={styles.content} hidden={collapsible$ && collapsed$}
                 style={collapsible$ && collapsed$ ? undefined : style$}>{contents$}</div>}
-    </div>
+    </div></ExtendedTooltipJSX>
 }

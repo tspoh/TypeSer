@@ -7,7 +7,7 @@ import styles from "src/platform/ui/common/GroupTabs.module.css";
 import type {UiFormItemComponent} from "src/platform/ui/contracts/types-ui";
 import {sys_ui_f_group_page, type sys_ui_f_group_pages} from "src/platform/ui/model/ui-items";
 import {getItemJSX$, getItemsJSX$} from "src/platform/ui/form/getItemChildren";
-import {sys_ui_pages_mode} from "src/platform/ui/model/ui-enums";
+import {sys_ui_pages_mode, ui_enum_form_pages_state} from "src/platform/ui/model/ui-enums";
 import {CorpMenuLayout} from "src/platform/ui/common/CorpMenu";
 import {CorpButton} from "src/platform/ui/common/CorpButton";
 import type {IconifyIcon} from "@iconify/types";
@@ -22,11 +22,11 @@ export function GroupTab({item$}: {item$: sys_ui_f_group_page}) {
     const parentLayout$ = useContext(Context$)
     const layout$ = useGroupContext$(item$, parentLayout$)
     const parent$ = item$.parent$ as sys_ui_f_group_pages
-    const firstPage$ = parent$.child_items_$.find(child$ => child$.visible$ !== false && (child$.metadata_$ === sys_ui_f_group_page || child$.metadata_$.prototype instanceof sys_ui_f_group_page))
     const id$ = `form-${item$.form$.open_id_$}-${item$.name$}`
-    const labelledByTab$ = item$.only_in_all_actions$ !== true && parent$.show_titles$ !== false && parent$.pages_mode$ !== sys_ui_pages_mode.pages_only$
-    const shown$ = parent$.pages_mode$ === sys_ui_pages_mode.single_page$ ? item$ === firstPage$ as unknown as sys_ui_f_group_page :
-        parent$.pages_mode$ !== sys_ui_pages_mode.only_tabs$ && item$.active$
+    const labelledByTab$ = item$.only_in_all_actions$ !== true && parent$.show_titles$ !== false &&
+        parent$.pages_mode$ !== sys_ui_pages_mode.pages_only$ &&
+        parent$.current_pages_state$ !== ui_enum_form_pages_state.current_page$
+    const shown$ = item$ === parent$.effective_visible_page_$()
     useLayoutEffect(() => {
         (item$ as typeof item$ & {readonly form$: {refresh_fill_check_balloon_$(): void}}).form$.refresh_fill_check_balloon_$()
     }, [item$, shown$, item$.visible$])
@@ -62,10 +62,13 @@ export function GroupTabs({item$}: {item$: sys_ui_f_group_pages}) {
     const parentLayout$ = useContext(item$.form$.group_layout_context_$)
     const visiblePages$ = pages$.filter(page$ => page$.visible$ !== false)
     const activePage$ = visiblePages$.find(page$ => page$ === item$.current_page$ as unknown) ?? visiblePages$[0]
-    const contentPage$ = item$.pages_mode$ === sys_ui_pages_mode.single_page$ ? visiblePages$[0] :
-        item$.pages_mode$ === sys_ui_pages_mode.only_tabs$ ? undefined : activePage$
+    const showTitles$ = item$.show_titles$ !== false && item$.pages_mode$ !== sys_ui_pages_mode.pages_only$ &&
+        item$.current_pages_state$ !== ui_enum_form_pages_state.current_page$
+    const showPanels$ = item$.pages_mode$ !== sys_ui_pages_mode.only_tabs$ &&
+        item$.current_pages_state$ !== ui_enum_form_pages_state.titles$
+    const contentPage$ = item$.effective_visible_page_$() as UiFormItemComponent<sys_ui_f_group_page> | undefined
     if (activePage$ && !pages$.some(page$ => page$.active$ && page$ === activePage$)) activePage$.active$ = true
-    const activeTab$ = Math.max(pages$.findIndex(page$ => page$ === item$.current_page$ as unknown), 0)
+    const activeTab$ = Math.max(pages$.findIndex(page$ => page$ === activePage$), 0)
     const form$ = (item$ as unknown as {readonly form$: {init_focus_$(parent$?: sys_ui_f_group_page): void}}).form$
     const layoutRef$ = useRef<UiMenuLayoutInteraction$ | null>(null)
     const entries$ = useRef(new Map<sys_ui_f_group_page, HTMLButtonElement>())
@@ -84,7 +87,10 @@ export function GroupTabs({item$}: {item$: sys_ui_f_group_pages}) {
                 const stored$ = page$[STORE_PATH] as {forced_menu_element_ref_$?: {current: HTMLButtonElement | null}}
                 return stored$.forced_menu_element_ref_$?.current?.isConnected ? null : layoutRef$.current?.strip$ ?? null
             },
-            permits_$: page$ => item$.visible$ !== false && item$.show_titles$ !== false && item$.pages_mode$ !== sys_ui_pages_mode.pages_only$ && live$.current.pages$.includes(page$ as UiFormItemComponent<sys_ui_f_group_page>) && page$.visible$ !== false,
+            permits_$: page$ => item$.visible$ !== false && item$.show_titles$ !== false &&
+                item$.pages_mode$ !== sys_ui_pages_mode.pages_only$ &&
+                item$.current_pages_state$ !== ui_enum_form_pages_state.current_page$ &&
+                live$.current.pages$.includes(page$ as UiFormItemComponent<sys_ui_f_group_page>) && page$.visible$ !== false,
             activate_$: (page$, signal$) => live$.current.activateTab$(live$.current.pages$.indexOf(page$ as UiFormItemComponent<sys_ui_f_group_page>), signal$),
         })
         interaction$.current = occurrence$
@@ -97,7 +103,7 @@ export function GroupTabs({item$}: {item$: sys_ui_f_group_pages}) {
         }
     }, [item$])
     useEffect(() => {
-        if (!contentPage$ || item$.visible$ === false) return
+        if (!contentPage$ || item$.visible$ === false || item$.effective_visible_page_$() !== contentPage$) return
         const cover$ = (contentPage$ as {coverRef$?: {current: HTMLElement | null}}).coverRef$?.current
         if (cover$ && uiElementExposed$(cover$)) form$.init_focus_$(contentPage$)
     }, [contentPage$])
@@ -115,7 +121,7 @@ export function GroupTabs({item$}: {item$: sys_ui_f_group_pages}) {
         }, signal$)
     }
     live$.current = {pages$, activateTab$}
-    if (item$.visible$ === false || item$.show_titles$ === false && item$.pages_mode$ === sys_ui_pages_mode.only_tabs$) return null
+    if (item$.visible$ === false || !showTitles$ && !showPanels$) return null
     const activateSiblingPage$ = (event$: KeyboardEvent<HTMLDivElement>) => {
         const target$ = event$.target
         const activePageElement$ = (activePage$ as typeof activePage$ & {coverRef$?: {current: HTMLElement | null}} | undefined)?.coverRef$?.current
@@ -154,7 +160,7 @@ export function GroupTabs({item$}: {item$: sys_ui_f_group_pages}) {
         const active$ = index$ === activeTab$
         const itemName$ = page$.name$
         const id$ = `form-${item$.form$.open_id_$}-${itemName$}`
-        const hasPanel$ = item$.pages_mode$ !== sys_ui_pages_mode.only_tabs$ && (item$.pages_mode$ !== sys_ui_pages_mode.single_page$ || page$ === visiblePages$[0])
+        const hasPanel$ = showPanels$ && (item$.pages_mode$ !== sys_ui_pages_mode.single_page$ || page$ === visiblePages$[0])
         const title$ = page$.title$ || `Tab ${index$ + 1}`
         const modifiedTab$ = !allActions$ && title$.startsWith("*")
         const label$ = modifiedTab$
@@ -190,8 +196,8 @@ export function GroupTabs({item$}: {item$: sys_ui_f_group_pages}) {
     const activePageStore$ = activePage$?.[STORE_PATH] as {forced_menu_element_ref_$?: {current: HTMLButtonElement | null}} | undefined
     const forcedDefaultRef$ = activePageStore$ && (activePageStore$.forced_menu_element_ref_$ ??= {current: null})
 
-    return <div className={item$.class_name$ ? `${styles.groupTabs} ${item$.class_name$}` : styles.groupTabs} style={item$.class_name$ ? undefined : groupItemStyle$(item$, parentLayout$, item$.form$.Form$.scale$)} data-only-tabs={item$.pages_mode$ === sys_ui_pages_mode.only_tabs$ ? "" : undefined} onKeyDown={activateSiblingPage$}>
-        {item$.show_titles$ !== false && item$.pages_mode$ !== sys_ui_pages_mode.pages_only$ && <CorpMenuLayout
+    return <div className={item$.class_name$ ? `${styles.groupTabs} ${item$.class_name$}` : styles.groupTabs} style={item$.class_name$ ? undefined : groupItemStyle$(item$, parentLayout$, item$.form$.Form$.scale$)} data-only-tabs={!showPanels$ ? "" : undefined} onKeyDown={activateSiblingPage$}>
+        {showTitles$ && <CorpMenuLayout
             interaction_ref_$={layoutRef$}
             items$={visiblePages$}
             default_item$={activePage$?.visible$ === false ? undefined : activePage$}
@@ -203,7 +209,7 @@ export function GroupTabs({item$}: {item$: sys_ui_f_group_pages}) {
             all_actions_children$={pageButtons$(true)}
             all_actions_text$={item$.all_actions_text$ ?? `All ${visiblePages$.length} ${visiblePages$.length === 1 ? "tab" : "tabs"}`}
         >{pageButtonsMain$}</CorpMenuLayout>}
-        {item$.pages_mode$ !== sys_ui_pages_mode.only_tabs$ && <div className={styles.panels}>
+        {item$.pages_mode$ !== sys_ui_pages_mode.only_tabs$ && <div className={styles.panels} hidden={!showPanels$}>
             {(item$.pages_mode$ === sys_ui_pages_mode.single_page$ ? visiblePages$.slice(0, 1) : visiblePages$).map(getItemJSX$)}
         </div>}
     </div>

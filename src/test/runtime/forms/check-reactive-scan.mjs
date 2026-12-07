@@ -32,7 +32,8 @@ async function check$() {
     const hierarchyHost$ = {exports: {}, md_catalog: class {}, md_characteristic_type_plan: class {}, attr_standard: class {}, keyNames$: {is_group$: "is_group$"}}
     const hierarchy$ = functions$("src/platform/metadata/hierarchy.ts", ["folderCatalog$", "objectIsFolder$", "fieldAppliesToObject$"])
     vm.runInNewContext(stripTypeScriptTypes(hierarchy$ + "\nexports.checked = {objectIsFolder$, fieldAppliesToObject$}"), hierarchyHost$)
-    const representations$ = module$("src/platform/metadata/metadata-representations.ts", {exports: {}, ...hierarchyHost$.exports.checked, STORE_PATH: store$, STR_conf_mode_$: "conf_mode_$", __IS_DEV__: true}, "persistentRepresentation$, presentationTemplateRepresentation$, preparePresentationPlan$")
+    const sys_uuid = {empty_value_$: "00000000-0000-0000-0000-000000000000", format_value_$: String}
+    const representations$ = module$("src/platform/metadata/metadata-representations.ts", {exports: {}, ...hierarchyHost$.exports.checked, sys_uuid, STORE_PATH: store$, STR_conf_mode_$: "conf_mode_$", __IS_DEV__: true}, "persistentRepresentation$, presentationTemplateRepresentation$, preparePresentationPlan$")
     let enumerations$ = 0, formatted$ = 0
     const field$ = name$ => ({name$: name$, value_type$: {format_value_$(value$) {formatted$++; return value$ == null ? "" : String(value$)}}})
     const fields$ = {description$: field$("description$"), second$: field$("second$")}
@@ -40,6 +41,10 @@ async function check$() {
     const metadata$ = {name$: "review_plan", fields_$: new Proxy(fields$, {ownKeys(target$) {enumerations$++; return Reflect.ownKeys(target$)}}), [store$]: {presentation_runtime_$: {}}}
     representations$.preparePresentationPlan$(metadata$)
     const value$ = {metadata_$: metadata$, description$: "First", second$: "Second"}
+    const zero$ = {...value$, description$: sys_uuid.empty_value_$}
+    assert.equal(representations$.presentationTemplateRepresentation$(zero$, {description$: {}}), sys_uuid.empty_value_$)
+    const uuidMetadata$ = {...metadata$, fields_$: {description$: {...fields$.description$, value_type$: sys_uuid}}}
+    assert.equal(representations$.presentationTemplateRepresentation$({...zero$, metadata_$: uuidMetadata$}, {description$: {}}), "")
     const preparedEnumerations$ = enumerations$
     for (let repeat$ = 0; repeat$ < 1000; repeat$++) assert.equal(representations$.persistentRepresentation$(value$), "First")
     assert.equal(enumerations$, preparedEnumerations$, "Committed representation must not enumerate metadata again")
@@ -100,7 +105,7 @@ async function check$() {
     class Field$ {}
     class Event$ extends Field$ {}
     let invalidations$ = 0, revisions$ = 0
-    const attrHost$ = {exports: {}, STORE_PATH: store$, STR_impl_$: "impl_$", StandardAttributeMap: {},
+    const attrHost$ = {exports: {}, sys_uuid, STORE_PATH: store$, STR_impl_$: "impl_$", StandardAttributeMap: {},
         attr_field: Field$, attr_event: Event$, attr_scalar_ref_union: class extends Field$ {}, attr_dynamic_view: class extends Field$ {}, attr_standard: class extends Field$ {},
         md_blob: class {}, md_root: class {}, md_persistent: class {}, md_enum: class {}, sys_enum: class {},
         fieldTarget$: value$ => value$, classToken$: value$ => typeof value$ === "function", isReadonlyPersistentReceiver$: () => false, canonicalValueGuard$: () => undefined,

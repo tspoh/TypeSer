@@ -1,11 +1,12 @@
+import {expandUnionMemberTypes$, isReferenceFamilyBase$} from "src/platform/metadata/reference-family";
 import type {md_object, Md_boolean, Md_number, Md_object, Md_root, Md_string, Md_temporal, Md_union, sys_temporal_kind} from "src/platform/metadata/metadata";
 import type {B, MdJsonInstance, MdNewResult, N, S, T} from "src/platform/types/types";
 import {STORE_PATH, standardAttributeName$, STR_conf_mode_$, STR_impl_$, STR_ref_$} from "src/platform/core/constants";
-import {md_characteristic_type_plan, metadataFieldId$, sys_characteristic_definition_ref} from "src/platform/metadata/metadata";
+import {md_characteristic_type_plan, md_persistent, metadataFieldId$, sys_characteristic_definition_ref, sys_uuid} from "src/platform/metadata/metadata";
 import {isString, valuesIncludingInherited} from "src/platform/core/helpers";
-import {isRef$, persistentTypeByCode$, Ref, strictPersistentGuidForType$} from "src/platform/runtime/impl-ref";
+import {isRef$, Ref, strictPersistentGuidForType$} from "src/platform/runtime/impl-ref";
 import type {AnyStringRecord, DollarKey} from "src/platform/core/constants";
-import {parseNumberFormat$, compileTemporalFormat$} from "src/platform/core/format";
+import {MAX_SAFE_NUMBER_DIGITS$, parseNumberFormat$, compileTemporalFormat$} from "src/platform/core/format";
 
 export type MdNumberRuntimeQualifiers$ = {
     readonly digit_count$: number
@@ -37,6 +38,11 @@ export function mdNewBoolean<Class extends Md_boolean>(this: Class, json?: any) 
 (mdNewBoolean as any)[STR_impl_$] = function() {return {empty_value_$: false}}
 
 export function mdNewString<Class extends Md_string>(this: Class, json?: any) {
+    if ((this as Md_string) === sys_uuid) {
+        if (json == null || json === "") return sys_uuid.empty_value_$ as S<Class>
+        if (typeof json !== "string" || json.length !== 36 || !sys_uuid.pattern_$.test(json)) throw new Error("Expected a UUID in 8-4-4-4-12 format")
+        return json.toLowerCase() as S<Class>
+    }
     const impl = (this as any)[STORE_PATH]?.[STR_impl_$] as MdStringImpl | undefined
     let value = json == null ? "" : "" + json
     if(!impl) return value as S<Class>
@@ -75,19 +81,26 @@ export function validateNumberQualifier$(value$: unknown, qualifier$: string, co
     if (typeof value$ !== "number" || !Number.isInteger(value$) || value$ < 0) {
         throw new Error(`${qualifier$} must be a finite non-negative integer: ${context$}`)
     }
+    if (value$ > MAX_SAFE_NUMBER_DIGITS$) {
+        throw new Error(`${qualifier$.slice(0, -1)} > ${MAX_SAFE_NUMBER_DIGITS$}: ${context$}`)
+    }
+}
+
+export function effectiveNumberQualifiers$(type$: Md_number) {
+    const {digit_count$ = 0, precision$ = 0} = type$
+    validateNumberQualifier$(digit_count$, "digit_count$", type$.name)
+    validateNumberQualifier$(precision$, "precision$", type$.name)
+    if (!digit_count$) return {digit_count$: 10, precision$: 0}
+    if (precision$ > digit_count$) throw new Error(`precision > digit_count: ${type$.name}`)
+    return {digit_count$, precision$}
 }
 
 function compileNumberRuntimeQualifiers$<Class extends Md_number>(this: Class): MdNumberRuntimeQualifiers$ {
     parseNumberFormat$(this.format$)
     parseNumberFormat$(this.edit_format$)
-    let{precision$=0, digit_count$=0, max_value$, min_value$} = this
-    validateNumberQualifier$(digit_count$, "digit_count$", this.name)
-    validateNumberQualifier$(precision$, "precision$", this.name)
-    if(!digit_count$) {digit_count$ = 10; precision$=0}
-    if(digit_count$ > 28) throw new Error(`digit_count > 28: ${this.name}`)
-    if(precision$ > digit_count$) throw new Error(`precision > digit_count: ${this.name}`)
+    const {digit_count$, precision$} = effectiveNumberQualifiers$(this)
+    let {max_value$, min_value$} = this
     const factor$ = 10 ** precision$
-    // Parse the decimal bound once, including when the nearest Number rounds up to a power of ten.
     const integerNines$ = "9".repeat(digit_count$ - precision$)
     const computedMax$ = Number(integerNines$ + (precision$ ? "." + "9".repeat(precision$) : ""))
     max_value$ = (max_value$ == null || max_value$ > computedMax$) ? computedMax$ : max_value$
@@ -232,7 +245,7 @@ export function mdNewUnion<Class extends Md_union>(this: Class, json?: any, reso
             throw new Error("Characteristic definition must be a canonical UUID or typed reference")
         }
         const type$ = ref$ ? ref$.metadata_$ : unionReferenceTypeByCode$(this, parseInt(guid$.slice(-4), 16), resolutionRoot$)
-        if (!type$ || !(type$.prototype instanceof md_characteristic_type_plan)) {
+        if (!type$ || !(type$.prototype instanceof md_characteristic_type_plan) || !unionAllowsReferenceType$(this, type$, resolutionRoot$)) {
             throw new Error("Characteristic definition must reference a concrete characteristic type plan")
         }
         const plan$ = type$ as typeof md_characteristic_type_plan
@@ -240,7 +253,7 @@ export function mdNewUnion<Class extends Md_union>(this: Class, json?: any, reso
     }
     if (json instanceof Ref) {
         const type$ = (json as {metadata_$?: Md_root}).metadata_$
-        return (type$ && unionAllowsReferenceType$(this, type$) ? json : null) as MdNewResult<Class>
+        return (type$ && unionAllowsReferenceType$(this, type$, resolutionRoot$) ? json : null) as MdNewResult<Class>
     }
     if (typeof json === "number" && !this.type_number_$ && this.types_refs_$?.length) {
         throw new Error("Compact reference number is not supported for reference union")
@@ -269,7 +282,7 @@ export function mdNewUnion<Class extends Md_union>(this: Class, json?: any, reso
     }
     if (json && typeof json === "object") {
         const type$ = json.metadata_$ as Md_root | undefined
-        if (type$ && unionAllowsReferenceType$(this, type$)) {
+        if (type$ && unionAllowsReferenceType$(this, type$, resolutionRoot$)) {
             return (json as {ref$?: unknown}).ref$ as MdNewResult<Class>
         }
     }
@@ -277,28 +290,21 @@ export function mdNewUnion<Class extends Md_union>(this: Class, json?: any, reso
     return (type ? type.adjust_value$(json) : null) as MdNewResult<Class>
 }
 
-function unionAllowsReferenceType$(union: Md_union, type$: Md_root): boolean {
-    for (const allowedType$ of union.types_refs_$ ?? []) {
-        if (type$ === allowedType$ || type$.prototype instanceof allowedType$) return true
-    }
-    return false
+function unionAllowsReferenceType$(union$: Md_union, type$: Md_root, resolutionRoot$?: Md_root): boolean {
+    return type$.prototype instanceof md_persistent && expandUnionMemberTypes$(union$, resolutionRoot$, type$).includes(type$)
 }
 
 export function unionReferenceTypeByCode$(union$: Md_union, typeCode$: number, resolutionRoot$?: Md_root) {
-    let result$: (Md_root & {getRef$(value$: string): unknown}) | null = null
-    for (const allowedType$ of union$.types_refs_$ ?? []) {
-        if (typeof (allowedType$ as {getRef$?: unknown}).getRef$ !== "function") continue
-        if ((allowedType$.code$ & 0xFFFF) !== typeCode$) continue
-        if (result$ && result$ !== allowedType$) {
-            throw new Error(`Ambiguous reference type code ${typeCode$.toString(16).padStart(4, "0")}`)
+    let result$: typeof md_persistent | null = null
+    for (const member$ of expandUnionMemberTypes$(union$, resolutionRoot$)) {
+        if (!(member$.prototype instanceof md_persistent) || isReferenceFamilyBase$(member$) ||
+            (member$.code$ & 0xffff) !== typeCode$) continue
+        if (result$ && result$ !== member$) {
+            throw new Error("Ambiguous reference type code " + typeCode$.toString(16).padStart(4, "0"))
         }
-        result$ = allowedType$ as Md_root & {getRef$(value$: string): unknown}
+        result$ = member$ as typeof md_persistent
     }
-    const registeredType$ = persistentTypeByCode$(typeCode$, type$ => unionAllowsReferenceType$(union$, type$), resolutionRoot$)
-    if (result$ && registeredType$ && result$ !== registeredType$) {
-        throw new Error(`Ambiguous reference type code ${typeCode$.toString(16).padStart(4, "0")}`)
-    }
-    return result$ ?? registeredType$
+    return result$
 }
 
 export function mdFormatUnion$(this: Md_union, value$: unknown): string {

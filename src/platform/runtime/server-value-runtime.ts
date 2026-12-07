@@ -26,7 +26,7 @@ import {
     md_scalar_ref_union,
     md_string,
     md_temporal,
-    type Md_root,
+    type Md_root, type Md_union,
     type attr_field,
 } from "src/platform/metadata/metadata"
 import {valuesIncludingInherited} from "src/platform/core/helpers"
@@ -129,7 +129,7 @@ function materializeServerObjectValue$(
         refsByGuid$,
         context$,
         resolutionRoot$,
-    ))
+    ), resolutionRoot$)
 }
 
 function materializeServerMetadataType$(
@@ -159,11 +159,17 @@ export function materializeServerTypeValue$(
         return valueType$.adjust_value$(normalizeServerTemporalJson$(valueType$, value$, context$))
     }
     if (isTypeOrDescendant$(valueType$, md_ref_union) || isTypeOrDescendant$(valueType$, md_scalar_ref_union)) {
-        if (Array.isArray(value$) && value$.length === 2 && typeof value$[1] === "string" &&
-            (isTypeOrDescendant$(valueType$, md_ref_union) || value$[0] === 0)) {
-            return serverReferenceValue$(value$[1], refsByGuid$, context$, valueType$, resolutionRoot$)
+        const union$ = valueType$ as Md_union
+        if (Array.isArray(value$) && value$.length === 2 && value$[0] === 0) {
+            const ref$ = serverReferenceValue$(value$[1], refsByGuid$, context$, valueType$, resolutionRoot$)
+            const normalized$ = union$.adjust_value$(ref$, resolutionRoot$)
+            if (!normalized$) throw new Error(context$ + " references a type outside its declared union")
+            return normalized$
         }
-        return valueType$.adjust_value$(normalizeServerTemporalJson$(valueType$, value$, context$))
+        const normalized$ = union$.adjust_value$(normalizeServerTemporalJson$(valueType$, value$, context$), resolutionRoot$)
+        if (typeof value$ === "string" && valueType$.prototype instanceof md_ref_union && !normalized$)
+            throw new Error(context$ + " references a type outside its declared union")
+        return normalized$
     }
     if (isObjectType$(valueType$)) {
         return materializeServerObjectValue$(valueType$, value$, refsByGuid$, context$, resolutionRoot$)

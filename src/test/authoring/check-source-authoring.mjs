@@ -214,7 +214,41 @@ async function checkViteAssets$() {
     }
 }
 
+async function checkPublicTreeWrappers$() {
+    const root$ = fileURLToPath(new URL("../../../", import.meta.url))
+    const manifest$ = JSON.parse(fs.readFileSync(path.join(root$, "package.json"), "utf8"))
+    assert.equal(manifest$.exports["./tree-wrappers"], "./src/platform/metadata/tree-wrappers.ts",
+        "package.json must expose public typeser/tree-wrappers entry point")
+    const server$ = await createServer({
+        root: root$,
+        configFile: false,
+        envFile: false,
+        logLevel: "silent",
+        server: {middlewareMode: true, ws: false, watch: null},
+        optimizeDeps: {noDiscovery: true},
+        define: {__IS_DEV__: "1"},
+        resolve: {
+            alias: {
+                "src/platform": path.join(root$, "src/platform"),
+                "typeser/tree-wrappers": path.join(root$, manifest$.exports["./tree-wrappers"]),
+            },
+        },
+    })
+    try {
+        const publicMod$ = await server$.ssrLoadModule("typeser/tree-wrappers")
+        const internalMod$ = await server$.ssrLoadModule("src/platform/metadata/tree-wrappers")
+        for (const name$ of ["attr_table_wrapper", "attr_tree_wrapper", "attr_list_wrapper"]) {
+            assert.equal(typeof publicMod$[name$], "function", `Public typeser/tree-wrappers must export ${name$}`)
+            assert.equal(publicMod$[name$], internalMod$[name$], `${name$} must preserve identical class identity across public and legacy imports`)
+        }
+        console.log("PASS: public typeser/tree-wrappers export preserves exact class identity with legacy alias")
+    } finally {
+        await server$.close()
+    }
+}
+
 console.log(`PASS: ${checkSourceAuthoring$(authoring$).length} metadata source authoring checks`)
 checkSiteImports$()
 await checkDynamicViewSave$()
 await checkViteAssets$()
+await checkPublicTreeWrappers$()

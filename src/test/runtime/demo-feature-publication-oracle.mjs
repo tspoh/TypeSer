@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {beforeSafeNumbersAndUuid} from './characteristic-publication-oracle.mjs';
 
 // This is the complete Warehouse publication, also used when the template is copied under another schema.
 export function isWarehousePublication(payload) {
@@ -42,10 +43,18 @@ export function checkWarehousePublication(payload) {
         const read = payload.rls_policies.find(policy => policy.file_name === table + '$read-rls_select_permissive.sql');
         assert.ok(read?.sql.includes('demo_work_sample_author()'), table + ' must expose the training ledger through its read policy');
     }
-    const fingerprint = createHash('sha256').update(JSON.stringify(payload).replaceAll('\\r\\n','\\n')).digest('hex');
+    assert.deepEqual(types.get('demo_feat_capacity').on_write, ['event_demo_feat_capacity$check_balance']);
+    for (const catalogName of ['demo_warehouse', 'demo_uom']) {
+        const codeField = types.get(catalogName).attributes.find(field => field.new_name === 'code$');
+        assert.equal(codeField?.included_in_search_representation, true, catalogName + '.code$ searchable');
+    }
+    assert.ok(types.has('demo_feat_erp_line') && types.has('demo_feat_cascade_line'));
+    assert.ok(payload.dynamic_views.some(view => view.view_name === 'demo_feat_stock_turnovers$statement$' && view.query_text.includes('balance_and_turnovers')));
+    assert.ok(payload.dynamic_views.some(view => view.view_name === 'demo_feat_stock_turnovers$periodic$' && view.register_plans?.month && view.register_plans?.recorder));
+    const fingerprint = createHash('sha256').update(JSON.stringify(beforeSafeNumbersAndUuid(payload)).replaceAll('\\r\\n','\\n')).digest('hex');
     const snapshots = {
-        demo_typeser: '6e52cc9902282b151ca3da1cfc3531762ee97a154eb5613ca192bf86c9022e00',
-        tasks: 'e41259555a1015c3c5f9684ed9ec65057a1b7ead3f46e66cd66acaa94ea04edf',
+        demo_typeser: 'b8ff549cf3f2577a3024bd5ed911662ed26f29ccf2c966908d8e7dcf75657e64',
+        tasks: 'd1ab6451680f28b590c60ab257a9b5377bc8fac55e6efbd5b2af423aa16efe63',
     };
     assert.equal(fingerprint, snapshots[payload.schema_name], 'Warehouse publication, including SQL, metadata, policies and hook order');
     return {schema:payload.schema_name, policies:payload.rls_policies.length, sha256:fingerprint};

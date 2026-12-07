@@ -797,6 +797,17 @@ test('TSR207-V01: npm run dev without CI=true cleanly shuts down managed Postgre
             await waitUntil(() => isPortFree(authoringPort) && isPortFree(dbaEntry) && isPortFree(pgPort), 5000,
                 'Ports stayed busy after NUL npm shutdown');
             assert.equal(cluster.controlState(), 'shut down', 'PostgreSQL must finish a clean shutdown after NUL npm exit');
+
+            // 3. Immediate npm kill right after readiness with NUL stdin must also shut down cleanly
+            // (verifies parent npm PID discovery completes before reporting readiness).
+            const immediateNulled = await startSession('ignore', baseEnv, cluster);
+            process.kill(immediateNulled.proc.pid, 'SIGKILL');
+            await waitUntil(() => !isRunning(immediateNulled.proc.pid), 5000, 'Immediate NUL npm process did not exit');
+            await waitUntil(() => !isRunning(immediateNulled.javaPid), 10000, () => 'Java host survived immediate NUL npm death:\n' + immediateNulled.output());
+            await waitUntil(() => postmasterState(cluster.data) === null, 15000, 'postmaster.pid remained after immediate NUL npm death');
+            await waitUntil(() => isPortFree(authoringPort) && isPortFree(dbaEntry) && isPortFree(pgPort), 5000,
+                'Ports stayed busy after immediate NUL npm shutdown');
+            assert.equal(cluster.controlState(), 'shut down', 'PostgreSQL must finish a clean shutdown after immediate NUL npm exit');
         } finally {
             for (const pid of trackedPids) {
                 if (pid && isRunning(pid)) {

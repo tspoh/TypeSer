@@ -38,7 +38,7 @@ const themeCss = await readFile(path.join(root, "src/platform/styles/common-prel
 const server = createServer((req, res) => {
     const [type, content] = req.url === "/fixture.js" ? ["text/javascript", js] :
         req.url === "/fixture.css" ? ["text/css", css] : req.url === "/theme.css" ? ["text/css", themeCss] :
-        ["text/html", req.url.includes("grid=") ? html.replace("<style>", '<link rel="stylesheet" href="/theme.css"><style>') : html]
+        ["text/html", (req.url.includes("grid=") || req.url.includes("?erp")) ? html.replace("<style>", '<link rel="stylesheet" href="/theme.css"><style>') : html]
     res.writeHead(200, {"Content-Type": type})
     res.end(content)
 })
@@ -57,7 +57,7 @@ async function checkBrowser() {
         "--disable-background-networking", "--remote-debugging-port=0", "--user-data-dir=" + profile,
         ...(process.getuid?.() === 0 ? ["--no-sandbox"] : []), "about:blank"], {stdio: "ignore", windowsHide: true})
     const exited = new Promise(resolve => proc.once("exit", resolve))
-    let ws
+    let ws, closeBrowser
     try {
         const port = await until(async () => (await readFile(path.join(profile, "DevToolsActivePort"), "utf8").catch(() => "")).split(/\r?\n/)[0])
         const tabs = await (await fetch("http://127.0.0.1:" + port + "/json/list")).json()
@@ -89,6 +89,7 @@ async function checkBrowser() {
             pending.set(++sequence, {resolve, reject})
             ws.send(JSON.stringify({id: sequence, method, params, sessionId}))
         })
+        closeBrowser = () => send("Browser.close")
         const evaluate = async expression => {
             const {result, exceptionDetails} = await send("Runtime.evaluate", {expression, awaitPromise: true, returnByValue: true})
             if (exceptionDetails) throw Error(exceptionDetails.exception?.description ?? exceptionDetails.text)
@@ -140,6 +141,16 @@ async function checkBrowser() {
             assert.deepEqual(formBox, [391, 205], "the authored class controls the initial floating form size")
             console.log("PASS 17 authored CSS controls, floating form geometry and measured heights at 100/125%")
             if(process.argv.includes("--sizing")) return
+        }
+        if (process.argv.includes("--erp-controls")) {
+            const {checkErpControlsBrowser} = await import("./check-erp-controls.mjs")
+            await checkErpControlsBrowser({send, evaluate, frames, key, until, viewport, errors}, demoOrigin ? new URL("/2547?token=1", demoOrigin).href : url + "?erp")
+            return
+        }
+        if (process.argv.includes("--choice-union-p1")) {
+            const {checkChoiceUnionBrowser} = await import("./check-choice-union-browser.mjs")
+            await checkChoiceUnionBrowser({send, evaluate, frames, key, until, errors}, demoOrigin)
+            return
         }
         if (process.argv.includes("--workspace-controls")) {
             const {checkWorkspaceControls} = await import("./check-workspace-controls-browser.mjs")
@@ -534,8 +545,11 @@ async function checkBrowser() {
         await checkTableActionsBrowser({send, url, evaluate, key, frames, until, viewport, errors})
         await checkShortcutsBrowser({send, url, evaluate, key, frames, until, viewport, errors})
         console.log("PASS form layout in Chromium: initial " + initial + ", manual " + manual + ", small " + geometry(narrow))
-        await send("Browser.close").catch(() => {})
     } finally {
+        if (ws?.readyState === WebSocket.OPEN && closeBrowser) {
+            await closeBrowser().catch(() => {})
+            await Promise.race([exited, delay(1500)])
+        }
         ws?.close()
         if (proc.exitCode === null) proc.kill()
         await exited

@@ -1,11 +1,15 @@
 -- Install session and identity routines for authentication and request execution.
+-- Both context accessors read only session GUCs (which PostgreSQL propagates to
+-- parallel workers) and validate the immutable domain check, so they are PARALLEL SAFE.
+-- Configuration RLS policies that do not depend on row columns should wrap calls in a
+-- scalar subquery, e.g. (SELECT a_current_user_ref()), to lift evaluation into an InitPlan.
 DROP FUNCTION IF EXISTS a_current_user_ref() CASCADE;
 CREATE FUNCTION a_current_user_ref()
 RETURNS a_auth_user_uuid
 AS
 $$
     SELECT nullif(current_setting('r1.current_user_ref', true), '')::a_auth_user_uuid;
-$$ LANGUAGE sql STABLE;
+$$ LANGUAGE sql STABLE PARALLEL SAFE;
 
 DROP FUNCTION IF EXISTS a_real_user_ref() CASCADE;
 CREATE FUNCTION a_real_user_ref()
@@ -13,7 +17,7 @@ RETURNS a_auth_user_uuid
 AS
 $$
     SELECT nullif(current_setting('r1.real_user_ref', true), '')::a_auth_user_uuid;
-$$ LANGUAGE sql STABLE;
+$$ LANGUAGE sql STABLE PARALLEL SAFE;
 
 DROP PROCEDURE IF EXISTS a_set_user_context(a_ctx) CASCADE;
 CREATE PROCEDURE a_set_user_context(IN ctx a_ctx)

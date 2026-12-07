@@ -1,7 +1,7 @@
 import {cellStyleDeclarations} from "src/platform/styles/cell-style"
 import {STORE_PATH} from "src/platform/core/constants"
 import {isRef$} from "src/platform/runtime/impl-ref"
-import {md_boolean, md_number, md_temporal, md_string, md_persistent, md_union, type Md_root} from "src/platform/metadata/metadata"
+import {isEmptyUuidValue$, md_boolean, md_number, md_temporal, md_string, md_persistent, md_union, type Md_root} from "src/platform/metadata/metadata"
 import {type Row} from "src/platform/metadata/impl-tree"
 import {q_comparison, q_filter_item, q_filter_item_group, q_filter_items_group_type,
     type q_filter, type q_filter$items, type q_appearance} from "src/platform/query/query-metadata"
@@ -123,10 +123,10 @@ function compare$(left$: unknown, right$: unknown, comparison$: string, collator
     return undefined
 }
 
-function filled$(value$: unknown): boolean {
+function filled$(value$: unknown, type$?: Md_root): boolean {
     if (typeof value$ === "boolean") return true
     if (typeof value$ === "number") return value$ !== 0
-    if (typeof value$ === "string") return value$.replace(/^ +| +$/g, "") !== ""
+    if (typeof value$ === "string") return !isEmptyUuidValue$(value$, type$) && value$.replace(/^ +| +$/g, "") !== ""
     if (value$ instanceof Date) return value$.getUTCFullYear() !== 1 || value$.getUTCMonth() !== 0 || value$.getUTCDate() !== 1 ||
         value$.getUTCHours() !== 0 || value$.getUTCMinutes() !== 0 || value$.getUTCSeconds() !== 0 || value$.getUTCMilliseconds() !== 0
     if (isRef$(value$)) return !/^00000000-0000-0000-0000-00000000[0-9a-f]{4}$/i.test(value$.ref_guid_$)
@@ -172,7 +172,7 @@ function filterPredicate$(filter$: q_filter, resolve$: (path$: readonly number[]
             const leftType$ = resolve$(qFieldPathIds$(item$.left_value$))?.value_type$
             const leftFamilies$ = leftType$ ? families$(leftType$) : []
             if (comparison$ === q_comparison.filled$.ref_guid_$ || comparison$ === q_comparison.not_filled$.ref_guid_$) {
-                result$.push(read$ => comparison$ === q_comparison.filled$.ref_guid_$ ? filled$(lhs$(read$)) : !filled$(lhs$(read$)))
+                result$.push(read$ => filled$(lhs$(read$), leftType$) === (comparison$ === q_comparison.filled$.ref_guid_$))
                 continue
             }
             const text$ = [q_comparison.contains$, q_comparison.not_contains$, q_comparison.begins_with$, q_comparison.not_begins_with$, q_comparison.like$, q_comparison.not_like$].some(type$ => type$.ref_guid_$ === comparison$)

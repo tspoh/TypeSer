@@ -20,7 +20,7 @@ async function check$() {
     let changes$ = 0
     const context$ = {exports: {}, Promise, AbortController, matchesShortcut$, stopEvent$, openShortcut$: {key$: "F4", shift$: true}, selectShortcut$: {key$: "F4"}, cell$: undefined, offerIncompleteChoice$: () => false,
         window: {innerWidth: 500, innerHeight: 400}, getComputedStyle: () => ({overflowX: "visible", overflowY: "visible"}),
-        textEditingAllowed$: true, inputProcessing$: false, stringMaxLength$: 5, mask$: "", suggestions$: {current: {composing$: false}},
+        textEditingAllowed$: true, inputProcessing$: false, password$: false, stringMaxLength$: 5, mask$: "", suggestions$: {current: {composing$: false}},
         stringType$: {length$: 5, adjust_value$: text$ => text$}, runtimeProps$: {}, itemStore$: {}, characteristicValue$: false,
         scalarMounted$: {current: true}, runtimeItem$: {elementRef$: {current: element$}, form$: {
             lifetime_signal_$: new AbortController().signal, clear_fill_check_messages_for_item_$() {}, track_input_departure_$() {}, field_enter_$() {},

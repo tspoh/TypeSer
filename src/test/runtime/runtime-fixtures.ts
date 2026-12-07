@@ -1,3 +1,6 @@
+export {checkErpControls$} from "./erp-controls-checks"
+export {checkChoicePolicies$} from "./choice-policy-checks"
+export {checkFamilyReferenceUnions$} from "./family-reference-checks"
 import {checkFormHeightUnits$} from "./form-height-units-checks"
 import {configuration} from "../../../solutions.demo/empty_template/md"
 import {forms} from "../../../solutions.demo/empty_template/md-forms"

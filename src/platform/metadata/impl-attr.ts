@@ -6,6 +6,7 @@ import {
     attr_dynamic_view,
     attr_data_path,
     attr_field,
+    sys_document_codes_periodicity, sys_codes_periodicity, md_document_numerator,
     attr_memory,
     attr_table,
     attr_tree,
@@ -468,6 +469,12 @@ export function attrFieldToJSON$(this: attr_field, value$: unknown, mode?: MdJso
         if (value$ === null || value$ === undefined) return tsMode$ ? "undefined" : null
         return metadataPathToJSON$(value$, this.value_type$!, mode, context$)
     }
+    if (this.value_type$ === sys_document_codes_periodicity && value$ != null) {
+        if (tsMode$) return objectToJSON$(value$, mode, context$)
+        if (value$ instanceof sys_codes_periodicity) return [sys_codes_periodicity.code$, value$.id$]
+        if (value$ instanceof md_document_numerator) return [value$.metadata_$.code$, value$.code$]
+        throw new Error("Invalid document numbering choice")
+    }
     if (this instanceof attr_scalar_ref_union) return unionToJSON$(value$, mode, this.value_type$, context$)
     if (this instanceof attr_memory_union) return memoryUnionToJSON$(value$, mode, context$)
     if (this instanceof attr_ref_list || this instanceof attr_ref_union_list) {
@@ -639,6 +646,11 @@ export function attrFieldGetDescriptor(this: attr_field, fieldTargetStorePath=ST
                         }
                     }
                 }
+            } else if (key in {default_value$: 1} && target$ instanceof attr_field && isRef$(v) &&
+                (target$.value_type$ === v.metadata_$ ||
+                    target$.value_type$?.prototype instanceof md_union && (target$.value_type$ as typeof md_union).types_$.includes(v.metadata_$))) {
+                // Site contracts can retain a predefined default of their explicitly declared reference type.
+                v = refTarget$(v as Ref<md_persistent>).ref$
             } else if (isTypedMetadataPathField$(field$)) {
                 if (v === undefined || v === null) v = null
                 else v = metadataPathFromJSON$(v, type, key)

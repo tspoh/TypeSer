@@ -49,12 +49,13 @@ function FormJSX(form: FForm<Form>) {
             ].join("\n")}/>
             <Features$ class_name$={styles.section} markdown$ title$={[
                 "## Interactive platform examples",
+                "- [Balance, turnovers & periods](/feature-turnovers)",
+                "- [ERP controls, periods & pinned columns](/feature-erp-controls)",
                 "- [Print, spreadsheets and XLSX](/feature-print)",
                 "- [Grouping, filters and appearance](/feature-grouping)",
-                "- [Dynamic lists and paging](/feature-dashboard)",
                 "- [Text-to-View](/feature-text-view)",
                 "- [One model, three sites](/feature-sites)",
-                "- [Browse all 15 examples](/demo-features)",
+                "- [Browse all 17 examples](/demo-features)",
             ].join("\n")}/>
             <Sites$ class_name$={styles.section}>
                 <SitesGuide$ markdown$ title$={[

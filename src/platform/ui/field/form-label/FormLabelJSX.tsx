@@ -1,8 +1,11 @@
+import {formItemFontStyle$} from "src/platform/ui/form/form-item-font"
+import {FormattedStringJSX} from "src/platform/ui/field/decoration/formatted-string"
+import styles from "src/platform/styles/ui-impl.module.css"
 import {resolveFormHeight$} from "src/platform/ui/form/form-height-units"
 import {resolveFormItemLayout$, itemTextAlign$} from "src/platform/ui/group/group-usual/group-layout"
 import {ui_enum_form_item_title_location as location, ui_enum_item_vertical_align as va} from "src/platform/ui/model/ui-enums"
 import {useContext, useLayoutEffect, useMemo, useRef, useState, type CSSProperties} from "react";
-import type {sys_ui_f_field_label, sys_ui_font} from "src/platform/ui/model/ui-items";
+import type {sys_ui_f_field_label} from "src/platform/ui/model/ui-items";
 import type {RuntimeItem} from "src/platform/ui/form/runtime-form";
 import {md_string, md_union, sys_string_mode, type Md_string, type Md_union} from "src/platform/metadata/metadata";
 import {MarkdownText} from "src/platform/ui/field/MarkdownText";
@@ -10,16 +13,7 @@ import {formLabelWidthCssPixels$, type FormLabelWidthBranch$} from "src/platform
 import {formFieldAxisStyle$, formFieldWidthPolicy$} from "src/platform/ui/form/form-field-width";
 import alignmentStyles from "src/platform/styles/value-alignment.module.css";
 
-export function formItemFontStyle$(font$: sys_ui_font | undefined): CSSProperties | undefined {
-    if (!font$ || !font$.name$ && !font$.size$ && !font$.scale$ && !font$.bold$ && !font$.italic$ && !font$.underline$ && !font$.strikeout$) return
-    return {
-        ...(font$.name$ ? {fontFamily: font$.name$} : undefined),
-        ...(font$.size$ ? {fontSize: `${font$.size$}pt`} : font$.scale$ ? {fontSize: `${font$.scale$}%`} : undefined),
-        ...(font$.bold$ ? {fontWeight: "bold"} : undefined),
-        ...(font$.italic$ ? {fontStyle: "italic"} : undefined),
-        ...(font$.underline$ || font$.strikeout$ ? {textDecoration: `${font$.underline$ ? "underline" : ""} ${font$.strikeout$ ? "line-through" : ""}`.trim()} : undefined),
-    }
-}
+export {formItemFontStyle$} from "src/platform/ui/form/form-item-font"
 
 function canvasFont$(style$: CSSStyleDeclaration) {
     return style$.font || `${style$.fontStyle} ${style$.fontWeight} ${style$.fontSize} ${style$.fontFamily}`
@@ -105,6 +99,8 @@ export function FormLabelJSX({item$, form_scale$, font_context_version$}: {
     const markdown$ = descriptor$ === undefined ? item$.markdown$ === true :
         (type$ === md_string || type$?.prototype instanceof md_string) &&
         (item$.markdown$ ?? (type$ as Md_string).mode$ === sys_string_mode.markdown$)
+    const formatted$ = item$.formatted_value$ ?? (Array.isArray(value$) && value$.every(part$ => typeof part$ === "string" || typeof part$?.text$ === "string") ? value$ : undefined)
+    const masked$ = item$.password_mode$ && typeof value$ === "string" && !!value$
     const text$ = markdown$ && descriptor$ === undefined
         ? typeof value$ === "string" && value$ ? value$ : item$.title$
         : value$ === undefined ? item$.title$ : valueType$?.format_value_$(value$) ?? String(value$ ?? "")
@@ -113,11 +109,11 @@ export function FormLabelJSX({item$, form_scale$, font_context_version$}: {
     const caption$ = hasCaption$ && <span style={item$.class_name$ ? undefined : {display: location$ === location.top$ || location$ === location.bottom$ ? "block" : undefined, minHeight: resolveFormHeight$(item$.title_height$, form_scale$)}}>{item$.title$}</span>
     const captionAfter$ = location$ === location.right$ || location$ === location.bottom$
     const Tag$ = markdown$ ? "div" : "span"
-    return <Tag$ ref={runtime$.set_element_$} id={item$.html_id$ || undefined} className={`${valueType$ ? alignmentStyles[valueType$.horizontal_align_value_$(value$)] : ""} ${item$.class_name$ || ""}`} style={labelStyle$}
+    return <Tag$ ref={runtime$.set_element_$} id={item$.html_id$ || undefined} data-negative={item$.mark_negatives$ && typeof value$ === "number" && value$ < 0 ? "1" : undefined} className={`${styles.formLabel} ${valueType$ ? alignmentStyles[valueType$.horizontal_align_value_$(value$)] : ""} ${item$.class_name$ || ""}`} style={labelStyle$}
                  data-render-count={__IS_DEV__ ? renderCount$.current : undefined}
                  data-width-mode={__IS_DEV__ ? widthPolicy$?.authored_mode$ : undefined}
                  data-width-logical={__IS_DEV__ ? widthPolicy$?.preferred_logical_width$ : undefined}
                  data-font-measurement-count={__IS_DEV__ ? fontMetrics$?.measurement_count$ : undefined}>
-        {!captionAfter$ && caption$}{markdown$ ? <MarkdownText text={text$ ?? ""} form$={runtime$.form$}/> : text$}{captionAfter$ && caption$}
+        {!captionAfter$ && caption$}{masked$ ? "••••••••" : formatted$ ? <FormattedStringJSX parts$={formatted$} item$={item$}/> : markdown$ ? <MarkdownText text={text$ ?? ""} form$={runtime$.form$}/> : text$}{captionAfter$ && caption$}
     </Tag$>
 }

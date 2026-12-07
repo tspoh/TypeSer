@@ -8,7 +8,7 @@ import {md_catalog, md_document, md_characteristic_type_plan, md_independent_inf
 import type {app_manager} from "src/platform/runtime/app-manager"
 import {configurationRequestContext$} from "src/platform/runtime/configuration-version"
 import {notifyChanged$} from "src/platform/runtime/data-change-notification"
-import {isRef$, type Ref} from "src/platform/runtime/impl-ref"
+import {isRef$, persistentTypeByCode$, type Ref} from "src/platform/runtime/impl-ref"
 import {choicePathNames$, type ChoiceWireParameter$, type EffectiveChoiceParameter$} from "src/platform/runtime/choice-parameters"
 import {getReferenceChoices$} from "src/platform/runtime/reference-choice-runtime"
 import {operationResponseError$} from "src/platform/runtime/operation-messages"
@@ -58,8 +58,10 @@ export async function referenceRequest$<T>(form$: RuntimeForm<any>, request$: Re
 export function referenceType$(form$: RuntimeForm<any>, typeId$: string): Md_root {
     if (!/^1[0-9a-f]{4}$/.test(typeId$)) throw new Error("Invalid reference type identifier")
     const code$ = Number.parseInt(typeId$.slice(1), 16)
-    const match$ = Object.values(referenceManager$(form$).parameters$.classes$[0].children).find(type$ => (type$.code$ & 0xffff) === code$)
-    if (!match$) throw new Error("This type is unavailable in the application")
+    const root$ = referenceManager$(form$).parameters$.classes$[0]
+    const match$ = Object.values(root$.children).find(type$ => type$.code$ === code$)
+        ?? (code$ >= 0x8000 ? persistentTypeByCode$(code$, type$ => type$.code$ < 0, root$) : null)
+    if (!match$) throw new Error(`This type is unavailable in the application: ${typeId$}`)
     return match$
 }
 
@@ -105,7 +107,7 @@ async function createReference$(form$: RuntimeForm<any>, type$: Md_persistent, t
         if (path$.length !== 1) continue
         const field$ = type$.fields_$[path$[0] as keyof typeof type$.fields_$]
         if (fieldAppliesToObject$(field$, type$, objectIsFolder$(draft$)) && !field$.frozen$ && !(field$.name$ in {ref$: 1, version$: 1, predefined_name$: 1}))
-            Reflect.set(draft$, field$.name$, values$[0])
+            Reflect.set(draft$, field$.name$, field$.value_type$!.adjust_value$(values$[0]))
     }
     const editor$ = resolvePersistentObjectForm$(type$, draft$, referenceManager$(form$).form_class_$.standard_forms_$)!
     const accepted$ = await editor$.open_$({...persistentEditorParameters$(draft$, form$), close_on_save_$: true})
