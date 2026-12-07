@@ -519,7 +519,7 @@ test('TSR207-04: killing only npm during npm run dev stops typeser dev and Java,
 
         const pidFile = path.join(app, '.local/java.pid');
         const hostLog = path.join(app, '.local/host.log');
-        async function launchNpmDev(env, targetAuthoringPort, targetDbaEntry) {
+        async function launchNpmDev(env, targetAuthoringPort, targetDbaEntry, {closeStdinImmediately = false} = {}) {
             const hostLogOffset = existsSync(hostLog) ? statSync(hostLog).size : 0;
             if (existsSync(pidFile)) unlinkSync(pidFile);
             const proc = spawn(process.execPath, [npmCli, 'run', 'dev'], {
@@ -528,6 +528,7 @@ test('TSR207-04: killing only npm during npm run dev stops typeser dev and Java,
                 windowsHide: true,
                 stdio: ['pipe', 'pipe', 'pipe'],
             });
+            if (closeStdinImmediately) proc.stdin.end();
             trackedPids.add(proc.pid);
             let out = '';
             proc.stdout.on('data', chunk => { out += chunk; });
@@ -610,6 +611,15 @@ test('TSR207-04: killing only npm during npm run dev stops typeser dev and Java,
         await waitUntil(() => isPortFree(authoringPort), 5000, 'Authoring port stayed busy after npm death with open stdin');
         await waitUntil(() => isPortFree(dbaEntry), 5000, 'Vite port stayed busy after npm death with open stdin');
         second.proc.stdin.destroy();
+
+        // 2b. Closed stdin pipe at startup while npm is still alive (e.g. spawnSync(..., {input: ''}))
+        // must NOT cause premature exit; session must start and only stop when npm exits.
+        const closedPipe = await launchNpmDev(baseEnv, authoringPort, dbaEntry, {closeStdinImmediately: true});
+        process.kill(closedPipe.proc.pid, 'SIGKILL');
+        await waitUntil(() => !isRunning(closedPipe.proc.pid), 5000, 'closed-pipe npm process did not exit');
+        await waitUntil(() => !isRunning(closedPipe.javaPid), 10000, () => 'Java host survived closed-pipe npm death:\n' + closedPipe.output());
+        await waitUntil(() => isPortFree(authoringPort), 5000, 'Authoring port stayed busy after closed-pipe npm death');
+        await waitUntil(() => isPortFree(dbaEntry), 5000, 'Vite port stayed busy after closed-pipe npm death');
 
         // 3. Direct CLI launch (not under npm) preserves q + Enter control and does NOT auto-exit when stdin stays open or is ignored.
         if (existsSync(pidFile)) unlinkSync(pidFile);
