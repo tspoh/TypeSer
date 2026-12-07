@@ -4,13 +4,16 @@ export type RegisterQueryType$ = Readonly<{
     name: string
     kind: string
     periodicity?: string
-    attributes: readonly Readonly<{name: string, kind: string, typeId: string, typeName: string}>[]
+    attributes: readonly Readonly<{name: string, kind: string, typeId: string, typeName: string, typeSchema?: string, memberTypeIds?: readonly string[], baseType?: string}>[]
 }>
 
 export type RegisterQueryParameter$ = Readonly<{
     name: string
     typeId: string
     typeName: string
+    typeSchema?: string
+    isList?: boolean
+    memberTypeIds?: readonly string[]
     required: boolean
 }>
 
@@ -31,6 +34,10 @@ function quoteLiteral$(value: string): string {
 
 function qualified$(schema: string, name: string): string {
     return `${quoteIdentifier$(schema)}.${quoteIdentifier$(name)}`
+}
+
+function domainSql$(type: {typeName: string, typeSchema?: string}): string {
+    return type.typeSchema ? qualified$(type.typeSchema, type.typeName) : quoteIdentifier$(type.typeName)
 }
 
 function queryShapeName$(sql: string): string {
@@ -114,7 +121,7 @@ function tokenize$(source: string): Token$[] {
 
 function keyword$(word: string): string {
     const translated: Record<string, string> = {
-        "выбрать": "SELECT", "из": "FROM", "как": "AS", "левое": "LEFT", "внутреннее": "INNER",
+        "различные": "DISTINCT", "выбрать": "SELECT", "из": "FROM", "как": "AS", "левое": "LEFT", "внутреннее": "INNER",
         "соединение": "JOIN", "по": "ON", "где": "WHERE", "и": "AND", "или": "OR", "не": "NOT",
         "в": "IN", "есть": "IS", "истина": "TRUE", "ложь": "FALSE", "пусто": "NULL",
         "день": "day", "месяц": "month", "период": "period",
@@ -127,9 +134,10 @@ function supportsSlices$(type: RegisterQueryType$): boolean {
         !!type.periodicity && type.periodicity !== "nonperiodic"
 }
 
-function operation$(word: string): "balance" | "turnovers" | "slice_last" | "slice_first" | undefined {
+function operation$(word: string): "balance" | "turnovers" | "slice_last" | "slice_first" | "balance_and_turnovers" | undefined {
     switch (word.toLowerCase()) {
         case "balance": case "остатки": return "balance"
+        case "balanceandturnovers": case "balance_and_turnovers": case "остаткииобороты": return "balance_and_turnovers"
         case "turnovers": case "обороты": return "turnovers"
         case "slicelast": case "slice_last": case "срезпоследних": return "slice_last"
         case "slicefirst": case "slice_first": case "срезпервых": return "slice_first"
@@ -155,49 +163,265 @@ function splitArguments$(tokens: readonly Token$[], source: string): Token$[][] 
 function boundaryParts$(argument: string | undefined, typeName: string | undefined,
                         defaultInclusive: boolean, recorderType: string): {period: string, recorder: string, inclusive: string} {
     if (!argument) return {period: "NULL", recorder: "NULL", inclusive: defaultInclusive ? "TRUE" : "FALSE"}
-    if (typeName === "sys_timestamp") return {
-        period: argument, recorder: "NULL", inclusive: defaultInclusive ? "TRUE" : "FALSE",
+    if (typeName === "sys_timestamp") return {period: `(SELECT ${argument})`, recorder: "NULL", inclusive: defaultInclusive ? "TRUE" : "FALSE"}
+    const rawPeriod = `(${argument}).${quoteIdentifier$("period$")}`
+    const period = `(SELECT ${rawPeriod})`
+    if (typeName === "sys_register_document_position") {
+        const recorder = `(SELECT CASE WHEN ${rawPeriod} IS NULL THEN NULL::${recorderType} ELSE a_register_recorder_value((${argument}).${quoteIdentifier$("recorder$")}::uuid, NULL::${recorderType}, TRUE) END)`
+        return {period, recorder, inclusive: defaultInclusive ? "TRUE" : "FALSE"}
     }
-    const period = `(${argument}).${quoteIdentifier$("period$")}`
-    const recorder = `NULLIF(((${argument}).${quoteIdentifier$("recorder$")})::uuid, '00000000-0000-0000-0000-000000000000'::uuid)::${recorderType}`
-    if (typeName === "sys_register_document_position") return {
-        period, recorder, inclusive: defaultInclusive ? "TRUE" : "FALSE",
-    }
-    if (typeName === "sys_register_boundary") return {
-        period, recorder,
-        inclusive: `COALESCE((${argument}).${quoteIdentifier$("inclusive$")}, FALSE)`,
+    if (typeName === "sys_register_boundary") {
+        const recorder = `(SELECT a_register_recorder_value((${argument}).${quoteIdentifier$("recorder$")}::uuid, NULL::${recorderType}, FALSE))`
+        const inclusive = `(SELECT COALESCE((${argument}).${quoteIdentifier$("inclusive$")}, FALSE))`
+        return {period, recorder, inclusive}
     }
     throw new Error(`Unsupported register boundary parameter type ${typeName}`)
 }
 
 function boundaryPredicate$(period: string, recorder: string, inclusive: string,
                             direction: "upper" | "lower"): string {
+    if (period === "NULL") return "TRUE"
     const strict = direction === "upper" ? "<" : ">"
     const including = direction === "upper" ? "<=" : ">="
     const sourcePeriod = `source.${quoteIdentifier$("period$")}`
     const sourceRecorder = `source.${quoteIdentifier$("recorder$")}`
+    if (recorder === "NULL" && (inclusive === "TRUE" || inclusive === "FALSE")) {
+        return `(${period} IS NULL OR ${sourcePeriod} ${inclusive === "TRUE" ? including : strict} ${period})`
+    }
+    if (inclusive === "TRUE" || inclusive === "FALSE") {
+        const op = inclusive === "TRUE" ? including : strict
+        return `(${period} IS NULL OR (CASE WHEN ${recorder} IS NULL THEN ${sourcePeriod} ${op} ${period} ` +
+            `ELSE (${sourcePeriod}, ${sourceRecorder}) ${op} (${period}, ${recorder}) END))`
+    }
     return `(${period} IS NULL OR (CASE WHEN ${recorder} IS NULL THEN ` +
         `(CASE WHEN ${inclusive} THEN ${sourcePeriod} ${including} ${period} ELSE ${sourcePeriod} ${strict} ${period} END) ` +
         `ELSE (CASE WHEN ${inclusive} THEN (${sourcePeriod}, ${sourceRecorder}) ${including} (${period}, ${recorder}) ` +
         `ELSE (${sourcePeriod}, ${sourceRecorder}) ${strict} (${period}, ${recorder}) END) END))`
 }
 
+// Exact leakproof join predicates against materialized balance_source (bs) for subtracting
+// post-boundary movements from $balance. Joining the 1-row CTE supplies plain timestamp/uuid
+// columns so PostgreSQL pushes strict > / >= directly into ri_*_period_rec Index Cond under RLS
+// without CoerceToDomain/CoerceViaIO barriers or Seq Scan fallback on single-timestamp batches.
+function balanceTailLegs$(atType: string | undefined): Array<{pred: string, gate: string}> {
+    const sourcePeriod = `source.${quoteIdentifier$("period$")}`
+    const sourceRecorder = `source.${quoteIdentifier$("recorder$")}`
+    if (atType === "sys_timestamp") return [{pred: `${sourcePeriod} >= bs.at_ts AND ${sourcePeriod} <= bs.hi_ts`, gate: "bs.use_tail"}]
+    if (atType === "sys_register_document_position") {
+        return [{pred: `(${sourcePeriod}, ${sourceRecorder}) >= (bs.at_ts, bs.rec_excl) AND (${sourcePeriod}, ${sourceRecorder}) <= (bs.hi_ts, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid)`, gate: "bs.use_tail"}]
+    }
+    return [
+        {pred: `(${sourcePeriod}, ${sourceRecorder}) > (bs.at_ts, bs.rec_incl) AND (${sourcePeriod}, ${sourceRecorder}) <= (bs.hi_ts, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid)`, gate: "bs.use_tail AND bs.is_inc"},
+        {pred: `(${sourcePeriod}, ${sourceRecorder}) >= (bs.at_ts, bs.rec_excl) AND (${sourcePeriod}, ${sourceRecorder}) <= (bs.hi_ts, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid)`, gate: "bs.use_tail AND NOT bs.is_inc"},
+    ]
+}
+
+// Exact leakproof join predicates against materialized balance_source (bs) for forward movement
+// scans up to the boundary, pushing strict < (Excluding) and <= (Including) directly into Index Cond.
+function balanceForwardLegs$(atType: string | undefined): Array<{pred: string, gate: string}> {
+    const sourcePeriod = `source.${quoteIdentifier$("period$")}`
+    const sourceRecorder = `source.${quoteIdentifier$("recorder$")}`
+    if (atType === "sys_timestamp") return [{pred: `${sourcePeriod} >= bs.lo_ts AND ${sourcePeriod} < bs.at_ts`, gate: "bs.at_ts IS NOT NULL AND NOT bs.use_tail"}]
+    if (atType === "sys_register_document_position") {
+        return [{pred: `(${sourcePeriod}, ${sourceRecorder}) >= (bs.lo_ts, '00000000-0000-0000-0000-000000000000'::uuid) AND (${sourcePeriod}, ${sourceRecorder}) < (bs.at_ts, bs.rec_excl)`, gate: "bs.at_ts IS NOT NULL AND NOT bs.use_tail"}]
+    }
+    return [
+        {pred: `(${sourcePeriod}, ${sourceRecorder}) >= (bs.lo_ts, '00000000-0000-0000-0000-000000000000'::uuid) AND (${sourcePeriod}, ${sourceRecorder}) < (bs.at_ts, bs.rec_excl)`, gate: "bs.at_ts IS NOT NULL AND NOT bs.use_tail AND NOT bs.is_inc"},
+        {pred: `(${sourcePeriod}, ${sourceRecorder}) >= (bs.lo_ts, '00000000-0000-0000-0000-000000000000'::uuid) AND (${sourcePeriod}, ${sourceRecorder}) <= (bs.at_ts, bs.rec_incl)`, gate: "bs.at_ts IS NOT NULL AND NOT bs.use_tail AND bs.is_inc"},
+    ]
+}
+
+// Build a sound necessary SQL boolean precondition over list parameters from the
+// condition's Boolean structure:
+//   - positive `field IN (&list)` -> `coalesce(cardinality(arg), 0) > 0`
+//   - `AND` combines necessary preconditions with `AND` (ignoring unconstrained branches)
+//   - `OR` combines necessary preconditions with `OR` only when EVERY branch has one;
+//     if any branch can evaluate to TRUE independently of list emptiness, returns undefined
+//   - any top-level `NOT` (including `NOT IN`) returns undefined
+// Used to short-circuit provably empty list filters before evaluating totals eligibility
+// or direction choice (and in generic plans with OR of empty IN lists).
+function listFilterOpenExpr$(tokens: readonly Token$[],
+                             declared: ReadonlyMap<string, RegisterQueryParameter$>,
+                             used: ReadonlyMap<string, string>): string | undefined {
+    const stripParens = (slice: readonly Token$[]): readonly Token$[] => {
+        let s = slice
+        while (s.length >= 2 && s[0].value === "(" && s[s.length - 1].value === ")") {
+            let depth = 0, wrapsAll = true
+            for (let i = 0; i < s.length - 1; i++) {
+                if (s[i].value === "(") depth++
+                else if (s[i].value === ")") depth--
+                if (depth === 0) { wrapsAll = false; break }
+            }
+            if (!wrapsAll) break
+            s = s.slice(1, -1)
+        }
+        return s
+    }
+    const splitTop = (slice: readonly Token$[], op: "AND" | "OR"): (readonly Token$[])[] => {
+        const groups: (readonly Token$[])[] = []
+        let depth = 0, start = 0
+        for (let i = 0; i < slice.length; i++) {
+            const t = slice[i]
+            if (t.value === "(") depth++
+            else if (t.value === ")") depth--
+            else if (depth === 0 && t.kind === "word" && keyword$(t.value).toUpperCase() === op) {
+                groups.push(slice.slice(start, i))
+                start = i + 1
+            }
+        }
+        groups.push(slice.slice(start))
+        return groups
+    }
+    const analyze = (raw: readonly Token$[]): string | undefined => {
+        const s = stripParens(raw)
+        if (!s.length) return undefined
+        const orParts = splitTop(s, "OR")
+        if (orParts.length > 1) {
+            const exprs: string[] = []
+            for (const part of orParts) {
+                const sub = analyze(part)
+                if (!sub) return undefined
+                if (!exprs.includes(sub)) exprs.push(sub)
+            }
+            return exprs.length === 1 ? exprs[0] : `(${exprs.join(" OR ")})`
+        }
+        const andParts = splitTop(s, "AND")
+        if (andParts.length > 1) {
+            const exprs: string[] = []
+            for (const part of andParts) {
+                const sub = analyze(part)
+                if (sub && !exprs.includes(sub)) exprs.push(sub)
+            }
+            if (!exprs.length) return undefined
+            return exprs.length === 1 ? exprs[0] : `(${exprs.join(" AND ")})`
+        }
+        for (let i = 0, depth = 0; i < s.length; i++) {
+            if (s[i].value === "(") depth++
+            else if (s[i].value === ")") depth--
+            else if (depth === 0 && s[i].kind === "word" && keyword$(s[i].value).toUpperCase() === "NOT") return undefined
+        }
+        if (s.length === 5 && s[0].kind === "word" && s[1].kind === "word" && keyword$(s[1].value).toUpperCase() === "IN"
+            && s[2].value === "(" && s[3].kind === "parameter" && s[4].value === ")"
+            && declared.get(s[3].value)?.isList) {
+            const arg = used.get(s[3].value)
+            if (arg) return `coalesce(cardinality(${arg}), 0) > 0`
+        }
+        return undefined
+    }
+    return analyze(tokens)
+}
+
 function compileCondition$(tokens: readonly Token$[], source: string, sourceType: RegisterQueryType$,
                            declared: ReadonlyMap<string, RegisterQueryParameter$>,
-                           addParameter: (name: string) => string, nonDimensions: Set<string>): string {
+                           addParameter: (name: string) => string, nonDimensions: Set<string>,
+                           types: ReadonlyMap<string, RegisterQueryType$>, subquery = false): string {
     if (!tokens.length) return "TRUE"
     const parts: string[] = []
+    const tableAlias = subquery ? "picked" : "source"
+    const compatible = (field: RegisterQueryType$["attributes"][number], id: string) =>
+        field.typeId === id || !!field.memberTypeIds?.includes(id)
     let lastField: RegisterQueryType$["attributes"][number] | undefined
     for (let index = 0; index < tokens.length; index++) {
         const token = tokens[index]
         const upper = keyword$(token.value).toUpperCase()
-        if (token.kind === "parameter") {
+        if (upper === "IN" && token.kind === "word") {
+            if (!lastField || tokens[index+1]?.value !== "(") errorAt$(source, token.offset, "IN needs a field and parenthesized values")
+            let depth = 1, end = index + 2
+            while (end < tokens.length && depth) {
+                if (tokens[end].value === "(") depth++
+                if (tokens[end].value === ")") depth--
+                end++
+            }
+            if (depth) errorAt$(source, token.offset, "Unclosed IN condition")
+            const inner = tokens.slice(index + 2, end - 1)
+            const negated = parts[parts.length - 1] === "NOT"
+            if (negated) parts.pop()
+            const field = lastField
+            const left = parts.pop()
+            if (left !== tableAlias + "." + quoteIdentifier$(field.name))
+                errorAt$(source, token.offset, "IN requires a published field")
+            let predicate: string
+            if (keyword$(inner[0]?.value ?? "").toUpperCase() === "SELECT") {
+                if (subquery) errorAt$(source, token.offset, "Nested condition subqueries are unavailable")
+                let i = 1
+                const kw = () => keyword$(inner[i]?.value ?? "").toUpperCase()
+                const word = () => {
+                    if (inner[i]?.kind !== "word") errorAt$(source, inner[i]?.offset ?? token.offset, "Expected a published identifier")
+                    return inner[i++].value
+                }
+                const distinct = kw() === "DISTINCT"
+                if (distinct) i++
+                let col = word(), qualifier = ""
+                if (inner[i]?.value === ".") { i++; qualifier = col; col = word() }
+                if (kw() !== "FROM") errorAt$(source, token.offset, "IN subquery needs one published table")
+                i++
+                let name = word()
+                if (inner[i]?.value === "." && ["catalog","справочник","document","документ"].includes(name.toLowerCase())) { i++; name = word() }
+                const table = types.get(name)
+                if (!table || !/^1[0-9a-f]{4}$/.test(table.id)) errorAt$(source, token.offset, "Unknown subquery table " + name)
+                let alias = name
+                if (kw() === "AS") { i++; alias = word() }
+                else if (inner[i]?.kind === "word" && kw() !== "WHERE") alias = word()
+                const selected = table.attributes.find(f => f.name.toLowerCase() === (col.endsWith("$") ? col : col+"$").toLowerCase())
+                if (!selected || !compatible(field, selected.typeId) || qualifier && qualifier.toLowerCase() !== alias.toLowerCase())
+                    errorAt$(source, token.offset, "Subquery column does not match the register field")
+                let where = ""
+                if (i < inner.length) {
+                    if (kw() !== "WHERE" || ++i === inner.length) errorAt$(source, token.offset, "Unsupported subquery clause")
+                    const filter: Token$[] = []
+                    for (; i < inner.length; i++) {
+                        if (inner[i+1]?.value === ".") {
+                            if (inner[i].value.toLowerCase() !== alias.toLowerCase()) errorAt$(source,token.offset,"Unknown subquery alias")
+                            i++
+                        } else filter.push(inner[i])
+                    }
+                    where = " WHERE " + compileCondition$(filter,source,table,declared,addParameter,new Set(),types,true)
+                }
+                predicate = `${left} IN (SELECT ${distinct ? "DISTINCT " : ""}picked.${quoteIdentifier$(selected.name)}::${domainSql$(field)} FROM ${quoteIdentifier$(table.name)} AS picked${where})`
+            } else if (inner.length === 1 && inner[0].kind === "parameter" && declared.get(inner[0].value)?.isList) {
+                const param = declared.get(inner[0].value)!
+                if (!compatible(field,param.typeId)) errorAt$(source,token.offset,"List parameter does not match the field type")
+                const listArg = addParameter(param.name)
+                // Lift array parsing and domain validation into a scalar InitPlan, then relabel
+                // to the base scalar array type (zero-cost LEAKPROOF RelabelType) so PostgreSQL
+                // evaluates it once and can push = ANY(...) into B-tree Index Cond under RLS.
+                const listScalar = `(SELECT ${listArg})`
+                const scalarBase = field.baseType &&
+                    /^(?:uuid|boolean|smallint|integer|bigint|real|double precision|text|date|time|timestamp(?:\(\d+\))?(?: without time zone| with time zone)?|numeric(?:\(\d+(?:,\s*\d+)?\))?|(?:character varying|varchar|character|char)(?:\(\d+\))?)$/i.test(field.baseType)
+                    ? field.baseType : undefined
+                const baseArrayCast = scalarBase ? `${scalarBase}[]`
+                    : field.memberTypeIds?.includes(param.typeId) ? "uuid[]" : undefined
+                const typedList = baseArrayCast
+                    ? `${listScalar}::${baseArrayCast}`
+                    : (param.typeId === field.typeId ? listArg : `${listArg}::${domainSql$(field)}[]`)
+                predicate = `cardinality(${listArg}) > 0 AND ${left} = ANY(${typedList})`
+            } else {
+                const items = splitArguments$(inner,source)
+                if (!items.length) errorAt$(source,token.offset,"Empty literal IN list")
+                const values = items.map(item => {
+                    const val = item[0]
+                    if (item.length === 2 && val.value === "-" && item[1].kind === "number") return "-"+item[1].value
+                    if (item.length !== 1) errorAt$(source,token.offset,"Unsupported IN list item")
+                    if (val.kind === "parameter") {
+                        const param = declared.get(val.value)
+                        if (!param || param.isList || !compatible(field,param.typeId)) errorAt$(source,val.offset,"IN parameter does not match the field type")
+                        return `(SELECT ${addParameter(param.name)})::${domainSql$(field)}`
+                    }
+                    if (val.kind === "number" || val.kind === "string" || ["TRUE","FALSE"].includes(keyword$(val.value).toUpperCase()))
+                        return `${keyword$(val.value)}::${domainSql$(field)}`
+                    errorAt$(source,val.offset,"Unsupported IN list value")
+                })
+                predicate = `${left} IN (${values.join(", ")})`
+            }
+            parts.push(negated ? `NOT (${predicate})` : `(${predicate})`)
+            index = end - 1
+        } else if (token.kind === "parameter") {
             const parameter = declared.get(token.value)
             if (!parameter) errorAt$(source, token.offset, `Condition parameter ${token.value} is undeclared`)
-            if (!lastField || lastField.typeId !== parameter.typeId)
+            if (!lastField || parameter.isList || !compatible(lastField, parameter.typeId))
                 errorAt$(source, token.offset, `Condition parameter ${token.value} does not match a register field type`)
             // Keep the checked input independent of protected rows, so PostgreSQL can use it as an index key under RLS.
-            parts.push(`(SELECT ${addParameter(token.value)})`)
+            parts.push(`(SELECT ${addParameter(token.value)})${parameter.typeId !== lastField.typeId ? "::" + domainSql$(lastField) : ""}`)
         } else if (token.kind === "word" && ["AND", "OR", "NOT", "IN", "IS", "NULL", "TRUE", "FALSE"].includes(upper)) {
             parts.push(upper)
             if (upper === "AND" || upper === "OR") lastField = undefined
@@ -206,14 +430,14 @@ function compileCondition$(tokens: readonly Token$[], source: string, sourceType
         } else if (token.kind === "word") {
             const fieldName = token.value.endsWith("$") ? token.value : `${token.value}$`
             const field = sourceType.attributes.find(candidate => candidate.name.toLowerCase() === fieldName.toLowerCase())
-            if (!field || !(sourceType.kind === "md_info_register" || sourceType.kind === "md_independent_info_register"
+            if (!field || !subquery && !(sourceType.kind === "md_info_register" || sourceType.kind === "md_independent_info_register"
                 ? ["d", "i", "a"].includes(field.kind) || sourceType.kind === "md_independent_info_register" && field.name === "period$"
                 : field.kind === "d")) {
                 errorAt$(source, token.offset, `Condition field ${token.value} is unavailable in ${sourceType.name}`)
             }
             if (field.kind !== "d") nonDimensions.add(field.name)
             lastField = field
-            parts.push(`source.${quoteIdentifier$(field.name)}`)
+            parts.push(`${tableAlias}.${quoteIdentifier$(field.name)}`)
         } else if (token.kind === "string" || token.kind === "number") {
             parts.push(token.value)
         } else if (["(", ")", ",", "=", "<>", "<", "<=", ">", ">="].includes(token.value)) {
@@ -225,19 +449,510 @@ function compileCondition$(tokens: readonly Token$[], source: string, sourceType
     return parts.join(" ")
 }
 
+const calendarNames$ = {
+    second: "секунда", minute: "минута", hour: "час", day: "день", week: "неделя",
+    ten_days: "декада", month: "месяц", quarter: "квартал", half_year: "полугодие", year: "год",
+} as const
+
+type Calendar$ = keyof typeof calendarNames$
+type Periodicity$ = Calendar$ | "none" | "recorder" | "auto"
+type AutoFields$ = {calendars: Calendar$[], recorder: boolean, line: boolean, includeBucket?: boolean}
+type Boundary$ = ReturnType<typeof boundaryParts$>
+
+function periodName$(word: string): Periodicity$ | undefined {
+    const value = word.toLowerCase().replaceAll("_", "")
+    if (["none", "period", "период"].includes(value)) return "none"
+    if (["recorder", "регистратор"].includes(value)) return "recorder"
+    if (["auto", "авто"].includes(value)) return "auto"
+    return (Object.keys(calendarNames$) as Calendar$[]).find(key =>
+        key.replaceAll("_", "") === value || calendarNames$[key] === value)
+}
+
+function calendarBucket$(name: Calendar$, period: string, begin: string): string {
+    if (period === "NULL") period = "NULL::timestamp"
+    let bucket = `date_trunc(${quoteLiteral$(name)}, ${period})`
+    if (name === "ten_days") bucket = `(date_trunc('month', ${period}) + LEAST(2, (extract(day FROM ${period})::integer - 1) / 10) * interval '10 days')`
+    if (name === "half_year") bucket = `(date_trunc('year', ${period}) + CASE WHEN extract(month FROM ${period}) > 6 THEN interval '6 months' ELSE interval '0' END)`
+    return `CASE WHEN ${begin} IS NOT NULL AND ${bucket} < ${begin} THEN ${begin} ELSE ${bucket} END`
+}
+
+function periodColumn$(name: string): string | undefined {
+    const word = name.toLowerCase().replace(/\$$/, "").replaceAll("_", "")
+    if (["recorder", "регистратор"].includes(word)) return "recorder$"
+    if (["rn", "linenumber", "номерстроки"].includes(word)) return "rn$"
+    for (const [key, ru] of Object.entries(calendarNames$))
+        if (word === key.replaceAll("_", "") + "period" || word === "период" + ru) return key + "_period$"
+}
+
+// Associate period references with their FROM item, propagating rewritten period
+// outputs through derived tables and resolving outer correlated references while
+// respecting local column shadowing and output aliases used as sort keys.
+function registerPeriodReferences$(tokens: readonly Token$[], types?: ReadonlyMap<string, RegisterQueryType$>): Map<number, Set<number>> {
+    type OutputColumn =
+        | {kind: "ordinary", name: string}
+        | {kind: "period", col: string}
+        | {kind: "unknown"}
+        | {kind: "virtual_star", allPeriods: boolean, periods: Set<string>}
+    type SourceInfo =
+        | {kind: "virtual", start: number, allPeriods: boolean, periods: Set<string>}
+        | {kind: "subquery", scope?: Scope, columnAliases?: string[]}
+        | {kind: "table", columns?: string[], columnAliases?: string[]}
+    type Scope = {
+        depth: number, clause: string, parent?: Scope, firstArm?: Scope,
+        sources: Map<string, SourceInfo>, aliases: Set<string>,
+        selectStart?: number, selectEnd?: number,
+    }
+    type OutputSchema = {columns: OutputColumn[], ordinary: Set<string>, periods: Set<string>, allPeriods: boolean}
+
+    const owners: (Scope | undefined)[] = []
+    const aliases = new Set<number>(), sortKeys = new Map<number, Scope>(), sourceArgs = new Set<number>()
+    const scopes: Scope[] = [], ends = new Map<number, number>(), parens: number[] = []
+    const pendingSubqueries = new Map<number, {kind: "subquery", scope?: Scope, columnAliases?: string[]}>()
+    const groupedByClose = new Map<number, Scope>()
+    const word = (i: number) => keyword$(tokens[i]?.value ?? "").toUpperCase()
+    for (let i = 0; i < tokens.length; i++) {
+        if (tokens[i].value === "(") parens.push(i)
+        if (tokens[i].value === ")") {
+            const open = parens.pop()
+            if (open !== undefined) ends.set(open, i)
+        }
+    }
+    const closeSelect = (s: Scope | undefined, pos: number) => {
+        if (s && s.selectStart !== undefined && s.selectEnd === undefined) s.selectEnd = pos
+    }
+    const virtualSourcePeriods = (op: NonNullable<ReturnType<typeof operation$>>, argsStart: number, argsEnd: number, regName: string): {allPeriods: boolean, periods: Set<string>} => {
+        if (op === "balance") return {allPeriods: false, periods: new Set()}
+        if (op === "slice_last" || op === "slice_first") {
+            const regType = types?.get(regName)
+            return regType?.kind === "md_independent_info_register"
+                ? {allPeriods: false, periods: new Set()}
+                : {allPeriods: false, periods: new Set(["recorder$", "rn$"])}
+        }
+        let slot = 0, argDepth = 0
+        const slot2: Token$[] = []
+        for (let p = argsStart; p < argsEnd; p++) {
+            if (tokens[p].value === "(") argDepth++
+            else if (tokens[p].value === ")") argDepth--
+            else if (argDepth === 0 && tokens[p].value === ",") { slot++; continue }
+            if (slot === 2) slot2.push(tokens[p])
+        }
+        const periodicity = slot2.length === 1 && slot2[0].kind === "word" ? periodName$(slot2[0].value) : "none"
+        if (periodicity === "auto") return {allPeriods: true, periods: new Set()}
+        if (periodicity === "recorder") return {allPeriods: false, periods: new Set(["recorder$"])}
+        return {allPeriods: false, periods: new Set()}
+    }
+    let depth = 0, lastGroupedQuery: Scope | undefined
+    for (let i = 0; i < tokens.length; i++) {
+        const key = word(i)
+        if (key === ")") {
+            const inner = scopes.at(-1)
+            lastGroupedQuery = inner?.depth === depth ? inner.firstArm ?? inner : word(i - 1) === ")" ? lastGroupedQuery : undefined
+            if (lastGroupedQuery) groupedByClose.set(i, lastGroupedQuery)
+            const sub = pendingSubqueries.get(i)
+            if (sub && lastGroupedQuery) sub.scope = lastGroupedQuery
+            depth--
+            while (scopes.length && scopes.at(-1)!.depth > depth) closeSelect(scopes.pop(), i)
+        }
+        // A parenthesized left operand may be the first SELECT at this query level.
+        if (["UNION","INTERSECT","EXCEPT"].includes(key) && word(i - 1) === ")" && lastGroupedQuery && scopes.at(-1)?.depth !== depth) {
+            scopes.push({depth, clause: key, parent: scopes.at(-1), firstArm: lastGroupedQuery, sources: new Map(), aliases: new Set()})
+        }
+        if (key !== ")") lastGroupedQuery = undefined
+        if (key === "SELECT") {
+            const preceding = scopes.at(-1)?.depth === depth ? scopes.pop() : undefined
+            closeSelect(preceding, i)
+            scopes.push({depth, clause: "SELECT", parent: scopes.at(-1), firstArm: preceding?.firstArm ?? preceding,
+                sources: new Map(), aliases: new Set(), selectStart: i + 1})
+        }
+        const scope = scopes.at(-1)
+        owners[i] = scope
+        if (scope && scope.depth === depth) {
+            const prevClause = scope.clause
+            if (["SELECT","FROM","JOIN","WHERE","HAVING","LIMIT","OFFSET","UNION","INTERSECT","EXCEPT","WINDOW"].includes(key) ||
+                (key === "ORDER" || key === "GROUP") && word(i + 1) === "BY") {
+                if (prevClause === "SELECT" && key !== "SELECT") closeSelect(scope, i)
+                scope.clause = key
+            }
+            const previous = word(i - 1), next = word(i + 1)
+            const implicitAlias = [",","FROM",")","UNION","INTERSECT","EXCEPT","WHERE","GROUP","HAVING","ORDER","LIMIT","OFFSET","WINDOW",""].includes(next) && key !== "END" &&
+                (previous === ")" || ["word","number","string"].includes(tokens[i - 1]?.kind)) &&
+                !["SELECT","DISTINCT","ALL","THEN","ELSE","NOT","AND","OR","IS"].includes(previous)
+            if (scope.clause === "SELECT" && tokens[i].kind === "word" && (previous === "AS" || implicitAlias)) {
+                scope.aliases.add(key)
+                aliases.add(i)
+            }
+            if ((scope.clause === "ORDER" || scope.clause === "GROUP") && ["BY",","].includes(previous)) {
+                const end = ends.get(i) ?? i
+                let left = i, right = end
+                while (left < right && ends.get(left) === right) { left++; right-- }
+                // Only a standalone output name is eligible. GROUP BY prefers a physical input name.
+                if (left === right && tokens[left].kind === "word" &&
+                    ["","ASC","DESC","NULLS",",",")","LIMIT","OFFSET","ORDER","HAVING","UNION","INTERSECT","EXCEPT","FETCH"].includes(word(end + 1)) &&
+                    (scope.clause === "ORDER" || periodColumn$(word(left))?.toUpperCase() !== word(left))) {
+                    sortKeys.set(left, (scope.clause === "ORDER" ? scope.firstArm : undefined) ?? scope)
+                }
+            }
+            const fromItem = previous === "FROM" || previous === "JOIN" ||
+                scope.clause === "FROM" && previous === "," ||
+                previous === "LATERAL" && (["FROM","JOIN"].includes(word(i - 2)) || scope.clause === "FROM" && word(i - 2) === ",")
+            if (fromItem && key !== "LATERAL") {
+                let last = i
+                while (tokens[last + 1]?.value === "." && tokens[last + 2]?.kind === "word") last += 2
+                const op = tokens[i].kind === "word" && tokens[last + 1]?.value === "(" ? operation$(tokens[last].value) : undefined
+                const virtual = op !== undefined
+                const parenthesized = tokens[i].value === "("
+                const end = ends.get(virtual ? last + 1 : i) ?? last
+                if (virtual) for (let arg = i; arg <= end; arg++) sourceArgs.add(arg)
+                const after = word(end + 1)
+                let alias = last
+                let hasAlias = false
+                if (after === "AS") { alias = end + 2; hasAlias = true }
+                else if (tokens[end + 1]?.kind === "word" &&
+                    !["WHERE","JOIN","LEFT","RIGHT","INNER","OUTER","CROSS","FULL","ON","ORDER","GROUP","LIMIT","UNION","INTERSECT","EXCEPT","OFFSET","HAVING","USING","NATURAL","LATERAL"].includes(after)) {
+                    alias = end + 1; hasAlias = true
+                }
+                let columnAliases: string[] | undefined
+                if (hasAlias && tokens[alias + 1]?.value === "(") {
+                    const colEnd = ends.get(alias + 1)
+                    if (colEnd !== undefined) {
+                        columnAliases = []
+                        for (let c = alias + 2; c < colEnd; c++) {
+                            if (tokens[c].kind === "word") {
+                                columnAliases.push(word(c))
+                                aliases.add(c)
+                            }
+                        }
+                    }
+                }
+                const aliasName = word(alias)
+                if (virtual) {
+                    const regName = tokens[last - 2]?.value ?? ""
+                    const {allPeriods, periods} = virtualSourcePeriods(op, last + 2, end, regName)
+                    scope.sources.set(aliasName, {kind: "virtual", start: i, allPeriods, periods})
+                } else if (parenthesized) {
+                    const info: {kind: "subquery", scope?: Scope, columnAliases?: string[]} = {kind: "subquery", columnAliases}
+                    pendingSubqueries.set(end, info)
+                    scope.sources.set(aliasName, info)
+                } else {
+                    const tableType = types?.get(tokens[last].value)
+                    const columns = tableType ? tableType.attributes.map(a => a.name.toUpperCase()) : undefined
+                    scope.sources.set(aliasName, {kind: "table", columns, columnAliases})
+                }
+                aliases.add(alias)
+            }
+        }
+        if (key === "(") depth++
+    }
+    while (scopes.length) closeSelect(scopes.pop(), tokens.length)
+
+    const references = new Map<number, Set<number>>()
+    const resolved = new Set<number>()
+    const schemaCache = new Map<Scope, OutputSchema>()
+    const schemaVisiting = new Set<Scope>()
+
+    const buildSchema = (columns: OutputColumn[]): OutputSchema => {
+        const ordinary = new Set<string>(), periods = new Set<string>()
+        let allPeriods = false
+        for (const col of columns) {
+            if (col.kind === "ordinary") ordinary.add(col.name)
+            else if (col.kind === "period") periods.add(col.col)
+            else if (col.kind === "virtual_star") {
+                if (col.allPeriods) allPeriods = true
+                for (const p of col.periods) periods.add(p)
+            }
+        }
+        return {columns, ordinary, periods, allPeriods}
+    }
+
+    const applyColumnAliases = (base: OutputColumn[], columnAliases?: string[]): OutputColumn[] => {
+        if (!columnAliases?.length) return base
+        if (!base.length) return columnAliases.map(name => ({kind: "ordinary", name}))
+        const starIndex = base.findIndex(col => col.kind === "virtual_star")
+        if (starIndex < 0 || columnAliases.length <= starIndex) {
+            const result = base.slice()
+            for (let k = 0; k < columnAliases.length; k++) {
+                result[k] = {kind: "ordinary", name: columnAliases[k]}
+            }
+            return result
+        }
+        return [...columnAliases.map(name => ({kind: "ordinary" as const, name})), ...base.slice(starIndex)]
+    }
+
+    const getSourceSchema = (source: SourceInfo): OutputSchema => {
+        if (source.kind === "virtual") {
+            return buildSchema([{kind: "virtual_star", allPeriods: source.allPeriods, periods: source.periods}])
+        }
+        if (source.kind === "table") {
+            const base: OutputColumn[] = (source.columns ?? []).map(name => ({kind: "ordinary", name}))
+            return buildSchema(applyColumnAliases(base, source.columnAliases))
+        }
+        const base = source.scope ? getScopeSchema(source.scope).columns : []
+        return buildSchema(applyColumnAliases(base, source.columnAliases))
+    }
+
+    const getScopeSchema = (scope: Scope): OutputSchema => {
+        const cached = schemaCache.get(scope)
+        if (cached) return cached
+        const columns: OutputColumn[] = []
+        if (schemaVisiting.has(scope) || scope.selectStart === undefined) return buildSchema(columns)
+        schemaVisiting.add(scope)
+        const start = scope.selectStart
+        const end = scope.selectEnd ?? tokens.length
+        let pos = start
+        if (word(pos) === "ALL") pos++
+        else if (word(pos) === "DISTINCT") {
+            pos++
+            if (word(pos) === "ON" && tokens[pos + 1]?.value === "(") pos = (ends.get(pos + 1) ?? pos) + 1
+        }
+        let itemStart = pos
+        let itemDepth = 0
+        const finishItem = (a: number, b: number) => {
+            if (b <= a) return
+            if (aliases.has(b - 1)) {
+                columns.push({kind: "ordinary", name: word(b - 1)})
+                return
+            }
+            let scalarScope: Scope | undefined
+            while (true) {
+                if (a < b && tokens[a].value === "(" && ends.get(a) === b - 1) {
+                    scalarScope = groupedByClose.get(b - 1) ?? scalarScope
+                    a++; b--
+                    continue
+                }
+                if (b - a >= 3 && tokens[b - 2].value === "::" && tokens[b - 1].kind === "word") {
+                    b -= 2
+                    continue
+                }
+                break
+            }
+            if (scalarScope) {
+                const sub = getScopeSchema(scalarScope)
+                columns.push(sub.columns.length === 1 ? sub.columns[0] : {kind: "unknown"})
+                return
+            }
+            if (b - a === 1 && tokens[a].value === "*") {
+                for (const src of scope.sources.values()) columns.push(...getSourceSchema(src).columns)
+            } else if (b - a === 3 && tokens[a].kind === "word" && tokens[a + 1].value === "." && tokens[a + 2].value === "*") {
+                const src = scope.sources.get(word(a))
+                if (src) columns.push(...getSourceSchema(src).columns)
+            } else if (b - a === 1 && tokens[a].kind === "word") {
+                resolveToken(a)
+                const periodCol = references.has(a) ? periodColumn$(tokens[a].value) : undefined
+                columns.push(periodCol ? {kind: "period", col: periodCol} : {kind: "ordinary", name: word(a)})
+            } else if (b - a === 3 && tokens[a].kind === "word" && tokens[a + 1].value === "." && tokens[a + 2].kind === "word") {
+                resolveToken(a + 2)
+                const periodCol = references.has(a + 2) ? periodColumn$(tokens[a + 2].value) : undefined
+                columns.push(periodCol ? {kind: "period", col: periodCol} : {kind: "ordinary", name: word(a + 2)})
+            } else {
+                columns.push({kind: "unknown"})
+            }
+        }
+        for (let p = pos; p < end; p++) {
+            if (tokens[p].value === "(") itemDepth++
+            else if (tokens[p].value === ")") itemDepth--
+            else if (itemDepth === 0 && tokens[p].value === ",") {
+                finishItem(itemStart, p)
+                itemStart = p + 1
+            }
+        }
+        finishItem(itemStart, end)
+        schemaVisiting.delete(scope)
+        const schema = buildSchema(columns)
+        schemaCache.set(scope, schema)
+        return schema
+    }
+
+    const resolveToken = (i: number) => {
+        if (resolved.has(i)) return
+        resolved.add(i)
+        let scope = sortKeys.get(i) ?? owners[i]
+        if (!scope || sourceArgs.has(i) || aliases.has(i) || word(i - 1) === "AS" || tokens[i + 1]?.value === ".") return
+        const isStar = tokens[i].value === "*" && [".","SELECT",",","DISTINCT","ALL"].includes(word(i - 1))
+        const periodCol = tokens[i].kind === "word" ? periodColumn$(tokens[i].value) : undefined
+        if (!periodCol && !isStar) return
+        if (sortKeys.has(i) && scope.aliases.has(word(i))) return
+        if (tokens[i - 1]?.value === ".") {
+            const qualifier = word(i - 2)
+            while (scope && !scope.sources.has(qualifier)) scope = scope.parent
+            const source = scope?.sources.get(qualifier)
+            if (!source) return
+            if (source.kind === "virtual") {
+                if (isStar || periodCol && (source.allPeriods || source.periods.has(periodCol))) {
+                    references.set(i, new Set([source.start]))
+                }
+            } else if (source.kind === "subquery" && periodCol) {
+                const schema = getSourceSchema(source)
+                if (!schema.ordinary.has(word(i)) && (schema.allPeriods || schema.periods.has(periodCol))) {
+                    references.set(i, new Set())
+                }
+            }
+        } else if (isStar) {
+            const sources = [...scope.sources.values()]
+                .filter((s): s is {kind: "virtual", start: number, allPeriods: boolean, periods: Set<string>} => s.kind === "virtual")
+                .map(s => s.start)
+            if (sources.length) references.set(i, new Set(sources))
+        } else if (periodCol) {
+            const name = word(i)
+            for (let cur: Scope | undefined = scope; cur; cur = cur.parent) {
+                const virtuals: number[] = []
+                let subqueryPeriod = false
+                let localOrdinary = false
+                for (const source of cur.sources.values()) {
+                    if (source.kind === "virtual") {
+                        if (source.allPeriods || source.periods.has(periodCol)) virtuals.push(source.start)
+                    } else if (source.kind === "subquery") {
+                        const schema = getSourceSchema(source)
+                        if (schema.ordinary.has(name)) localOrdinary = true
+                        else if (schema.allPeriods || schema.periods.has(periodCol)) subqueryPeriod = true
+                    } else if (source.kind === "table") {
+                        const schema = getSourceSchema(source)
+                        if (schema.ordinary.has(name)) localOrdinary = true
+                    }
+                }
+                if (localOrdinary) return
+                if (virtuals.length) { references.set(i, new Set(virtuals)); return }
+                if (subqueryPeriod) { references.set(i, new Set()); return }
+            }
+        }
+    }
+    for (let i = 0; i < tokens.length; i++) resolveToken(i)
+    return references
+}
+
+function autoFields$(tokens: readonly Token$[], references: ReadonlyMap<number, Set<number>>, start: number): AutoFields$ {
+    const fields = new Set<string>()
+    for (const [index, sources] of references) {
+        if (sources.has(start)) fields.add(periodColumn$(tokens[index].value) ?? "*")
+    }
+    const star = fields.has("*")
+    return {calendars: (Object.keys(calendarNames$) as Calendar$[]).filter(key => star || fields.has(key + "_period$")),
+        recorder: star || fields.has("recorder$"), line: star || fields.has("rn$")}
+}
+
+function turnoverTable$(type: RegisterQueryType$, periodicity: Periodicity$, auto: AutoFields$, boundaries: boolean,
+                        balances: boolean, begin: Boundary$, end: Boundary$, condition: string) {
+    const q = quoteIdentifier$, source = q(type.name), dims = type.attributes.filter(f => f.kind === "d")
+    const resources = type.attributes.filter(f => f.kind === "r"), stock = type.kind === "md_accumulation_register"
+    const calendars = periodicity === "auto" ? auto.calendars : []
+    const line = periodicity === "auto" && auto.line
+    const recorder = periodicity === "recorder" || periodicity === "auto" && (auto.recorder || line)
+    const calendar = periodicity === "auto" ? line ? undefined : calendars[0]
+        : periodicity === "none" || periodicity === "recorder" ? undefined : periodicity
+    const flat = !calendar && !recorder
+    const onlyRecorder = periodicity === "auto" && recorder && !line && !calendar
+    const when = (period: string) => calendar ? calendarBucket$(calendar, period, begin.period) : period
+    // ISO weeks can cross every larger calendar interval. Their intersection is
+    // identified by the week and the smallest other selected calendar level.
+    const splitCalendar = calendar === "week" ? calendars[1] : undefined
+    const splitBucket = splitCalendar && ((period: string) => calendarBucket$(splitCalendar, period, begin.period))
+    const splitColumn = (period: string) => splitBucket ? [splitBucket(period) + " AS calendar_bucket"] : []
+    const periodExpr = flat ? `coalesce(${begin.period}, ${end.period}, timestamp '0001-01-01')` : when('source."period$"')
+    const dimKeys = dims.map((_, i) => "d" + i)
+    const dimCols = dims.map((f,i) => `source.${q(f.name)} AS d${i}`)
+    const orders = ["bucket", ...(splitCalendar ? ["calendar_bucket"] : []), ...(recorder ? ["rec"] : []), ...(line ? ["line_no"] : [])]
+    const parts = [...dimKeys, ...orders]
+    const group = [...dimKeys, ...orders.filter(key => key !== "bucket" || !onlyRecorder && !flat)]
+    const sum = (value: string) => `sum(${value})`
+    const amounts = resources.map(f => {
+        const col = "source." + q(f.name) + "::numeric"
+        return stock ? [`CASE WHEN source."is_debit$" THEN ${col} ELSE 0::numeric END`, `CASE WHEN source."is_debit$" THEN 0::numeric ELSE ${col} END`]
+            : [col, "0::numeric"]
+    })
+    const nonzero = (cols: string[]) => cols.map(c => `${c} <> 0`).join(" OR ") || "FALSE"
+    const signed = amounts.map(([r,e]) => `(${r} - ${e})`)
+    const lower = boundaryPredicate$(begin.period, begin.recorder, begin.inclusive, "lower")
+    const upper = boundaryPredicate$(end.period, end.recorder, end.inclusive, "upper")
+    const from = ` FROM ${source} AS source WHERE source."active$" AND (${condition})`
+    const groupBy = (keys: string[]) => keys.length ? " GROUP BY " + keys.join(", ") : ""
+    const movement = [...dimCols, (onlyRecorder ? `min(${periodExpr})` : periodExpr) + " AS bucket", ...splitColumn('source."period$"'),
+        ...(recorder ? ['source."recorder$" AS rec'] : []), ...(line ? ['source."rn$" AS line_no'] : []),
+        ...amounts.flatMap(([r,e],i) => [`sum(${r}) AS r${i}`, `sum(${e}) AS e${i}`])]
+    const ctes = [`movements AS (SELECT ${movement.join(", ")}${from} AND ${lower} AND ${upper}${groupBy(group)} HAVING ${nonzero(amounts.flat().map(sum))})`]
+    const resultFields: {name: string, type: string, expr: string}[] = []
+    const std = (name: string) => domainSql$(type.attributes.find(f => f.name === name)!)
+    const bucketStart = splitCalendar ? "greatest(p.bucket, p.calendar_bucket)" : "p.bucket"
+    if (periodicity !== "auto" || auto.includeBucket) resultFields.push({name:"period$", type:std("period$"), expr:bucketStart})
+    for (const cal of calendars) {
+        const base = splitCalendar && cal !== "week" ? "p.calendar_bucket" : "p.bucket"
+        resultFields.push({name:cal + "_period$", type:std("period$"), expr:calendarBucket$(cal, base, begin.period)})
+    }
+    if (recorder) resultFields.push({name:"recorder$", type:std("recorder$"), expr:"p.rec"})
+    if (line) resultFields.push({name:"rn$", type:std("rn$"), expr:"p.line_no"})
+    for (const [i,f] of dims.entries()) resultFields.push({name:f.name, type:domainSql$(f), expr:"p.d" + i})
+    let points = "movements"
+    if (balances) {
+        const totals = q(type.name + "$balance")
+        ctes.push(`eligibility AS MATERIALIZED (SELECT a_register_balance_totals_eligible(${quoteLiteral$(source)}::regclass, ${quoteLiteral$(totals)}::regclass) AS ok)`)
+        const opening = (exprs: string[]) => [...dimCols, ...exprs.map((v,i) => v + " AS o" + i)].join(", ")
+        const gate = "(SELECT ok FROM eligibility)"
+        const dimGroup = groupBy(dimKeys)
+        ctes.push(`opening_parts AS (SELECT ${opening(signed.map(sum))}${from} AND ${begin.period} IS NOT NULL AND NOT ${gate} AND NOT ${lower}${dimGroup} UNION ALL SELECT ${opening(resources.map(f => "source." + q(f.name)))} FROM ${totals} AS source WHERE source."period$" = timestamp '3999-11-01' AND (${condition}) AND ${begin.period} IS NOT NULL AND ${gate} UNION ALL SELECT ${opening(signed.map(v => "-" + sum(v)))}${from} AND ${begin.period} IS NOT NULL AND ${gate} AND ${lower}${dimGroup})`)
+        const openSums = resources.map((_,i) => `sum(o${i})`)
+        ctes.push(`opening AS (SELECT ${[...dimKeys,...openSums.map((v,i) => v + " AS o" + i)].join(", ")} FROM opening_parts${dimGroup} HAVING ${nonzero(openSums)})`)
+        const point = (alias: string, time: string, bucket: string) => [...dimKeys.map(k => alias + "." + k),
+            bucket + " AS bucket", ...splitColumn(time), ...(recorder ? ["NULL::uuid AS rec"] : []),
+            ...(line ? ["NULL::integer AS line_no"] : []), ...resources.flatMap((_,i) => ["0 AS r"+i,"0 AS e"+i])].join(", ")
+        const rows = ["SELECT * FROM movements"]
+        if (flat || boundaries) {
+            rows.push(`SELECT ${point("o", begin.period, flat ? periodExpr : begin.period)} FROM opening o WHERE ${begin.period} IS NOT NULL`)
+            if (!flat) {
+                const sameBucket = [`m.bucket = ${when(end.period)}`]
+                if (splitBucket) sameBucket.push(`m.calendar_bucket = ${splitBucket(end.period)}`)
+                const closingCols = [...dimKeys, `${when(end.period)} AS bucket`, ...splitColumn(end.period),
+                    ...(recorder ? ["NULL::uuid AS rec"] : []), ...(line ? ["NULL::integer AS line_no"] : []),
+                    ...resources.flatMap((_,i) => ["0 AS r" + i, "0 AS e" + i])]
+                const closingInputs = [
+                    `SELECT ${[...dimKeys, ...resources.map((_,i) => `o${i} AS b${i}`), "FALSE AS has_end"].join(", ")} FROM opening`,
+                    `SELECT ${[...dimKeys, ...resources.map((_,i) => `(r${i}-e${i}) AS b${i}`), `coalesce(${sameBucket.join(" AND ")}, FALSE) AS has_end`].join(", ")} FROM movements m`,
+                ]
+                rows.push(`SELECT ${closingCols.join(", ")} FROM (${closingInputs.join(" UNION ALL ")}) closing_check WHERE ${end.period} IS NOT NULL${dimGroup} HAVING (${nonzero(resources.map((_,i) => `sum(b${i})`))}) AND NOT coalesce(bool_or(has_end), FALSE)`)
+            }
+        }
+        const pointSource = rows.length === 1 ? "movements" : "points"
+        if (rows.length > 1) {
+            ctes.push(`points AS (SELECT ${[...parts,...resources.flatMap((_,i) => [`sum(r${i}) AS r${i}`, `sum(e${i}) AS e${i}`])].join(", ")} FROM (${rows.join(" UNION ALL ")}) items GROUP BY ${parts.join(", ")})`)
+        }
+        const runningStream = [
+            `SELECT ${[...parts.map(k => "p." + k), "FALSE AS is_open", ...resources.flatMap((_,i) => [`(p.r${i}-p.e${i}) AS d_open${i}`, "p.r" + i, "p.e" + i])].join(", ")} FROM ${pointSource} p`,
+            `SELECT ${[...dimKeys.map(k => "o." + k), "NULL::timestamp AS bucket", ...(splitCalendar ? ["NULL::timestamp AS calendar_bucket"] : []), ...(recorder ? ["NULL::uuid AS rec"] : []), ...(line ? ["NULL::integer AS line_no"] : []), "TRUE AS is_open", ...resources.flatMap((_,i) => [`o.o${i} AS d_open${i}`, "0::numeric AS r" + i, "0::numeric AS e" + i])].join(", ")} FROM opening o`,
+        ]
+        const window = `(${dimKeys.length ? "PARTITION BY " + dimKeys.map(k => "p."+k).join(", ") + " " : ""}ORDER BY ${orders.map(k => "p."+k+" NULLS FIRST").join(", ")}, p.is_open DESC ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING)`
+        ctes.push(`running_stream AS (${runningStream.join(" UNION ALL ")})`,
+            `running_window AS (SELECT p.*, ${resources.map((_,i) => `coalesce(sum(p.d_open${i}) OVER w, 0) AS o${i}`).join(", ")} FROM running_stream p WINDOW w AS ${window})`,
+            `running AS (SELECT * FROM running_window WHERE NOT is_open)`)
+        points = "running"
+    }
+    for (const [i,f] of resources.entries()) {
+        const base = f.name.replace(/\$$/, "")
+        const add = (suffix: string, expr: string) => resultFields.push({name:base + suffix + "$",type:domainSql$(f),expr})
+        if (!stock) add("", "p.r"+i)
+        else {
+            if (balances) add("_opening_balance", "p.o"+i)
+            add("_receipt", "p.r"+i); add("_expense", "p.e"+i); add("_turnover", `p.r${i}-p.e${i}`)
+            if (balances) add("_closing_balance", `p.o${i}+p.r${i}-p.e${i}`)
+        }
+    }
+    if (resultFields.some(f => f.name.length > 63) || new Set(resultFields.map(f=>f.name)).size !== resultFields.length)
+        throw new Error("Ambiguous or oversized virtual register column in " + type.name)
+    return {returns: `TABLE (${resultFields.map(f=>q(f.name)+" "+f.type).join(", ")})`,
+        body: `WITH ${ctes.join(", ")} SELECT ${resultFields.map(f=>`(${f.expr})::${f.type} AS ${q(f.name)}`).join(", ")} FROM ${points} p`}
+}
+
 function registerFunctionSql$(functionName: string, sourceType: RegisterQueryType$,
                               resultType: RegisterQueryType$, operation: ReturnType<typeof operation$>,
-                              periodicity: "none" | "day" | "month", condition: string,
-                              arguments_: readonly {name: string, typeName: string}[],
+                              periodicity: Periodicity$, condition: string,
+                              arguments_: readonly {name: string, typeName: string, typeSchema?: string, isList?: boolean}[],
                               atArg: string | undefined, beginArg: string | undefined, endArg: string | undefined,
                               atType: string | undefined, beginType: string | undefined, endType: string | undefined,
-                              discriminatorName?: string, sliceStorage?: RegisterQueryType$): string {
+                              discriminatorName?: string, sliceStorage?: RegisterQueryType$, boundaries = false,
+                              auto: AutoFields$ = {calendars: [], recorder: false, line: false},
+                              filterOpenExpr?: string): string {
     const source = quoteIdentifier$(sourceType.name)
     const result = quoteIdentifier$(resultType.name)
     const recorderField = sourceType.attributes.find(field => field.name === "recorder$")
     const independent = sourceType.kind === "md_independent_info_register"
     if (!independent && !recorderField) throw new Error(`Register ${sourceType.name} has no typed recorder`)
-    const recorderType = recorderField ? quoteIdentifier$(recorderField.typeName) : "uuid"
+    const recorderType = recorderField ? domainSql$(recorderField) : "uuid"
     const predicates = [`(${condition})`]
     if (!independent) predicates.unshift(`source.${quoteIdentifier$("active$")}`)
     if (independent && atArg) {
@@ -257,7 +972,14 @@ function registerFunctionSql$(functionName: string, sourceType: RegisterQueryTyp
         predicates.push(boundaryPredicate$(end.period, end.recorder, end.inclusive, "upper"))
     }
     let body: string
-    if (operation === "slice_last" || operation === "slice_first") {
+    let returns = "SETOF " + result
+    if (operation === "balance_and_turnovers" || operation === "turnovers" &&
+        (sourceType.kind === "md_accumulation_register" || periodicity === "recorder" || periodicity === "auto")) {
+        const plan = turnoverTable$(sourceType, periodicity, auto, boundaries, operation === "balance_and_turnovers",
+            boundaryParts$(beginArg,beginType,true,recorderType), boundaryParts$(endArg,endType,true,recorderType), condition)
+        body = plan.body
+        returns = plan.returns
+    } else if (operation === "slice_last" || operation === "slice_first") {
         const dimensions = sourceType.attributes.filter(field => field.kind === "d")
             .map(field => `source.${quoteIdentifier$(field.name)}`)
         const direction = operation === "slice_last" ? "DESC" : "ASC"
@@ -271,7 +993,7 @@ function registerFunctionSql$(functionName: string, sourceType: RegisterQueryTyp
             const gate = "(SELECT use_totals FROM slice_source)"
             const sliceColumns = sourceType.attributes.map(field =>
                 !independent && field.name === "active$"
-                    ? `TRUE::${quoteIdentifier$(field.typeName)} AS ${quoteIdentifier$(field.name)}`
+                    ? `TRUE::${domainSql$(field)} AS ${quoteIdentifier$(field.name)}`
                     : `source.${quoteIdentifier$(field.name)}`
             ).join(", ")
             const unbounded = atArg ? "(" + atArg + " IS NOT DISTINCT FROM NULL) AND " : ""
@@ -281,71 +1003,190 @@ function registerFunctionSql$(functionName: string, sourceType: RegisterQueryTyp
                 " AND (" + condition + ") UNION ALL SELECT movement.* FROM (" + body + ") AS movement WHERE NOT " + gate
         }
     } else {
-        const dimensions = resultType.attributes.filter(field => field.kind === "d")
-            .map(field => `source.${quoteIdentifier$(field.name)}`)
+        const dims = resultType.attributes.filter(field => field.kind === "d")
+        const resources = resultType.attributes.filter(field => field.kind === "r")
+        const dimensions = dims.map(field => `source.${quoteIdentifier$(field.name)}`)
         const begin = boundaryParts$(beginArg, beginType, true, recorderType)
         const end = boundaryParts$(endArg, endType, true, recorderType)
-        const calendarBucket = `date_trunc(${quoteLiteral$(periodicity)}, source.${quoteIdentifier$("period$")})`
-        const bucket = periodicity === "none"
+        const bucket = periodicity === "none" || periodicity === "auto" || periodicity === "recorder"
             ? `COALESCE(${begin.period}, ${end.period}, timestamp '0001-01-01')`
-            : periodicity === "day"
-                ? `CASE WHEN ${begin.period} IS NOT NULL AND ${calendarBucket} < ${begin.period} ` +
-                    `THEN ${begin.period} ELSE ${calendarBucket} END`
-                : calendarBucket
+            : calendarBucket$(periodicity, 'source."period$"', begin.period)
+        const balanceBoundary = operation === "balance" ? boundaryParts$(atArg, atType, false, recorderType) : undefined
         const periodValue = operation === "balance"
-            ? `COALESCE(${boundaryParts$(atArg, atType, false, recorderType).period}, timestamp '3999-11-01')`
+            ? (atArg ? `COALESCE(${balanceBoundary!.period}, timestamp '3999-11-01')` : `timestamp '3999-11-01'`)
             : bucket
-        const values = resultType.attributes.map(field => {
-            let value: string | undefined
-            if (field.name === "period$") value = `${periodValue}::${quoteIdentifier$(field.typeName)}`
-            else if (field.kind === "d") value = `source.${quoteIdentifier$(field.name)}`
+        // Project typed columns directly (no per-row jsonb_populate_record). Save to PG
+        // rewrites /*result_columns*/ in physical pg_attribute.attnum order of resultType.
+        const resultColumns = resultType.attributes.map(field => `result_rows.${quoteIdentifier$(field.name)}`).join(", ")
+        const projectResult = (innerSql: string) =>
+            `SELECT /*result_columns*/ ${resultColumns} /*end_result_columns*/ FROM (${innerSql}) AS result_rows`
+        const directFields = resultType.attributes.map(field => {
+            const col = quoteIdentifier$(field.name)
+            if (field.name === "period$") return `(${periodValue})::${domainSql$(field)} AS ${col}`
+            if (field.kind === "d") return `source.${col} AS ${col}`
             if (field.kind === "r") {
-                const quantity = `source.${quoteIdentifier$(field.name)}`
+                const quantity = `source.${col}::numeric`
                 const aggregate = operation === "balance"
-                    ? `sum(CASE WHEN source.${quoteIdentifier$("is_debit$")} THEN ${quantity} ELSE -${quantity} END)`
-                    : `sum(${quantity})`
-                value = `${aggregate}::${quoteIdentifier$(field.typeName)}`
+                    ? `sum(CASE WHEN source.${quoteIdentifier$("is_debit$")} THEN ${quantity} ELSE -(${quantity}) END)`
+                    : `sum(source.${col})`
+                return `${aggregate}::${domainSql$(field)} AS ${col}`
             }
-            if (!value) throw new Error(`Unsupported result field ${resultType.name}.${field.name}`)
-            return `${quoteLiteral$(field.name)}, ${value}`
+            throw new Error(`Unsupported result field ${resultType.name}.${field.name}`)
         })
-        const resources = resultType.attributes.filter(field => field.kind === "r")
         const nonzero = resources.map(field => operation === "balance"
-            ? `sum(CASE WHEN source.${quoteIdentifier$("is_debit$")} THEN source.${quoteIdentifier$(field.name)} ELSE -source.${quoteIdentifier$(field.name)} END) <> 0`
+            ? `sum(CASE WHEN source.${quoteIdentifier$("is_debit$")} THEN source.${quoteIdentifier$(field.name)}::numeric ELSE -(source.${quoteIdentifier$(field.name)}::numeric) END) <> 0`
             : `sum(source.${quoteIdentifier$(field.name)}) <> 0`)
         const groups = operation === "turnovers" && periodicity !== "none" ? [bucket, ...dimensions] : dimensions
-        body = `SELECT (jsonb_populate_record(NULL::${result}, jsonb_build_object(${values.join(", ")}))).* FROM ${source} AS source ` +
-            `WHERE ${predicates.join(" AND ")}` +
-            (groups.length ? ` GROUP BY ${groups.join(", ")}` : "") +
-            (nonzero.length ? ` HAVING ${nonzero.join(" OR ")}` : "")
         if (operation === "balance") {
-            const at = boundaryParts$(atArg, atType, false, recorderType).period
             const eligible = `a_register_balance_totals_eligible(${quoteLiteral$(source)}::regclass, ${quoteLiteral$(result)}::regclass)`
-            const useTotals = atArg ? `(${at}) IS NULL AND ${eligible}` : eligible
-            // Decide once for this register call. Both data branches keep the caller's RLS.
+            // Decide once for this register call. Every data branch keeps the caller's RLS.
             const gate = "(SELECT use_totals FROM balance_source)"
-            body = `WITH balance_source AS MATERIALIZED (SELECT ${useTotals} AS use_totals) ` +
-                `SELECT source.* FROM ${result} AS source WHERE ${gate} ` +
-                `AND source."period$" = timestamp '3999-11-01' AND (${condition}) UNION ALL ` +
-                `SELECT movement_balance.* FROM (${body}) AS movement_balance WHERE NOT ${gate}`
+            if (!atArg) {
+                const fallbackGate = filterOpenExpr
+                    ? "(SELECT filter_open AND NOT use_totals FROM balance_source)"
+                    : `NOT ${gate}`
+                const totalsGate = filterOpenExpr
+                    ? "(SELECT filter_open AND use_totals FROM balance_source)"
+                    : gate
+                const fallbackBody = projectResult(
+                    `SELECT ${directFields.join(", ")} FROM ${source} AS source ` +
+                    `WHERE ${predicates.join(" AND ")} AND ${fallbackGate}` +
+                    (groups.length ? ` GROUP BY ${groups.join(", ")}` : "") +
+                    (nonzero.length ? ` HAVING ${nonzero.join(" OR ")}` : "")
+                )
+                const cteSelect = filterOpenExpr
+                    ? `SELECT (${filterOpenExpr}) AS filter_open, CASE WHEN ${filterOpenExpr} THEN ${eligible} ELSE FALSE END AS use_totals`
+                    : `SELECT ${eligible} AS use_totals`
+                body = `WITH balance_source AS MATERIALIZED (${cteSelect}) ` +
+                    `SELECT source.* FROM ${result} AS source WHERE ${totalsGate} ` +
+                    `AND source."period$" = timestamp '3999-11-01' AND (${condition}) UNION ALL ${fallbackBody}`
+            } else {
+                const tailGate = filterOpenExpr
+                    ? "(SELECT filter_open AND use_tail FROM balance_source)"
+                    : "(SELECT use_tail FROM balance_source)"
+                const rawAt = atType === "sys_timestamp" ? atArg : `(${atArg}).${quoteIdentifier$("period$")}`
+                const rawRec = atType === "sys_timestamp"
+                    ? "NULL::uuid"
+                    : atType === "sys_register_document_position"
+                        ? `CASE WHEN ${rawAt} IS NULL THEN NULL::uuid ELSE a_register_recorder_value((${atArg}).${quoteIdentifier$("recorder$")}::uuid, NULL::${recorderType}, TRUE)::uuid END`
+                        : `a_register_recorder_value((${atArg}).${quoteIdentifier$("recorder$")}::uuid, NULL::${recorderType}, FALSE)::uuid`
+                const rawInc = atType === "sys_register_boundary"
+                    ? `COALESCE((${atArg}).${quoteIdentifier$("inclusive$")}, FALSE)`
+                    : "FALSE"
+                const tailSpecs = balanceTailLegs$(atType)
+                const forwardSpecs = balanceForwardLegs$(atType)
+                const totalsCols = [
+                    ...dims.map((field, i) => `source.${quoteIdentifier$(field.name)} AS d${i}`),
+                    ...resources.map((field, i) => `source.${quoteIdentifier$(field.name)}::numeric AS r${i}`),
+                ]
+                const tailCols = [
+                    ...dims.map((field, i) => `source.${quoteIdentifier$(field.name)} AS d${i}`),
+                    ...resources.map((field, i) => `(CASE WHEN source.${quoteIdentifier$("is_debit$")} THEN -(source.${quoteIdentifier$(field.name)}::numeric) ELSE source.${quoteIdentifier$(field.name)}::numeric END) AS r${i}`),
+                ]
+                const partDims = dims.map((_, i) => `parts.d${i}`)
+                const partFields = resultType.attributes.map(field => {
+                    const col = quoteIdentifier$(field.name)
+                    if (field.name === "period$") return `(SELECT coalesce(at_ts, timestamp '3999-11-01')::${domainSql$(field)} FROM balance_source) AS ${col}`
+                    const dimIdx = dims.findIndex(d => d.name === field.name)
+                    if (dimIdx >= 0) return `parts.d${dimIdx} AS ${col}`
+                    const resIdx = resources.findIndex(r => r.name === field.name)
+                    if (resIdx >= 0) return `sum(parts.r${resIdx})::${domainSql$(field)} AS ${col}`
+                    throw new Error(`Unsupported result field ${resultType.name}.${field.name}`)
+                })
+                const datedDirectFields = resultType.attributes.map(field => {
+                    const col = quoteIdentifier$(field.name)
+                    if (field.name === "period$") return `(SELECT coalesce(at_ts, timestamp '3999-11-01')::${domainSql$(field)} FROM balance_source) AS ${col}`
+                    if (field.kind === "d") return `source.${col} AS ${col}`
+                    if (field.kind === "r") {
+                        return `sum(CASE WHEN source.${quoteIdentifier$("is_debit$")} THEN source.${col}::numeric ELSE -(source.${col}::numeric) END)::${domainSql$(field)} AS ${col}`
+                    }
+                    throw new Error(`Unsupported result field ${resultType.name}.${field.name}`)
+                })
+                const partNonzero = resources.map((_, i) => `sum(parts.r${i}) <> 0`)
+                const openSuffix = filterOpenExpr ? " AND bs.filter_open" : ""
+                const tailLegs = tailSpecs.map(spec =>
+                    `SELECT ${tailCols.join(", ")} FROM balance_source AS bs ` +
+                    `JOIN ${source} AS source ON source."active$" AND (${condition}) AND (${spec.pred}) ` +
+                    `WHERE ${spec.gate}${openSuffix}`
+                )
+                const datedTotalsBody = projectResult(
+                    `SELECT ${partFields.join(", ")} FROM (` +
+                    `SELECT ${totalsCols.join(", ")} FROM ${result} AS source ` +
+                    `WHERE ${tailGate} AND source."period$" = timestamp '3999-11-01' AND (${condition}) ` +
+                    `UNION ALL ${tailLegs.join(" UNION ALL ")}) AS parts` +
+                    (partDims.length ? ` GROUP BY ${partDims.join(", ")}` : "") +
+                    (partNonzero.length ? ` HAVING ${partNonzero.join(" OR ")}` : "")
+                )
+                const datedForwardBodies = forwardSpecs.map(spec => projectResult(
+                    `SELECT ${datedDirectFields.join(", ")} FROM balance_source AS bs ` +
+                    `JOIN ${source} AS source ON source."active$" AND (${condition}) AND (${spec.pred}) ` +
+                    `WHERE ${spec.gate}${openSuffix}` +
+                    (groups.length ? ` GROUP BY ${groups.join(", ")}` : "") +
+                    (nonzero.length ? ` HAVING ${nonzero.join(" OR ")}` : "")
+                ))
+                const undatedFallbackCond = filterOpenExpr
+                    ? "(SELECT filter_open AND at_ts IS NULL AND NOT use_totals FROM balance_source)"
+                    : "(SELECT at_ts IS NULL AND NOT use_totals FROM balance_source)"
+                const undatedFallbackBody = projectResult(
+                    `SELECT ${datedDirectFields.join(", ")} FROM ${source} AS source ` +
+                    `WHERE source."active$" AND (${condition}) AND ${undatedFallbackCond}` +
+                    (groups.length ? ` GROUP BY ${groups.join(", ")}` : "") +
+                    (nonzero.length ? ` HAVING ${nonzero.join(" OR ")}` : "")
+                )
+                const eligibleSelect = filterOpenExpr
+                    ? `SELECT (${filterOpenExpr}) AS filter_open, CASE WHEN ${filterOpenExpr} THEN ${eligible} ELSE FALSE END AS use_totals, ` +
+                      `(${rawAt})::timestamp without time zone AS at_ts, (${rawRec}) AS at_rec, (${rawInc})::boolean AS is_inc`
+                    : `SELECT ${eligible} AS use_totals, (${rawAt})::timestamp without time zone AS at_ts, ` +
+                      `(${rawRec}) AS at_rec, (${rawInc})::boolean AS is_inc`
+                const preferWhen = filterOpenExpr ? "e.filter_open AND e.use_totals AND e.at_ts IS NOT NULL" : "e.use_totals AND e.at_ts IS NOT NULL"
+                const sourceSelect = (filterOpenExpr ? "e.filter_open, " : "") +
+                    `e.use_totals, ` +
+                    `CASE WHEN ${preferWhen} THEN a_register_balance_prefer_tail(${quoteLiteral$(source)}::regclass, ${quoteLiteral$(result)}::regclass, e.at_ts, e.at_rec, e.is_inc) ELSE FALSE END AS use_tail, ` +
+                    `e.at_ts, ` +
+                    `'-infinity'::timestamp without time zone AS lo_ts, ` +
+                    `'infinity'::timestamp without time zone AS hi_ts, ` +
+                    `COALESCE(e.at_rec, '00000000-0000-0000-0000-000000000000'::uuid) AS rec_excl, ` +
+                    `COALESCE(e.at_rec, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid) AS rec_incl, ` +
+                    `e.is_inc`
+                const directTotalsGate = filterOpenExpr
+                    ? "(SELECT filter_open AND use_totals AND at_ts IS NULL FROM balance_source)"
+                    : "(SELECT use_totals AND at_ts IS NULL FROM balance_source)"
+                // Materialize eligibility and decoded plain boundary values first so
+                // a_register_balance_totals_eligible runs strictly once, prefer_tail runs
+                // at most once (and 0 times when a mandatory positive IN list is empty),
+                // and every movement scan joins plain leakproof columns.
+                body = `WITH balance_eligible AS MATERIALIZED (${eligibleSelect}), ` +
+                    `balance_source AS MATERIALIZED (SELECT ${sourceSelect} FROM balance_eligible AS e) ` +
+                    `SELECT source.* FROM ${result} AS source WHERE ${directTotalsGate} ` +
+                    `AND source."period$" = timestamp '3999-11-01' AND (${condition}) ` +
+                    `UNION ALL ${datedTotalsBody} UNION ALL ${datedForwardBodies.join(" UNION ALL ")} UNION ALL ${undatedFallbackBody}`
+            }
+        } else {
+            body = projectResult(
+                `SELECT ${directFields.join(", ")} FROM ${source} AS source ` +
+                `WHERE ${predicates.join(" AND ")}` +
+                (groups.length ? ` GROUP BY ${groups.join(", ")}` : "") +
+                (nonzero.length ? ` HAVING ${nonzero.join(" OR ")}` : "")
+            )
         }
     }
     const signature = [`register_type ${source}`, ...arguments_.map(argument =>
-        `${quoteIdentifier$(argument.name)} ${quoteIdentifier$(argument.typeName)}`),
+        `${quoteIdentifier$(argument.name)} ${domainSql$(argument)}${argument.isList ? "[]" : ""}`),
         ...(discriminatorName ? [`shape ${quoteIdentifier$(discriminatorName)}`] : [])].join(", ")
-    return `CREATE OR REPLACE FUNCTION ${quoteIdentifier$(functionName)}(${signature}) RETURNS SETOF ${result} ` +
+    return `CREATE OR REPLACE FUNCTION ${quoteIdentifier$(functionName)}(${signature}) RETURNS ${returns} ` +
         `LANGUAGE sql STABLE SECURITY INVOKER BEGIN ATOMIC ${body}; END`
 }
 
 export function compileRegisterQuery$(source: string, schema: string,
                                      declaredParameters: readonly RegisterQueryParameter$[],
-                                     types: readonly RegisterQueryType$[]): {query: string, functions: RegisterQueryFunction$[], boundarySources: Map<string, string[]>, warnings: string[]} {
+                                     types: readonly RegisterQueryType$[], includeAutoBucket = false): {query: string, functions: RegisterQueryFunction$[], boundarySources: Map<string, string[]>, warnings: string[]} {
     const tokens = tokenize$(source)
     if (keyword$(tokens[0]?.value ?? "").toUpperCase() !== "SELECT")
         errorAt$(source, tokens[0]?.offset ?? 0, "Register query must start with SELECT")
     const declared = new Map(declaredParameters.map(parameter => [parameter.name, parameter]))
     const byName = new Map(types.map(type => [type.name, type]))
     const byId = new Map(types.map(type => [type.id, type]))
+    const periodReferences = registerPeriodReferences$(tokens, byName)
     const functions: RegisterQueryFunction$[] = []
     const boundarySources = new Map<string, string[]>()
     const output: string[] = []
@@ -368,8 +1209,8 @@ export function compileRegisterQuery$(source: string, schema: string,
                 if (family && ((op.startsWith("slice_") && !/сведений|informationregister/iu.test(family)) ||
                     (!op.startsWith("slice_") && !/накопления|accumulationregister/iu.test(family))))
                     errorAt$(source, token.offset, `Register family does not support ${tokens[operationIndex].value}`)
-                if (op === "balance" && sourceType.kind !== "md_accumulation_register" ||
-                    op === "turnovers" && sourceType.kind !== "md_turnover_register" ||
+                if ((op === "balance" || op === "balance_and_turnovers") && sourceType.kind !== "md_accumulation_register" ||
+                    op === "turnovers" && !["md_turnover_register","md_accumulation_register"].includes(sourceType.kind) ||
                     op.startsWith("slice_") && !supportsSlices$(sourceType))
                     errorAt$(source, token.offset, `Register ${sourceType.name} does not support ${tokens[operationIndex].value}`)
                 let close = operationIndex + 2
@@ -381,10 +1222,11 @@ export function compileRegisterQuery$(source: string, schema: string,
                 }
                 if (depth) errorAt$(source, token.offset, "Unclosed register call")
                 const args = splitArguments$(tokens.slice(operationIndex + 2, close - 1), source)
-                const arity = op === "turnovers" ? 4 : 2
+                const interval = op === "turnovers" || op === "balance_and_turnovers"
+                const arity = op === "balance_and_turnovers" ? 5 : interval ? 4 : 2
                 if (args.length > arity) errorAt$(source, token.offset, `Too many arguments for ${op}`)
-                const timeSlots = op === "turnovers" ? [0, 1] : [0]
-                const functionArgs: {name: string, typeName: string}[] = []
+                const timeSlots = interval ? [0, 1] : [0]
+                const functionArgs: {name: string, typeName: string, typeSchema?: string, isList?: boolean}[] = []
                 const used = new Map<string, string>()
                 const addParameter = (name: string) => {
                     const existing = used.get(name)
@@ -392,7 +1234,7 @@ export function compileRegisterQuery$(source: string, schema: string,
                     const declaration = declared.get(name)
                     if (!declaration) errorAt$(source, token.offset, `Unknown parameter ${name}`)
                     const argName = `a${functionArgs.length}`
-                    functionArgs.push({name: argName, typeName: declaration.typeName})
+                    functionArgs.push({name: argName, typeName: declaration.typeName, typeSchema: declaration.typeSchema, isList: declaration.isList})
                     used.set(name, argName)
                     return argName
                 }
@@ -402,7 +1244,7 @@ export function compileRegisterQuery$(source: string, schema: string,
                     if (value.length !== 1 || value[0].kind !== "parameter")
                         errorAt$(source, value[0].offset, "Register boundary must be a named parameter")
                     const declaration = declared.get(value[0].value)
-                    if (!declaration || !["sys_timestamp", "sys_register_boundary", "sys_register_document_position"].includes(declaration.typeName))
+                    if (!declaration || declaration.isList || !["sys_timestamp", "sys_register_boundary", "sys_register_document_position"].includes(declaration.typeName))
                         errorAt$(source, value[0].offset, `Invalid boundary parameter ${value[0].value}`)
                     if (sourceType.kind === "md_independent_info_register" && declaration.typeName === "sys_register_document_position")
                         errorAt$(source, value[0].offset, "Independent register slices accept only time boundaries")
@@ -411,50 +1253,50 @@ export function compileRegisterQuery$(source: string, schema: string,
                     boundarySources.set(declaration.name, sources)
                     return {argument: addParameter(value[0].value), typeName: declaration.typeName}
                 })
-                let periodicity: "none" | "day" | "month" = "none"
-                if (op === "turnovers" && args[2]?.length) {
-                    if (args[2].length !== 1 || args[2][0].kind !== "word")
-                        errorAt$(source, args[2][0].offset, "Periodicity must be a literal")
-                    const value = keyword$(args[2][0].value).toLowerCase()
-                    if (value !== "period" && value !== "none" && value !== "day" && value !== "month")
-                        errorAt$(source, args[2][0].offset, `Unsupported periodicity ${value}`)
-                    periodicity = value === "period" ? "none" : value
+                let periodicity: Periodicity$ = "none"
+                if (interval && args[2]?.length) {
+                    if (args[2].length !== 1 || args[2][0].kind !== "word") errorAt$(source,args[2][0].offset,"Periodicity must be a literal")
+                    const value = periodName$(args[2][0].value)
+                    if (!value) errorAt$(source,args[2][0].offset,"Unsupported periodicity " + args[2][0].value)
+                    periodicity = value
                 }
+                let boundaries = false
+                if (op === "balance_and_turnovers" && args[3]?.length) {
+                    const method = args[3][0].value.toLowerCase().replaceAll("_","")
+                    boundaries = ["recordsandperiodboundaries","movementsandperiodboundaries","движенияиграницыпериода"].includes(method)
+                    if (args[3].length !== 1 || !boundaries && !["records","movements","движения"].includes(method))
+                        errorAt$(source,args[3][0].offset,"Unsupported period addition method")
+                }
+                const auto = {...autoFields$(tokens,periodReferences,index), includeBucket: includeAutoBucket}
                 const nonDimensions = new Set<string>()
-                const condition = compileCondition$(args[op === "turnovers" ? 3 : 1] ?? [], source,
-                    sourceType, declared, addParameter, nonDimensions)
+                const conditionTokens = args[arity-1] ?? []
+                const condition = compileCondition$(conditionTokens, source, sourceType, declared, addParameter, nonDimensions, byName)
+                const filterOpenExpr = listFilterOpenExpr$(conditionTokens, declared, used)
                 if (op.startsWith("slice_") && nonDimensions.size)
                     warnings.add(`${sourceType.name}.${op} filters ${[...nonDimensions].join(", ")} before choosing the record. This reads register history. Use an outer WHERE to filter the resulting slice.`)
                 const resultId = op === "balance" ? `5${sourceType.id.slice(1)}`
-                    : op === "turnovers" ? `6${sourceType.id.slice(1)}` : sourceType.id
+                    : op === "turnovers" && sourceType.kind === "md_turnover_register" && !["auto","recorder"].includes(periodicity) ? `6${sourceType.id.slice(1)}` : sourceType.id
                 const resultType = byId.get(resultId)
                 if (!resultType) errorAt$(source, token.offset, `Result type ${resultId} is unpublished`)
                 const sliceStorage = op.startsWith("slice_") && !nonDimensions.size
                     ? byId.get((op === "slice_first" ? "3" : "4") + sourceType.id.slice(1)) : undefined
                 const functionName = op
-                const shapeSql = registerFunctionSql$(functionName, sourceType, resultType, op, periodicity,
-                    condition, functionArgs, times[0]?.argument, op === "turnovers" ? times[0]?.argument : undefined,
-                    op === "turnovers" ? times[1]?.argument : undefined,
-                    op === "turnovers" ? undefined : times[0]?.typeName,
-                    op === "turnovers" ? times[0]?.typeName : undefined,
-                    op === "turnovers" ? times[1]?.typeName : undefined, undefined, sliceStorage)
-                const discriminatorName = queryShapeName$(shapeSql)
-                const sql = registerFunctionSql$(functionName, sourceType, resultType, op, periodicity,
-                    condition, functionArgs, times[0]?.argument, op === "turnovers" ? times[0]?.argument : undefined,
-                    op === "turnovers" ? times[1]?.argument : undefined,
-                    op === "turnovers" ? undefined : times[0]?.typeName,
-                    op === "turnovers" ? times[0]?.typeName : undefined,
-                    op === "turnovers" ? times[1]?.typeName : undefined, discriminatorName, sliceStorage)
+                const generate = (shape?: string) => registerFunctionSql$(functionName,sourceType,resultType,op,periodicity,
+                    condition,functionArgs,times[0]?.argument,interval ? times[0]?.argument : undefined,
+                    interval ? times[1]?.argument : undefined,interval ? undefined : times[0]?.typeName,
+                    interval ? times[0]?.typeName : undefined,times[1]?.typeName,shape,sliceStorage,boundaries,auto,filterOpenExpr)
+                const discriminatorName = queryShapeName$(generate())
+                const sql = generate(discriminatorName)
                 const signature = `${qualified$(schema, functionName)}(${[
                     qualified$(schema, sourceType.name),
-                    ...functionArgs.map(argument => qualified$(schema, argument.typeName)),
+                    ...functionArgs.map(argument => qualified$(argument.typeSchema ?? schema, argument.typeName) + (argument.isList ? "[]" : "")),
                     qualified$(schema, discriminatorName),
                 ].join(", ")})`
                 functions.push({name: functionName, signature, sql, sourceTypeId: sourceType.id,
                     resultTypeId: resultId, discriminatorName})
                 output.push(`${quoteIdentifier$(functionName)}(NULL::${quoteIdentifier$(sourceType.name)}${used.size ? ", " : ""}${[...used.keys()].map(name => {
                     const declaration = declared.get(name)!
-                    return `(($2::jsonb ->> ${quoteLiteral$(name)})::${quoteIdentifier$(declaration.typeName)})`
+                    return `(($2::jsonb ->> ${quoteLiteral$(name)})::${domainSql$(declaration)}${declaration.isList ? "[]" : ""})`
                 }).join(", ")}, TRUE::${quoteIdentifier$(discriminatorName)})`)
                 index = close - 1
                 continue
@@ -471,15 +1313,73 @@ export function compileRegisterQuery$(source: string, schema: string,
         if (token.kind === "parameter") {
             const declaration = declared.get(token.value)
             if (!declaration) errorAt$(source, token.offset, `Unknown parameter ${token.value}`)
-            output.push(`(($2::jsonb ->> ${quoteLiteral$(token.value)})::${quoteIdentifier$(declaration.typeName)})`)
+            output.push(`(($2::jsonb ->> ${quoteLiteral$(token.value)})::${domainSql$(declaration)}${declaration.isList ? "[]" : ""})`)
         } else if (token.value === ";") {
             errorAt$(source, token.offset, "Multiple statements are unsupported")
         } else {
-            output.push(token.kind === "word" ? keyword$(token.value) : token.value)
+            output.push(token.kind === "word" ? ((periodReferences.has(index) ? periodColumn$(token.value) : undefined) ?? keyword$(token.value)) : token.value)
         }
     }
     if (!functions.length) throw new Error("Register query contains no virtual register calls")
     return {query: output.join(" "), functions, boundarySources, warnings: [...warnings]}
+}
+
+/** Declarative lists need stable field ordinals even when the selected interval changes at runtime. */
+export function compileTurnoverSource$(schema: string, sourceType: RegisterQueryType$, operation: "turnovers" | "balance_and_turnovers",
+                                      types: readonly RegisterQueryType$[], dynamicPeriod: boolean, publishedFields: readonly string[] = []) {
+    const cols: {name: string,type: string}[] = []
+    const add = (name: string, type: string) => cols.push({name,type})
+    const field = (name: string) => sourceType.attributes.find(f => f.name === name)!
+    const calendars = Object.keys(calendarNames$) as Calendar$[]
+    add("period$",domainSql$(field("period$")))
+    for (const f of sourceType.attributes.filter(f=>f.kind === "d")) add(f.name,domainSql$(f))
+    for (const f of sourceType.attributes.filter(f=>f.kind === "r")) {
+        if (sourceType.kind === "md_turnover_register") add(f.name,domainSql$(f))
+        else for (const suffix of operation === "turnovers" ? ["receipt","expense","turnover"] :
+            ["opening_balance","receipt","expense","turnover","closing_balance"])
+            add(f.name.slice(0,-1) + "_" + suffix + "$",domainSql$(f))
+    }
+    const common = cols.map(f=>f.name).slice(1)
+    if (dynamicPeriod) {
+        add("recorder$",domainSql$(field("recorder$"))); add("rn$",domainSql$(field("rn$")))
+        for (const cal of calendars) add(cal + "_period$",domainSql$(field("period$")))
+    }
+    // Dynamic list paths and row keys address columns by ordinal. Retain the
+    // declared projection across publication and append newly available fields.
+    const ordinals = new Map(publishedFields.map((name, index) => [name, index]))
+    cols.sort((a, b) => (ordinals.get(a.name) ?? cols.length) - (ordinals.get(b.name) ?? cols.length))
+    const parameters = ["begin","end"].map(name=>({name,typeName:"sys_register_boundary",typeId:"boundary",required:false}))
+    const plans: Record<string,string> = {}
+    const functions: RegisterQueryFunction$[] = []
+    const make = (key: string, period: Periodicity$, special: string[]) => {
+        const fields = [...(period === "auto" ? ["period$"] : []),...special,...common]
+        const select = fields.map(name=>"v."+name).join(", ")
+        const meta = compileRegisterQuery$(`SELECT ${select} FROM ${sourceType.name}.${operation}(&begin,&end,${period}) AS v`,schema,parameters,types,true)
+        const visible = cols.map(f => (fields.includes(f.name) ? "r."+quoteIdentifier$(f.name) :
+            "NULL::"+f.type)+" AS "+quoteIdentifier$(f.name))
+        plans[key] = `SELECT ${visible.join(", ")} FROM (${meta.query}) r`
+        functions.push(...meta.functions)
+    }
+    make("none","none",["period$"])
+    if (dynamicPeriod) {
+        make("recorder","recorder",["period$","recorder$"])
+        make("auto","auto",[]); make("auto_recorder","auto",["recorder$"])
+        make("auto_line","auto",["rn$","recorder$",...calendars.map(c=>c+"_period$")])
+        const makeAuto = (name: string, grains: Calendar$[]) => {
+            const levels = grains.map(cal => cal + "_period$")
+            make("auto_" + name, "auto", levels)
+            make("auto_" + name + "_recorder", "auto", [...levels, "recorder$"])
+        }
+        for (const [i, cal] of calendars.entries()) {
+            make(cal, cal, ["period$"])
+            if (cal === "week") {
+                makeAuto(cal, [cal])
+                for (let j = i + 1; j < calendars.length; j++)
+                    makeAuto(cal + "_" + calendars[j], [cal, ...calendars.slice(j)])
+            } else makeAuto(cal, calendars.slice(i))
+        }
+    }
+    return {functions,query:plans.none,plans,boundarySources:new Map<string,string[]>(),warnings:[]}
 }
 
 export function compileRegisterBaseFunctions$(schema: string,
@@ -488,14 +1388,14 @@ export function compileRegisterBaseFunctions$(schema: string,
     const functions: RegisterQueryFunction$[] = []
     for (const sourceType of types) {
         if (!/^1[0-9a-f]{4}$/u.test(sourceType.id)) continue
-        const operations: ("balance" | "turnovers" | "slice_last" | "slice_first")[] =
-            sourceType.kind === "md_accumulation_register" ? ["balance"] :
+        const operations: ("balance" | "turnovers" | "balance_and_turnovers" | "slice_last" | "slice_first")[] =
+            sourceType.kind === "md_accumulation_register" ? ["balance", "turnovers", "balance_and_turnovers"] :
                 sourceType.kind === "md_turnover_register" ? ["turnovers"] :
                     supportsSlices$(sourceType)
                         ? ["slice_last", "slice_first"] : []
         for (const operation of operations) {
             const resultId = operation === "balance" ? `5${sourceType.id.slice(1)}` :
-                operation === "turnovers" ? `6${sourceType.id.slice(1)}` : sourceType.id
+                operation === "turnovers" && sourceType.kind === "md_turnover_register" ? `6${sourceType.id.slice(1)}` : sourceType.id
             const resultType = byId.get(resultId)
             if (!resultType) throw new Error(`Register result type ${resultId} is unpublished`)
             const signature = `${qualified$(schema, operation)}(${qualified$(schema, sourceType.name)})`

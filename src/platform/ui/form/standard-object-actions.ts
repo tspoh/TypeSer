@@ -44,10 +44,10 @@ export function persistentEditorParameters$(object$: md_persistent, owner$: unkn
     return {
         main$: object$, owner$, window_opening_mode$: ui_enum_form_window_open_lock_mode.lock_owner$, view_mode$: ui_enum_form_view_mode.floating$,
         object_characteristics_$: characteristics$,
-        before_accept$: (value$, form$) => {
+        before_accept$: (value$, form$, options$) => {
             if (value$ !== object$) throw new Error("Persistent editor draft identity changed")
             if (characteristics$ && !form$?.lifetime_signal_$) throw new Error("Characteristic editor occurrence is unavailable")
-            return object$.write_$(characteristics$?.write_$(form$!.lifetime_signal_$!), "form")
+            return object$.write_$({...options$, characteristics$: characteristics$?.write_$(form$!.lifetime_signal_$!)}, "form")
         },
     } satisfies Sys_ui_form_parameters
 }

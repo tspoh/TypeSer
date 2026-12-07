@@ -781,3 +781,30 @@
     overflow: hidden;
     resize: vertical;
 }
+
+.erpField { display: flex; gap: .45em; align-items: center; min-inline-size: 0; }
+.erpField[data-caption="top"], .erpField[data-caption="bottom"] { flex-direction: column; align-items: start; }
+.erpField[data-caption="bottom"] > span:first-child, .erpField[data-caption="right"] > span:first-child { order: 1; }
+.radioOptions { display: inline-grid; align-items: stretch; gap: .2em .65em; }
+.radioOptions label { display: inline-flex; align-items: center; gap: .3em; }
+.radioOptions[data-variant="tumbler"] { gap: 1px; border: 1px solid var(--v-border-color); border-radius: .3em; overflow: hidden; }
+.radioOptions[data-variant="tumbler"] label { position: relative; justify-content: center; padding: .2em .6em; background: var(--v-button-bg); }
+.radioOptions[data-variant="tumbler"] label[data-checked] { background: var(--v-row-active-bg); color: var(--v-row-active-color); }
+.radioOptions[data-variant="tumbler"] input { position: absolute; opacity: 0; inline-size: 1px; }
+.radioOptions[data-variant="tumbler"] label:focus-within { outline: 2px solid var(--v-focus-color); outline-offset: -2px; }
+.radioOptions label:has(:disabled) { opacity: .65; }
+.periodButtons { display: inline-flex; align-items: stretch; gap: 1px; }
+.periodButtons button:first-child { min-inline-size: 10em; }
+.periodDialog[open] { display: grid; gap: .65em; padding: 1em; color: inherit; background: var(--v-t-bg); border: 1px solid var(--v-border-color); }
+.periodDialog label { display: grid; grid-template-columns: 1fr auto; column-gap: 1em; align-items: center; }
+.periodDialog footer { display: flex; justify-content: end; gap: .5em; }
+.periodDialog [role="alert"], .fieldInput[data-negative="1"], .formLabel[data-negative="1"] { color: var(--ts-negative-color, #c62828); }
+.extendedTooltipLayout { display: grid; grid-template-columns: minmax(0, 1fr); min-inline-size: 0; align-items: center; justify-items: start; gap: .25em; }
+.extendedTooltipLayout:has(> [hidden]:first-child) { display: none; }
+.extendedTooltipLayout > :first-child { justify-self: stretch; }
+.extendedTooltipLayout[data-extended-tooltip-placement="left"] { grid-template-columns: auto minmax(0, 1fr); }
+.extendedTooltipLayout:is([data-extended-tooltip-placement="right"], [data-extended-tooltip-placement="button"]) { grid-template-columns: minmax(0, 1fr) auto; }
+.extendedTooltipLayout:is([data-extended-tooltip-placement="top"], [data-extended-tooltip-placement="left"]) > .extendedTooltipText { order: -1; }
+.extendedTooltipText { overflow-wrap: anywhere; font-size: .88em; color: var(--v-muted-color, GrayText); }
+.extendedTooltipText[popover] { max-inline-size: 28em; padding: .6em; border: 1px solid var(--v-border-color); }
+.extendedTooltipButton { font: inherit; border-radius: 50%; padding: 0 .35em; cursor: help; }

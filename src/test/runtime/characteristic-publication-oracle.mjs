@@ -1,12 +1,149 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 
+// Compare the published family domains before projecting the historical, pre-family wire format.
+function beforeReferenceFamilies(payload) {
+    const result = structuredClone(payload);
+    const tables = result.types.filter(t => t.t_typ === 't' &&
+        ['md_site', 'md_catalog', 'md_document', 'md_enum', 'md_characteristic_type_plan'].includes(t.typ));
+    const app = tables.filter(t => parseInt(t.id.slice(-4), 16) < 0x8000);
+    const builtins = new Set(['f7c7', 'f7c6', 'f7c5', 'f7c4']);
+    const families = new Map([
+        ['f7c7', ['sys_any_document_ref', 'md_document']], ['f7c6', ['sys_any_catalog_ref', 'md_catalog']],
+        ['f7c5', ['sys_any_enum_ref', 'md_enum']], ['f7c4', ['sys_any_ref', '*']],
+        ['f7cc', ['sys_register_recorder_ref', 'md_document']], ['f7c9', ['sys_characteristic_definition_ref', 'md_characteristic_type_plan']],
+        ['f82b', ['sys_event_log_object', '*']], ['2ffc7', ['sys_any_scalar_ref_union$r', '*']],
+    ]);
+    for (const [id, [name, family]] of families) {
+        const t = result.types.find(t => t.id === id);
+        assert.equal(t?.new_name, name);
+        assert.equal(t.reference_family, true, name);
+        assert.equal(t.new_base, 'uuid');
+        const ids = app.filter(t => family === '*' || t.typ === family).map(t => t.id);
+        assert.deepEqual(t.reference_type_ids, ids, name);
+        const suffixes = ids.map(id => id.slice(-4)).sort().join('|');
+        assert.deepEqual(t.new_checks, family === '*' ? [] :
+            [ids.length ? "check (VALUE::text ~ '(" + suffixes + ")$')" : 'check (VALUE IS NULL)'], name);
+        delete t.reference_family;
+        if (family === '*' || id === 'f7cc') {
+            t.reference_type_ids = tables.map(t => t.id);
+            t.new_checks = [];
+        }
+        if (builtins.has(id)) {
+            assert.deepEqual(result.dynamic_query_value_roles.filter(role => role.value_type_id === id), [
+                {value_type_id: id, is_array: false, value_role_code: -109, field_typ: 'a'},
+                {value_type_id: id, is_array: true, value_role_code: -115, field_typ: 't'},
+            ]);
+        }
+    }
+    result.types = result.types.filter(t => !builtins.has(t.id));
+    result.dynamic_query_value_roles = result.dynamic_query_value_roles.filter(role => !builtins.has(role.value_type_id));
+    return result;
+}
+
+// Verify the published VTC additions before comparing to the captured pre-VTC metadata.
+function beforeRegisterVirtualTables(payload) {
+    const result = structuredClone(payload);
+    function restoreEnum(name, id, values, historicalCount) {
+        const published = result.types.find(type => type.new_name === name);
+        assert.equal(published?.id, id, name);
+        assert.equal(published.typ, 'md_enum', name);
+        assert.deepEqual(published.predefined_values, values.map(([key, title], index) => ({
+            name: key, ref: '00000000-0000-0000-0000-' + (index + 1).toString(16).padStart(8, '0') + id.slice(-4),
+            fields: {'-16': 0, '-15': key, '-2': title},
+        })), name);
+        published.predefined_values = published.predefined_values.slice(0, historicalCount);
+    }
+    // The zero-valued None reference has no predefined table row.
+    restoreEnum('q_register_turnover_periodicity', '1fac8', [
+        ['day$', 'Day'], ['month$', 'Month'], ['second$', 'Second'], ['minute$', 'Minute'],
+        ['hour$', 'Hour'], ['week$', 'Week'], ['ten_days$', 'Ten days'], ['quarter$', 'Quarter'],
+        ['half_year$', 'Half year'], ['year$', 'Year'], ['recorder$', 'Recorder'], ['auto$', 'Auto'],
+    ], 2);
+    restoreEnum('q_register_virtual_operation', '1fac9', [
+        ['balance$', 'Balance'], ['turnovers$', 'Turnovers'], ['slice_last$', 'Slice last'],
+        ['slice_first$', 'Slice first'], ['balance_and_turnovers$', 'Balance and turnovers'],
+    ], 4);
+    const owner = result.types.find(type => type.new_name === 'q_parameter_value');
+    assert.equal(owner?.id, '1fb72');
+    const list = owner.attributes.filter(field => field.id === 13 || field.new_name === 'value_list$');
+    assert.deepEqual(list, [{typ: 't', id: 13, new_name: 'value_list$', new_type: '1ffc7',
+        included_in_representation: false, indexing: 'Auto', included_in_search_representation: null}]);
+    owner.attributes = owner.attributes.filter(field => field !== list[0]);
+    result.trigger_dispatch_sql = jsonDispatch(result.trigger_dispatch_sql, 'owner_id,field_id', labels => {
+        assert.deepEqual(labels[owner.id][13], {title: 'value_list$', type: 'List item'}, 'a_view_field_metadata');
+        delete labels[owner.id][13];
+        return labels;
+    });
+    const stock = result.types.filter(type => type.typ === 'md_accumulation_register' && type.id.startsWith('1'));
+    const additions = new Set();
+    for (const type of stock) {
+        for (const name of ['turnovers', 'balance_and_turnovers']) {
+            const matches = result.register_functions.filter(fn => fn.name === name && fn.sourceTypeId === type.id);
+            assert.equal(matches.length, 1, type.new_name + '.' + name);
+            const [fn] = matches;
+            assert.equal(fn.resultTypeId, type.id);
+            assert.equal(fn.signature, `"${result.schema_name}"."${name}"("${result.schema_name}"."${type.new_name}")`);
+            assert.ok(fn.sql.includes(`FROM "${type.new_name}" AS source`));
+            for (const resource of type.attributes.filter(field => field.typ === 'r')) {
+                const suffixes = name === 'turnovers' ? ['receipt', 'expense', 'turnover'] :
+                    ['opening_balance', 'receipt', 'expense', 'turnover', 'closing_balance'];
+                for (const suffix of suffixes) assert.ok(fn.sql.includes('"' + resource.new_name.slice(0, -1) + '_' + suffix + '$"'));
+            }
+            additions.add(fn);
+        }
+    }
+    result.register_functions = result.register_functions.filter(fn => !additions.has(fn));
+    return result;
+}
+
+// Verify the two new scalar contracts before comparing the historical publication payloads.
+export function beforeSafeNumbersAndUuid(payload) {
+    payload = beforeRegisterVirtualTables(beforeReferenceFamilies(payload));
+    // Confirm current numbering metadata before reconstructing the captured pre-numerator payload.
+    assert.deepEqual(payload.numerators, []);
+    const {numerators, ...prior} = payload;
+    const domains = new Map(payload.types.map(type => [type.id,type]));
+    prior.types = payload.types.map(type => {
+        if (!type.numbering_scope) return type;
+        const {auto_numbering, check_unique, numbering_series_id, ...previous} = type;
+        assert.equal(numbering_series_id,type.id);
+        assert.equal(auto_numbering,!['demo_warehouse','demo_uom'].includes(type.new_name));
+        assert.equal(check_unique,type.new_name !== 'demo_warehouse');
+        const code = type.attributes.find(field => field.new_name === 'code$');
+        assert.ok(code, type.new_name);
+        if (type.typ === 'md_characteristic_type_plan' ||
+            type.typ === 'md_catalog' && domains.get(code.new_type)?.typ === 'md_string')
+            delete previous.numbering_scope;
+        return previous;
+    });
+    payload = prior;
+    const uuid = payload.types.filter(type => type.new_name === 'sys_uuid');
+    assert.deepEqual(uuid, [{...payload.types.find(type => type.new_name === 'sys_string'),
+        id: '1ffbb', new_name: 'sys_uuid', new_base: 'uuid', new_checks: []}]);
+    const uuidRoles = payload.dynamic_query_value_roles.filter(role => role.value_type_id === '1ffbb');
+    assert.deepEqual(uuidRoles, [
+        {value_type_id: '1ffbb', is_array: false, value_role_code: -103, field_typ: 'a'},
+        {value_type_id: '1ffbb', is_array: true, value_role_code: -112, field_typ: 't'},
+    ]);
+    const number = payload.types.find(type => type.new_name === 'sys_any_number');
+    assert.equal(number.id, '1ffc8');
+    assert.equal(number.new_base, 'numeric(15,5)');
+    const current = '"1ffc8":{"kind":"number","precision":5,"group":",","decimal":"."}';
+    assert.equal(payload.trigger_dispatch_sql.split(current).length, 2, 'One canonical sys_any_number group format');
+    return {...payload,
+        types: payload.types.filter(type => type !== uuid[0]).map(type =>
+            type === number ? {...type, new_base:'numeric(20,10)'} : type),
+        trigger_dispatch_sql: payload.trigger_dispatch_sql.replace(current, current.replace('"precision":5','"precision":10')),
+        dynamic_query_value_roles: payload.dynamic_query_value_roles.filter(role => role.value_type_id !== '1ffbb')};
+}
+
 // Historical byte-level oracles were captured under these deployment names. Only reconstruct
 // their schema-qualified SQL and the old descriptive header, after checking the current name.
 export function historicalTemplatePayload(payload) {
     const schema = payload.schema_name;
     const prior = {demo_typeser: 'demo', empty_template: 'empty', tasks: 'fixture_init_beta'}[schema] ?? schema;
-    const old = structuredClone(payload);
+    const old = structuredClone(beforeSafeNumbersAndUuid(payload));
     // Check the entire new dispatcher and its type coverage before comparing with pre-HNU captures.
     const formatBlock = /\n\nCREATE OR REPLACE FUNCTION a_view_group_format\(type_id text\) RETURNS jsonb LANGUAGE sql IMMUTABLE AS \$body\$\nSELECT '((?:''|[^'])*)'::jsonb -> type_id;\n\$body\$;\nREVOKE ALL ON FUNCTION (\w+)\.a_view_group_format\(text\) FROM PUBLIC,r1_runtime;/g;
     const [groupFormat, ...otherFormats] = old.trigger_dispatch_sql.matchAll(formatBlock);

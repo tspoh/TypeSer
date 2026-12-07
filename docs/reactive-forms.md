@@ -72,3 +72,28 @@ The SKU catalog's characteristic binding uses its item kind to select property d
 ## Paging a table or tree
 
 The four buttons below a table go to the beginning, previous page, next page and end. They report the visible range of data rows and disable at the corresponding boundary. A grid or treegrid also exposes the full logical row count and one-based indices, including its header when present. Spacer rows used for scrolling are hidden from assistive technology. [WAI-ARIA table and grid properties](https://www.w3.org/WAI/ARIA/apg/practices/grid-and-table-properties/)
+
+### Union reference choices and search fields
+
+A reference or scalar/reference union can declare fixed choice parameters and links. Each filter path belongs to a particular candidate class. For a union source, only values from compatible branches supply the parameter. An incompatible branch leaves the fixed fallback in effect, or omits the link when no fallback exists. A nonempty form-field or table-column policy replaces both attribute policy collections.
+
+Interactive changes apply `Clear` transitively within an occurrence. Changes to a root or form field also clear linked fields in owned tables, all tree levels and embedded objects. Each row has a separate Local scope. A modal row editor reads local values from its draft and reads header and form filters from the owning form. Use `DontChange` to keep an existing selection while updating its filter.
+
+Set `included_in_search_representation$` on a scalar field to support input by article, barcode or another identifier. Quick choice matches up to 20 space-separated prefixes. Every word must match the beginning of a searchable field, in any order. For example, `North ART-42` can match a description and an article on the same record. The dropdown and Enter accept the returned reference using its usual presentation.
+
+### Radio fields, reporting periods and formatted captions
+
+A radio field accepts a typed `choice_list$` of values and presentations. With an empty list it uses the bound enumeration in declaration order, or the two captions of the bound boolean type. Set `radio_button_variant$` to `tumbler$` for a segmented control. Use `orientation$` or `columns_count$` to arrange the options. Arrow keys move the selection. A change follows the same read-only, modification and event rules as a checkbox.
+
+Bind a period field to a client `sys_standard_period`. Its 30 variants cover custom ranges, calendar periods, periods to date and rolling 7- or 30-day windows. Weeks start on Monday. All bounds are inclusive UTC dates. The chooser accepts a date to locate a calendar period or two explicit bounds. Either custom bound can be open. Resolve a relative period when executing a query so that a saved preset follows the calendar.
+
+```ts
+const period$ = sys_standard_period.adjust_value$({variant$: sys_standard_period_variant.this_month$})
+const {start_date$, end_date$} = resolveStandardPeriod$(period$)
+```
+
+Pass the dates to the Dynamic View's begin and end parameters according to the query's boundary convention. The arrows shift a period and the clear button restores an open range.
+
+Use `formattedString$` for a decoration's `formatted_title$` or a label's `formatted_value$`. Parts can supply text, font, foreground and background colors, a tooltip and a link. Each link calls its own click handler before the decoration's URL-processing event. Set `standard_processing$ = false` in that event to handle the URL in the form. Text containing markup displays literally.
+
+`input_hint$` supplies a placeholder. With an inside caption the empty input shows its hint on focus. `password_mode$` masks text entry and shows eight bullets for a nonempty value in a label or table. `mark_negatives$` applies the theme's negative color to numbers, including signed drafts. `extended_tooltip$` supplies accessible help next to a field or group. Choose a `show_*` placement for inline text or `button$` for a help button.

@@ -197,7 +197,7 @@ async function check$() {
             const context$ = {exports: {}, Promise, matchesShortcut$, stopEvent$, openShortcut$: {key$: "F4", shift$: true}, selectShortcut$: {key$: "F4"},
                 cell$: undefined, offerIncompleteChoice$: () => false, item$: field$, itemStore$: store$, runtimeItem$: item$, runtimeProps$: state$,
                 scalarMounted$: {current: true}, scalarRegistration$: {}, choiceFooterRef$: {}, referenceDialogRevision$: {current: 0}, pointerGesture$: {}, suggestions$: {current: {}},
-                textEditingAllowed$: true, inputProcessing$: false, mask$: "", stringMaxLength$: 0, stringType$: undefined,
+                textEditingAllowed$: true, inputProcessing$: false, password$: false, mask$: "", stringMaxLength$: 0, stringType$: undefined,
                 characteristicValue$: true, numberType$: {adjust_value$: text$ => Number(text$)}, temporalType$: undefined,
                 listChoiceMode$: false, unionEmpty$: false, serverChoice$: false, dropListAvailable$: false, choiceRows$: [], selectionRequired$: false, multiLine$: false,
                 document: {activeElement: leaveFocus$ ? nextInput$ : input$}, setTimeout: callback$ => timers$.push(callback$),
@@ -277,7 +277,7 @@ async function check$() {
         // Actual submit + write + storage patch bodies; only HTTP/decode/canonical admission are fixture boundaries.
         const writeSource$ = fs.readFileSync("src/platform/runtime/persistent-runtime-api.ts", "utf8")
         const writeAst$ = parse(writeSource$, {sourceType: "module", plugins: ["typescript"]})
-        const writeNames$ = ["persistentObjectWrite$", "performPersistentObjectWrite$", "decodedPatches$", "patchObjectStorage$"]
+        const writeNames$ = ["persistentObjectWrite$", "performPersistentObjectWrite$", "persistentApiEndpoint$", "snapshotWriteParams$", "decodedPatches$", "patchObjectStorage$"]
         const writeBodies$ = writeAst$.program.body.map(node$ => node$.declaration ?? node$)
             .filter(node$ => node$.type === "FunctionDeclaration" && writeNames$.includes(node$.id.name))
         assert.equal(writeBodies$.length, writeNames$.length)
@@ -285,20 +285,30 @@ async function check$() {
         const blobClass$ = parse(blobSource$, {sourceType: "module", plugins: ["typescript"]}).program.body
             .map(node$ => node$.declaration ?? node$).find(node$ => node$.type === "ClassDeclaration" && node$.id.name === "BlobValue$")
         const storage$ = Symbol("write storage"), savedRef$ = {ref_guid_$: "01900000-0000-7000-8000-00000000002a"}
-        let releaseWrite$, sent$, canonical$, admissions$ = 0
+        const editorSource$ = fs.readFileSync("src/platform/ui/form/standard-object-actions.ts", "utf8")
+        const editor$ = parse(editorSource$, {sourceType: "module", plugins: ["typescript"]}).program.body
+            .find(node$ => node$.declaration?.id?.name === "persistentEditorParameters$").declaration
+        let releaseWrite$, sent$, requestWire$, endpoint$, canonical$, admissions$ = 0
+        function receive$(url$, wire$) {
+            endpoint$ = url$; requestWire$ = wire$; sent$ = wire$[2]
+            return new Promise(resolve$ => {releaseWrite$ = resolve$})
+        }
         const writeHost$ = {
             exports: {}, STORE_PATH: storage$, FormData, Blob, crypto, console, md_blob: class {},
             isReadonlyPersistentReceiver$: () => false, isRef$: value$ => value$ === savedRef$,
             metadataFieldId$: field$ => field$.code$, sys_mime_type: {values_$: {}},
-            q_persistent_save_api_req: {fields_$: {object_type$: {code$: 1}, data$: {code$: 2}, views$: {code$: 3}, creation_key$: {code$: 4}}},
-            configurationRequestContext$: () => ({}), persistentApiEndpoint$: () => "fixture-save",
-            fetchPost: (_endpoint$, request$) => {sent$ = structuredClone(request$[2]); return new Promise(resolve$ => {releaseWrite$ = resolve$})},
-            fetchAny: (_endpoint$, request$) => {sent$ = JSON.parse(request$.body.get("request"))[2]; return new Promise(resolve$ => {releaseWrite$ = resolve$})},
+            q_persistent_save_api_req: {fields_$: {object_type$: {code$: 1}, data$: {code$: 2}, views$: {code$: 3}, creation_key$: {code$: 4}, characteristics$: {code$: 5}, params$: {code$: 6}}},
+            configurationRequestContext$: () => ({}), md_catalog: class {}, objectIsFolder$: () => false, fieldAppliesToObject$: () => true,
+            ui_enum_form_window_open_lock_mode: {lock_owner$: 1}, ui_enum_form_view_mode: {floating$: 1},
+            fetchPost: (url$, request$) => receive$(url$, structuredClone(request$)),
+            fetchAny: (url$, request$) => receive$(url$, JSON.parse(request$.body.get("request"))),
             strictSaveObjectResponse$: (_type$, response$) => ({decoded$: response$, views$: [], messages$: []}),
             admitRefTargetPatches$: (_ref$, decoded$) => {admissions$++; canonical$ = decoded$.value$[storage$]}, notifyChanged$: async () => {}, invalidateUI() {},
         }
         vm.runInNewContext(stripTypeScriptTypes(`${blobSource$.slice(blobClass$.start, blobClass$.end)}
             ${writeBodies$.map(node$ => writeSource$.slice(node$.start, node$.end)).join("\n")}
+            ${editorSource$.slice(editor$.start, editor$.end)}
+            exports.editor$ = persistentEditorParameters$;
             exports.write$ = persistentObjectWrite$; exports.Blob$ = BlobValue$`, {mode: "transform"}), writeHost$)
         const Blob$ = writeHost$.exports.Blob$
         for (const close$ of [false, true]) for (const scenario$ of ["scalar", "clear", "nested", "list", "blob-replace", "blob-clear", "normal"]) {
@@ -312,7 +322,7 @@ async function check$() {
                     rows$: field$("rows$", 4), blob$: field$("blob$", 5, writeHost$.md_blob),
                 }},
                 [storage$]: {value$: "sent", normalized$: "raw", nested$: {value$: "before"}, rows$: [1],
-                    blob$: new Blob$(0, undefined, 5, new Blob(["sent bytes"])), version$: 1, ref$: savedRef$},
+                    blob$: new Blob$(0, undefined, 5, scenario$ === "scalar" ? undefined : new Blob(["sent bytes"])), version$: 1, ref$: savedRef$},
                 get blob$() {return this[storage$].blob$},
                 toJSON() {
                     const own$ = this[storage$]
@@ -321,9 +331,14 @@ async function check$() {
             }
             race$.parameters$.main$ = main$
             const writeState$ = {}
-            race$.parameters$.before_accept$ = value$ => writeHost$.exports.write$.call(value$, writeState$)
-            const request$ = close$ ? race$.accept_$() : race$.save_$()
+            main$.write_$ = writeHost$.exports.write$.bind(main$, writeState$)
+            race$.parameters$.before_accept$ = writeHost$.exports.editor$(main$, race$).before_accept$
+            const params$ = scenario$ === "normal" ? undefined : close$ ? null : {source: "save", scenario: scenario$}
+            const request$ = close$ ? race$.accept_$(undefined, {params$}) : race$.save_$(undefined, {params$})
             await Promise.resolve()
+            assert.equal(endpoint$, scenario$ === "scalar" ? "runtime/save_obj" : "runtime/save_obj_with_blobs")
+            assert.equal(Object.hasOwn(requestWire$, "6"), params$ !== undefined)
+            assert.deepEqual(requestWire$[6], params$)
             assert.equal(sent$[1], "sent", "Write captures the earlier value")
             const own$ = main$[storage$]
             switch (scenario$) {

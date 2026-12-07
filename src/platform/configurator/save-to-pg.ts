@@ -1,3 +1,5 @@
+import {expandReferenceMembers$, isReferenceFamilyBase$} from "src/platform/metadata/reference-family";
+import {documentPeriodName$, numberingCodeType$, validateDocumentNumerator$, validateNumerator$} from "src/platform/configurator/document-numbering";
 import {folderCatalog$} from "src/platform/metadata/hierarchy"
 import {sys_attribute_use} from "src/platform/metadata/metadata"
 import {md_api_service, md_api_operation, md_api_resource} from "src/platform/metadata/api-service";
@@ -39,7 +41,7 @@ import {
     md_catalog,
     md_characteristic_type_plan,
     md_command,
-    md_command_group, md_template, md_style,
+    md_command_group, md_document_numerator, md_template, md_style,
     md_document,
     md_enum,
     md_form,
@@ -66,14 +68,13 @@ import {
     md_turnover_register,
     sys_bool,
     sys_any_type_id,
-    sys_characteristic_definition_ref,
     sys_data_time,
     sys_integer,
+    sys_uuid,
     sys_enum,
     sys_number,
     sys_number_mode,
     sys_codes_series,
-    sys_codes_periodicity,
     sys_pg_name_dollar,
     sys_multi_line_text,
     sys_mime_type,
@@ -90,6 +91,7 @@ import {md_dynamic_view, q_dynamic_list_key_type, q_dynamic_query_language, q_re
 import {q_filter, q_parameter_use, q_register_turnover_periodicity} from "src/platform/query/query-metadata";
 import {STORE_PATH, standardAttributeIds} from "src/platform/core/constants";
 import {valuesIncludingInherited} from "src/platform/core/helpers";
+import {effectiveNumberQualifiers$} from "src/platform/metadata/impl-metadata";
 import {parseNumberFormat$, temporalFormat$} from "src/platform/core/format";
 import {effectivePresentationTemplate$, isRepresentationField$} from "src/platform/runtime/reference-presentation-policy";
 import {isRef$, persistentGuid$, refTarget$} from "src/platform/runtime/impl-ref";
@@ -101,10 +103,10 @@ import {assertDynamicViewSettings$, qFieldPathIds$} from "src/platform/query/dyn
 import {validateConfigurationSave$, validateRepresentationFields$, validateRequiredStandardFields$, validateSystemFieldCodes$} from "src/platform/configurator/save-validation";
 import {validateIndependentInfoRegister$} from "src/platform/metadata/independent-info-register";
 import {validateRecorderRegister$} from "src/platform/metadata/recorder-register";
-import {triggerKind$, triggerManagedSql$, triggerProcedureName$, triggerRegisterContext$, triggerRlsOperation$, triggerSqlFileName$} from "src/platform/configurator/trigger-source";
+import {isRegisterMetadata$, triggerKind$, triggerManagedSql$, triggerProcedureName$, triggerRegisterContext$, triggerRlsOperation$, triggerSqlFileName$} from "src/platform/configurator/trigger-source";
 import {validateApiServices$} from "src/platform/metadata/api-contract";
 import {apiMemoryObjectContract$, siteHttpContract$} from "src/platform/configurator/api-source";
-import {compileRegisterBaseFunctions$, compileRegisterQuery$, type RegisterQueryFunction$,
+import {compileRegisterBaseFunctions$, compileRegisterQuery$, compileTurnoverSource$, type RegisterQueryFunction$,
     type RegisterQueryType$} from "src/platform/configurator/register-query-compiler";
 import {
     saveDynamicViewInitializersToTs$,
@@ -165,10 +167,14 @@ type PostgresTypePayload$ = {
     readonly on_write: readonly string[]
     readonly before_delete: readonly string[]
     readonly on_delete: readonly string[]
+    readonly numbering_series_id?: string
+    readonly auto_numbering?: boolean
+    readonly check_unique?: boolean
     readonly numbering_scope?: string
     readonly register_periodicity?: "nonperiodic" | "second" | "day" | "month" | "quarter" | "year" | "recorder_position"
     readonly presentation_template?: readonly PostgresPresentationPart$[]
     readonly reference_type_ids?: readonly string[]
+    readonly reference_family?: boolean
     readonly attributes: readonly PostgresAttributePayload$[]
     readonly predefined_values: readonly PostgresPredefinedValuePayload$[]
     readonly new_base?: string
@@ -206,7 +212,7 @@ type PostgresActiveDynamicViewPayload$ = {
     readonly required_recorder: boolean
     readonly register_source_type_id: PostgresTypeId$ | null
     readonly register_result_type_id: PostgresTypeId$ | null
-    readonly register_operation: "balance" | "turnovers" | "slice_last" | "slice_first" | null
+    readonly register_operation: "balance" | "balance_and_turnovers" | "turnovers" | "slice_last" | "slice_first" | null
     readonly parameter_schema: readonly {readonly name: string, readonly type_id: PostgresTypeId$, readonly required: boolean}[]
 }
 
@@ -270,6 +276,7 @@ type PostgresConfigurationPayload$ = {
     readonly schema_name: string
     readonly print_templates?: readonly {site: string, code: number, owner_code: number | null}[]
     readonly capability_commands?: readonly {site: string, code: number, modifies_data: boolean}[]
+    readonly numerators: readonly {id: string, name: string, code_type: string, periodicity: string, check_unique: boolean}[]
     readonly types: readonly PostgresTypePayload$[]
     readonly sites: readonly {readonly desc: string, readonly id: number}[]
     readonly active_dynamic_views: readonly PostgresActiveDynamicViewPayload$[]
@@ -304,9 +311,13 @@ type MutablePostgresTypePayload$ = {
     on_write: string[]
     before_delete: string[]
     on_delete: string[]
+    numbering_series_id?: string
+    auto_numbering?: boolean
+    check_unique?: boolean
     numbering_scope?: string
     register_periodicity?: "nonperiodic" | "second" | "day" | "month" | "quarter" | "year" | "recorder_position"
     reference_type_ids?: string[]
+    reference_family?: boolean
     attributes: PostgresAttributePayload$[]
     predefined_values: PostgresPredefinedValuePayload$[]
     new_base?: string
@@ -361,7 +372,7 @@ function postgresProjectionPolicy$(type$: Md_root): PostgresProjectionPolicy$ {
         base$ === md_form ||
         type$.prototype instanceof md_api_service || type$.prototype instanceof md_api_resource || type$.prototype instanceof md_api_operation ||
         type$.prototype instanceof md_trigger ||
-        base$ === md_command || base$ === md_command_group || base$ === md_template || base$ === md_style ||
+        base$ === md_command || base$ === md_command_group || base$ === md_document_numerator || base$ === md_template || base$ === md_style ||
         base$ === md_dynamic_view ||
         base$ === md_memory_union
     ) return "logical-only"
@@ -557,7 +568,7 @@ function numberSqlLiteral$(value$: unknown, source$: string) {
     return String(number$)
 }
 
-function domainDefinition$(type$: Md_root, characteristicPlans$: readonly Md_root[]): {base$: string, checks$: string[]} {
+function domainDefinition$(type$: Md_root, members$: readonly Md_root[]): {base$: string, checks$: string[]} {
     const base$ = directMetadataBase$(type$)
     if (base$ === md_blob) return {base$: "integer", checks$: ["check (VALUE >= 0)"]}
     if (base$ === md_boolean) return {base$: "bool", checks$: []}
@@ -565,17 +576,9 @@ function domainDefinition$(type$: Md_root, characteristicPlans$: readonly Md_roo
     if (base$ === md_number) {
         if (type$ === sys_integer) return {base$: "integer", checks$: []}
 
-        const digitCount$ = Number((type$ as typeof md_number).digit_count$) || 10
-        const precision$ = Number((type$ as typeof md_number).precision$) || 0
-        if (!Number.isInteger(digitCount$) || digitCount$ < 1 || digitCount$ > 28) {
-            throw new Error(`${metadataTypeName$(type$)} has invalid digit_count$ ${digitCount$}`)
-        }
-        if (!Number.isInteger(precision$) || precision$ < 0 || precision$ > digitCount$) {
-            throw new Error(`${metadataTypeName$(type$)} has invalid precision$ ${precision$}`)
-        }
-
-        const checks$ = new Set<string>()
         const numberType$ = type$ as typeof md_number
+        const {digit_count$: digitCount$, precision$} = effectiveNumberQualifiers$(numberType$)
+        const checks$ = new Set<string>()
         if (numberType$.mode$ === sys_number_mode.unsigned$) checks$.add("check (VALUE >= 0)")
         if (numberType$.min_value$ !== null && numberType$.min_value$ !== undefined) {
             checks$.add(`check (VALUE >= ${numberSqlLiteral$(numberType$.min_value$, `${metadataTypeName$(type$)}.min_value$`)})`)
@@ -587,6 +590,7 @@ function domainDefinition$(type$: Md_root, characteristicPlans$: readonly Md_roo
     }
 
     if (base$ === md_string) {
+        if (type$ === sys_uuid) return {base$: "uuid", checks$: []}
         const stringType$ = type$ as typeof md_string
         const length$ = Math.abs(Number(stringType$.length$) || 0)
         const checks$: string[] = []
@@ -611,11 +615,7 @@ function domainDefinition$(type$: Md_root, characteristicPlans$: readonly Md_roo
         return {base$: "timestamp(3)", checks$}
     }
 
-    if (type$ === sys_characteristic_definition_ref) return {
-        base$: "uuid",
-        checks$: [characteristicPlans$.length ? referenceSuffixCheck$(type$, characteristicPlans$) : "check (VALUE IS NULL)"],
-    }
-    if (base$ === md_ref_union) return {base$: "uuid", checks$: unionReferenceChecks$(type$)}
+    if (base$ === md_ref_union) return {base$: "uuid", checks$: unionReferenceChecks$(type$, members$)}
     throw new Error(`PostgreSQL domain definition is not defined for ${metadataTypeName$(type$)}`)
 }
 
@@ -623,11 +623,7 @@ function referenceMembers$(type$: Md_root) {
     return [...(((type$ as typeof md_ref_union).types_refs_$ ?? []) as readonly Md_root[])]
 }
 
-function hasAnyPersistentReference$(type$: Md_root) {
-    return referenceMembers$(type$).includes(md_persistent)
-}
-
-function referenceSuffixCheck$(type$: Md_root, members$: readonly Md_root[] = referenceMembers$(type$)) {
+function referenceSuffixCheck$(type$: Md_root, members$: readonly Md_root[]) {
     const suffixes$ = [...new Set(members$.map(member$ =>
         metadataTypeHex$(metadataCode$(member$)),
     ))].sort()
@@ -635,8 +631,11 @@ function referenceSuffixCheck$(type$: Md_root, members$: readonly Md_root[] = re
     return `check (VALUE::text ~ ${sqlStringLiteral$(`(${suffixes$.join("|")})$`)})`
 }
 
-function unionReferenceChecks$(type$: Md_root) {
-    return hasAnyPersistentReference$(type$) ? [] : [referenceSuffixCheck$(type$)]
+function unionReferenceChecks$(type$: Md_root, members$: readonly Md_root[]) {
+    const declared$ = referenceMembers$(type$)
+    if (declared$.includes(md_persistent)) return []
+    if (!members$.length && declared$.some(isReferenceFamilyBase$)) return ["check (VALUE IS NULL)"]
+    return [referenceSuffixCheck$(type$, members$)]
 }
 
 function persistentReferenceCheck$(type$: Md_root) {
@@ -767,8 +766,7 @@ function postgresMetadataTypes$(root$: Md_root) {
         }
         if (Object.getPrototypeOf(type$) === md_ref_union || Object.getPrototypeOf(type$) === md_scalar_ref_union) {
             for (const member$ of (type$ as typeof md_ref_union).types_$ ?? []) {
-                if (member$ === md_persistent ||
-                    type$ === sys_characteristic_definition_ref && member$ === md_characteristic_type_plan) continue
+                if (isReferenceFamilyBase$(member$)) continue
                 if (member$ === md_blob || member$.prototype instanceof md_blob) {
                     throw new Error(`${metadataTypeName$(type$)}: blob union members are not supported`)
                 }
@@ -895,7 +893,7 @@ function postgresPresentationFormat$(type$: Md_root, grouping$ = false): Postgre
         const format$ = parseNumberFormat$(number$.format$)
         return {
             kind: "number",
-            precision: number$.precision$ || 0,
+            precision: effectiveNumberQualifiers$(number$).precision$,
             group: format$.group_separator$,
             decimal: format$.decimal_separator$,
             ...(format$.presentation_of_zero$ === undefined ? {} : {zero: format$.presentation_of_zero$}),
@@ -1159,11 +1157,17 @@ function registerQueryTypes$(context$: PostgresPayloadContext$): RegisterQueryTy
         .map(type$ => ({
             id: type$.id, name: type$.new_name, kind: type$.typ,
             periodicity: type$.register_periodicity,
-            attributes: type$.attributes.map(attribute$ => ({
-                name: attribute$.new_name, kind: attribute$.typ,
-                typeId: attribute$.new_type,
-                typeName: context$.typeById$.get(attribute$.new_type)?.new_name ?? "",
-            })),
+            attributes: type$.attributes.map(attribute$ => {
+                const attributeType$ = context$.typeById$.get(attribute$.new_type)
+                return {
+                    name: attribute$.new_name, kind: attribute$.typ,
+                    typeId: attribute$.new_type,
+                    memberTypeIds: attributeType$?.reference_type_ids?.map(id$ => id$.slice(-4)),
+                    typeName: attributeType$?.new_name ?? "",
+                    typeSchema: attributeType$?.typ === "md_shared_scalar" ? "app" : undefined,
+                    baseType: attributeType$?.new_base,
+                }
+            }),
         }))
 }
 
@@ -1225,7 +1229,9 @@ function postgresDynamicViewValues$(
                 : operationRef$ === q_register_virtual_operation.turnovers$.ref$.ref_guid_$ ? "turnovers"
                     : operationRef$ === q_register_virtual_operation.slice_last$.ref$.ref_guid_$ ? "slice_last"
                         : operationRef$ === q_register_virtual_operation.slice_first$.ref$.ref_guid_$ ? "slice_first" : null
-            if ((registerSource$ === null || registerSource$ === undefined) !== (registerOperation$ === null)) {
+            const intervalOperation$ = operationRef$ === q_register_virtual_operation.balance_and_turnovers$.ref$.ref_guid_$
+                ? "balance_and_turnovers" : registerOperation$ === "turnovers" ? "turnovers" : undefined
+            if ((registerSource$ === null || registerSource$ === undefined) !== (registerOperation$ === null && !intervalOperation$)) {
                 throw new Error(`${name$} requires a matching register_source$ and register_operation$`)
             }
             if (registerSource$ && (mainTable$ || !target$.custom_query$ || target$.query_text$.trim())) {
@@ -1240,15 +1246,16 @@ function postgresDynamicViewValues$(
             const mainPhysicalType$ = mainTable$ ? context$.mainTypeByToken$.get(mainTable$) : undefined
             const registerSourcePhysical$ = registerSource$ ? context$.mainTypeByToken$.get(registerSource$) : undefined
             if (registerSource$ && (!registerSourcePhysical$ || registerSourcePhysical$.t_typ !== "t" ||
-                !registerOperation$ ||
+                !registerOperation$ && !intervalOperation$ ||
                 registerOperation$ === "balance" && !(registerSource$.prototype instanceof md_accumulation_register) ||
-                registerOperation$ === "turnovers" && !(registerSource$.prototype instanceof md_turnover_register) ||
-                registerOperation$.startsWith("slice_") && (!registerSourcePhysical$.register_periodicity ||
+                intervalOperation$ === "balance_and_turnovers" && !(registerSource$.prototype instanceof md_accumulation_register) ||
+                intervalOperation$ === "turnovers" && !(registerSource$.prototype instanceof md_accumulation_register || registerSource$.prototype instanceof md_turnover_register) ||
+                registerOperation$?.startsWith("slice_") && (!registerSourcePhysical$.register_periodicity ||
                     registerSourcePhysical$.register_periodicity === "nonperiodic"))) {
                 throw new Error(`${name$} has no compatible concrete register source`)
             }
             const registerResultTypeId$ = registerSourcePhysical$ ?
-                `${registerOperation$ === "balance" ? "5" : registerOperation$ === "turnovers" ? "6" : "1"}${registerSourcePhysical$.id.slice(-4)}` : null
+                `${registerOperation$ === "balance" ? "5" : registerOperation$ === "turnovers" && registerSource$?.prototype instanceof md_turnover_register ? "6" : "1"}${registerSourcePhysical$.id.slice(-4)}` : null
             if (mainTable$ && (!mainPhysicalType$ || mainPhysicalType$.t_typ !== "t")) {
                 throw new Error(`${name$} main_table$ has no PostgreSQL table projection`)
             }
@@ -1277,7 +1284,7 @@ function postgresDynamicViewValues$(
             if (declaredParameters$.length && !requiredRecorder$ && !registerSource$ && !target$.custom_query$) {
                 throw new Error(`${name$} supports only a required typed recorder parameter on a standard register source`)
             }
-            const parameterSchema$: {name: string, type_id: PostgresTypeId$, required: boolean, register_sources?: readonly string[]}[] = []
+            const parameterSchema$: {name: string, type_id: PostgresTypeId$, required: boolean, is_list?: boolean, register_sources?: readonly string[]}[] = []
             if (registerSource$) {
                 const seenParameterNames$ = new Set<string>()
                 for (const parameter$ of declaredParameters$) {
@@ -1294,7 +1301,7 @@ function postgresDynamicViewValues$(
                         !boundaryName$ && !filterName$ && !periodicityName$) {
                         throw new Error(`${name$} has an unsupported or duplicate register parameter ${parameterName$}`)
                     }
-                    if (registerOperation$ === "turnovers" ? parameterName$ === "at" :
+                    if (intervalOperation$ ? parameterName$ === "at" :
                         parameterName$ !== "at" && !filterName$) {
                         throw new Error(`${name$} register parameter ${parameterName$} does not match the operation`)
                     }
@@ -1309,11 +1316,11 @@ function postgresDynamicViewValues$(
                     const parameterName$ = parameter$.name$
                     const parameterType$ = parameter$.value_type$
                     const reference$ = parameterType$?.prototype instanceof md_persistent
-                    const temporal$ = parameterType$?.prototype instanceof md_temporal
+                    const physical$ = parameterType$ && context$.mainTypeByToken$.get(parameterType$)
                     const boundary$ = parameterType$ === sys_register_boundary ||
                         parameterType$ === sys_register_document_position
                     const parameterTypeId$ = reference$ ? referenceDomainId$(parameterType$)
-                        : temporal$ || boundary$ || isSharedScalar$(parameterType$) ? context$.mainTypeByToken$.get(parameterType$)?.id : undefined
+                        : physical$ && (physical$.t_typ === "u" || physical$.t_typ === "d" && physical$.typ !== "md_blob" || boundary$ && !parameter$.value_list_allowed$) ? physical$.id : undefined
                     if (!parameterName$ || !/^[a-z][a-z0-9_]{0,31}$/.test(parameterName$) ||
                         seenParameterNames$.has(parameterName$) || !parameterTypeId$ ||
                         !context$.typeById$.has(parameterTypeId$)) {
@@ -1321,6 +1328,7 @@ function postgresDynamicViewValues$(
                     }
                     seenParameterNames$.add(parameterName$)
                     parameterSchema$.push({name: parameterName$, type_id: parameterTypeId$,
+                        ...(parameter$.value_list_allowed$ ? {is_list: true} : {}),
                         required: parameter$.use$?.ref_guid_$ === q_parameter_use.always$.ref$.ref_guid_$})
                 }
             }
@@ -1335,10 +1343,10 @@ function postgresDynamicViewValues$(
                 required_recorder: requiredRecorder$,
                 register_source_type_id: registerSourcePhysical$?.id ?? null,
                 register_result_type_id: registerResultTypeId$,
-                register_operation: registerOperation$,
+                register_operation: intervalOperation$ ?? registerOperation$,
                 parameter_schema: parameterSchema$,
             })
-            if (target$.custom_query$ && !registerSource$) {
+            if (target$.custom_query$ && (!registerSource$ || intervalOperation$)) {
                 if (!/^[a-z][a-z0-9_$]*$/.test(name$) || name$.length > 63) {
                     throw new Error(`${name$} is not a valid PostgreSQL custom-query View name`)
                 }
@@ -1350,7 +1358,7 @@ function postgresDynamicViewValues$(
                     target$.query_text$.trim(),
                     `Custom-query View ${name$}`,
                 )
-                if (!queryText$ || queryText$ === "--no sql") {
+                if (!intervalOperation$ && (!queryText$ || queryText$ === "--no sql")) {
                     throw new Error(`${name$} custom query text is empty`)
                 }
                 const queryLanguage$ = target$.query_language$
@@ -1359,23 +1367,6 @@ function postgresDynamicViewValues$(
                     queryLanguage$.ref_guid_$ !== q_dynamic_query_language.sql$.ref$.ref_guid_$ &&
                     queryLanguage$.ref_guid_$ !== q_dynamic_query_language.onec$.ref$.ref_guid_$) {
                     throw new Error(`${name$} has an unknown query language`)
-                }
-                const registerTypes$ = registerQueryTypes$(context$)
-                const compiled$ = queryLanguage$?.ref_guid_$ === q_dynamic_query_language.onec$.ref$.ref_guid_$
-                    ? compileRegisterQuery$(queryText$, schemaName$,
-                        parameterSchema$.map(parameter$ => ({
-                            name: parameter$.name, typeId: parameter$.type_id,
-                            typeName: context$.typeById$.get(parameter$.type_id)?.new_name ?? "",
-                            required: parameter$.required,
-                        })), registerTypes$)
-                    : undefined
-                for (const warning$ of compiled$?.warnings ?? []) console.warn(`${name$}: ${warning$}`)
-                for (const parameter$ of parameterSchema$) {
-                    const sources$ = compiled$?.boundarySources.get(parameter$.name)
-                    if (sources$?.length) parameter$.register_sources = sources$
-                    const typeName$ = context$.typeById$.get(parameter$.type_id)?.new_name
-                    if ((typeName$ === "sys_register_boundary" || typeName$ === "sys_register_document_position") && !sources$?.length)
-                        throw new Error(`${name$} boundary parameter ${parameter$.name} needs a compiled register source`)
                 }
                 const fieldOverrides$: {name: string, title?: string}[] = []
                 for (const row$ of target$.fields$?.iterate(true) ?? []) {
@@ -1388,11 +1379,36 @@ function postgresDynamicViewValues$(
                             : {}),
                     })
                 }
+                const registerTypes$ = registerQueryTypes$(context$)
+                const intervalPlan$ = intervalOperation$ && registerSourcePhysical$
+                    ? compileTurnoverSource$(schemaName$,registerTypes$.find(type$ => type$.id === registerSourcePhysical$.id)!,
+                        intervalOperation$,registerTypes$,parameterSchema$.some(p$ => p$.name === "periodicity"),
+                        fieldOverrides$.map(field$ => field$.name)) : undefined
+                const compiled$ = intervalPlan$ ?? (queryLanguage$?.ref_guid_$ === q_dynamic_query_language.onec$.ref$.ref_guid_$
+                    ? compileRegisterQuery$(queryText$, schemaName$,
+                        parameterSchema$.map(parameter$ => ({
+                            name: parameter$.name, typeId: parameter$.type_id,
+                            typeName: context$.typeById$.get(parameter$.type_id)?.new_name ?? "",
+                            typeSchema: context$.typeById$.get(parameter$.type_id)?.typ === "md_shared_scalar" ? "app" : undefined,
+                            required: parameter$.required, isList: parameter$.is_list,
+                            memberTypeIds: context$.typeById$.get(parameter$.type_id)?.reference_type_ids?.map(id$ => id$.slice(-4)),
+                        })), registerTypes$)
+                    : undefined)
+                for (const warning$ of compiled$?.warnings ?? []) console.warn(`${name$}: ${warning$}`)
+                for (const parameter$ of intervalPlan$ ? [] : parameterSchema$) {
+                    const sources$ = compiled$?.boundarySources.get(parameter$.name)
+                    if (sources$?.length) parameter$.register_sources = sources$
+                    const typeName$ = context$.typeById$.get(parameter$.type_id)?.new_name
+                    if ((typeName$ === "sys_register_boundary" || typeName$ === "sys_register_document_position") && !sources$?.length)
+                        throw new Error(`${name$} boundary parameter ${parameter$.name} needs a compiled register source`)
+                }
+
                 queryViews$.push({
                     ref: ref$,
                     view_name: name$,
                     main_type_id: mainPhysicalType$?.id ?? null,
                     query_text: compiled$?.query ?? queryText$,
+                    ...(intervalPlan$ ? {register_plans: intervalPlan$.plans} : {}),
                     ...(compiled$ ? {register_functions: compiled$.functions.map(function$ => ({
                         name: function$.name, signature: function$.signature, sql: function$.sql,
                         sourceTypeId: function$.sourceTypeId,
@@ -1417,7 +1433,7 @@ function postgresDynamicViewValues$(
                     description$: name$,
                     predefined_name$: null,
                     // Site validation may already have read the lazy field tree. Publish its typed value in either state.
-                    fields$: target$.custom_query$ && !registerSource$ ? [] : target$.fields$,
+                    fields$: target$.custom_query$ && (!registerSource$ || intervalOperation$) ? [] : target$.fields$,
                 }),
             })
         }
@@ -1549,23 +1565,18 @@ function infoRegisterPeriodicityName$(type$: Md_root): MutablePostgresTypePayloa
 }
 
 function persistentNumberingScope$(type$: Md_root): string | undefined {
-    if (!(type$.prototype instanceof md_catalog || type$.prototype instanceof md_document)) return
+    if (!(type$.prototype instanceof md_catalog || type$.prototype instanceof md_document || type$.prototype instanceof md_characteristic_type_plan)) return
     const field$ = type$.fields_$.code$
     if (!field$) return
     const numberType$ = field$.value_type$
-    const documentString$ = type$.prototype instanceof md_document && numberType$?.prototype instanceof md_string
-    if (!documentString$ && !(numberType$?.prototype instanceof md_number)) return
-    if (!documentString$ && (numberType$ as typeof md_number).precision$ !== 0) {
+    const stringCode$ = numberType$ !== sys_uuid && numberType$?.prototype instanceof md_string
+    if (!stringCode$ && !(numberType$?.prototype instanceof md_number)) return
+    if (!numberingCodeType$(numberType$)) {
         throw new Error(`${metadataTypeName$(type$)}.code$ numbering requires an integer number type`)
     }
     if (type$.prototype instanceof md_document) {
         const period$ = (type$ as typeof md_document).codes_periodicity$
-        if (period$ === sys_codes_periodicity.non_periodical$ || documentString$ && (!period$ || period$ === sys_codes_periodicity.empty_value_$)) return "non_periodical"
-        if (period$ === sys_codes_periodicity.year$) return "year"
-        if (period$ === sys_codes_periodicity.quarter$) return "quarter"
-        if (period$ === sys_codes_periodicity.month$) return "month"
-        if (period$ === sys_codes_periodicity.day$) return "day"
-        throw new Error(`${metadataTypeName$(type$)} has invalid codes_periodicity$`)
+        return documentPeriodName$(period$ instanceof md_document_numerator ? period$.codes_periodicity$ : period$)
     }
     const series$ = (type$ as typeof md_catalog).codes_series$
     if (series$ === sys_codes_series.whole_catalog$) return "whole_catalog"
@@ -1607,9 +1618,8 @@ function fullUnionAttributes$(type$: Md_root, context$: PostgresPayloadContext$)
     return attributes$
 }
 
-function validateReferenceMembers$(type$: Md_root, context$: PostgresPayloadContext$, members$ = referenceMembers$(type$)) {
+function validateReferenceMembers$(type$: Md_root, context$: PostgresPayloadContext$, members$: readonly Md_root[]) {
     for (const member$ of members$) {
-        if (member$ === md_persistent) continue
         if (!isPersistentMetadataType$(member$)) {
             throw new Error(`${metadataTypeName$(type$)} reference member ${metadataTypeName$(member$)} is not persistent`)
         }
@@ -1797,10 +1807,7 @@ function postgresTriggers$(
                     ? declaredSourceTypes$
                     : configurationTypes$.filter(type$ => {
                         const target$ = mainTypeByToken$.get(type$)
-                        return kind$ === sys_trigger_type.before_delete$ || kind$ === sys_trigger_type.on_delete$
-                            ? !!target$ && ["md_catalog", "md_document", "md_characteristic_type_plan", "md_settings"].includes(target$.typ)
-                            : target$?.t_typ === "t" && type$ !== md_independent_info_register &&
-                                !(type$.prototype instanceof md_independent_info_register)
+                        return !!target$ && ["md_catalog", "md_document", "md_characteristic_type_plan", "md_settings"].includes(target$.typ)
                     })
             if (rlsPolicy$) {
                 const targetType$ = owner$ ? mainTypeByToken$.get(owner$) : undefined
@@ -1923,10 +1930,10 @@ function postgresTriggers$(
                 if (!targetType$ || targetType$.t_typ !== "t") {
                     throw new Error(`Trigger ${sourceName$} targets unavailable PostgreSQL table ${metadataTypeName$(sourceType$)}`)
                 }
-                if (kind$ === sys_trigger_type.before_write$) {
-                    targetType$.before_write.push(procedureName$)
-                } else if (kind$ === sys_trigger_type.on_write$) {
-                    targetType$.on_write.push(procedureName$)
+                if (kind$ === sys_trigger_type.before_write$ || kind$ === sys_trigger_type.on_write$) {
+                    if (!["md_catalog", "md_document", "md_characteristic_type_plan", "md_settings"].includes(targetType$.typ) &&
+                        !isRegisterMetadata$(sourceType$)) throw new Error(`Trigger ${sourceName$} cannot write ${metadataTypeName$(sourceType$)}`)
+                    targetType$[kind$ === sys_trigger_type.before_write$ ? "before_write" : "on_write"].push(procedureName$)
                 } else if (kind$ === sys_trigger_type.before_delete$ || kind$ === sys_trigger_type.on_delete$) {
                     if (!["md_catalog", "md_document", "md_characteristic_type_plan", "md_settings"].includes(targetType$.typ)) {
                         throw new Error(`Trigger ${sourceName$} cannot delete ${metadataTypeName$(sourceType$)}`)
@@ -1968,7 +1975,7 @@ function postgresTriggerDispatchSql$(
         registerContext$ = false,
     ) => {
         const procedureNames$ = [...new Set(physicalTypes$
-            .filter(type$ => (type$.typ === "md_independent_info_register") === registerContext$)
+            .filter(type$ => ["md_independent_info_register", "md_info_register", "md_accumulation_register", "md_turnover_register"].includes(type$.typ) === registerContext$)
             .flatMap(type$ => type$[phase$]))]
         const dispatchName$ = `a_${registerContext$ ? "register_" : ""}${phase$}_trigger_dispatch`
         const branches$ = procedureNames$.map((procedureName$, index$) => `${index$ ? "ELS" : ""}IF in_trigger_name = '${procedureName$}' THEN
@@ -2303,6 +2310,14 @@ export function buildPostgresConfigurationPayload$(
     })
 
     const metadataTypes$ = postgresMetadataTypes$(root$)
+    const numeratorValues$ = new Set(Object.values(root$.children).filter(type$ => type$.prototype instanceof md_document_numerator)
+        .flatMap(type$ => Object.values(type$.values_$)).filter((value$): value$ is md_document_numerator => value$ instanceof md_document_numerator))
+    const numerators = [...numeratorValues$].map(value$ => {
+        validateNumerator$(value$)
+        if (!Number.isInteger(value$.code$) || value$.code$ <= 0) throw new Error("Unallocated document numerator " + value$.predefined_name$)
+        return {id: "n" + value$.code$, name: value$.predefined_name$, code_type: physicalTypeId$(value$.code_type$!),
+            periodicity: documentPeriodName$(value$.codes_periodicity$), check_unique: value$.check_unique$ !== false}
+    })
     for (const type$ of metadataTypes$) {
         validateRequiredStandardFields$(type$)
         validateIndependentInfoRegister$(type$)
@@ -2311,7 +2326,12 @@ export function buildPostgresConfigurationPayload$(
     }
     validateSystemFieldCodes$(metadataTypes$)
     const treeRowTypes$ = new Set<Md_root>()
-    const characteristicPlans$ = metadataTypes$.filter(type$ => Object.getPrototypeOf(type$) === md_characteristic_type_plan)
+    const expandedReferences$ = new Map<Md_root, readonly Md_root[]>()
+    for (const type$ of metadataTypes$) {
+        if (type$.prototype instanceof md_ref_union || type$.prototype instanceof md_scalar_ref_union) {
+            expandedReferences$.set(type$, expandReferenceMembers$(referenceMembers$(type$), metadataTypes$))
+        }
+    }
     for (const metadataType$ of metadataTypes$) {
         for (const field$ of valuesIncludingInherited(metadataType$.fields_$ ?? {})) {
             if (!(field$ instanceof attr_tree)) continue
@@ -2342,9 +2362,17 @@ export function buildPostgresConfigurationPayload$(
     }
 
     for (const metadataType$ of metadataTypes$) {
+        const members$ = expandedReferences$.get(metadataType$) ?? []
+        const referenceProperties$ = expandedReferences$.has(metadataType$) ? {
+            reference_type_ids: members$.map(physicalTypeId$),
+            ...(referenceMembers$(metadataType$).some(isReferenceFamilyBase$) ? {reference_family: true} : {}),
+        } : undefined
         const storage$ = postgresTypeStorage$(metadataType$)
         const superName$ = postgresMetadataSuperName$(metadataType$)
         const name$ = assertPostgresIdentifier$(metadataTypeName$(metadataType$), metadataTypeName$(metadataType$))
+        const period$ = metadataType$.prototype instanceof md_document ? (metadataType$ as typeof md_document).codes_periodicity$ : undefined
+        validateDocumentNumerator$(metadataType$, metadataType$.fields_$.code$?.value_type$, period$, numeratorValues$)
+        const scope$ = persistentNumberingScope$(metadataType$)
         const type$: MutablePostgresTypePayload$ = {
             t_typ: storage$,
             typ: superName$,
@@ -2355,18 +2383,18 @@ export function buildPostgresConfigurationPayload$(
             before_write: [],
             on_write: [], before_delete: [], on_delete: [],
             register_periodicity: infoRegisterPeriodicityName$(metadataType$),
-            numbering_scope: persistentNumberingScope$(metadataType$),
+            ...(scope$ ? {numbering_scope: scope$,
+                numbering_series_id: period$ instanceof md_document_numerator ? "n" + period$.code$ : physicalTypeId$(metadataType$),
+                auto_numbering: (metadataType$ as typeof md_document).auto_numbering$ !== false,
+                check_unique: (period$ instanceof md_document_numerator ? period$.check_unique$ : (metadataType$ as typeof md_document).check_unique$) !== false} : {}),
             ...(hasPostgresRefIdentity$(metadataType$) ? {presentation_template: postgresPresentationTemplate$(metadataType$)} : {}),
-            ...(storage$ === "u" ? {reference_type_ids: (metadataType$ === sys_characteristic_definition_ref
-                ? characteristicPlans$
-                : hasAnyPersistentReference$(metadataType$) ? metadataTypes$.filter(isPersistentMetadataType$)
-                    : referenceMembers$(metadataType$)).map(member$ => physicalTypeId$(member$))} : {}),
+            ...(storage$ === "u" ? referenceProperties$ : {}),
             attributes: [],
             predefined_values: [],
             new_checks: [],
         }
         if ((storage$ === "d" || storage$ === "u") && !isSharedScalar$(metadataType$)) {
-            const domain$ = domainDefinition$(metadataType$, characteristicPlans$)
+            const domain$ = domainDefinition$(metadataType$, members$)
             type$.new_base = domain$.base$
             type$.new_checks = domain$.checks$
         }
@@ -2420,10 +2448,8 @@ export function buildPostgresConfigurationPayload$(
                 attributes: [],
                 predefined_values: [],
                 new_base: "uuid",
-                new_checks: unionReferenceChecks$(metadataType$),
-                reference_type_ids: (hasAnyPersistentReference$(metadataType$)
-                    ? metadataTypes$.filter(isPersistentMetadataType$)
-                    : referenceMembers$(metadataType$)).map(member$ => physicalTypeId$(member$)),
+                new_checks: unionReferenceChecks$(metadataType$, members$),
+                ...referenceProperties$,
             }, metadataType$)
         }
     }
@@ -2446,8 +2472,7 @@ export function buildPostgresConfigurationPayload$(
         if (
             Object.getPrototypeOf(metadataType$) === md_ref_union ||
             Object.getPrototypeOf(metadataType$) === md_scalar_ref_union
-        ) validateReferenceMembers$(metadataType$, context$,
-            metadataType$ === sys_characteristic_definition_ref ? characteristicPlans$ : undefined)
+        ) validateReferenceMembers$(metadataType$, context$, expandedReferences$.get(metadataType$)!)
         const physicalType$ = mainTypeByToken$.get(metadataType$)!
         if (physicalType$.t_typ === "d" || physicalType$.t_typ === "u") continue
         if (physicalType$.t_typ === "s") {
@@ -2551,6 +2576,7 @@ export function buildPostgresConfigurationPayload$(
         payload$: {
             schema_name: schemaName$,
             types: physicalTypes$,
+            numerators,
             sites: configurationSites$,
             ...(printTemplates$.length ? {print_templates: printTemplates$} : {}),
             ...(commandSites$.length ? {capability_commands: commandSites$} : {}),

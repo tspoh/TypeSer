@@ -1,5 +1,5 @@
 import type {DollarKey} from "src/platform/core/constants";
-import type {attr_field, md_object} from "src/platform/metadata/metadata";
+import {md_document, sys_uuid, type attr_field, type md_object} from "src/platform/metadata/metadata";
 import {fieldAppliesToObject$, objectIsFolder$} from "./hierarchy";
 import {STORE_PATH, STR_conf_mode_$} from "src/platform/core/constants";
 
@@ -60,7 +60,7 @@ function compilePresentationPlan$(metadata$: PresentationMetadata$, template$?: 
         }
     } else {
         const hasDescription$ = !!fields$.description$
-        const isDocument$ = metadata$.codes_periodicity$ !== undefined
+        const isDocument$ = "prototype" in metadata$ && metadata$.prototype instanceof md_document
         for (const name$ in fields$) {
             const field$ = fields$[name$ as DollarKey]
             const included$ = typeof field$.included_in_representation$ === "boolean"
@@ -92,7 +92,9 @@ function renderPresentationPlan$(value$: md_object, plan$: readonly Presentation
     let result$ = ""
     for (const part$ of plan$) {
         if (!fieldAppliesToObject$(part$.field$ as attr_field, value$.metadata_$, objectIsFolder$(value$))) continue
-        const text$ = part$.field$.value_type$!.format_value_$((value$ as unknown as Record<string, unknown>)[part$.field$.name$])
+        const type$ = part$.field$.value_type$!
+        const raw$ = (value$ as unknown as Record<string, unknown>)[part$.field$.name$]
+        const text$ = type$ === sys_uuid && raw$ === sys_uuid.empty_value_$ ? "" : type$.format_value_$(raw$)
         if (!text$) {
             if (part$.optional$) continue
             return ""
@@ -134,7 +136,7 @@ export function implicitPresentationPartSettings$(
     metadata$: MetadataPresentationSource$ & {readonly codes_periodicity$?: unknown},
     fieldName$: string,
 ): PresentationTemplatePart$ {
-    if (metadata$.codes_periodicity$ !== undefined && fieldName$ in {code$: 1}) {
+    if ("prototype" in metadata$ && metadata$.prototype instanceof md_document && fieldName$ in {code$: 1}) {
         return {prefix$: `${objectPresentation$(metadata$)} `, suffix$: " dated ", optional$: 1}
     }
     return {optional$: 1}

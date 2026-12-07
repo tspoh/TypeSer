@@ -27,10 +27,9 @@ export type FormFieldAxisStyle$ = {
     readonly minWidth: number
     readonly maxWidth?: number
     readonly alignSelf?: "stretch"
-    readonly flex?: "0 0 auto"
-    readonly flexGrow?: number
-    readonly flexShrink?: number
-    readonly flexBasis?: number
+    readonly flexGrow: number
+    readonly flexShrink: number
+    readonly flexBasis: number | "auto"
 }
 
 export type FormFieldParentAxis$ = "horizontal" | "vertical"
@@ -118,6 +117,8 @@ export function formFieldAxisStyle$(width$: Pick<FormFieldWidthStages$, "stretch
         minWidth: width$.min_outer_css_pixels$,
         ...(width$.max_outer_css_pixels$ == null ? undefined : {maxWidth: width$.max_outer_css_pixels$}),
         alignSelf: width$.stretch$ ? "stretch" : undefined,
-        flex: "0 0 auto",
+        flexGrow: 0,
+        flexShrink: 0,
+        flexBasis: "auto",
     }
 }

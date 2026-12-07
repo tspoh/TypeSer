@@ -2,6 +2,17 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import {stripTypeScriptTypes} from "node:module";
 import {parse} from "@babel/parser";
+import {isSubtype$} from "../../platform/core/utils.ts";
+
+function declarationsFrom(file, names) {
+    const text = readFileSync(file, "utf8");
+    const declarations = parse(text, {sourceType: "module", plugins: ["typescript"]}).program.body.map(node => node.declaration ?? node);
+    return names.map(name => {
+        const match = declarations.find(node => node.id?.name === name || node.declarations?.some(d => d.id.name === name));
+        assert.ok(match, `Missing ${name} in ${file}`);
+        return text.slice(match.start, match.end);
+    });
+}
 
 function main$() {
     const source$ = readFileSync("src/platform/configurator/root-layout.tsx", "utf8");
@@ -14,20 +25,23 @@ function main$() {
     class md_string extends md_root {}
     class md_boolean extends md_root {}
     class md_scalar_ref_union extends md_root {}
-    class sys_integer extends md_number {}
+    class sys_integer extends md_number { static precision$ = 0 }
     class sys_string100 extends md_string {}
+    class sys_uuid extends md_string {}
     class sys_bool extends md_boolean {}
-    class Decimal$ extends md_number {}
+    class Decimal$ extends md_number { static digit_count$ = 10; static precision$ = 2 }
+    class IntegerCode$ extends md_number { static precision$ = 0 }
+    class DefaultIntegerCode$ extends md_number { static digit_count$ = 0; static precision$ = 15 }
     class CustomBoolean$ extends md_boolean {}
     class CharacteristicValues$ extends md_scalar_ref_union {}
     class md_memory_object extends md_root {}
     class md_persistent extends md_root {}
     class md_ref_union extends md_root {}
-    const classes$ = {md_persistent, md_ref_union, md_root, md_number, md_string, md_boolean, md_scalar_ref_union, sys_integer, sys_string100, sys_bool, md_memory_object};
+    const classes$ = {md_persistent, md_ref_union, md_root, md_number, md_string, md_boolean, md_scalar_ref_union, sys_integer, sys_string100, sys_uuid, sys_bool, md_memory_object};
     for (const name$ of ["md_catalog", "md_document", "md_characteristic_type_plan", "md_enum", "md_accumulation_register", "md_info_register", "md_independent_info_register", "md_turnover_register", "md_temporal", "sys_data_time", "sys_timestamp"])
         classes$[name$] = ["md_catalog", "md_document", "md_characteristic_type_plan", "md_enum"].includes(name$)
             ? class extends md_persistent {} : class extends md_root {};
-    md_root.children = {md_boolean, md_scalar_ref_union, sys_integer, sys_string100, sys_bool, Decimal$, CustomBoolean$};
+    md_root.children = {md_boolean, md_scalar_ref_union, sys_integer, sys_string100, sys_uuid, sys_bool, Decimal$, IntegerCode$, DefaultIntegerCode$, CustomBoolean$};
     class RuntimeAttrTable extends Array { constructor(rows$) { super(...rows$); } }
     class attr_standard { static adjust_value$(props$) { return Object.assign(new this(), props$); } }
     const addMetadataRow = (children$, md$) => {
@@ -35,9 +49,15 @@ function main$() {
         children$.push(row$);
         return row$;
     };
-    const dependencies$ = {...classes$, RuntimeAttrTable, attr_standard, standard: {}, addMetadataRow,
+    const dependencies$ = {...classes$, isSubtype$, RuntimeAttrTable, attr_standard, standard: {}, addMetadataRow,
         metadataDescription: name$ => name$, configuratorClassOwner: () => undefined};
-    const compile$ = stripTypeScriptTypes([source$.slice(rule$.start, rule$.end), ...bodies$.map(node$ => source$.slice(node$.start, node$.end))].join("\n"));
+    const validators$ = [
+        ...declarationsFrom("src/platform/metadata/recorder-register.ts", ["isValidRecorderType$", "recorderDocumentMembers$"]),
+        ...declarationsFrom("src/platform/core/format.ts", ["MAX_SAFE_NUMBER_DIGITS$"]),
+        ...declarationsFrom("src/platform/metadata/impl-metadata.ts", ["validateNumberQualifier$", "effectiveNumberQualifiers$"]),
+        ...declarationsFrom("src/platform/configurator/document-numbering.ts", ["numberingCodeType$"]),
+    ];
+    const compile$ = stripTypeScriptTypes([...validators$, source$.slice(rule$.start, rule$.end), ...bodies$.map(node$ => source$.slice(node$.start, node$.end))].join("\n"));
     const runtime$ = new Function(...Object.keys(dependencies$), compile$ + "\nreturn {standardAttributeRules, metadataTypeChoiceList, standardAttributeValueType, addStandardAttributes, reservedStandardAttributeName};")(...Object.values(dependencies$));
     const configuration$ = class extends md_root {};
     class Project$ extends classes$.md_catalog {}
@@ -52,14 +72,27 @@ function main$() {
     const ownerRule$ = find$("owner$", classes$.md_catalog);
     assert.deepEqual(new Set(choices$(ownerRule$)), new Set([Project$, Plan$, Document$, Status$, Site$, MixedOwners$]));
     assert.equal(runtime$.standardAttributeValueType(classes$.md_catalog, ownerRule$), null);
+    class OtherDocument$ extends classes$.md_document {}
+    class Recorders$ extends md_ref_union { static types_$ = [Document$, OtherDocument$]; }
+    class Empty$ extends md_ref_union { static types_$ = []; }
+    class Wildcard$ extends md_ref_union { static types_$ = [md_persistent]; }
+    MixedOwners$.types_$ = [Document$, Project$];
+    Object.assign(configuration$.children, {OtherDocument$, Recorders$, Empty$, Wildcard$});
+    for (const base$ of [classes$.md_info_register, classes$.md_accumulation_register, classes$.md_turnover_register]) {
+        const rule$ = find$("recorder$", base$);
+        assert.deepEqual(new Set(choices$(rule$)), new Set([Document$, OtherDocument$, Recorders$]));
+        assert.equal(rule$.typeFilter$(classes$.md_document), false);
+        assert.equal(rule$.typeFilter$(md_ref_union), false);
+    }
     for (const owner$ of [classes$.md_catalog, classes$.md_characteristic_type_plan]) {
+        assert.deepEqual(choices$(find$("description$", owner$)), [sys_string100]);
         const code$ = find$("code$", owner$);
-        assert.deepEqual(new Set(choices$(code$)), new Set([sys_integer, sys_string100]));
+        assert.deepEqual(new Set(choices$(code$)), new Set([sys_integer, sys_string100, IntegerCode$, DefaultIntegerCode$]));
         assert.equal(runtime$.standardAttributeValueType(owner$, code$), sys_integer);
         assert.equal(code$.typeFilter$(Decimal$), false, "Decimal catalog codes stay unavailable");
     }
     const documentCode$ = find$("code$", classes$.md_document);
-    assert.deepEqual(new Set(choices$(documentCode$)), new Set([sys_integer, sys_string100]));
+    assert.deepEqual(new Set(choices$(documentCode$)), new Set([sys_integer, sys_string100, IntegerCode$, DefaultIntegerCode$]));
     assert.equal(runtime$.standardAttributeValueType(classes$.md_document, documentCode$), sys_integer);
     assert.equal(documentCode$.optional, false);
     assert.equal(documentCode$.typeFilter$(Decimal$), false);

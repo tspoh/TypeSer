@@ -70,7 +70,7 @@ The application manager receives a capability map during sign-in. PostgreSQL sco
 | 32 | Post | |
 | 64 | Undo posting | |
 
-The defaults follow published metadata. A deletion mark requires the optional boolean standard field, permanent deletion is available for independent register records and objects with a BeforeDelete handler, and posting requires a document posting field. Recorder-owned registers support viewing. Hosted read-only policy also limits the projected actions.
+The defaults follow published metadata and row-level security. Without a permissive `SELECT` policy on a persistent table, `a_capability_can_read` returns `false`, clearing the View bit (`0`) and hiding the object from navigation. A deletion mark requires the optional boolean standard field, permanent deletion is available for independent register records and objects with a BeforeDelete handler, and posting requires a document posting field. Recorder-owned registers support viewing. Hosted read-only policy also limits the projected actions. [How RLS drives navigation and initial list access](sql-triggers-and-rls.md#how-rls-drives-navigation-and-initial-list-access)
 
 In the returned JSON, the optional `object_types` array lists the numeric type codes with an object-level policy. The manager checks those open forms when permissions change.
 

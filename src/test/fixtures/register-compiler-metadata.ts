@@ -1,14 +1,19 @@
 import {
     attr_dynamic_view, attr_ref, attr_scalar, attr_standard, md_accumulation_register,
     md_catalog, md_document, md_form, md_info_register, md_metadata, md_number, md_site,
-    md_turnover_register, sys_bool, sys_data_time, sys_info_register_field_kind,
+    md_turnover_register, md_persistent, md_ref_union, md_scalar_ref_union, sys_bool, sys_data_time, sys_info_register_field_kind,
     sys_info_register_periodicity, sys_integer, sys_number_mode, sys_register_boundary,
     sys_register_document_position, sys_string100, sys_timestamp, type Md_root,
 } from 'src/platform/metadata/metadata';
 import type {MdJsonInstance, MdModelClassSpec, SpecFields, SpecStaticValues, SpecValues} from 'src/platform/types/types';
 import type {Ref} from 'src/platform/runtime/impl-ref';
 import {initMetadata} from 'src/platform/metadata/metadata-init';
-import {md_dynamic_view, q_dynamic_list_key_type, q_dynamic_query_language} from 'src/platform/query/dynamic-view';
+import {isValidRecorderType$, normalizeRegisterBoundarySqlValues$, registerBoundarySqlValues$} from 'src/platform/metadata/recorder-register';
+import {relatedLists$} from 'src/platform/metadata/configuration-commands';
+import {projectConfiguratorUnionTypes} from 'src/platform/configurator/metadata-projection';
+import {validateConfigurationSave$} from 'src/platform/configurator/save-validation';
+import {valuesIncludingInherited} from 'src/platform/core/helpers';
+import {customQueryParameterWire$, md_dynamic_view, q_dynamic_list_key_type, q_dynamic_query_language} from 'src/platform/query/dynamic-view';
 import {q_parameter_use} from 'src/platform/query/query-metadata';
 import {qFieldPathIds$} from 'src/platform/query/dynamic-view-settings-context';
 import {predefinedGuid$} from 'src/platform/configurator/guid';
@@ -45,14 +50,16 @@ export function runRegisterCompilerFixture$(schema$: string, variant$ = 'positiv
     class configuration extends md_metadata {
         static spec_$: MdModelClassSpec<typeof configuration> = {
             staticFieldValues$: () => ({code$: 0, schema_name$: schema$, description$: 'Register compiler fixture'} as const satisfies SpecStaticValues<typeof configuration>),
-            children$: () => [rq_site, rq_item, rq_document, rq_quantity, rq_stock, rq_sales, rq_prices, rq_form, rq_nonperiodic],
+            children$: () => [rq_site, rq_item, rq_document, rq_quantity, rq_stock, rq_sales, rq_prices, rq_form, rq_nonperiodic,
+                ...(variant$ === 'polymorphic' ? [rq_receipt, rq_transfer, rq_recorders] : [])],
         };
     }
     class rq_site extends md_site {
         declare static readonly admin$: rq_site;
+        declare static readonly lab$: rq_site;
         static spec_$: MdModelClassSpec<typeof rq_site> = {
             staticFieldValues$: () => ({code$: 109, description$: 'Fixture sites'} as const satisfies SpecStaticValues<typeof rq_site>),
-            values$: () => ({admin$: {ref$: 1, description$: 'Admin'}} as const satisfies SpecValues<typeof rq_site>),
+            values$: () => ({admin$: {ref$: 1, description$: 'Admin'}, lab$: {ref$: 2, description$: 'Lab'}} as const satisfies SpecValues<typeof rq_site>),
         };
     }
     class rq_item extends md_catalog {
@@ -70,6 +77,22 @@ export function runRegisterCompilerFixture$(schema$: string, variant$ = 'positiv
             instanceFields$: () => ({code$: {role: attr_standard, type: sys_integer}, date$: {role: attr_standard, type: sys_data_time}} as const satisfies SpecFields<typeof rq_document>),
         };
     }
+    class rq_receipt extends md_document {
+        declare code$: number; declare date$: Date;
+        static spec_$ = {staticFieldValues$: () => ({code$: 110, description$: 'Fixture receipt'}),
+            instanceFields$: rq_document.spec_$.instanceFields$};
+    }
+    class rq_transfer extends md_document {
+        declare code$: number; declare date$: Date;
+        static spec_$ = {staticFieldValues$: () => ({code$: 111, description$: 'Outside recorder union'}),
+            instanceFields$: rq_document.spec_$.instanceFields$};
+    }
+    class rq_recorders extends md_ref_union {
+        declare static readonly types$: typeof rq_document | typeof rq_receipt;
+        static spec_$ = {staticFieldValues$: () => ({code$: 112, description$: 'Fixture documents'}),
+            types$: () => [rq_document, rq_receipt] as const};
+    }
+    const recorderType$ = variant$ === 'polymorphic' ? rq_recorders : rq_document;
     class rq_quantity extends md_number {
         static spec_$: MdModelClassSpec<typeof rq_quantity> = {
             staticFieldValues$: () => ({code$: 103, description$: 'Signed fixture quantity', digit_count$: 12, precision$: 3,
@@ -84,7 +107,7 @@ export function runRegisterCompilerFixture$(schema$: string, variant$ = 'positiv
             staticFieldValues$: () => ({code$: 104, description$: 'Fixture stock'} as const satisfies SpecStaticValues<typeof rq_stock>),
             instanceFields$: () => ({
                 active$: {role: attr_standard, type: sys_bool}, rn$: {role: attr_standard, type: sys_integer},
-                period$: {role: attr_standard, type: sys_timestamp}, recorder$: {role: attr_standard, type: rq_document},
+                period$: {role: attr_standard, type: sys_timestamp}, recorder$: {role: attr_standard, type: recorderType$},
                 is_debit$: {role: attr_standard, type: sys_bool},
                 item$: {role: attr_ref, type: rq_item, code$: 1, info_register_kind$: sys_info_register_field_kind.dimension$},
                 quantity$: {role: attr_scalar, type: rq_quantity, code$: 2, info_register_kind$: sys_info_register_field_kind.resource$},
@@ -98,7 +121,7 @@ export function runRegisterCompilerFixture$(schema$: string, variant$ = 'positiv
             staticFieldValues$: () => ({code$: 105, description$: 'Fixture sales'} as const satisfies SpecStaticValues<typeof rq_sales>),
             instanceFields$: () => ({
                 active$: {role: attr_standard, type: sys_bool}, rn$: {role: attr_standard, type: sys_integer},
-                period$: {role: attr_standard, type: sys_timestamp}, recorder$: {role: attr_standard, type: rq_document},
+                period$: {role: attr_standard, type: sys_timestamp}, recorder$: {role: attr_standard, type: recorderType$},
                 item$: {role: attr_ref, type: rq_item, code$: 1, info_register_kind$: sys_info_register_field_kind.dimension$},
                 quantity$: {role: attr_scalar, type: rq_quantity, code$: 2, info_register_kind$: sys_info_register_field_kind.resource$},
             } as const satisfies SpecFields<typeof rq_sales>),
@@ -111,7 +134,7 @@ export function runRegisterCompilerFixture$(schema$: string, variant$ = 'positiv
             staticFieldValues$: () => ({code$: 106, description$: 'Fixture prices', periodicity$: sys_info_register_periodicity.recorder_position$} as const satisfies SpecStaticValues<typeof rq_prices>),
             instanceFields$: () => ({
                 active$: {role: attr_standard, type: sys_bool}, rn$: {role: attr_standard, type: sys_integer},
-                period$: {role: attr_standard, type: sys_timestamp}, recorder$: {role: attr_standard, type: rq_document},
+                period$: {role: attr_standard, type: sys_timestamp}, recorder$: {role: attr_standard, type: recorderType$},
                 item$: {role: attr_ref, type: rq_item, code$: 1, info_register_kind$: sys_info_register_field_kind.dimension$},
                 quantity$: {role: attr_scalar, type: rq_quantity, code$: 2, info_register_kind$: sys_info_register_field_kind.resource$},
             } as const satisfies SpecFields<typeof rq_prices>),
@@ -122,7 +145,7 @@ export function runRegisterCompilerFixture$(schema$: string, variant$ = 'positiv
         static spec_$: MdModelClassSpec<typeof rq_nonperiodic> = {
             staticFieldValues$: () => ({code$: 108, description$: 'Nonperiodic fixture control', periodicity$: sys_info_register_periodicity.nonperiodic$} as const satisfies SpecStaticValues<typeof rq_nonperiodic>),
             instanceFields$: () => ({active$: {role: attr_standard, type: sys_bool}, rn$: {role: attr_standard, type: sys_integer},
-                recorder$: {role: attr_standard, type: rq_document},
+                recorder$: {role: attr_standard, type: recorderType$},
                 item$: {role: attr_ref, type: rq_item, code$: 1, info_register_kind$: sys_info_register_field_kind.dimension$},
             } as const satisfies SpecFields<typeof rq_nonperiodic>),
         };
@@ -135,7 +158,7 @@ export function runRegisterCompilerFixture$(schema$: string, variant$ = 'positiv
             instanceFields$: () => ({
                 balance$: {role: attr_dynamic_view, code$: 1, type: () => view$(9001,
                     variant$ === 'invalid-query' ? columns$ + 'AccumulationRegister.rq_stock.Balance(&missing) AS r' : balanceQuery$,
-                    [{name$: 'at', value_type$: variant$ === 'invalid-parameter' ? rq_quantity : sys_register_boundary}, {name$: 'item', value_type$: rq_item}])},
+                    [{name$: 'at', value_type$: variant$ === 'invalid-parameter' ? rq_stock : sys_register_boundary}, {name$: 'item', value_type$: rq_item}])},
                 turnovers$: {role: attr_dynamic_view, code$: 2, type: () => view$(9002, turnoverQuery$,
                     [{name$: 'begin', value_type$: sys_timestamp}, {name$: 'end', value_type$: sys_register_boundary}, {name$: 'item', value_type$: rq_item}])},
                 first$: {role: attr_dynamic_view, code$: 3, type: () => view$(9003, firstQuery$,
@@ -146,6 +169,14 @@ export function runRegisterCompilerFixture$(schema$: string, variant$ = 'positiv
         };
     }
     initMetadata(configuration, true);
+    const listView$ = md_dynamic_view.adjust_value$({data_parameters$: [{name$: 'quantities', value_type$: rq_quantity, value_list_allowed$: true}]});
+    const precise$ = 0.123456789;
+    listView$.set_parameter$('quantities', [precise$, 999999999999999]);
+    const values$ = [...listView$.parameters$.items$][0].value_list$;
+    assert$(JSON.stringify([...values$].map(row$ => customQueryParameterWire$(rq_quantity, row$.value$))) ===
+        JSON.stringify([[2, precise$], [2, 999999999999999]]), 'List wire preserves published number precision before PG admission');
+    listView$.set_parameter$('quantities', []);
+    assert$([...values$].length === 0, 'An empty parameter list replaces the previous values');
     const sources$: Parameters<typeof buildPostgresConfigurationPayload$>[2] = [];
     const payload$ = buildPostgresConfigurationPayload$(configuration, configuration.schema_name$, sources$).payload$;
     const classes$ = [configuration, rq_site, rq_item, rq_document, rq_quantity, rq_stock, rq_sales, rq_prices, rq_form, rq_nonperiodic];
@@ -162,7 +193,7 @@ export function runRegisterCompilerFixture$(schema$: string, variant$ = 'positiv
     }));
     const base$ = compileRegisterBaseFunctions$(schema$, types$);
     same$(base$, payload$.register_functions, 'Direct base API equals actual owning payload');
-    same$(base$.map(fn$ => fn$.name).sort(), ['balance', 'slice_first', 'slice_last', 'turnovers'], 'Four base operations; nonperiodic skipped');
+    same$(base$.map(fn$ => fn$.name).sort(), ['balance', 'balance_and_turnovers', 'slice_first', 'slice_last', 'turnovers', 'turnovers'], 'Legacy and stock base operations; nonperiodic skipped');
     const cases$: {id: string, source: string, parameters: RegisterQueryParameter$[], query: string,
         functions: ReturnType<typeof compileRegisterQuery$>['functions'], boundarySources: [string, string[]][]}[] = [];
     function parameter$(parameterName$: string, type$: Md_root): RegisterQueryParameter$ {
@@ -233,7 +264,7 @@ export function runRegisterCompilerFixture$(schema$: string, variant$ = 'positiv
     refuse$('unknown-parameter', negative$(columns$ + 'rq_stock.Balance(&missing)'), /Invalid boundary parameter/);
     refuse$('wrong-boundary-type', negative$(columns$ + 'rq_stock.Balance(&item)', [item$]), /Invalid boundary parameter/);
     refuse$('expression-boundary', negative$(columns$ + "rq_stock.Balance('2026-01-01')"), /must be a named parameter/);
-    refuse$('periodicity-year', negative$(columns$ + 'rq_sales.Turnovers(,,year)'), /Unsupported periodicity/);
+    refuse$('unsupported-periodicity', negative$(columns$ + 'rq_sales.Turnovers(,,fortnight)'), /Unsupported periodicity/);
     refuse$('parameter-periodicity', negative$(columns$ + 'rq_sales.Turnovers(,,&item)', [item$]), /Periodicity must be a literal/);
     refuse$('too-many-arguments', negative$(columns$ + 'rq_stock.Balance(,,,)' ), /Too many arguments/);
     refuse$('unclosed-call', negative$(columns$ + 'rq_stock.Balance('), /Unclosed register call/);
@@ -251,6 +282,49 @@ export function runRegisterCompilerFixture$(schema$: string, variant$ = 'positiv
         view_name: source$.view_name$, keys: [...source$.target$.key_fields$].map(field$ => qFieldPathIds$(field$)),
         parameters: [...source$.target$.data_parameters$].map(parameter$ => ({name: parameter$.name$, type: parameter$.value_type$?.name$, required: parameter$.use$.ref_guid_$ === q_parameter_use.always$.ref$.ref_guid_$})),
     }));
+    if (variant$ === 'polymorphic') {
+        const at$ = new Date('2040-01-02T12:00:00.123Z');
+        const documents$ = [rq_document, rq_receipt];
+        const registers$ = [rq_stock, rq_sales, rq_prices];
+        for (const doc$ of documents$) {
+            const ref$ = doc$.getRef$(predefinedGuid$(1, doc$.code$));
+            const boundary$ = sys_register_boundary.adjust_value$({period$: at$, recorder$: ref$.ref_guid_$, inclusive$: false}, configuration);
+            const position$ = sys_register_document_position.adjust_value$({period$: at$, recorder$: ref$.ref_guid_$}, configuration);
+            for (const reg$ of registers$) {
+                same$(registerBoundarySqlValues$(boundary$, reg$), {period$: at$.toISOString(), recorder$: ref$.ref_guid_$, inclusive$: false}, 'Member boundary ' + reg$.name$);
+                assert$(normalizeRegisterBoundarySqlValues$(position$, reg$, 'slice').recorder$ === ref$.ref_guid_$, 'Member position ' + reg$.name$);
+                assert$(relatedLists$(configuration, doc$).some(list$ => list$.type$ === reg$), 'Go to ' + reg$.name$);
+            }
+        }
+        assert$(!relatedLists$(configuration, rq_transfer).some(list$ => registers$.some(reg$ => reg$ === list$.type$)), 'No Go to for foreign document');
+        for (const ref$ of [rq_transfer.getRef$(predefinedGuid$(1,rq_transfer.code$)), rq_receipt.getRef$()]) {
+            const boundary$ = sys_register_boundary.adjust_value$({period$: at$, recorder$: ref$.ref_guid_$, inclusive$: true}, configuration);
+            refuse$('nonmember-or-empty-boundary', () => registerBoundarySqlValues$(boundary$, rq_stock), /document type|empty/);
+        }
+        const snapshot$ = {class$: rq_stock, fields$: valuesIncludingInherited(rq_stock.fields_$), values$: []};
+        for (const members$ of [[], [rq_document, rq_item], [md_persistent]]) {
+            projectConfiguratorUnionTypes(rq_recorders, members$);
+            assert$(!isValidRecorderType$(rq_recorders), 'Refuse invalid recorder union');
+            refuse$('invalid-union-save', () => validateConfigurationSave$([snapshot$]), /document-only/);
+        }
+        projectConfiguratorUnionTypes(rq_recorders, documents$);
+        validateConfigurationSave$([snapshot$]);
+        const labSite$ = rq_site.getRef$(rq_site.lab$.ref_guid_$);
+        rq_stock.sites$.addLast({value$: labSite$});
+        rq_document.sites$.addLast({value$: labSite$});
+        refuse$('missing-recorder-union-at-site', () => validateConfigurationSave$([snapshot$]), /site .* is missing rq_recorders/);
+        rq_recorders.sites$.addLast({value$: labSite$});
+        refuse$('missing-recorder-document-at-site', () => validateConfigurationSave$([snapshot$]), /site .* is missing rq_receipt/);
+        refuse$('missing-recorder-document-pg', () => buildPostgresConfigurationPayload$(configuration, schema$, sources$), /site .* is missing rq_receipt/);
+        rq_receipt.sites$.addLast({value$: labSite$});
+        validateConfigurationSave$([snapshot$]);
+        assert$([md_document, md_ref_union, md_scalar_ref_union, sys_integer].every(type$ => !isValidRecorderType$(type$)), 'Refuse base and scalar types');
+        const joined$ = add$('polymorphic-join', 'SELECT b.quantity$, t.quantity$, f.quantity$, l.quantity$ FROM rq_stock.Balance(&end) AS b ' +
+            'JOIN rq_sales.Turnovers(&begin, &end, none) AS t ON t.item$ = b.item$ ' +
+            'JOIN rq_prices.SliceFirst(&begin) AS f ON f.item$ = b.item$ JOIN rq_prices.SliceLast(&end) AS l ON l.item$ = b.item$',
+            [parameter$('begin',sys_register_boundary), parameter$('end',sys_register_boundary)]);
+        assert$(joined$.functions.length === 4 && joined$.functions.every(fn$ => fn$.sql.includes('NULL::"rq_recorders"')), 'Four joined virtual tables validate the recorder domain');
+    }
     return {schema: schema$, metadata: classes$.map(type$ => ({name: type$.name$, code: type$.code$, parent: type$.parent_$?.name$})),
         types: types$, payload: payload$, sources: sourceSummaries$, base: base$, cases: cases$, refusals: refusals$, checks: checks$};
 }

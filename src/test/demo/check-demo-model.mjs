@@ -17,6 +17,7 @@ async function main() {
     assert.equal(process.argv.length, 2, 'This source check accepts no arguments and never writes configuration sources');
     await fs.writeFile(entry, `
 import {initMetadata} from 'src/platform/metadata/metadata-init';
+import {checkUuidScalar$} from 'src/test/fixtures/check-uuid-scalar';
 import {md_trigger, md_independent_info_register, attr_standard, metadataFieldId$, sys_string100, sys_info_register_field_kind} from 'src/platform/metadata/metadata';
 import {qFieldPathIds$} from 'src/platform/query/dynamic-view-settings-context';
 import {checkListFieldRestrictions$} from 'src/test/demo/check-list-field-restrictions';
@@ -40,6 +41,7 @@ export function run$(confMode$: boolean) {
     const checks$: string[] = [];
     function expect$(condition$: unknown, message$: string) {if (!condition$) throw new Error(message$); checks$.push(message$);}
     initMetadata(configuration, confMode$, forms);
+    checkUuidScalar$(expect$);
     const grant$ = new RuntimeForm(demo_stock_access$form_object, {main$: demo_stock_access.create_new_$()});
     const grantRoot$ = grant$.jsx_$.props.content$;
     Reflect.construct(grantRoot$.type, [grantRoot$.props]).render();

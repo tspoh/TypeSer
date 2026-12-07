@@ -20,8 +20,21 @@ function isNullStdin() {
 }
 
 function isPidAlive(pid) {
-    try { process.kill(pid, 0); return true; }
+    try { process.kill(pid, 0); }
     catch (error) { return error.code !== 'ESRCH'; }
+    if (process.platform === 'linux') {
+        try {
+            const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+            const closeParen = stat.lastIndexOf(') ');
+            if (closeParen !== -1) {
+                const state = stat.slice(closeParen + 2).split(' ')[0];
+                if (state === 'Z' || state === 'X' || state === 'x') return false;
+            }
+        } catch (error) {
+            if (error.code === 'ENOENT') return false;
+        }
+    }
+    return true;
 }
 
 function matchesNpmCommand(commandLine, npmExecPath) {
@@ -33,77 +46,132 @@ function matchesNpmCommand(commandLine, npmExecPath) {
         || /(?:^|[\s"'/\\])npm(?:-cli\.js)?(?:$|[\s"'])/.test(lower);
 }
 
+const WRAPPER_PROCESS_NAMES = new Set([
+    'cmd.exe', 'powershell.exe', 'pwsh.exe', 'sh.exe', 'bash.exe', 'dash.exe', 'zsh.exe', 'node.exe',
+    'sh', 'bash', 'dash', 'zsh', 'pwsh', 'node',
+]);
+
 function findNpmAncestorPid(npmExecPath, signal) {
     if (process.platform === 'linux') {
         let cur = process.ppid;
+        let wrappersOnly = true;
         for (let depth = 0; depth < 6 && cur > 1; depth++) {
             try {
                 const cmdline = readFileSync(`/proc/${cur}/cmdline`, 'utf8').replaceAll('\0', ' ');
-                if (matchesNpmCommand(cmdline, npmExecPath)) return Promise.resolve(cur);
+                if (matchesNpmCommand(cmdline, npmExecPath)) return Promise.resolve({status: 'found', pid: cur});
                 const stat = readFileSync(`/proc/${cur}/stat`, 'utf8');
-                const rest = stat.slice(stat.lastIndexOf(') ') + 2).trim().split(/\s+/);
-                cur = Number(rest[1]);
-            } catch {
-                return Promise.resolve(null);
+                const openParen = stat.indexOf('(');
+                const closeParen = stat.lastIndexOf(') ');
+                const comm = openParen !== -1 && closeParen > openParen ? stat.slice(openParen + 1, closeParen).toLowerCase() : '';
+                if (!WRAPPER_PROCESS_NAMES.has(comm)) wrappersOnly = false;
+                const rest = stat.slice(closeParen + 2).trim().split(/\s+/);
+                const next = Number(rest[1]);
+                if (next === cur) break;
+                cur = next;
+            } catch (error) {
+                if (error.code === 'ENOENT' && wrappersOnly && !isPidAlive(cur)) return Promise.resolve({status: 'exited'});
+                return Promise.resolve({status: 'none'});
             }
         }
-        return Promise.resolve(null);
+        return Promise.resolve({status: 'none'});
     }
     if (process.platform === 'win32') {
+        const startPid = Number.isInteger(process.ppid) && process.ppid > 0 ? process.ppid : process.pid;
+        if (startPid !== process.pid && !isPidAlive(startPid)) return Promise.resolve({status: 'exited'});
         const systemRoot = process.env.SystemRoot;
-        if (!systemRoot) return Promise.resolve(null);
+        if (!systemRoot) return Promise.resolve({status: 'none'});
         const powershell = path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+        // Single System.Management WMI snapshot avoids loading CimCmdlets and per-hop CIM round-trips,
+        // and distinguishes a missing launcher/npm ancestor ("exited:") from an unrelated process tree.
         const script = [
-            '$cur = [int]$env:TYPESER_CHILD_PID',
+            '$cur = [int]$env:TYPESER_START_PID',
+            '$skipFirst = $env:TYPESER_SKIP_FIRST -eq "1"',
             '$target = $env:TYPESER_NPM_EXECPATH.ToLowerInvariant()',
+            '$targetBack = $target.Replace("/", "\\")',
             '$name = [IO.Path]::GetFileName($target)',
-            'for ($i = 0; $i -lt 6 -and $cur -gt 0; $i++) {',
-            '  $p = Get-CimInstance Win32_Process -Filter "ProcessId=$cur" -ErrorAction SilentlyContinue',
-            '  if (-not $p) { break }',
-            '  $next = [int]$p.ParentProcessId',
-            '  if ($i -gt 0) {',
-            '    $cmd = [string]$p.CommandLine',
-            '    $lower = $cmd.ToLowerInvariant()',
-            '    if ($lower.Contains($target) -or $lower.Contains($name) -or $lower.Contains("npm-cli.js")) {',
-            '      [Console]::Out.Write($p.ProcessId); exit 0',
-            '    }',
+            '$wrappers = @("cmd.exe","powershell.exe","pwsh.exe","sh.exe","bash.exe","dash.exe","zsh.exe","node.exe")',
+            '$searcher = [Management.ManagementObjectSearcher]::new("SELECT ProcessId, ParentProcessId, Name, CommandLine FROM Win32_Process")',
+            '$map = @{}',
+            'try {',
+            '  foreach ($proc in $searcher.Get()) {',
+            '    $map[[int]$proc["ProcessId"]] = @([int]$proc["ParentProcessId"], [string]$proc["Name"], [string]$proc["CommandLine"])',
+            '    $proc.Dispose()',
             '  }',
+            '} finally { $searcher.Dispose() }',
+            '$wrappersOnly = $true',
+            'for ($i = 0; $i -lt 6 -and $cur -gt 0; $i++) {',
+            '  if (-not $map.ContainsKey($cur)) {',
+            '    if ($wrappersOnly -and (-not $skipFirst -or $i -gt 0)) { [Console]::Out.Write("exited:" + $cur) }',
+            '    exit 0',
+            '  }',
+            '  $entry = $map[$cur]',
+            '  $next = $entry[0]',
+            '  $procName = $entry[1].ToLowerInvariant()',
+            '  if (-not $skipFirst -or $i -gt 0) {',
+            '    $lower = $entry[2].ToLowerInvariant()',
+            '    if ($lower.Contains($target) -or $lower.Contains($targetBack) -or $lower.Contains($name) -or $lower.Contains("npm-cli.js")) {',
+            '      [Console]::Out.Write("found:" + $cur); exit 0',
+            '    }',
+            '    if ($wrappers -notcontains $procName) { $wrappersOnly = $false }',
+            '  }',
+            '  if ($next -eq $cur) { break }',
             '  $cur = $next',
             '}',
         ].join('\n');
         return new Promise(resolve => {
-            execFile(powershell, ['-NoProfile', '-NonInteractive', '-Command', script], {
+            execFile(powershell, ['-NoProfile', '-NonInteractive', '-InputFormat', 'None', '-Command', script], {
                 windowsHide: true,
                 encoding: 'utf8',
                 signal,
-                env: {SystemRoot: systemRoot, TYPESER_CHILD_PID: String(process.pid), TYPESER_NPM_EXECPATH: npmExecPath},
+                env: {
+                    SystemRoot: systemRoot,
+                    TYPESER_START_PID: String(startPid),
+                    TYPESER_SKIP_FIRST: startPid === process.pid ? '1' : '0',
+                    TYPESER_NPM_EXECPATH: npmExecPath,
+                },
             }, (error, stdout) => {
-                if (error) { resolve(null); return; }
-                const pid = Number(stdout.trim());
-                resolve(Number.isInteger(pid) && pid > 0 && pid !== process.pid ? pid : null);
+                if (error) { resolve({status: 'none'}); return; }
+                const out = stdout.trim();
+                if (out.startsWith('found:')) {
+                    const pid = Number(out.slice(6));
+                    resolve(Number.isInteger(pid) && pid > 0 && pid !== process.pid ? {status: 'found', pid} : {status: 'none'});
+                    return;
+                }
+                if (out.startsWith('exited:')) {
+                    const pid = Number(out.slice(7));
+                    resolve(Number.isInteger(pid) && pid > 0 && pid !== process.pid ? {status: 'exited'} : {status: 'none'});
+                    return;
+                }
+                resolve({status: 'none'});
             });
         });
     }
     return new Promise(resolve => {
-        const walk = (cur, depth) => {
-            if (depth >= 6 || !Number.isInteger(cur) || cur <= 1 || signal.aborted) { resolve(null); return; }
+        const walk = (cur, depth, wrappersOnly) => {
+            if (depth >= 6 || !Number.isInteger(cur) || cur <= 1 || signal.aborted) { resolve({status: 'none'}); return; }
             execFile('ps', ['-o', 'ppid=,args=', '-p', String(cur)], {encoding: 'utf8', signal}, (error, stdout) => {
-                if (error) { resolve(null); return; }
+                if (error) {
+                    resolve(!signal.aborted && wrappersOnly && !isPidAlive(cur) ? {status: 'exited'} : {status: 'none'});
+                    return;
+                }
                 const line = stdout.trim();
                 const match = /^(\d+)\s+([\s\S]+)$/.exec(line);
-                if (!match) { resolve(null); return; }
-                if (matchesNpmCommand(match[2], npmExecPath)) { resolve(cur); return; }
-                walk(Number(match[1]), depth + 1);
+                if (!match) { resolve({status: 'none'}); return; }
+                if (matchesNpmCommand(match[2], npmExecPath)) { resolve({status: 'found', pid: cur}); return; }
+                const next = Number(match[1]);
+                if (next === cur) { resolve({status: 'none'}); return; }
+                const comm = path.basename(match[2].split(/\s+/)[0]).replace(/^-/, '').toLowerCase();
+                walk(next, depth + 1, wrappersOnly && WRAPPER_PROCESS_NAMES.has(comm));
             });
         };
-        walk(process.ppid, 0);
+        walk(process.ppid, 0, true);
     });
 }
 
 function watchNpmSession(onLost) {
     const npmExecPath = process.env.npm_execpath;
     const managedByNpm = Boolean(npmExecPath && (process.env.npm_lifecycle_event || process.env.npm_command));
-    if (!managedByNpm) return {dispose() {}};
+    if (!managedByNpm) return {ready: Promise.resolve(), dispose() {}};
     let disposed = false;
     let pollTimer;
     const lookupController = new AbortController();
@@ -118,19 +186,21 @@ function watchNpmSession(onLost) {
             process.stdin.resume();
         }
     }
-    findNpmAncestorPid(npmExecPath, lookupController.signal).then(npmPid => {
-        if (disposed || !npmPid) return;
-        if (!isPidAlive(npmPid)) { notify(); return; }
+    const ready = findNpmAncestorPid(npmExecPath, lookupController.signal).then(result => {
+        if (disposed || !result || result.status === 'none') return;
+        if (result.status === 'exited' || !isPidAlive(result.pid)) { notify(); return; }
+        const npmPid = result.pid;
         pollTimer = setInterval(() => {
             if (!isPidAlive(npmPid)) {
                 clearInterval(pollTimer);
                 pollTimer = undefined;
                 notify();
             }
-        }, 500);
+        }, 250);
         pollTimer.unref();
     }).catch(() => {});
     return {
+        ready,
         dispose() {
             disposed = true;
             lookupController.abort();
@@ -197,6 +267,9 @@ export async function developApplication(project) {
     process.once('SIGHUP', finish);
     try {
         sessionWatch = watchNpmSession(finish);
+        // Resolve the parent npm PID before starting PostgreSQL, Java, or Vite so a fast npm exit
+        // (especially under NUL stdin where there is no stdin EOF) cannot race ahead of ancestor lookup.
+        await Promise.race([sessionWatch.ready, stopped]);
         if (stopping) return;
         started = startDatabase(root, plan, databaseOwner);
         if (stopping) return;

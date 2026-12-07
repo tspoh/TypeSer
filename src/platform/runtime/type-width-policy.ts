@@ -1,4 +1,4 @@
-import {formatNumber$, parseNumberFormat$, formatTemporal$, isTemporalFormatAuto$, temporalKind$} from "src/platform/core/format"
+import {MAX_SAFE_NUMBER_DIGITS$, formatNumber$, parseNumberFormat$, formatTemporal$, isTemporalFormatAuto$, temporalKind$} from "src/platform/core/format"
 import {numberRuntimeQualifiers$} from "src/platform/metadata/impl-metadata"
 import {
     md_boolean,
@@ -160,7 +160,7 @@ function numberCandidates$(type$: Md_number): readonly TypeWidthCandidate$[] {
  * The rule is inferred from server responses; it was not recovered from client code.
  */
 export function numberQualifierLogicalWidth$(digitCount$: number, precision$: number, unsigned$: boolean): number {
-    if (!Number.isInteger(digitCount$) || digitCount$ < 1) throw new Error(`Invalid number digit count ${digitCount$}`)
+    if (!Number.isInteger(digitCount$) || digitCount$ < 1 || digitCount$ > MAX_SAFE_NUMBER_DIGITS$) throw new Error(`Invalid number digit count ${digitCount$}`)
     if (!Number.isInteger(precision$) || precision$ < 0 || precision$ > digitCount$) throw new Error(`Invalid number precision ${precision$}/${digitCount$}`)
     const integerDigits$ = Math.max(1, digitCount$ - precision$)
     const groupingSeparators$ = Math.floor((integerDigits$ - 1) / 3)

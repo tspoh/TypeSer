@@ -21,19 +21,12 @@ AS $$
 DECLARE
     dimensions text;
     keys jsonb;
-    locks integer[];
-    key_lock integer;
 BEGIN
-    IF NOT EXISTS (SELECT FROM a_type_map WHERE id IN ('3' || right(in_type_id,4), '4' || right(in_type_id,4))) THEN RETURN NULL; END IF;
     SELECT string_agg(format('%I', field_name), ', ' ORDER BY attnum) INTO dimensions
     FROM a_type_field_map WHERE owner_id = in_type_id AND field_typ = 'd';
-    EXECUTE format('SELECT jsonb_agg(to_jsonb(k)), array_agg(DISTINCT hash_record(k) ORDER BY hash_record(k)) '
-        'FROM (SELECT %1$s FROM %2$s UNION SELECT %1$s FROM %3$s) k',
-        coalesce(dimensions, 'true AS _singleton'), old_rel, stored_rel) INTO keys, locks;
-    IF keys IS NULL THEN RETURN NULL; END IF;
-    FOREACH key_lock IN ARRAY locks LOOP
-        PERFORM pg_advisory_xact_lock(hashtext(current_schema() || ':dimensions:' || in_type_id), key_lock);
-    END LOOP;
+    EXECUTE format('SELECT jsonb_agg(to_jsonb(k)) FROM (SELECT %1$s FROM %2$s UNION SELECT %1$s FROM %3$s) k',
+        coalesce(dimensions, 'true AS _singleton'), old_rel, stored_rel) INTO keys;
+    CALL a_lock_written_dimensions(in_type_id,keys);
     RETURN keys;
 END;
 $$ LANGUAGE plpgsql;
@@ -49,7 +42,8 @@ DROP PROCEDURE IF EXISTS a_call_json_info_register CASCADE;
 CREATE PROCEDURE a_call_json_info_register(
     IN ctx a_ctx, INOUT result a_result,
     IN in_type_id text, IN in_operation text, IN in_rows jsonb, IN in_filter jsonb,
-    INOUT out_data jsonb
+    INOUT out_data jsonb,
+    IN in_params jsonb DEFAULT NULL, IN in_load_mode boolean DEFAULT false
 ) AS
 $$
 DECLARE
@@ -103,6 +97,7 @@ BEGIN
     IF in_operation = 'read' AND in_rows <> '[]' OR in_operation <> 'read' AND in_filter <> '{}' THEN
         RAISE EXCEPTION 'Read accepts only a filter; write/delete accept only explicit records';
     END IF;
+    IF in_operation <> 'read' THEN EXECUTE format('LOCK TABLE %I.%I IN ROW EXCLUSIVE MODE',current_schema(),register_type.type_name); END IF;
     IF in_filter ? '-13' AND register_type.register_periodicity IS NOT NULL THEN
         in_filter := a_info_register_period_row(in_filter, register_type.register_periodicity);
     END IF;
@@ -186,13 +181,11 @@ BEGIN
     stored_rel := format('pg_temp.%I', stored_name)::regclass;
     EXECUTE format('INSERT INTO %s (%s) VALUES %s', candidate_rel,
             array_to_string(columns_sql, ', '), array_to_string(rows_sql, ', '));
-    IF register_type.register_periodicity IS NOT NULL THEN
-        -- A BeforeWrite handler may move an arbitrary key. Serialize just writers of those registers.
-        IF cardinality(register_type.before_write)>0 THEN
-            PERFORM pg_advisory_xact_lock(hashtext(current_schema()||':independent-write:'||in_type_id),0);
-        END IF;
-        PERFORM a_lock_independent_slice_keys(in_type_id,candidate_rel,candidate_rel);
+    -- A BeforeWrite handler may move an arbitrary key. Serialize just writers of those registers.
+    IF cardinality(register_type.before_write)>0 THEN
+        PERFORM pg_advisory_xact_lock(hashtext(current_schema()||':independent-write:'||in_type_id),0);
     END IF;
+    PERFORM a_lock_independent_slice_keys(in_type_id,candidate_rel,candidate_rel);
     IF in_operation = 'write' THEN
         EXECUTE format('INSERT INTO %s SELECT target.* FROM %I.%I target JOIN %s source ON %s FOR UPDATE OF target',
             old_rel, current_schema(), register_type.type_name, candidate_rel, array_to_string(matches_sql, ' AND '));
@@ -206,6 +199,9 @@ BEGIN
     failure_stage := 'BeforeWrite';
     before_ctx.operation := in_operation;
     before_ctx.type_id := in_type_id;
+    before_ctx.recorder := NULL;
+    before_ctx.params := in_params;
+    before_ctx.load_mode := coalesce(in_load_mode, false);
     before_ctx.old_data_rel := old_rel;
     before_ctx.candidate_data_rel := CASE WHEN in_operation = 'delete' THEN NULL ELSE candidate_rel END;
     before_ctx.original_keys := original_keys;
@@ -284,6 +280,9 @@ BEGIN
     failure_stage := 'OnWrite';
     on_ctx.operation := in_operation;
     on_ctx.type_id := in_type_id;
+    on_ctx.recorder := NULL;
+    on_ctx.params := in_params;
+    on_ctx.load_mode := coalesce(in_load_mode, false);
     on_ctx.old_data_rel := old_rel;
     on_ctx.stored_data_rel := stored_rel;
     on_ctx.original_keys := original_keys;
@@ -352,9 +351,20 @@ DROP FUNCTION IF EXISTS a_info_register_editor_key(text, jsonb) CASCADE;
 CREATE FUNCTION a_info_register_editor_key(in_type_id text, in_row jsonb)
 RETURNS jsonb AS
 $$
+DECLARE
+    key_columns text;
+    key_ids text[];
 BEGIN
-    -- Type maps are created by zz-finalize.sql, after runtime installation.
-    -- Resolve this lookup at invocation, including a clean schema bootstrap.
+    -- Decode and encode the dimensions with the storage codecs. The same key
+    -- can be derived from incoming wire values even after the row is deleted.
+    SELECT string_agg(format('%s AS %I',a_conf_json_value_sql('field',f.field_type_id,f.field_typ,in_row->f.field_id),
+               f.field_name),', ' ORDER BY f.attnum),array_agg(f.field_id) INTO key_columns,key_ids
+      FROM a_type_field_map f WHERE f.owner_id=in_type_id AND (f.field_typ='d' OR f.field_id='-13');
+    IF jsonb_typeof(in_row) IS DISTINCT FROM 'object' OR key_ids IS NULL OR NOT in_row ?& key_ids THEN
+        RAISE EXCEPTION 'Register operation requires one complete dimension key';
+    END IF;
+    EXECUTE format('SELECT %s FROM (SELECT %s) k',a_conf_full_json_expr(in_type_id,'k',false,0,true),key_columns)
+        INTO STRICT in_row;
     RETURN (SELECT coalesce(jsonb_object_agg(field.field_id,
         CASE
             WHEN field.field_type_typ='md_number' AND jsonb_typeof(in_row -> field.field_id) IN ('number','string')
@@ -437,6 +447,7 @@ BEGIN
         RETURN;
     END IF;
 
+    IF in_operation <> 'load' THEN EXECUTE format('LOCK TABLE %I.%I IN ROW EXCLUSIVE MODE',current_schema(),register_type.type_name); END IF;
     in_key := a_info_register_period_row(in_key, register_type.register_periodicity);
     FOR field IN SELECT * FROM a_type_field_map WHERE owner_id = in_type_id ORDER BY attnum LOOP
         field_ids := field_ids || field.field_id;
@@ -572,12 +583,10 @@ BEGIN
             array_to_string(columns_sql, ', '), array_to_string(relation_values_sql, ', '));
     END IF;
     EXECUTE format('SELECT coalesce(jsonb_agg(to_jsonb(r)), ''[]''::jsonb) FROM %s r', old_rel) INTO old_snapshot;
-    IF register_type.register_periodicity IS NOT NULL THEN
-        IF cardinality(register_type.before_write)>0 THEN
-            PERFORM pg_advisory_xact_lock(hashtext(current_schema()||':independent-write:'||in_type_id),0);
-        END IF;
-        PERFORM a_lock_independent_slice_keys(in_type_id,old_rel,candidate_rel);
+    IF cardinality(register_type.before_write)>0 THEN
+        PERFORM pg_advisory_xact_lock(hashtext(current_schema()||':independent-write:'||in_type_id),0);
     END IF;
+    PERFORM a_lock_independent_slice_keys(in_type_id,old_rel,candidate_rel);
     original_keys := jsonb_build_array(in_key);
 
     <<editor_write>>
@@ -585,6 +594,9 @@ BEGIN
         failure_stage := 'BeforeWrite';
         before_ctx.operation := in_operation;
         before_ctx.type_id := in_type_id;
+        before_ctx.recorder := NULL;
+        before_ctx.params := NULL;
+        before_ctx.load_mode := false;
         before_ctx.old_data_rel := old_rel;
         before_ctx.candidate_data_rel := CASE WHEN in_operation = 'delete' THEN NULL ELSE candidate_rel END;
         before_ctx.original_keys := original_keys;
@@ -624,7 +636,7 @@ BEGIN
             final_keys := '[]'::jsonb;
         END IF;
 
-        IF register_type.register_periodicity IS NOT NULL AND cardinality(register_type.before_write)>0 THEN
+        IF cardinality(register_type.before_write)>0 THEN
             PERFORM a_lock_independent_slice_keys(in_type_id,old_rel,candidate_rel);
         END IF;
         failure_stage := 'RLS DML';
@@ -668,6 +680,9 @@ BEGIN
         failure_stage := 'OnWrite';
         on_ctx.operation := in_operation;
         on_ctx.type_id := in_type_id;
+        on_ctx.recorder := NULL;
+        on_ctx.params := NULL;
+        on_ctx.load_mode := false;
         on_ctx.old_data_rel := old_rel;
         on_ctx.stored_data_rel := stored_rel;
         on_ctx.original_keys := original_keys;
@@ -691,6 +706,7 @@ BEGIN
             ELSE jsonb_build_object('rows', stored_json, 'expected', (stored_json -> 0)::text,
                 'key', a_info_register_editor_key(in_type_id, stored_json -> 0)) END;
     EXCEPTION
+        WHEN serialization_failure OR deadlock_detected THEN RAISE;
         WHEN unique_violation THEN
             CALL a_log_error(result.msg, result.failed, 'Register record key is already in use');
         WHEN insufficient_privilege THEN
@@ -711,7 +727,8 @@ BEGIN
     EXECUTE format('DROP TABLE IF EXISTS pg_temp.%I', old_name);
     EXECUTE format('DROP TABLE IF EXISTS pg_temp.%I', candidate_name);
     EXECUTE format('DROP TABLE IF EXISTS pg_temp.%I', stored_name);
-EXCEPTION WHEN others THEN
+EXCEPTION WHEN serialization_failure OR deadlock_detected THEN RAISE;
+WHEN others THEN
     out_data := jsonb_build_object('rows', '[]'::jsonb, 'expected', NULL, 'key', NULL);
     CALL a_log_debug(result.msg, ctx.is_debug,
         'Register editor failure at ' || failure_stage || ' (SQLSTATE ' || SQLSTATE || ')');
@@ -727,7 +744,8 @@ END;
 $$ LANGUAGE plpgsql;
 
 DROP PROCEDURE IF EXISTS a_call_save_info_register CASCADE;
-CREATE PROCEDURE a_call_save_info_register(IN ctx a_ctx, INOUT result a_result, INOUT data anyarray) AS
+CREATE PROCEDURE a_call_save_info_register(IN ctx a_ctx, INOUT result a_result, INOUT data anyarray,
+    IN in_params jsonb DEFAULT NULL, IN in_load_mode boolean DEFAULT false) AS
 $$
 DECLARE
     register_type record;
@@ -750,7 +768,7 @@ BEGIN
     output_expr := a_conf_full_json_expr(register_type.id, 'r', false);
     EXECUTE format('SELECT coalesce(jsonb_agg(%s ORDER BY ordinality), ''[]''::jsonb) FROM unnest($1) WITH ORDINALITY AS r', output_expr)
         INTO input_json USING data;
-    CALL a_call_json_info_register(ctx, result, register_type.id, 'write', input_json, '{}'::jsonb, output_json);
+    CALL a_call_json_info_register(ctx, result, register_type.id, 'write', input_json, '{}'::jsonb, output_json, in_params, in_load_mode);
     IF result.failed THEN RETURN; END IF;
     FOR row_json IN SELECT value FROM jsonb_array_elements(output_json) LOOP
         fields_sql := '{}';
@@ -762,3 +780,5 @@ BEGIN
     EXECUTE format('SELECT ARRAY[%s]::%I.%I[]', array_to_string(rows_sql, ', '), current_schema(), register_type.type_name) INTO data;
 END;
 $$ LANGUAGE plpgsql;
+REVOKE ALL ON PROCEDURE a_call_json_info_register(a_ctx,a_result,text,text,jsonb,jsonb,jsonb,jsonb,boolean),
+    a_call_save_info_register(a_ctx,a_result,anyarray,jsonb,boolean) FROM PUBLIC, r1_runtime;

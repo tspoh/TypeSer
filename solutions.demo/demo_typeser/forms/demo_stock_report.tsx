@@ -10,7 +10,7 @@ import type {DynamicViewResultRow} from "typeser/query/dynamic-view";
 import {md_dynamic_view, q_dynamic_query_language, dynamicViewFieldPaths$} from "typeser/query/dynamic-view";
 import {sys_ui_f_dynamic_view} from "src/platform/query/dynamic-view-ui";
 import {q_comparison, q_conditional_appearance, q_order, q_sort_direction} from "src/platform/query/query-metadata";
-import {ui_enum_table_representation, ui_enum_table_selection_mode} from "src/platform/ui/model/ui-enums";
+import {ui_enum_fixing_in_table, ui_enum_table_representation, ui_enum_table_selection_mode, ui_enum_tooltip_representation} from "src/platform/ui/model/ui-enums";
 import {sys_ui_f_button, sys_ui_f_field, sys_ui_f_field_input, sys_ui_f_field_label, sys_ui_f_group_command_bar} from "src/platform/ui/model/ui-items";
 import {Decoration} from "typeser/ui/decoration";
 /*MD>>*/
@@ -117,13 +117,15 @@ function FormJSX(form$: FForm<Form>) {
             await printStock$(form$, rows$, warehouse$.description$, sku_stock_template)
     }, "Print SKU stock")
     return <Form$ title$="SKU stock" auto_title$={false}>
-        <Warehouse$ title$="Warehouse" data_path$={path_$.warehouse$}/>
+        <Warehouse$ title$="Warehouse" data_path$={path_$.warehouse$} input_hint$="Type warehouse name or code (NTH, STH…)"
+            extended_tooltip$="Supports multi-word prefix search by warehouse name or document prefix code."
+            tooltip_representation$={ui_enum_tooltip_representation.button$}/>
         <Commands$ command_source$={Rows$} auto_fill$><Print$ command$={formCommand$("Print SKU stock", print$)}/></Commands$>
         <Guide$ markdown$ title$={"Choose a warehouse to see its current stock. Posting a document updates the total for each warehouse and SKU. This list reads those totals through `demo_sku_stock.balance(, warehouse$ = &warehouse)`.\n\nA highlighted **Stock** value is below the latest posted **Minimum stock** for this warehouse. An empty minimum means no limit has been set. Open **All actions → Configure list… → Conditional appearance** to inspect the comparison and its style.\n\nDouble-click a SKU to open its card or use **Create** to add one. **Print SKU stock** includes items in collapsed folders."}/>
         <Message$ title$="Select a warehouse."/>
         <Rows$ selection_mode$={ui_enum_table_selection_mode.single_row$} title$="SKU stock" data_path$={path_$.rows$} class_name$={styles.entries} representation$={ui_enum_table_representation.tree$} initial_tree_view_level$={form$.parameters$.row_url_$ || form$.parameters$.row$ ? 0 : 1}>
-            <Sku$ title$="SKU" data_path$={Rows$.rowPath_$.description$}/>
-            <Stock$ title$="Stock" data_path$={Rows$.rowPath_$.quantity$} custom_table_cell$={(use$, row$: DynamicViewResultRow<ReturnType<typeof rows$>>) => {
+            <Sku$ title$="SKU" data_path$={Rows$.rowPath_$.description$} fixing_in_table$={ui_enum_fixing_in_table.left$}/>
+            <Stock$ title$="Stock" data_path$={Rows$.rowPath_$.quantity$} mark_negatives$ custom_table_cell$={(use$, row$: DynamicViewResultRow<ReturnType<typeof rows$>>) => {
                 const [folder$, quantity$] = use$(row$.is_group$, row$.quantity$)
                 return folder$ || quantity$ == null ? "" : quantity$.toLocaleString("en-US", {maximumFractionDigits: 3})
             }}/>

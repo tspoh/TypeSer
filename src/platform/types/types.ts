@@ -243,4 +243,14 @@ type MdListFieldSpec<Field> = Field extends object ? {readonly role: Attr_type_l
 type MdTableFieldSpec<Field> = Field extends object ? {readonly role: Attr_table, readonly type: Md_root} : never
 type MdTreeFieldSpec<Field> = Field extends object ? {readonly role: Attr_tree, readonly type: Md_root} : never
 
-export type {attr_type_list_wrapper} from "src/platform/metadata/tree-wrappers"
+export type {
+    attr_list_wrapper,
+    attr_table_wrapper,
+    attr_tree_wrapper,
+    attr_type_list_wrapper,
+    Attr_list_item,
+    Attr_list_value,
+    Attr_list_wrapper,
+    Attr_table_wrapper,
+    Attr_tree_wrapper,
+} from "src/platform/metadata/tree-wrappers"

@@ -31,6 +31,8 @@ import {demo_feat_ui_reactive} from "./forms/demo_feat_ui_reactive";
 import {demo_feat_ui_text} from "./forms/demo_feat_ui_text";
 import {demo_feat_work_entry$form_object} from "./forms/demo_feat_work_entry$form_object";
 import {demo_feat_work_turnovers} from "./forms/demo_feat_work_turnovers";
+import {demo_feat_stock_turnovers} from "./forms/demo_feat_stock_turnovers";
+import {demo_feat_erp_controls} from "./forms/demo_feat_erp_controls";
 
 export const forms = [
     demo_stock_report,
@@ -43,6 +45,7 @@ export const forms = [
     demo_feat_index,
     demo_feat_print,
     demo_feat_work_turnovers,
+    demo_feat_stock_turnovers,
     demo_feat_dashboard,
     demo_feat_grouping,
     demo_feat_link_text_view,
@@ -55,6 +58,7 @@ export const forms = [
     demo_feat_ui_lists,
     demo_feat_ui_text,
     demo_feat_ui_reactive,
+    demo_feat_erp_controls,
     demo_feat_link_map,
     demo_owned_attachments,
     demo_home,

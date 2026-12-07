@@ -29,6 +29,24 @@ npm run start-all
 
 The first command lists the selected dev entries and their ports. The second launches their Vite servers. With the bundled registry, the Warehouse workspace opens on port 15321, its configurator on 15301 and sign-in on 15311. Stop the frontend runner in its terminal and the Java process in the IDE.
 
+### Development ports, origins and site projections
+
+Each registered dev entry in `typeser-apps.json` allocates local ports from its `entryPointId` (`base`):
+
+| Port or origin | Role |
+| --- | --- |
+| `127.0.0.1:<base>` | Internal Vite dev server for that entry point. |
+| `http://localhost:<base + 1>` | Java dev proxy — open this URL in the browser. It proxies frontend modules to Vite and serves `/api/*`, authentication and DBA endpoints. |
+| `http://localhost:<base + 2>` | Local Java published-bundle origin (allocated for non-`dba` entries to test a locally published static bundle). |
+| `http://localhost:<authoringPort>` | Java root endpoint (for example `15002` in the bundled dev registry), serving `GET /api/health-status`. |
+| Registered HTTPS `origin` | Hosted/deployed runtime origin fronted by the reverse proxy, serving the published static bundle without Vite. |
+
+Keep two operational boundaries in mind while developing:
+
+- **Canonical Configurator (`dba`) vs generated sites (`sites/<site>/`):** The `dba` entry loads canonical `md.tsx` and `md-forms.tsx`. Multi-site application entries (such as `demo_typeser.app` or `demo_typeser.warehouse`) load their generated projections under `sites/<site>/` and require **Save Sites** after canonical edits.
+- **SQL metadata publication vs frontend build and publication:** `Save to PG` publishes database types, tables, triggers and RLS policies (advancing `pg`). In a consumer project, `npm run build` (`typeser build <application-key>`) only compiles local static browser assets into `dist` and does not upload a bundle or change server `js` / `jsPg` versions (the installed `typeser` CLI has no `publish` command). Site bundle publication runs from the platform checkout with `node scripts/typeser.mjs publish <environment> <application>`, which executes a fresh Vite build for the target environment (`TYPESER_PUBLISH=1`), uploads that build's output and advances `js` and `jsPg`. See [Git revisions for a site publication](#git-revisions-for-a-site-publication). Neither database publication nor frontend publication replaces the other.
+- **Clean shutdown (including Windows):** In a consumer project running `npm run dev` (`typeser dev`), stop the session with `q` + Enter (or `Ctrl+C`) so the launcher stops the Vite servers, Java host and project-managed PostgreSQL cluster cleanly and frees all ports.
+
 ## Add a configuration
 
 In a consumer project use the configuration directory created by the initializer. Change the files there and keep them in your application repository. To connect the packaged Warehouse sites without copying them, choose **Include the TypeSer demo (demo_typeser)?** during setup. For source layout and site registration see [First application](getting-started.md) and [Source authoring](source-authoring.md).
@@ -46,7 +64,9 @@ After updating the platform, restart the Java host. Regenerate sites when the fo
 | Database bootstrap stops | Read the PostgreSQL error and check the login's schema permissions and its ability to assume `r1_runtime`. |
 | Java reports a database mismatch | Compare the database in the selected environment with the JDBC URL in this checkout's `secrets/dev-secrets.json`. A valid existing settings file is reused. |
 | A site port is occupied | Inspect the dev routes and stop the earlier launcher or IDE run that owns that port. |
-| Save to PG or Save Sites is disabled | Finish **Save to TS** and reload a clean metadata tree before continuing. |
+| Save to PG or Save Sites is disabled or fails with a clean-tree error | Finish **Save to TS** and reload a clean metadata tree before continuing. See [Clean-tree and save diagnostics](source-authoring.md#clean-tree-and-save-diagnostics). |
+| Vite `import-analysis` error overlay stays stuck after adding a file | Always create and save a new `.ts`, `.tsx`, `.sql` or `.css` file **before** adding its import to `md.tsx` or `md-forms.tsx`. If the wrong order leaves a stale `import-analysis` overlay even after the file exists, restart the dev runner cleanly (`q` + Enter, then re-run `npm run dev` or `npm run start-all`). Do **not** set `server.hmr.overlay = false` to mask missing files. |
+| Operation fails with `Unknown DB Error` | Enable `a_auth_user.debug` temporarily for your local account and inspect the `d:` diagnostic messages. See [Diagnosing database errors](sql-triggers-and-rls.md#diagnosing-database-errors). |
 
 ## Git revisions for a site publication
 
@@ -54,7 +74,12 @@ Commit the platform and the selected configuration before running `node scripts/
 
 Each published bundle includes `/.well-known/typeser-source-revision`. Its ASCII contents are the platform commit or, for a separate solutions repository, `<platform-commit>+<solutions-commit>`. The publisher checks the selected sources and their commits again before upload. The application's HTTP routing handles `/.well-known/` and can return 404 for this bundle file.
 
-Verify a hosted release with `GET /api/health-status` on the environment's Java root. For each published site, look up its entry point ID under `apps`. A ready bundle has `ready: true`, matching `pg` and `jsPg`, and the released platform commit in `gitSha`. A separately versioned solution also has `solutionGitSha` after publication with both revisions. [Health response](../src/java/p/root/ControllerHealthStatus.java)
+Verify a release or local host with `GET /api/health-status` on the environment's Java root. Look up the exact `entryPointId` of the site you changed under `apps`:
+
+- **Hosted / deployed bundle:** Expect `ready: true`, a positive `js` bundle version, `pg` matching `jsPg`, and the released platform commit in `gitSha` (plus `solutionGitSha` for a separately versioned solution).
+- **Local development mode (application sites):** When the browser uses the live Vite dev proxy (`port + 1`) and no static bundle has been published for that application site, `js: "0"`, `jsPg: "0"` and `ready: false` are expected and compatible with a working dev site. Expect `pg: "0"` before the first successful `Save to PG` (when publication tables or version rows do not yet exist in the schema) and `pg > 0` after `Save to PG`.
+- **Local development mode (`dba` and `auth` entry points):** Because `dba` and `auth` have no published-bundle gate, expect `js: null`, `jsPg: null` and `ready: null`, with `pg: "0"` before the first `Save to PG` and `pg > 0` after `Save to PG`.
+- **Check the exact target:** Always inspect the `apps` entry and browser URL matching the specific schema and site you modified rather than another schema or sibling site. [Health response](../src/java/p/root/ControllerHealthStatus.java)
 
 For the local blank template, run `node src/test/launcher/check-empty-publication.mjs` after committing the selected sources and preparing the schema. This acceptance test builds and publishes `empty_template.app` to the loopback Java host in the dev registry. It verifies the reported version and opens the published Home in Chromium. For an installation that requires sign-in, the test accepts a one-time browser bootstrap for the bundle origin through `TYPESER_TEST_AUTH_BOOTSTRAP`.
 

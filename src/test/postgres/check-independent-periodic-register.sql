@@ -137,7 +137,8 @@ BEGIN
     END;
     BEGIN
         PERFORM a_register_decode_query_boundary('135e8','slice','boundary',
-            '{"1":"2038-04-17T12:00:00Z","2":"00000000-0000-0000-0000-000000000001","3":true}'::jsonb);
+            jsonb_build_object('1','2038-04-17T12:00:00Z','2',
+                (SELECT a_uuid_v7(right(id,4)) FROM a_type_map WHERE typ='md_document' AND t_typ='t' ORDER BY id LIMIT 1), '3',true));
         RAISE EXCEPTION 'Boundary recorder was accepted';
     EXCEPTION WHEN raise_exception THEN
         IF SQLERRM NOT LIKE '%no recorder%' THEN RAISE; END IF;
@@ -176,6 +177,7 @@ CREATE OR REPLACE FUNCTION a_register_before_write_trigger_dispatch(in_trigger_n
     in_result a_result, in_write_ctx a_register_before_write_ctx) RETURNS a_result LANGUAGE plpgsql AS $$
 DECLARE mode text := current_setting('test.ipr_hook',true); nested a_result; ignored jsonb;
 BEGIN
+    ASSERT in_write_ctx.recorder IS NULL AND in_write_ctx.params IS NULL AND in_write_ctx.load_mode IS FALSE;
     INSERT INTO pg_temp.ipr_events VALUES ('before',in_write_ctx.operation,in_write_ctx.original_keys,NULL);
     IF mode = 'recurse' THEN
         nested.failed := false;
@@ -193,6 +195,7 @@ END $$;
 CREATE OR REPLACE FUNCTION a_register_on_write_trigger_dispatch(in_trigger_name text, in_ctx a_ctx,
     in_result a_result, in_write_ctx a_register_on_write_ctx) RETURNS a_result LANGUAGE plpgsql AS $$
 BEGIN
+    ASSERT in_write_ctx.recorder IS NULL AND in_write_ctx.params IS NULL AND in_write_ctx.load_mode IS FALSE;
     INSERT INTO pg_temp.ipr_events VALUES ('after',in_write_ctx.operation,in_write_ctx.original_keys,in_write_ctx.final_keys);
     IF current_setting('test.ipr_hook',true)='move' AND NOT EXISTS
         (SELECT FROM ipr_day$slice_last WHERE item$='hook' AND period$='2038-07-03') THEN

@@ -16,6 +16,7 @@ BEGIN
         WHEN 'object.request.views' THEN RETURN '3';
         WHEN 'object.request.creation_key' THEN RETURN '4';
         WHEN 'object.request.characteristics' THEN RETURN '5';
+        WHEN 'object.request.params' THEN RETURN '6';
         WHEN 'object.response.data' THEN RETURN '1';
         WHEN 'object.response.refs' THEN RETURN '2';
         WHEN 'object.response.capabilities' THEN RETURN '4';
@@ -511,6 +512,45 @@ END;
 $$ LANGUAGE plpgsql STABLE;
 
 DROP PROCEDURE IF EXISTS a_www_require_type_site CASCADE;
+CREATE OR REPLACE FUNCTION a_view_parameter_value(in_id text, wire jsonb, is_list boolean) RETURNS text
+LANGUAGE plpgsql STABLE AS $parameter$
+DECLARE
+    t record;
+    atom jsonb;
+    atoms jsonb;
+    expected_tag integer;
+    expected_json_type text;
+    elements text[] := '{}';
+    decoded text;
+BEGIN
+    SELECT * INTO STRICT t FROM a_type_map WHERE id=in_id AND t_typ IN ('d','f','u') AND typ<>'md_blob';
+    IF is_list THEN
+        IF jsonb_typeof(wire) IS DISTINCT FROM 'object' OR wire - ARRAY['kind','value'] <> '{}'
+           OR wire->>'kind' IS DISTINCT FROM 'list' OR jsonb_typeof(wire->'value') IS DISTINCT FROM 'array' THEN
+            RAISE EXCEPTION 'Custom-query list parameter is malformed';
+        END IF;
+        atoms := wire->'value';
+    ELSE atoms := jsonb_build_array(wire);
+    END IF;
+    expected_tag := CASE WHEN t.t_typ IN ('f','u') THEN 0 WHEN t.typ='md_boolean' THEN 1
+        WHEN t.typ='md_number' THEN 2 WHEN t.typ='md_string' THEN 3 ELSE 4 END;
+    expected_json_type := CASE expected_tag WHEN 1 THEN 'boolean' WHEN 2 THEN 'number' ELSE 'string' END;
+    FOR atom IN SELECT value FROM jsonb_array_elements(atoms) LOOP
+        IF jsonb_typeof(atom) IS DISTINCT FROM 'array' OR jsonb_array_length(atom) <> 2
+           OR atom->0 IS DISTINCT FROM to_jsonb(expected_tag)
+           OR (CASE WHEN expected_tag=1 THEN NOT (atom->1 IN ('0','1','true','false')) ELSE jsonb_typeof(atom->1) IS DISTINCT FROM expected_json_type END) THEN
+            RAISE EXCEPTION 'Custom-query parameter has the wrong published type: %',t.type_name;
+        END IF;
+        EXECUTE format('SELECT (%s)::text',a_conf_json_value_sql('field',t.id,'a',CASE WHEN expected_tag=1 THEN to_jsonb(atom->1 IN ('true','1')) ELSE atom->1 END)) INTO decoded;
+        elements := array_append(elements,decoded);
+    END LOOP;
+    IF NOT is_list THEN RETURN elements[1]; END IF;
+    EXECUTE format('SELECT ($1::%I.%I[])::text',
+        CASE WHEN t.typ::text='md_shared_scalar' THEN 'app' ELSE current_schema() END,t.type_name) INTO decoded USING elements;
+    RETURN decoded;
+END $parameter$;
+REVOKE ALL ON FUNCTION a_view_parameter_value(text,jsonb,boolean) FROM PUBLIC,r1_runtime;
+
 CREATE PROCEDURE a_www_require_type_site(
     IN ctx a_ctx,
     INOUT result a_result,
@@ -649,6 +689,11 @@ DECLARE
     v_fixed_part_json jsonb;
     v_published_nonnull_columns text[] := '{}';
     v_has_register_functions boolean := false;
+    v_interval_key text;
+    v_interval_columns text[];
+    v_interval_filters text[];
+    v_interval_field record;
+    v_interval_grain text;
     v_parent_is_not_null boolean := false;
     v_defer_page_payload boolean := false;
     v_base_payload_sql text := '';
@@ -682,6 +727,7 @@ DECLARE
     v_branch_retention_expr text := 'false';
     v_retained_rows jsonb := '[]'::jsonb;
     v_focus_ref uuid;
+    v_focus_match text;
     v_focus_sql text;
     v_focus_parts text := '';
     v_focus_path jsonb;
@@ -765,14 +811,15 @@ BEGIN
            OR jsonb_typeof(v_branch -> '1') IS DISTINCT FROM 'number'
            OR v_branch ->> '1' NOT IN ('1', '2')
            OR jsonb_typeof(v_branch -> '2') IS DISTINCT FROM 'array'
-           OR (v_branch ? '4' AND (jsonb_typeof(v_branch -> '4') NOT IN ('string', 'null')
+           OR (v_branch ? '4' AND (jsonb_typeof(v_branch -> '4') NOT IN ('string', 'null', 'array')
+               OR (jsonb_typeof(v_branch -> '4') = 'array' AND v_branch ->> '1' <> '2')
                OR in_json ? '6')) THEN
             RAISE EXCEPTION 'Invalid Dynamic View branch request';
         END IF;
         v_branch_mode := (v_branch ->> '1')::integer;
         IF v_branch ? '7' THEN
             IF NOT v_branch ?& ARRAY['4','5','6']
-               OR jsonb_typeof(v_branch -> '4') IS DISTINCT FROM 'string'
+               OR jsonb_typeof(v_branch -> '4') NOT IN ('string', 'array')
                OR jsonb_typeof(v_branch -> '7') IS DISTINCT FROM 'number'
                OR (v_branch ->> '7') !~ '^[0-9]+$'
                OR (v_branch ->> '7')::numeric NOT BETWEEN 1 AND 1000
@@ -1036,7 +1083,8 @@ BEGIN
         END IF;
         IF v_source_kind = 'register_virtual' THEN
             IF NOT v_custom_query OR v_main_type_id IS NOT NULL OR
-                NOT EXISTS (SELECT 1 FROM a_type_map result_type
+                v_published_source_sql IS NOT NULL AND NOT EXISTS (SELECT FROM pg_class c WHERE c.oid=v_source_relation_oid AND c.relkind='v' AND c.reloptions @> ARRAY['security_invoker=true'] AND obj_description(c.oid,'pg_class')='R1 custom Dynamic View '||v_view_ref::text) OR
+                v_published_source_sql IS NULL AND NOT EXISTS (SELECT 1 FROM a_type_map result_type
                     WHERE result_type.id = v_register_result_type_id
                       AND result_type.class_oid = v_source_relation_oid
                       AND result_type.t_typ = 't' AND result_type.pg_object_kind = 'table') THEN
@@ -1092,8 +1140,8 @@ BEGIN
                     RAISE EXCEPTION 'Turnover periodicity needs its published typed value';
                 END IF;
                 v_virtual_parameters := jsonb_set(v_virtual_parameters, ARRAY['periodicity'],
-                    to_jsonb((ARRAY['none', 'day', 'month'])[
-                        a_list_enum(v_virtual_parameter -> 1 -> 'value', -1336, ARRAY[0,1,2]) + 1]));
+                    to_jsonb((ARRAY['none','day','month','second','minute','hour','week','ten_days','quarter','half_year','year','recorder','auto'])[
+                        a_list_enum(v_virtual_parameter -> 1 -> 'value', -1336, ARRAY[0,1,2,3,4,5,6,7,8,9,10,11,12]) + 1]));
             ELSE
                 v_virtual_parameters := jsonb_set(v_virtual_parameters, ARRAY[v_virtual_parameter_name], v_virtual_parameter -> 1);
             END IF;
@@ -1102,12 +1150,31 @@ BEGIN
             WHERE declared ->> 'required' = 'true' AND declared ->> 'name' <> ALL(v_virtual_seen_names)) THEN
             RAISE EXCEPTION 'Register virtual source lacks a required parameter';
         END IF;
-        SELECT plan.out_sql, plan.out_bindings INTO v_virtual_plan_sql, v_virtual_plan_bindings
-          FROM a_register_virtual_source_plan(v_register_result_type_id, v_register_operation,
-              v_virtual_parameters, 'source') AS plan;
-        v_request_bindings := v_virtual_plan_bindings;
-        v_source_from_sql := format('(SELECT (virtual_row.record_value).* FROM (%s) AS virtual_row) AS r',
-            v_virtual_plan_sql);
+        IF v_published_source_sql IS NOT NULL THEN
+            v_interval_key := coalesce(v_virtual_parameters->>'periodicity','none');
+            FOREACH v_virtual_parameter_name IN ARRAY ARRAY['begin','end'] LOOP
+                IF v_virtual_parameters ? v_virtual_parameter_name THEN
+                    SELECT * INTO STRICT v_custom_parameter_type FROM a_register_decode_query_boundary(v_register_source_type_id,'turnovers',
+                        v_virtual_parameters->v_virtual_parameter_name->>'kind',v_virtual_parameters->v_virtual_parameter_name->'value');
+                    v_request_bindings := jsonb_set(v_request_bindings,ARRAY[v_virtual_parameter_name],to_jsonb(
+                        ROW(v_custom_parameter_type.out_period,v_custom_parameter_type.out_recorder,v_custom_parameter_type.out_inclusive)::sys_register_boundary::text));
+                END IF;
+            END LOOP;
+            v_interval_filters := '{}';
+            FOR v_interval_field IN SELECT e.key,e.value,f.field_name,f.field_type_id,f.field_typ FROM jsonb_each(v_virtual_parameters->'filter') e
+                LEFT JOIN a_type_field_map f ON f.owner_id=v_register_source_type_id AND f.field_id=e.key AND f.field_typ='d' LOOP
+                IF v_interval_field.field_name IS NULL THEN RAISE EXCEPTION 'Turnover filters require dimensions'; END IF;
+                v_interval_filters := array_append(v_interval_filters,a_register_filter_predicate('r',v_interval_field.field_name,
+                    v_interval_field.field_type_id,v_interval_field.field_typ,v_interval_field.value));
+            END LOOP;
+        ELSE
+            SELECT plan.out_sql, plan.out_bindings INTO v_virtual_plan_sql, v_virtual_plan_bindings
+              FROM a_register_virtual_source_plan(v_register_result_type_id, v_register_operation,
+                  v_virtual_parameters, 'source') AS plan;
+            v_request_bindings := v_virtual_plan_bindings;
+            v_source_from_sql := format('(SELECT (virtual_row.record_value).* FROM (%s) AS virtual_row) AS r',
+                v_virtual_plan_sql);
+        END IF;
     ELSIF v_source_kind = 'view' AND jsonb_array_length(v_parameter_schema) > 0 THEN
         IF v_published_source_sql IS NULL OR
            jsonb_typeof(coalesce(in_json -> '8', '[]'::jsonb)) IS DISTINCT FROM 'array' THEN
@@ -1127,7 +1194,7 @@ BEGIN
                 RAISE EXCEPTION 'Custom-query parameter is duplicated: %', v_virtual_parameter_name;
             END IF;
             SELECT parameter_type.id, parameter_type.type_name, parameter_type.t_typ, parameter_type.typ,
-                   declared -> 'register_sources' AS register_sources
+                   coalesce((declared ->> 'is_list')::boolean,false) AS is_list, declared -> 'register_sources' AS register_sources
               INTO v_custom_parameter_type
               FROM jsonb_array_elements(v_parameter_schema) declared
               JOIN a_type_map parameter_type ON parameter_type.id = declared ->> 'type_id'
@@ -1159,21 +1226,8 @@ BEGIN
                 EXECUTE format('SELECT (%s)::text', v_custom_parameter_expr)
                   INTO v_custom_parameter_text;
             ELSE
-                IF jsonb_typeof(v_virtual_parameter -> 1 -> 1) IS DISTINCT FROM 'string'
-                   OR (v_custom_parameter_type.t_typ = 'f' AND
-                       v_virtual_parameter -> 1 -> 0 IS DISTINCT FROM '0'::jsonb)
-                   OR (v_custom_parameter_type.t_typ <> 'f' AND
-                       v_virtual_parameter -> 1 -> 0 IS DISTINCT FROM '4'::jsonb) THEN
-                    RAISE EXCEPTION 'Custom-query parameter has the wrong published type: %', v_virtual_parameter_name;
-                END IF;
-                v_custom_parameter_text := v_virtual_parameter -> 1 ->> 1;
-                IF v_custom_parameter_type.typ::text = 'md_shared_scalar' THEN
-                    v_custom_parameter_expr := a_conf_json_value_sql('field', v_custom_parameter_type.id, 'a', to_jsonb(v_custom_parameter_text));
-                    EXECUTE format('SELECT (%s)::text', v_custom_parameter_expr) INTO v_custom_parameter_text;
-                ELSE
-                    EXECUTE format('SELECT (($1)::%I.%I)::text', current_schema(), v_custom_parameter_type.type_name)
-                  INTO v_custom_parameter_text USING v_custom_parameter_text;
-                END IF;
+                v_custom_parameter_text := a_view_parameter_value(v_custom_parameter_type.id,
+                    v_virtual_parameter -> 1, v_custom_parameter_type.is_list);
             END IF;
             v_request_bindings := jsonb_set(v_request_bindings, ARRAY[v_virtual_parameter_name],
                 coalesce(to_jsonb(v_custom_parameter_text), 'null'::jsonb));
@@ -1200,15 +1254,15 @@ BEGIN
           INTO v_recorder_field_name, v_recorder_type_name
           FROM a_type_field_map fm
          WHERE fm.owner_id = v_main_type_id AND fm.field_name = 'recorder$'
-           AND fm.field_type_t_typ = 'f';
+           AND fm.field_id = '-14' AND fm.field_type_t_typ IN ('f', 'u');
         IF NOT FOUND THEN RAISE EXCEPTION 'Published recorder field is unavailable'; END IF;
         BEGIN
             v_recorder_value := (in_json -> '8' -> 0 -> 1 ->> 1)::uuid;
-            EXECUTE format('SELECT $1::%I.%I', current_schema(), v_recorder_type_name)
-              INTO v_recorder_value USING v_recorder_value;
-        EXCEPTION WHEN others THEN
+        EXCEPTION WHEN invalid_text_representation THEN
             RAISE EXCEPTION 'View recorder parameter has the wrong published reference type';
         END;
+        EXECUTE format('SELECT a_register_recorder_value($1, NULL::%I.%I, true)', current_schema(), v_recorder_type_name)
+            USING v_recorder_value;
         v_request_bindings := jsonb_build_object('recorder', v_recorder_value::text);
     ELSIF in_json ? '8' THEN
         RAISE EXCEPTION 'Published View has no executable parameters';
@@ -1396,6 +1450,33 @@ BEGIN
     CALL a_list_compile_order(v_context, coalesce(v_fixed_settings -> '6','{}'), v_plan, v_fixed_order_sql);
     v_plan := jsonb_set(v_plan, '{order_terms}', v_requested_order_terms || (v_plan -> 'order_terms'));
     v_order_sql := concat_ws(', ',nullif(v_order_sql,''),nullif(v_fixed_order_sql,''));
+    -- Filters, search and ordering resolve their paths against the published view.
+    -- Ordinary grouping paths also contribute when their columns are hidden.
+    IF v_interval_key IS NOT NULL THEN
+        IF v_interval_key='auto' THEN
+            SELECT v_key_fields || ARRAY(
+                SELECT f.value->v_schema_item_field_name->>v_schema_field_field_name
+                FROM jsonb_array_elements(v_view_fields) WITH ORDINALITY f(value,ordinal)
+                WHERE f.ordinal::text IN (
+                    SELECT col->>0 FROM jsonb_array_elements(v_request_columns) col
+                    UNION ALL SELECT path::jsonb->>0 FROM jsonb_object_keys(v_plan->'paths') path
+                    UNION ALL SELECT level->>0 FROM jsonb_array_elements(v_branch->'2') level
+                              WHERE v_branch_mode=2
+                )
+            ) INTO v_interval_columns;
+            SELECT CASE WHEN grains[1]='week' AND grains[2] IS NOT NULL THEN 'week_'||grains[2] ELSE grains[1] END
+                INTO v_interval_grain
+                FROM (SELECT array_agg(g ORDER BY n) AS grains
+                      FROM unnest(ARRAY['second','minute','hour','day','week','ten_days','month','quarter','half_year','year'])
+                           WITH ORDINALITY AS levels(g,n) WHERE g||'_period$'=ANY(v_interval_columns)) selected;
+            v_interval_key := CASE WHEN 'rn$'=ANY(v_interval_columns) THEN 'auto_line' ELSE
+                'auto'||coalesce('_'||v_interval_grain,'')||CASE WHEN 'recorder$'=ANY(v_interval_columns) THEN '_recorder' ELSE '' END END;
+        END IF;
+        v_virtual_plan_sql := v_published_source_sql::jsonb->>v_interval_key;
+        IF v_virtual_plan_sql IS NULL THEN RAISE EXCEPTION 'Unpublished turnover interval %',v_interval_key; END IF;
+        v_source_from_sql := format('(SELECT r.* FROM (%s) r%s) AS r',v_virtual_plan_sql,
+            CASE WHEN cardinality(v_interval_filters)>0 THEN ' WHERE '||array_to_string(v_interval_filters,' AND ') ELSE '' END);
+    END IF;
     FOREACH v_key_field IN ARRAY v_key_fields LOOP
         -- A validated ordinary scalar primary key is nonnullable. Canonical
         -- ASC uses its physical PK index; NULLS FIRST prevents that index scan.
@@ -1673,7 +1754,7 @@ BEGIN
                             v_group_value_plan ->> v_group_family);
                         v_group_sort_expr := '((g).value_key #>> ''{}'')::numeric';
                     ELSE
-                        v_group_norm_expr := format('to_jsonb((%s))', v_group_value_plan ->> v_group_family);
+                        v_group_norm_expr := format('to_jsonb((%s))', coalesce(v_group_value_plan ->> 'uuid', v_group_value_plan ->> v_group_family));
                         v_group_sort_expr := '(g).value_key';
                     END IF;
                     IF v_group_family = 'r' THEN
@@ -1696,7 +1777,8 @@ BEGIN
                             THEN CASE WHEN v_group_family = 'n'
                                 THEN format('to_jsonb(trim_scale((%s)::numeric)::text)',
                                     v_group_value_plan ->> v_group_family)
-                                ELSE format('to_jsonb((%s))', v_group_value_plan ->> v_group_family) END
+                                ELSE format('to_jsonb((%s))', CASE WHEN v_group_family = 's' AND v_group_value_plan ? 'uuid'
+                                    THEN v_group_value_plan ->> 'uuid' ELSE v_group_value_plan ->> v_group_family END) END
                             ELSE 'NULL::jsonb' END;
                     END LOOP;
                     v_group_norm_expr := format('CASE WHEN (%1$s) IS NULL THEN NULL ELSE jsonb_build_array(%1$s, %2$s) END',
@@ -1872,16 +1954,29 @@ BEGIN
                 '6', v_expansion_rows, '7', v_initial_level);
             RETURN;
         END IF;
-        IF v_main_type_id IS NULL OR v_main_ref_field_name IS NULL THEN
-            RAISE EXCEPTION 'Branch focus requires a persistent main-table reference';
-        END IF;
-        BEGIN
-            v_focus_ref := (v_branch ->> '4')::uuid;
-        EXCEPTION WHEN invalid_text_representation THEN
-            RAISE EXCEPTION 'Branch focus must be a typed main-table reference';
-        END;
-        IF a_www_persistent_type_id(v_focus_ref) <> v_main_type_id
-           OR v_focus_ref::text LIKE '00000000-0000-0000-0000-00000000%' THEN
+        IF v_main_ref_field_name IS NOT NULL AND jsonb_typeof(v_branch -> '4') = 'string' THEN
+            BEGIN
+                v_focus_ref := (v_branch ->> '4')::uuid;
+            EXCEPTION WHEN invalid_text_representation THEN
+                RAISE EXCEPTION 'Branch focus must be a typed main-table reference';
+            END;
+            IF a_www_persistent_type_id(v_focus_ref) <> v_main_type_id
+               OR v_focus_ref::text LIKE '00000000-0000-0000-0000-00000000%' THEN
+                RAISE EXCEPTION 'Branch focus has an invalid main-table identity';
+            END IF;
+            v_focus_match := format('((r).%I)::uuid = $1', v_main_ref_field_name);
+        ELSIF v_branch_mode = 2 AND v_main_type_id IS NOT NULL AND v_main_ref_field_name IS NULL
+            AND v_key_type = 'row_key' AND jsonb_typeof(v_branch -> '4') = 'array' THEN
+            IF jsonb_array_length(v_branch -> '4') <> cardinality(v_key_fields) OR EXISTS (
+                SELECT FROM jsonb_array_elements(v_branch -> '4') part
+                 WHERE jsonb_typeof(part) NOT IN ('string', 'number', 'boolean')
+            ) THEN RAISE EXCEPTION 'Invalid grouped main-table key'; END IF;
+            SELECT string_agg(format('(r).%I = %L::%s', k.field, v_branch -> '4' ->> (k.pos::int - 1),
+                        a.atttypid::regtype), ' AND ' ORDER BY k.pos)
+              INTO v_focus_match
+              FROM unnest(v_key_fields) WITH ORDINALITY k(field, pos)
+              JOIN pg_attribute a ON a.attrelid = v_main_relation_oid AND a.attname = k.field AND NOT a.attisdropped;
+        ELSE
             RAISE EXCEPTION 'Branch focus has an invalid main-table identity';
         END IF;
         IF v_branch_mode = 1 THEN
@@ -1929,16 +2024,16 @@ BEGIN
                   FROM (
                     SELECT jsonb_build_array(%1$s) AS path
                       FROM %2$s %3$s
-                     WHERE (%4$s) AND ((r).%5$I)::uuid = $1
+                     WHERE (%4$s) AND (%5$s)
                      LIMIT 2
                   ) AS focus
             $focus$, v_focus_parts, v_source_from_sql, v_plan ->> 'joins',
-                v_filter_sql, v_main_ref_field_name);
+                v_filter_sql, v_focus_match);
         END IF;
         SELECT executed.row_count, executed.rows INTO v_row_count, v_focus_path
           FROM a_execute_rls_list_query(v_focus_sql, v_focus_ref, current_schema(),
               v_request_bindings) AS executed;
-        IF v_row_count > 1 THEN RAISE EXCEPTION 'Branch focus has a duplicated main-table reference'; END IF;
+        IF v_row_count > 1 THEN RAISE EXCEPTION 'Branch focus has a duplicated main-table key'; END IF;
         out_json := jsonb_build_object('1', '[]'::jsonb, '2', '[]'::jsonb, '5', v_focus_path);
         IF v_expansion_rows IS NOT NULL THEN
             -- The server opens the current row's actual ancestors. One toggle
@@ -1972,7 +2067,7 @@ BEGIN
                 ELSIF v_branch_mode = 1 THEN
                     v_open_anchor := v_focus_path -> v_open_index;
                 ELSIF v_open_index = v_open_count - 1 THEN
-                    v_open_anchor := to_jsonb(v_focus_ref::text);
+                    v_open_anchor := v_branch -> '4';
                 ELSE
                     SELECT jsonb_agg(value ORDER BY ordinality) INTO v_open_anchor
                       FROM jsonb_array_elements(v_focus_path) WITH ORDINALITY
@@ -2225,6 +2320,7 @@ DECLARE
     v_request_views_id CONSTANT text := a_www_protocol_field_id('object.request.views');
     v_creation_key_id CONSTANT text := a_www_protocol_field_id('object.request.creation_key');
     v_characteristics_id CONSTANT text := a_www_protocol_field_id('object.request.characteristics');
+    v_params_id CONSTANT text := a_www_protocol_field_id('object.request.params');
     v_response_data_id CONSTANT text := a_www_protocol_field_id('object.response.data');
     v_response_views_id CONSTANT text := a_www_protocol_field_id('object.response.views');
     v_standard_ref_id CONSTANT text := a_www_protocol_field_id('standard.ref');
@@ -2232,7 +2328,7 @@ BEGIN
     IF result.failed THEN RETURN; END IF;
 
     IF jsonb_typeof(in_json) IS DISTINCT FROM 'object'
-       OR in_json - ARRAY[v_request_type_id, v_request_data_id, v_request_views_id, v_creation_key_id, v_characteristics_id] <> '{}'::jsonb
+       OR in_json - ARRAY[v_request_type_id, v_request_data_id, v_request_views_id, v_creation_key_id, v_characteristics_id, v_params_id] <> '{}'::jsonb
        OR NOT in_json ? v_request_type_id
        OR NOT in_json ? v_request_data_id
        OR NOT in_json ? v_request_views_id
@@ -2310,7 +2406,8 @@ BEGIN
         RAISE EXCEPTION 'Existing object update must not contain a creation key';
     END IF;
 
-    call a_call_json_save_obj(ctx, result, v_type_id, v_data, v_saved_data, in_json -> v_characteristics_id);
+    call a_call_json_save_obj(ctx, result, v_type_id, v_data, v_saved_data, in_json -> v_characteristics_id,
+        in_params => in_json -> v_params_id, in_load_mode => false);
     IF result.failed THEN RETURN; END IF;
     BEGIN
         v_saved_ref := (v_saved_data ->> v_standard_ref_id)::uuid;
@@ -2572,6 +2669,29 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
+CREATE OR REPLACE PROCEDURE a_call_www_edit_lock(IN ctx a_ctx, INOUT result a_result, IN request jsonb, INOUT response jsonb)
+LANGUAGE plpgsql AS $api$
+DECLARE form uuid; op text := request->>'operation';
+BEGIN
+    IF result.failed THEN RETURN; END IF;
+    IF jsonb_typeof(request) IS DISTINCT FROM 'object' OR jsonb_typeof(request->'form_id') IS DISTINCT FROM 'string'
+       OR op IS NULL OR op NOT IN ('lock','unlock','renew') OR request - (CASE op
+           WHEN 'lock' THEN ARRAY['operation','form_id','type_id','key','version']
+           WHEN 'unlock' THEN ARRAY['operation','form_id','type_id','key'] ELSE ARRAY['operation','form_id'] END) <> '{}'
+       OR op='lock' AND NOT request ?& ARRAY['type_id','key']
+       OR request ? 'type_id' AND (jsonb_typeof(request->'type_id') IS DISTINCT FROM 'string' OR request->>'type_id' !~ '^1[0-9a-f]{4}$')
+       OR request ? 'version' AND (jsonb_typeof(request->'version') NOT IN ('null','number') OR request->>'version' !~ '^[0-9]+$') THEN
+        RAISE EXCEPTION 'Invalid edit lock request';
+    END IF;
+    form := (request->>'form_id')::uuid;
+    IF op='lock' THEN CALL a_call_lock_data_for_edit(ctx,result,request->>'type_id',request->'key',(request->>'version')::bigint,form,900,response);
+    ELSIF op='unlock' THEN CALL a_call_unlock_data_for_edit(ctx,result,request->>'type_id',request->'key',form);
+    ELSE CALL a_call_renew_edit_locks(ctx,result,form); END IF;
+EXCEPTION WHEN serialization_failure OR deadlock_detected THEN RAISE;
+WHEN OTHERS THEN CALL a_log_error(result.msg,result.failed,SQLERRM);
+END $api$;
+REVOKE ALL ON PROCEDURE a_call_www_edit_lock(a_ctx,a_result,jsonb,jsonb) FROM PUBLIC,r1_runtime;
+
 CREATE PROCEDURE a_call_www(IN ctx a_ctx, INOUT result a_result, IN in_json jsonb, INOUT out_json jsonb) AS
 $$
 BEGIN
@@ -2587,6 +2707,8 @@ BEGIN
         call a_call_www_save_obj(ctx, result, in_json, out_json);
     ELSIF ctx.proc = 'delete_obj' THEN
         call a_call_www_delete_obj(ctx, result, in_json, out_json);
+    ELSIF ctx.proc = 'edit_lock' THEN
+        CALL a_call_www_edit_lock(ctx,result,in_json,out_json);
     ELSIF ctx.proc = 'info_register' THEN
         call a_call_www_info_register(ctx, result, in_json, out_json);
     ELSIF ctx.proc = 'print_template' THEN

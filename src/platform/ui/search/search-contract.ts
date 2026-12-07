@@ -1,3 +1,4 @@
+import {expandUnionMemberTypes$} from "src/platform/metadata/reference-family"
 import type {KeyboardEvent} from "react"
 import {type Md_root, type Md_persistent, md_union} from "src/platform/metadata/metadata"
 import type {q_search_condition, q_search_ui_state} from "src/platform/query/dynamic-view"
@@ -7,6 +8,7 @@ import type {UiSearchEditorInteraction$} from "src/platform/ui/contracts/ui-inte
 import type {q_field} from "src/platform/query/query-metadata"
 
 export interface DynamicSearchField$ {
+    readonly resolution_root$?: Md_root
     readonly source_field$?: import("src/platform/metadata/metadata").attr_field
     readonly path$: readonly number[]
     readonly field$: q_field
@@ -18,7 +20,7 @@ export interface DynamicSearchField$ {
 
 export function searchFieldTypes$(field$: DynamicSearchField$): readonly Md_root[] {
     return field$.value_type$.prototype instanceof md_union
-        ? (field$.value_type$ as typeof md_union).types_$ : [field$.value_type$]
+        ? expandUnionMemberTypes$(field$.value_type$ as typeof md_union, field$.resolution_root$) : [field$.value_type$]
 }
 
 export interface DynamicSearchController$ {

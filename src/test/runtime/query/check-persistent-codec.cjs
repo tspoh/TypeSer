@@ -29,7 +29,8 @@ async function checkPersistentCodec() {
         extract('src/platform/core/helpers.ts', ['storeOf$']) + '\n' +
         extract('src/platform/metadata/metadata.ts', ['metadataFieldId$']) + '\n' +
         extract('src/platform/metadata/impl-attr.ts', ['isCharacteristicTypeField$']) + '\n' +
-        extract('src/platform/metadata/impl-metadata.ts', ['serverTemporalText$', 'getImmutableDateInstance']) + '\n' +
+        extract('src/platform/metadata/reference-family.ts', ['isReferenceFamilyBase$', 'expandReferenceMembers$', 'expandUnionMemberTypes$']) + '\n' +
+        extract('src/platform/metadata/impl-metadata.ts', ['serverTemporalText$', 'getImmutableDateInstance', 'unionReferenceTypeByCode$']) + '\n' +
         extract('src/platform/runtime/live-capabilities.ts', ['validMask$', 'objectCapabilities$']) + '\n' +
         extract('src/platform/runtime/server-temporal-wire.ts', ['normalizeServerTemporalJson$', 'normalizeServerFieldTemporalJson$']) + '\n' +
         extract('src/platform/runtime/custom-trigger-runtime.ts', ['customTriggerMessages$', 'callCustomTrigger$']) + '\n' +
@@ -53,7 +54,7 @@ async function checkPersistentCodec() {
     Object.assign(reference, {code$: 42});
     Object.assign(another_reference, {code$: 43});
     class union extends md_scalar_ref_union {}
-    Object.assign(union, {types_refs_$: [reference, another_reference]});
+    Object.assign(union, {types_$: [reference, another_reference]});
     const scalar = {code$: 1, value_type$: {}};
     const ref = {code$: 2, value_type$: reference};
     const flexible = {code$: 3, value_type$: union};
@@ -69,6 +70,7 @@ async function checkPersistentCodec() {
         adjust_value$: value => value});
     const context = {
         Error, Date, Map, standardAttributeIds, md_object, md_memory_object, md_trigger, md_ref_union, md_persistent, md_scalar_ref_union, md_temporal, attr_collection_list, attr_table, attr_tree,
+        md_catalog: class {}, md_document: class {}, md_enum: class {}, md_characteristic_type_plan: class {},
         allImmutableDates: new Map(), emptyImmutableDateTime: new Date('0001-01-01T00:00:00Z').getTime(), isString: value => typeof value === 'string',
         valuesIncludingInherited: fields => Object.values(fields), configurationRequestContext$: () => ({}), decodeOperationMessages$: () => [],
         sys_trigger_type: {custom_trigger$: {}},
@@ -105,8 +107,7 @@ async function checkPersistentCodec() {
             let json = {'-1': ordinary, '-16': 1, ...rowJson, '4': rowJson, '5': [null, value, value], '6': [rowJson], '7': [rowJson, {...rowJson, '-17': 1}]};
             for (let repeat = 0; repeat < 5; repeat++) {
                 const expected = JSON.stringify(json);
-                assert.equal(context.strictUnionReference$(union, value, 'union'), Array.isArray(value) && value[0] === 0);
-                assert.equal(JSON.stringify(context.strictWireValue$(flexible, value, 'union')), JSON.stringify(value));
+                assert.equal(JSON.stringify(context.strictWireValue$(flexible, value, 'union', reference)), JSON.stringify(value));
                 const get = context.strictGetObjectResponse$(reference, {ok: 1, '1': json, '2': []});
                 const save = context.strictSaveObjectResponse$(reference, {ok: 1, '1': json, '2': []});
                 assert.equal(JSON.stringify(get.decoded$.value$), expected);
@@ -128,21 +129,21 @@ async function checkPersistentCodec() {
     });
     for (const bad of [empty.toUpperCase(), empty.replaceAll('-', ''), ' ' + empty, empty + ' ', empty.slice(0, -1), empty.slice(0, -1) + 'g', '00000000-0000-0000-0000-00000000002c', '00000000-0000-0000-0000-000000000000']) {
         await check(`reject malformed/unknown reference payload ${JSON.stringify(bad)}`, () => {
-            assert.throws(() => context.strictUnionReference$(union, [0, bad], 'union'), /unknown or ambiguous/);
-            assert.throws(() => context.strictWireValue$(flexible, [0, bad], 'union'), /unknown or ambiguous/);
+            const invalid = /must be a canonical UUID|unknown or ambiguous type suffix/;
+            assert.throws(() => context.strictWireValue$(flexible, [0, bad], 'union', reference), invalid);
             for (const field of [nested, list, table, tree]) {
                 const value = field === nested ? {'3': [0, bad]} : field === list ? [[0, bad]] : [{'3': [0, bad]}];
-                assert.throws(() => context.strictWireValue$(field, value, 'nested'), /unknown or ambiguous/);
+                assert.throws(() => context.strictWireValue$(field, value, 'nested', reference), invalid);
             }
         });
     }
     await check('reject ambiguous allowed suffix through actual union/wire functions', () => {
         class duplicate extends md_persistent {}
         Object.assign(duplicate, {code$: 42});
-        const ambiguous = {types_refs_$: [reference, duplicate]};
+        class ambiguous extends md_scalar_ref_union {}
+        ambiguous.types_$ = [reference, duplicate];
         for (const guid of [empty, ordinary]) {
-            assert.throws(() => context.strictUnionReference$(ambiguous, [0, guid], 'union'), /ambiguous/);
-            assert.throws(() => context.strictWireValue$({value_type$: ambiguous}, [0, guid], 'union'), /ambiguous/);
+            assert.throws(() => context.strictWireValue$({value_type$: ambiguous}, [0, guid], 'union', reference), /Ambiguous reference type code/);
         }
     });
     await check('value UUID validation preserves canonical/suffix/type code constraints', () => {

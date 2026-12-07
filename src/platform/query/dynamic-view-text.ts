@@ -1,7 +1,7 @@
 import {valuesIncludingInherited} from "src/platform/core/helpers"
 import {attr_memory, attr_tree, attr_table, attr_collection_list, attr_scalar_list, attr_scalar_ref_union_list, attr_ref_list, attr_ref_union_list, md_object, md_persistent, md_ref_union, md_scalar_ref_union, metadataFieldId$, type Md_root, type Md_persistent} from "src/platform/metadata/metadata"
 import {getRef$, strictReferenceGuidForType$, type Ref} from "src/platform/runtime/impl-ref"
-import {metadataTypeByCode$} from "src/platform/metadata/impl-attr"
+import {unionReferenceTypeByCode$} from "src/platform/metadata/impl-metadata"
 import {materializeServerRoleValue$} from "src/platform/runtime/server-value-runtime"
 import {q_settings} from "src/platform/query/query-metadata"
 import {q_view_text_outcome, q_view_text_result} from "src/platform/query/dynamic-view"
@@ -17,9 +17,12 @@ export function prepareViewTextSettings$(wire$: unknown, root$: Md_root) {
         if (value$ == null) return
         if (type$ === md_persistent || type$.prototype instanceof md_persistent) {add$(type$ as Md_persistent, value$); return}
         if (type$.prototype instanceof md_ref_union || type$.prototype instanceof md_scalar_ref_union) {
-            if (Array.isArray(value$) && value$[0] === 0 && typeof value$[1] === "string") {
-                const suffix$ = parseInt(value$[1].slice(-4), 16)
-                add$(metadataTypeByCode$(suffix$ > 32767 ? suffix$ - 65536 : suffix$, md_persistent, root$) as Md_persistent, value$[1])
+            const guid$ = Array.isArray(value$) && value$[0] === 0 ? value$[1] :
+                type$.prototype instanceof md_ref_union ? value$ : undefined
+            if (typeof guid$ === "string") {
+                const target$ = unionReferenceTypeByCode$(type$ as typeof md_ref_union, parseInt(guid$.slice(-4), 16), root$)
+                if (!target$) throw new Error("View settings reference is outside its declared union")
+                add$(target$, guid$)
             }
             return
         }

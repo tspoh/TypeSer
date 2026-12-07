@@ -90,7 +90,7 @@ const journal$ = md_dynamic_view.adjust_value$({
 | `condition$` | Omit the field from user filters and field search. |
 | `field$` | Exclude the field from output column selection. |
 
-An omitted or `null` flag uses the normal rules for the source and field type. Set a flag to `false` to allow that operation when the field supports it. The example keeps automatic field discovery. Set `auto_fill_available_fields$: false` and declare every field the list needs to use an explicit set. A field used only by a fixed filter can be declared with all four flags set to `true`.
+An omitted or `null` flag uses the normal rules for the source and field type. Set a flag to `false` to allow that operation when the field supports it. The example keeps automatic field discovery. Set `auto_fill_available_fields$: false` and declare every field the list needs to use an explicit set. A field used only by a fixed filter can be declared with all four flags set to `true`. For declared string-length and B-tree index size limits that govern sortable and searchable fields, see [String lengths and index budgets](architecture.md#string-lengths-and-index-budgets).
 
 For a custom query, put the same flags on the result field and keep its `logical_id$` stable across revisions. When saved settings are reopened, TypeSer keeps the grouping levels, sort keys and filter conditions that still apply. [Complete Warehouse example](../solutions.demo/demo_typeser/warehouse-journal.tsx)
 

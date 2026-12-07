@@ -37,7 +37,7 @@ export async function startAuthoringFixtureServer({root, packaged = false, state
     let boundPort = 0;
 
     function owned(name) {
-        const prefix = packaged ? '' : 'solutions.demo/' + state.template + '/';
+        const prefix = packaged ? '' : (state.prefix ?? 'solutions.demo/' + state.template + '/');
         assert.ok(typeof name === 'string' && !path.isAbsolute(name) && !name.split(/[/\\]/).includes('..'));
         const relative = path.posix.normalize(name);
         assert.ok(relative.startsWith(prefix));
@@ -108,6 +108,7 @@ export async function startAuthoringFixtureServer({root, packaged = false, state
                             }));
                         }
                         for (const item of value) owned(item.filePath);
+                        state.savedFiles = value;
                         Object.assign(result, {save_id: 'test-save', written: value.length, created: 0, renamed: 0});
                         break;
                     }
@@ -304,6 +305,93 @@ async function main() {
         state.template = 'empty_template';
         assert.equal((await run('save-to-pg')).publication_outcome, 'committed');
         assert.deepEqual(calls(), ['/api/auth/init', '/api/dba/conf-save', '/api/auth/logout']);
+
+        // TS-DX-001: CLI save-to-ts normalizes missing mandatory standard fields (e.g. md_enum.description$),
+        // while save-sites and save-to-pg remain strict and list the missing owner.field$ entries.
+        const dirtySourcePath = path.relative(paths.root, directory).split(path.sep).join('/');
+        const dirtyPrefix = dirtySourcePath + '/';
+        const dirtyEnumMd = `/*<<MD*/
+import {md_catalog, md_enum, md_metadata, md_site, attr_standard, sys_string100} from "src/platform/metadata/metadata";
+import type {MdModelClassSpec, SpecFields, SpecStaticValues, SpecValues} from "src/platform/types/types";
+
+export type Configuration = typeof configuration;
+export class configuration extends md_metadata {
+    static spec_$: any = {
+        staticFieldValues$: () => ({code$: 101, description$: "Dirty enum fixture"} as const satisfies SpecStaticValues<Configuration>),
+        children$: () => ([app_site, app_user, status_without_description]),
+    } as const satisfies MdModelClassSpec<Configuration>;
+}
+export type App_site = typeof app_site;
+export class app_site extends md_site {
+    declare static readonly admin$: app_site;
+    declare static readonly app$: app_site;
+    static spec_$: any = {
+        staticFieldValues$: () => ({code$: 102, description$: "Sites"} as const satisfies SpecStaticValues<App_site>),
+        values$: () => ({admin$: {ref$: 1, description$: "Admin"}, app$: {ref$: 2, description$: "App"}} as const satisfies SpecValues<App_site>),
+    } as const satisfies MdModelClassSpec<App_site>;
+}
+export type App_user = typeof app_user;
+export class app_user extends md_catalog {
+    declare description$: string;
+    static spec_$: any = {
+        staticFieldValues$: () => ({code$: 1, description$: "User", sites$: [app_site.app$]} as const satisfies SpecStaticValues<App_user>),
+        instanceFields$: () => ({description$: {role: attr_standard, type: sys_string100}} as const satisfies SpecFields<App_user>),
+    } as const satisfies MdModelClassSpec<App_user>;
+}
+export type Status_without_description = typeof status_without_description;
+export class status_without_description extends md_enum {
+    declare static readonly open$: status_without_description;
+    static spec_$: any = {
+        staticFieldValues$: () => ({code$: 103, description$: "Status", sites$: [app_site.app$]} as const satisfies SpecStaticValues<Status_without_description>),
+        values$: () => ({open$: {ref$: 1, description$: "Open"}} as const satisfies SpecValues<Status_without_description>),
+    } as const satisfies MdModelClassSpec<Status_without_description>;
+}
+/*MD>>*/
+`;
+        await writeFile(wrapperMd, dirtyEnumMd);
+        await writeFile(wrapperForms, '/*<<MD*/\nexport const forms = [] as const\n/*MD>>*/\n');
+        state.prefix = dirtyPrefix;
+        state.savedFiles = null;
+        await assert.rejects(run('save-sites'), error =>
+            error.code === 1 &&
+            error.stderr.includes('Expected a clean tree') &&
+            error.stderr.includes('status_without_description.description$ (sys_string100)') &&
+            error.stderr.includes('save-to-ts'));
+        assert.deepEqual(calls(), ['/api/auth/init', '/api/auth/logout']);
+        await assert.rejects(run('save-to-pg'), error =>
+            error.code === 1 &&
+            error.stderr.includes('Expected a clean tree') &&
+            error.stderr.includes('status_without_description.description$ (sys_string100)') &&
+            error.stderr.includes('save-to-ts'));
+        assert.deepEqual(calls(), ['/api/auth/init', '/api/auth/logout']);
+        const normalizedEnum = await run('save-to-ts');
+        assert.deepEqual(normalizedEnum.added_standard_fields, ['status_without_description.description$']);
+        const savedDirtyMd = state.savedFiles?.find(item => item.filePath === dirtyPrefix + 'md.tsx');
+        assert.ok(savedDirtyMd && savedDirtyMd.replacement.includes('description$: {role: attr_standard, type: sys_string100'),
+            'CLI save-to-ts must persist the normalized mandatory enum description$ field');
+
+        // A missing catalog description$ defaults to abstract md_string and must still fail full field validation.
+        const dirtyCatalogMd = dirtyEnumMd
+            .replace('status_without_description]', 'catalog_without_description]')
+            .replace(/export type Status_without_description[\s\S]*\/\*MD>>\*\//, `export type Catalog_without_description = typeof catalog_without_description;
+export class catalog_without_description extends md_catalog {
+    static spec_$: any = {
+        staticFieldValues$: () => ({code$: 104, description$: "Broken catalog", sites$: [app_site.app$]} as const satisfies SpecStaticValues<Catalog_without_description>),
+    } as const satisfies MdModelClassSpec<Catalog_without_description>;
+}
+/*MD>>*/`);
+        await writeFile(wrapperMd, dirtyCatalogMd);
+        state.savedFiles = null;
+        await assert.rejects(run('save-to-ts'), error =>
+            error.code === 1 &&
+            error.stderr.includes('catalog_without_description.description$') &&
+            error.stderr.includes('md_string'));
+        assert.equal(state.savedFiles, null, 'Invalid normalized standard field must fail before writing files');
+
+        // Restore wrapper pointing back to empty_template for the 503 cancellation checks below.
+        state.prefix = undefined;
+        await writeFile(wrapperMd, `export {configuration as task_model} from '${template}/md';\n`);
+        await writeFile(wrapperForms, `export {forms} from '${template}/md-forms';\n`);
 
         // TSR207-R03: delayed HTTP 503 error bodies on get-md, conf-save, and logout must be cancelled promptly
         // so the CLI exits before the stalled response finishes, preserving exit codes and publication results.

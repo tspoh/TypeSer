@@ -7,7 +7,11 @@ import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
 import {parse} from '@babel/parser';
 import {devClassSourcePlugin} from '../../tooling/vite-dev-class-source.ts';
+import {installRecorderRegisterTriggers} from '../fixtures/install-recorder-register-triggers.mjs';
+import {checkFamilyReferences} from './family-reference-cases.mjs';
+import {checkDocumentNumerators} from './document-numerator-cases.mjs';
 import {checkMainFormSites} from './main-form-sites-cases.mjs';
+import {checkSiteProjectionDependencies} from './site-projection-dependency-cases.mjs';
 import {commandFixture, runtimeCommandChecks, verifyBasisSiteEdit, verifyCommandProjection} from './configuration-command-cases.mjs';
 import {cachedSourcePlugin, createFixtureBundles} from './fixture-vite-bundles.mjs';
 import {checkWarehousePublication, isWarehousePublication} from '../runtime/demo-feature-publication-oracle.mjs';
@@ -375,9 +379,9 @@ export class trigger extends md_trigger {
             return Response.json({ok: 1});
         };
     }
-    async function completion(directory) {
+    async function completion(directory, stage = '') {
         const result = spawnSync(process.execPath, [path.join(root, 'src/tooling/complete-metadata-source.mjs'), directory + '/md.tsx', '--write'], {cwd: fixture, encoding: 'utf8', windowsHide: true});
-        await writeNew(path.basename(directory) + '-completion.log', (result.stdout ?? '') + (result.stderr ?? ''));
+        await writeNew(path.basename(directory) + stage + '-completion.log', (result.stdout ?? '') + (result.stderr ?? ''));
         assert.equal(result.status, 0, result.stdout + result.stderr);
     }
     async function driver(directory, label, extra = '') {
@@ -791,12 +795,16 @@ $body$ LANGUAGE plpgsql;`;
     async function checkLifecycleRefusals(directory, current) {
         const modelFile = await physical(fixture, directory + '/md.tsx'), original = await fs.readFile(modelFile, 'utf8');
         const sharedFile = await physical(fixture, directory + '/triggers/shared_before-before_write.sql'), originalSql = await fs.readFile(sharedFile, 'utf8');
-        const cases = [
+        const cases = current.first.payload.types.some(type => type.new_name === 'rrw_stock') ? [
+            ['mixed-stock-object', 'shared_before$', {event_source$: '[request, rrw_stock]'}, /cannot mix object and register/, /cannot mix object and register/],
+            ...['before_delete', 'on_delete'].map(kind => [kind+'-recorder', 'rrw_stock$prepare$', {trigger_type$: 'sys_trigger_type.'+kind+'$'}, /Object deletion trigger cannot target rrw_stock/, /Object deletion triggers cannot target a register/]),
+            ['stock-write-rls', 'rrw_stock$prepare$', {trigger_type$: 'sys_trigger_type.rls_insert_permissive$'}, /independent information register|unavailable type/, /only for an independent information register/],
+        ] : [
             ['sites', 'request$before$', {sites$: '[app_site.app$]'}, /sites\$ is allowed only for CustomTrigger, API, OnUserRequest, or OnClientApplicationStart/, /sites\$ is allowed only for CustomTrigger, API, OnUserRequest, or OnClientApplicationStart/],
             ['input', 'request$before$', {in_type$: 'input_value'}, /in_type\$\/out_type\$ are allowed only for CustomTrigger or API/, /in_type\$\/out_type\$ are allowed only for CustomTrigger or API/],
             ['output', 'request$before$', {out_type$: 'output_value'}, /in_type\$\/out_type\$ are allowed only for CustomTrigger or API/, /in_type\$\/out_type\$ are allowed only for CustomTrigger or API/],
             ['mismatched-owner', 'request$before$', {event_source$: '[companion]'}, /event_source\$ must contain only its owner request/, /event_source\$ must contain only its owner request/],
-            ['mixed-sources', 'shared_before$', {event_source$: '[request, lifecycle_register]'}, /A write trigger cannot mix object and independent-register event sources/, /A write trigger cannot mix object and independent-register event sources/],
+            ['mixed-sources', 'shared_before$', {event_source$: '[request, lifecycle_register]'}, /A write trigger cannot mix object and register event sources/, /A write trigger cannot mix object and register event sources/],
             ['register-before-delete', 'shared_before$', {trigger_type$: 'sys_trigger_type.before_delete$', event_source$: '[lifecycle_register]'}, /Object deletion trigger cannot target lifecycle_register/, /Object deletion triggers cannot target a register/],
             ['register-on-delete', 'shared_before$', {trigger_type$: 'sys_trigger_type.on_delete$', event_source$: '[lifecycle_register]'}, /Object deletion trigger cannot target lifecycle_register/, /Object deletion triggers cannot target a register/],
             ['non-object-delete', 'shared_before$', {trigger_type$: 'sys_trigger_type.before_delete$', event_source$: '[app_site]'}, /Object deletion trigger cannot target app_site/, /Trigger shared_before\$ cannot delete app_site/],
@@ -900,6 +908,12 @@ $body$ LANGUAGE plpgsql;`;
     }
 
     function restoreApiCustomPayload(payload, key) {
+        if (key === 'fixture_lifecycle_fallback-publication-payload.json') {
+            // The earlier capture applied the global object write hook to the site's own enum table.
+            const site = payload.types.find(type => type.new_name === 'app_site');
+            assert.deepEqual(site.before_write, []);
+            payload = {...payload, types: payload.types.map(type => type === site ? {...type, before_write: ['event_all_write']} : type)};
+        }
         key = key.replace(/^demo_typeser-/, 'demo-').replace(/^empty_template-/, 'empty-');
         payload = restoreViewPayload(payload, key);
         // Literal pre-edit owner outputs; exact named-delta hashes precede restoration.
@@ -1804,9 +1818,17 @@ export async function run$(operation$) {
         });
         if (initializer.error) throw initializer.error;
         assert.equal(initializer.status, 0, 'Initializer check exited with ' + (initializer.signal ?? initializer.status) + '\n' + initializer.stderr);
+        report.referenceFamilies = await checkFamilyReferences({directory: await createNeutral('fixture_families'),
+            fixture, writeNew, execute, completion, authoringIo});
+        report.documentNumerators = await checkDocumentNumerators({directory: await createNeutral('fixture_numerators'),
+            fixture, writeNew, execute, completion, authoringIo});
         const mainFormDirectory = await createNeutral('fixture_form_sites');
         report.mainFormSites = await checkMainFormSites({directory: mainFormDirectory, fixture, canonicalFiles, writeNew,
             execute, completion, authoringIo, typecheck});
+        const siteDepsDirectory = await createNeutral('fixture_site_deps');
+        report.siteProjectionDependencies = await checkSiteProjectionDependencies({
+            directory: siteDepsDirectory, fixture, canonicalFiles, writeNew, execute, completion, authoringIo, typecheck, hashes,
+        });
         await copyConfiguration('solutions.demo/demo_typeser');
         report.temporalModes = await checkTemporalRoundTrip();
         const beta = await createNeutral('fixture_beta'), absent = await createNeutral('fixture_absent', {user: false});
@@ -1873,9 +1895,31 @@ export async function run$(operation$) {
         const fallbackUser = fallbackPayload.types.find(type => type.new_name === 'app_user'), fallbackSite = fallbackPayload.types.find(type => type.new_name === 'app_site');
         const fallbackRegister = fallbackPayload.types.find(type => type.new_name === 'lifecycle_register'), fallbackRequest = fallbackPayload.types.find(type => type.new_name === 'request');
         assert.deepEqual([fallbackUser.before_write, fallbackUser.before_delete], [['event_all_write'], ['event_all_delete']]);
-        assert.deepEqual([fallbackSite.before_write, fallbackSite.before_delete], [['event_all_write'], []], 'Write fallback includes tables; delete fallback includes only object owners');
+        assert.deepEqual([fallbackSite.before_write, fallbackSite.before_delete], [[], []], 'An empty lifecycle subscription skips the site table');
         assert.deepEqual([fallbackRegister.before_write, fallbackRegister.before_delete], [['event_lifecycle_register$before'], []], 'Object fallback never includes independent registers');
         assert.deepEqual([fallbackRequest.before_write, fallbackRequest.before_delete], [['event_shared_before', 'event_all_write', 'event_request$before'], ['event_all_delete', 'event_request$before_remove']]);
+        for (const file of await installRecorderRegisterTriggers(fixture, fallbackDirectory)) canonicalFiles.add(file);
+        await completion(fallbackDirectory, '-registers');
+        await execute(fallbackEntry, 'canonical', authoringIo(fallbackDirectory));
+        const withRegisters = await execute(fallbackEntry, 'payload');
+        for (const register of ['rrw_stock','rrw_turnover','rrw_daily','rrw_position','rrw_independent']) {
+            const type = withRegisters.payload.types.find(type => type.new_name === register);
+            for (const [phase, shared, owned] of [['before_write','event_rrw_validate','prepare'],['on_write','event_rrw_observe',register === 'rrw_stock' ? 'balance' : 'verify']]) {
+                const handlers = register === 'rrw_independent' ? [shared] : [shared,'event_'+register+'$'+owned];
+                assert.deepEqual(type[phase], handlers, register + ' ' + phase);
+                const dispatch = prefix => routineSql(withRegisters.payload.trigger_dispatch_sql,
+                    'DROP FUNCTION IF EXISTS a_'+prefix+phase+'_trigger_dispatch(', '$body$ LANGUAGE plpgsql;');
+                for (const handler of handlers) {
+                    assert.equal(dispatch('register_').split('CALL '+handler+'(').length, 2);
+                    assert.ok(!dispatch('').includes('CALL '+handler+'('));
+                }
+            }
+        }
+        assert.deepEqual(withRegisters.payload.types.find(t=>t.new_name==='rrw_document').before_write,['event_rrw_reperiod','event_all_write']);
+        for (const table of withRegisters.payload.types.filter(type => type.typ === 'md_enum' || type.typ === 'md_site')) {
+            assert.ok(!table.before_write.includes('event_all_write'), table.new_name);
+        }
+        await checkLifecycleRefusals(fallbackDirectory, {entry: fallbackEntry, first: withRegisters});
         report.cases.push({configuration: fallbackDirectory, status: 'PASS_SOURCE_FALLBACK_FIXTURE', separateFromUserPolicyAssertion: true});
         await regenerateSuppliedLifecycle();
 
@@ -1892,13 +1936,20 @@ export async function run$(operation$) {
 
         const hiddenEntry = await driver(hidden, 'hidden-reference'), hiddenIo = authoringIo(hidden);
         await execute(hiddenEntry, 'canonical', hiddenIo);
-        await execute(hiddenEntry, 'sites', hiddenIo);
-        const rejected = await typecheck(hidden, 'excluded-ordinary-reference', true);
-        for (const file of outputs) if (file.startsWith(hidden + '/sites/') && file.endsWith('/md.tsx')) {
-            const source = await fs.readFile(await physical(fixture, file), 'utf8');
-            assert.ok(!source.includes('export class hidden_catalog'), 'Ordinary reference never gains the CustomTrigger exception');
-        }
-        report.cases.push({configuration: hidden, status: 'EXPECTED_TYPECHECK_REFUSAL', typecheck: rejected});
+        await assert.rejects(() => execute(hiddenEntry, 'sites', async (url, options) => {
+            const endpoint = String(url).slice('/api/dev/'.length);
+            if (endpoint === 'clear-site-forms' || endpoint === 'recreate-from-md') {
+                throw new Error('Ordinary missing reference must fail before writing site files: ' + endpoint);
+            }
+            return hiddenIo(url, options);
+        }), error => {
+            assert.match(error.message, /Site app\$: request\.hidden\$ references hidden_catalog - missing/);
+            assert.match(error.message, /Site portal\$: request\.hidden\$ references hidden_catalog - missing/);
+            return true;
+        });
+        assert.equal([...outputs].filter(file => file.startsWith(hidden + '/sites/')).length, 0,
+            'Ordinary missing reference must never generate site files or gain the CustomTrigger exception');
+        report.cases.push({configuration: hidden, status: 'EXPECTED_SAVE_SITES_REFUSAL'});
 
         const betaSource = await fs.readFile(await physical(fixture, beta + '/md.tsx'), 'utf8');
         for (const [label, mutate] of [

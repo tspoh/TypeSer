@@ -1,5 +1,6 @@
+import {choiceParameterType$} from "src/platform/runtime/choice-parameters";
 import type {ChoiceFixedInput$, ChoiceLinkInput$, ChoiceTargetInput$} from "src/platform/types/choice-parameters";
-import {md_root, md_object, md_persistent, md_scalars, attr_type, attr_unknown, attr_memory, attr_scalar, attr_scalar_ref_union, attr_scalar_ref_union_list, sys_string, sys_bool, sys_any_scalar_ref_union, registerType, type Md_root, type attr_field, type Sys_any_scalar_ref_union} from "src/platform/metadata/metadata";
+import {md_root, md_object, attr_type, attr_unknown, attr_memory, attr_scalar, attr_scalar_ref_union, attr_scalar_ref_union_list, sys_string, sys_bool, sys_any_scalar_ref_union, registerType, type Md_root, type attr_field, type Sys_any_scalar_ref_union} from "src/platform/metadata/metadata";
 import {assertMdJsonModeAvailable$, isMdTsSourceMode$, requireMdTsSourceContext$, type MdTsSourceContext$, type MdJsonMode, type MdModelClassSpec, type SpecStatic, type SpecFields, type U} from "src/platform/types/types";
 import type {DollarKey} from "src/platform/core/constants";
 import type {attr_list_wrapper} from "src/platform/metadata/tree-wrappers";
@@ -56,10 +57,7 @@ export class sys_choice_target extends md_object {
     override toString() { return this.parameter_name_$() }
 
     type_$() {
-        const type$ = this.field$?.root_type$ ? this.field$.leaf_$().value_type$ : this.value_type$
-        if (!this.parameter_name_$().trim() || !type$) throw new Error("Choice parameter needs a name and a value type")
-        if (!(type$.prototype instanceof md_persistent) && !(type$.prototype instanceof md_scalars)) throw new Error(`Unsupported choice parameter type: ${type$.name}`)
-        return type$
+        return choiceParameterType$(this)
     }
     override toJSON(mode?: MdJsonMode, context$?: MdTsSourceContext$): unknown {
         assertMdJsonModeAvailable$(mode)

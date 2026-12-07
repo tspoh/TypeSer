@@ -1,22 +1,23 @@
 import {cellStyleDeclarations} from "src/platform/styles/cell-style";
-import {ui_enum_folders_and_items, sys_attribute_use, sys_any_scalar_ref_union} from "src/platform/metadata/metadata"
+import {ui_enum_folders_and_items, sys_attribute_use} from "src/platform/metadata/metadata"
 import {choicePolicyToTs$} from "src/platform/configurator/choice-metadata";
 import {characteristicTypeChoices$, isCharacteristicTypeField$, isReferenceUnionField$} from "src/platform/metadata/impl-attr";
 import {isSharedScalar$, md_scalars, md_scalar_ref_union, sys_info_register_periodicity} from "src/platform/metadata/metadata";
 import {STORE_PATH} from "src/platform/core/constants";
 import {commandSiteDependencies$, commandGroup$, commandMode$, commandTrigger$, commandTypes$, validateCommand$} from "src/platform/metadata/configuration-commands"
-import {attr_dynamic_view, attr_field, attr_ref, attr_standard, md_accumulation_register, md_blob, md_boolean, md_catalog, md_characteristic_type_plan, md_command, md_template, md_command_group, type Md_command, md_document, md_enum, md_form, md_info_register, md_independent_info_register, md_memory_object, md_metadata, md_number, md_persistent, md_root, type Md_root, md_settings, md_site, md_string, md_style, md_subsystem, md_temporal, md_trigger, md_turnover_register, md_union, sys_trigger_type, value_list_item_any,} from "src/platform/metadata/metadata";
+import {attr_dynamic_view, attr_field, attr_ref, attr_standard, md_accumulation_register, md_blob, md_boolean, md_catalog, md_characteristic_type_plan, md_command, md_template, md_command_group, md_document_numerator, type Md_command, md_document, md_enum, md_form, md_info_register, md_independent_info_register, md_memory_object, md_metadata, md_number, md_persistent, md_root, type Md_root, md_settings, md_site, md_string, md_style, md_subsystem, md_temporal, md_trigger, md_turnover_register, md_union, sys_trigger_type, value_list_item_any,} from "src/platform/metadata/metadata";
 import type {MdTsSourceContext$, MdJsonInstance} from "src/platform/types/types";
 import {persistentGuid$, Ref, refTarget$} from "src/platform/runtime/impl-ref";
+import {metadataPathParts$} from "src/platform/metadata/metadata-path";
 import {createMdTsSourceContext$, metadataClassSourceName$} from "src/platform/configurator/class-source";
 import type {sys_ui_form_command} from "src/platform/ui/model/ui-items";
 import {autoDynamicViewGuid$, md_dynamic_view} from "src/platform/query/dynamic-view";
 import type {Md_object} from "src/platform/metadata/metadata";
 import {assertDynamicViewSettings$, projectDynamicViewSettings$} from "src/platform/query/dynamic-view-settings-context";
-import {preserveClassExtensions$, omittedClassReferences$, normalizeManagedImports$, relativeImportPath$, relocateSourceImports$, projectSiteFormImports$, replaceSourceBlocks$, sourceReferences$, sourceMdBlockContents$, sourceOutsideMdBlocks$, replaceSourceFunction$, dynamicViewFieldsSource$, validateSourceSyntax$} from "src/platform/configurator/source-authoring";
+import {preserveClassExtensions$, omittedClassReferences$, normalizeManagedImports$, relativeImportPath$, relocateSourceImports$, projectSiteFormImports$, projectedSourceReferences$, replaceSourceBlocks$, sourceReferences$, sourceMdBlockContents$, sourceOutsideMdBlocks$, replaceSourceFunction$, dynamicViewFieldsSource$, validateSourceSyntax$} from "src/platform/configurator/source-authoring";
 import {validateConfigurationSave$} from "src/platform/configurator/save-validation";
 import {compactPredefinedRef$, metadataGuidWithType$, metadataTypeHex$} from "src/platform/configurator/guid";
-import {triggerHandlerBindingName$, triggerKind$, triggerKindFromManagedSql$, triggerManagedSql$, triggerRegisterContext$, triggerRlsOperation$, triggerSqlFileName$} from "src/platform/configurator/trigger-source";
+import {isRegisterMetadata$, triggerHandlerBindingName$, triggerKind$, triggerKindFromManagedSql$, triggerManagedSql$, triggerRegisterContext$, triggerRlsOperation$, triggerSqlFileName$} from "src/platform/configurator/trigger-source";
 import {md_api_service, md_api_operation, md_api_resource} from "src/platform/metadata/api-service";
 import {includesSiteList$, isConfigurationApplicationUser$, mainFormSites$} from "src/platform/configurator/site-policy";
 
@@ -165,7 +166,7 @@ function createClassSnapshots$(
                 rowsForClass$.push(row$)
                 candidates$.set(value$, rowsForClass$)
             }
-            if (value$ === md_site || value$ === md_subsystem || value$ === md_command_group || value$ === md_trigger || value$ === md_api_service || value$ === md_api_operation || value$ === md_api_resource) {
+            if (value$ === md_site || value$ === md_subsystem || value$ === md_command_group || value$ === md_document_numerator || value$ === md_trigger || value$ === md_api_service || value$ === md_api_operation || value$ === md_api_resource) {
                 const base$ = value$
                 const predefinedClassRows$: MetadataSaveRow[] = []
                 for (const class$ of Object.values(configuration$.children)) {
@@ -350,7 +351,7 @@ function fieldSpec$(context$: MdTsSourceContext$, owner$: Md_root, field$: attr_
             const target$ = value$ instanceof Ref ? refTarget$(value$ as Ref<md_persistent>) : value$
             if (contractTypes$?.has(target$.metadata_$)) {
                 const ref$ = sourceName$(target$.metadata_$) + ".getRef$(" + JSON.stringify(persistentGuid$(value$)) + ")"
-                parts$.push(key$ + ": " + sourceName$(sys_any_scalar_ref_union) + ".adjust_value$(" + ref$ + ")")
+                parts$.push(key$ + ": " + ref$)
                 continue
             }
         }
@@ -422,7 +423,7 @@ function staticFieldValues$(context$: MdTsSourceContext$, class$: Md_root, exclu
             ? [...(class$ as typeof md_scalar_ref_union).characteristic_string_types$].filter(row$ => characteristicTypeAtSite$(row$.value$, site$))
             : value$
         // A new or renamed group has its draft name before the class's static members are reloaded.
-        const serialized$ = key$ in {group$: 1} && value$ instanceof md_command_group && value$.predefined_name$
+        const serialized$ = (key$ in {group$: 1} && value$ instanceof md_command_group || key$ in {codes_periodicity$: 1} && value$ instanceof md_document_numerator) && value$.predefined_name$
             ? `${sourceName$(value$.metadata_$)}.${value$.predefined_name$}`
             : field$.valueToJSON$(emitted$, "TS", context$)
         if (serialized$ !== undefined && serialized$ !== null) {
@@ -579,6 +580,9 @@ function classToTs(context$: MdTsSourceContext$,
     const liveCommands$ = snapshot$.commands$.filter(row$ => !row$.marked_deleted$)
     const isForm$ = class$ === md_form || class$.prototype instanceof md_form
     const declarations$: string[] = []
+    if (contractTypes$?.has(class$) && class$.prototype instanceof md_persistent) {
+        declarations$.push("static readonly reference_only_$ = true as const")
+    }
     const templates$ = rootChildren$.filter(child$ => child$.class$.prototype instanceof md_template)
     if (templates$.length) {
         const members$ = templates$.map(child$ => {
@@ -690,7 +694,7 @@ function visitReferencedValues$(
     visited$: WeakSet<object>,
 ) {
     visit$(value$)
-    if (!value$ || typeof value$ !== "object" || visited$.has(value$)) return
+    if (!value$ || typeof value$ !== "object" || visited$.has(value$) || metadataPathParts$(value$)) return
     visited$.add(value$)
     if (value$ instanceof Ref) {
         visitReferencedValues$(refTarget$(value$ as unknown as Ref<md_persistent>), visit$, visited$)
@@ -928,6 +932,8 @@ function generatedImports$(
     formFile$: boolean,
     outputPath$: string,
     allowedExternalModule$?: (module$: string, type$: Md_root) => boolean,
+    extraRoots$: readonly Md_root[] = [],
+    typeOnlyExcluded$?: ReadonlySet<string>,
 ) {
     const references$ = sourceReferences$(code$)
     const ownTokens$ = new Set(ownClasses$.map(snapshot$ => snapshot$.class$))
@@ -941,7 +947,7 @@ function generatedImports$(
             collect$(Object.values(class$.children ?? {}))
             if (ownTokens$.has(class$)) continue
             const name$ = sourceName$(class$)
-            if (!references$.has(name$)) continue
+            if (!references$.has(name$) || typeOnlyExcluded$?.has(name$)) continue
             let module$: string
             if (mainTokens$.has(class$)) {
                 module$ = mainModulePath$
@@ -962,6 +968,7 @@ function generatedImports$(
         }
     }
     collect$(Object.values(md_root.children))
+    for (const root$ of extraRoots$) collect$(Object.values(root$.children ?? {}))
     for (const snapshot$ of mainClasses$) collect$(Object.values(snapshot$.class$.children ?? {}))
     const materializedImports$ = [...importsByModule$]
         .sort(([left$], [right$]) => left$.localeCompare(right$))
@@ -1152,34 +1159,232 @@ export type SaveSitesToTsResult$ = {
 }
 
 function validateSiteDynamicViewFields$(
+    siteName$: string,
     formSnapshots$: readonly MetadataClassSnapshot[],
     availableTypes$: ReadonlySet<Md_root>,
+    isConfigurationOwned$: (type$: Md_root) => boolean,
+    errors$: string[],
+    seenErrors$: Set<string>,
 ) {
-    const requireType$ = (type$: Md_root | null | undefined) => {
-        if (!type$) return
+    const requireType$ = (ownerName$: string, fieldName$: string, type$: Md_root | null | undefined) => {
+        if (!type$ || !classToken$(type$)) return
         const valueType$ = type$.prototype instanceof value_list_item_any
             ? type$.fields_$.value$?.value_type$ ?? type$
             : type$
-        if (Number(valueType$.code$) < 0 || availableTypes$.has(valueType$)) return
-        throw new Error(`${sourceName$(valueType$)} - missing`)
+        if (!classToken$(valueType$) || !isConfigurationOwned$(valueType$) || availableTypes$.has(valueType$)) return
+        const message$ = `Site ${siteName$}: ${ownerName$}.${fieldName$} references ${sourceName$(valueType$)} - missing`
+        if (!seenErrors$.has(message$)) {
+            seenErrors$.add(message$)
+            errors$.push(message$)
+        }
     }
     for (const snapshot$ of formSnapshots$) {
+        const ownerName$ = sourceName$(snapshot$.class$)
         for (const fieldRow$ of snapshot$.fields$) {
             if (fieldRow$.marked_deleted$) continue
             const field$ = fieldRow$.md$ as attr_field
             if (field$.metadata_$ !== attr_dynamic_view) continue
             const view$ = field$.value_type$
             if (!(view$ instanceof md_dynamic_view)) {
-                throw new Error(`${sourceName$(snapshot$.class$)}.${field$.name$} Dynamic View is not materialized`)
+                throw new Error(`${ownerName$}.${field$.name$} Dynamic View is not materialized`)
             }
-            requireType$(view$.main_table$)
+            requireType$(ownerName$, field$.name$, view$.main_table$)
             for (const row$ of view$.fields$?.iterate(true) ?? []) {
-                requireType$(row$.field$?.source_type$)
+                requireType$(ownerName$, field$.name$, row$.field$?.source_type$)
+                requireType$(ownerName$, field$.name$, row$.field$?.value_type$)
             }
             const projection$ = projectDynamicViewSettings$(view$)
             for (const projectedField$ of projection$.projected_field_by_path$.values()) {
-                requireType$(projectedField$.value_type$)
+                requireType$(ownerName$, field$.name$, projectedField$.value_type$)
             }
+        }
+    }
+}
+
+function validateSiteDependencies$(
+    siteName$: string,
+    site$: md_site,
+    configuration$: Md_root,
+    isConfigurationOwned$: (type$: Md_root) => boolean,
+    siteSnapshots$: readonly MetadataClassSnapshot[],
+    selectedForms$: readonly MetadataClassSnapshot[],
+    liveClasses$: readonly MetadataClassSnapshot[],
+    nearestForm$: (snapshot$: MetadataClassSnapshot) => MetadataClassSnapshot | undefined,
+    referenceOnlyTargets$: ReadonlySet<Md_root>,
+    excludedStaticFields$: ReadonlySet<string>,
+    excludedDefaultRoles$: ReadonlySet<string>,
+    contractStaticFields$: Readonly<Record<string, number>>,
+    errors$: string[],
+    seenErrors$: Set<string>,
+) {
+    const selectedAvailable$ = new Set<Md_root>([
+        configuration$,
+        ...siteSnapshots$
+            .filter(snapshot$ => !referenceOnlyTargets$.has(snapshot$.class$))
+            .map(snapshot$ => snapshot$.class$),
+    ])
+    const siteAvailable$ = new Set<Md_root>([
+        configuration$,
+        ...siteSnapshots$.map(snapshot$ => snapshot$.class$),
+    ])
+    const requireType$ = (
+        ownerName$: string,
+        location$: string,
+        type$: Md_root | null | undefined,
+        available$: ReadonlySet<Md_root>,
+    ) => {
+        if (!type$ || !classToken$(type$)) return
+        const resolved$ = type$.prototype instanceof value_list_item_any
+            ? type$.fields_$.value$?.value_type$ ?? type$
+            : type$
+        if (!classToken$(resolved$) || !isConfigurationOwned$(resolved$) || available$.has(resolved$)) return
+        const message$ = `Site ${siteName$}: ${ownerName$}.${location$} references ${sourceName$(resolved$)} - missing`
+        if (!seenErrors$.has(message$)) {
+            seenErrors$.add(message$)
+            errors$.push(message$)
+        }
+    }
+    const visitSiteValue$ = (
+        ownerName$: string,
+        location$: string,
+        value$: unknown,
+        available$: ReadonlySet<Md_root>,
+        visited$ = new WeakSet<object>(),
+    ) => {
+        if (value$ === null || value$ === undefined) return
+        if (classToken$(value$)) {
+            requireType$(ownerName$, location$, value$, available$)
+            return
+        }
+        if (typeof value$ !== "object" || visited$.has(value$) || metadataPathParts$(value$)) return
+        visited$.add(value$)
+        if (value$ instanceof Ref || value$ instanceof md_persistent) {
+            const targetType$ = (value$ instanceof Ref
+                ? refTarget$(value$ as unknown as Ref<md_persistent>).metadata_$
+                : value$.metadata_$) as unknown as Md_root
+            if (classToken$(targetType$)) requireType$(ownerName$, location$, targetType$, available$)
+            return
+        }
+        if (value$ instanceof md_root) {
+            const targetType$ = value$.metadata_$ as unknown as Md_root
+            if (classToken$(targetType$)) requireType$(ownerName$, location$, targetType$, available$)
+            if (value$ instanceof md_dynamic_view) return
+            const storage$ = (value$ as any)[STORE_PATH]
+            if (storage$ && typeof storage$ === "object") {
+                for (const nested$ of Object.values(storage$)) {
+                    visitSiteValue$(ownerName$, location$, nested$, available$, visited$)
+                }
+            }
+            return
+        }
+        if (Array.isArray(value$) || value$ instanceof Set) {
+            for (const nested$ of value$) visitSiteValue$(ownerName$, location$, nested$, available$, visited$)
+            return
+        }
+        if (value$ instanceof Map) {
+            for (const nested$ of value$.values()) visitSiteValue$(ownerName$, location$, nested$, available$, visited$)
+            return
+        }
+        if (Symbol.iterator in value$) {
+            for (const nested$ of value$ as Iterable<unknown>) {
+                visitSiteValue$(ownerName$, location$, nested$, available$, visited$)
+            }
+            return
+        }
+        for (const nested$ of Object.values(value$)) visitSiteValue$(ownerName$, location$, nested$, available$, visited$)
+    }
+    const checkSnapshot$ = (
+        snapshot$: MetadataClassSnapshot,
+        available$: ReadonlySet<Md_root>,
+        isFormRoot$: boolean,
+        excludedStatic$: ReadonlySet<string>,
+    ) => {
+        const class$ = snapshot$.class$
+        const ownerName$ = sourceName$(class$)
+        const isRefOnly$ = referenceOnlyTargets$.has(class$)
+        const isForm$ = class$ === md_form || class$.prototype instanceof md_form
+        requireType$(ownerName$, "extends", Object.getPrototypeOf(class$) as Md_root, available$)
+        if (isFormRoot$) {
+            const formOwner$ = snapshot$.owner$?.class$ ?? (class$ as typeof md_form).owner$
+            if (formOwner$) requireType$(ownerName$, "owner$", formOwner$, selectedAvailable$)
+        }
+        if (class$.prototype instanceof md_template && snapshot$.owner$) {
+            requireType$(ownerName$, "owner$", snapshot$.owner$.class$, selectedAvailable$)
+        }
+        if (class$ === md_union || class$.prototype instanceof md_union) {
+            for (const member$ of ((class$ as typeof md_union).types_$ ?? []) as readonly Md_root[]) {
+                requireType$(ownerName$, "types$", member$, available$)
+            }
+        }
+        const staticStorage$ = (class$ as any)[STORE_PATH] as Record<string, unknown>
+        for (const key$ of staticFieldDescriptors$(class$).keys()) {
+            if (isRefOnly$ && !(key$ in contractStaticFields$)) continue
+            if (!isRefOnly$ && excludedStatic$.has(key$)) continue
+            if (key$ === "name$" || key$ === "icon$") continue
+            if (class$.prototype instanceof md_style && (key$ === "class_name$" || key$ === "css_text$")) continue
+            if (!isForm$ && md_form.isOwnerFormRole_$(key$)) continue
+            if (key$ in {schema_name$: 1} && class$.prototype instanceof md_metadata) continue
+            if (key$ in {characteristic_string_types$: 1} && class$.prototype instanceof md_scalar_ref_union) continue
+            if (!Object.hasOwn(staticStorage$, key$)) continue
+            const value$ = staticStorage$[key$]
+            if (value$ === undefined || value$ === null) continue
+            visitSiteValue$(ownerName$, key$, value$, available$)
+        }
+        for (const fieldRow$ of snapshot$.fields$) {
+            if (fieldRow$.marked_deleted$) continue
+            const field$ = fieldRow$.md$ as attr_field
+            if (class$.prototype instanceof md_persistent && field$.name$ === "ref$") continue
+            if (field$.metadata_$ === attr_dynamic_view) continue
+            requireType$(ownerName$, field$.name$, fieldContractType$(field$), available$)
+            const fieldStorage$ = (field$ as any)[STORE_PATH] as Record<string, unknown>
+            for (const [key$, value$] of Object.entries(fieldStorage$)) {
+                if (key$ === "name$" || key$ === "value_type$" || key$ === "type_resolution_root$" || value$ === undefined || value$ === null) continue
+                if (isRefOnly$ && !(key$ in {code$: 1, default_value$: 1})) continue
+                if (field$ instanceof attr_standard && key$ in {code$: 1}) continue
+                visitSiteValue$(ownerName$, `${field$.name$}.${key$}`, value$, available$)
+            }
+        }
+        if (!(class$.prototype instanceof md_settings || class$.prototype instanceof md_catalog ||
+            class$.prototype instanceof md_characteristic_type_plan)) {
+            for (const valueRow$ of snapshot$.values$) {
+                if (valueRow$.marked_deleted$) continue
+                const rawValue$ = valueRow$.md$ as md_root
+                const target$ = rawValue$ instanceof Ref
+                    ? refTarget$(rawValue$ as unknown as Ref<md_persistent>) as md_root
+                    : rawValue$
+                const valueName$ = (target$ as any)[STORE_PATH]?.predefined_name$ ?? "<value>"
+                const valueStorage$ = (target$ as any)[STORE_PATH] as Record<string, unknown>
+                for (const [key$, value$] of Object.entries(valueStorage$)) {
+                    if (excludedStaticFields$.has(key$)) continue
+                    if (key$ in {ref$: 1, predefined_name$: 1} || value$ === undefined || value$ === null) continue
+                    if ((target$ instanceof md_trigger || target$ instanceof md_api_operation) && key$ in {handler$: 1}) continue
+                    if (!target$.metadata_$.fields_$?.[key$ as keyof typeof target$.metadata_$.fields_$]) continue
+                    visitSiteValue$(ownerName$, `${valueName$}.${key$}`, value$, available$)
+                }
+            }
+        }
+        if (isForm$) {
+            for (const commandRow$ of snapshot$.commands$) {
+                if (commandRow$.marked_deleted$) continue
+                const command$ = commandRow$.md$ as sys_ui_form_command
+                visitSiteValue$(ownerName$, commandName$(class$, command$), (command$ as any)[STORE_PATH], available$)
+            }
+        }
+    }
+    for (const snapshot$ of siteSnapshots$) {
+        checkSnapshot$(snapshot$, siteAvailable$, false, excludedStaticFields$)
+    }
+    for (const formRoot$ of selectedForms$) {
+        const formFields$ = includesSiteList$(mainFormSites$(formRoot$.class$ as typeof md_form), site$)
+            ? excludedStaticFields$ : excludedDefaultRoles$
+        const group$ = liveClasses$.filter(snapshot$ => nearestForm$(snapshot$) === formRoot$)
+        const formAvailable$ = new Set<Md_root>([
+            ...siteAvailable$,
+            ...group$.map(snapshot$ => snapshot$.class$),
+        ])
+        for (const snapshot$ of group$) {
+            checkSnapshot$(snapshot$, formAvailable$, snapshot$ === formRoot$,
+                snapshot$ === formRoot$ ? formFields$ : excludedStaticFields$)
         }
     }
 }
@@ -1231,7 +1436,6 @@ export async function saveSitesToTs(
     const sourcePrefix$ = mdPath$.slice(0, mdPath$.lastIndexOf("/") + 1)
     const sourceResult$ = await readAuthoringSource$(mdPath$)
     if (typeof sourceResult$.content !== "string") throw new Error("Configuration source content is unavailable")
-    const outsideReferences$ = sourceReferences$(sourceResult$.content, "outside-md")
     const excludedStaticFields$ = new Set(["sites$", "main_form_sites$"])
     const excludedDefaultRoles$ = new Set([...excludedStaticFields$, ...Object.keys(md_form.main_form_roles_$)])
     const subsystemSnapshots$ = mainEmissionOrder$.filter(snapshot$ =>
@@ -1245,6 +1449,18 @@ export async function saveSitesToTs(
     const pendingFiles$: {sourceFilePath: string, targetFilePath: string, replacements: string[], expectedContent?: string, replacementContent?: string}[] = []
     const siteNames$: string[] = []
     const firstSites$: {siteId: number, name: string}[] = []
+    const siteDependencyErrors$: string[] = []
+    const seenSiteDependencyErrors$ = new Set<string>()
+    const isConfigurationOwned$ = (type$: Md_root) => {
+        if (isSharedScalar$(type$)) return false
+        if (classByToken$.has(type$)) return true
+        let parent$ = type$.parent_$
+        while (parent$) {
+            if (parent$ === configuration$) return true
+            parent$ = parent$.parent_$
+        }
+        return false
+    }
     let savedSites$ = 0
 
     for (const siteContainer$ of siteContainerSnapshots$) {
@@ -1289,7 +1505,7 @@ export async function saveSitesToTs(
             const selectedSnapshots$ = mainEmissionOrder$.filter(snapshot$ => {
                 const type$ = snapshot$.class$
                 if (!siteMembers$.has(type$) || subsystemSnapshots$.includes(snapshot$) || triggerSnapshots$.includes(snapshot$) ||
-                    siteContainerSnapshots$.includes(snapshot$) || type$.prototype instanceof md_command_group ||
+                    siteContainerSnapshots$.includes(snapshot$) || type$.prototype instanceof md_command_group || type$.prototype instanceof md_document_numerator ||
                     type$.prototype instanceof md_api_service || type$.prototype instanceof md_api_resource) return false
                 if (!(type$.prototype instanceof md_command)) return true
                 const command$ = type$ as Md_command, owner$ = snapshot$.owner$?.class$
@@ -1302,6 +1518,11 @@ export async function saveSitesToTs(
             const projectedGroups$ = mainEmissionOrder$.filter(snapshot$ => snapshot$.class$.prototype instanceof md_command_group)
                 .map(snapshot$ => ({...snapshot$, values$: snapshot$.values$.filter(row$ => usedGroups$.has(row$.md$ as md_command_group))}))
                 .filter(snapshot$ => snapshot$.values$.length)
+            const usedNumerators$ = new Set(selectedSnapshots$.filter(snapshot$ => snapshot$.class$.prototype instanceof md_document)
+                .map(snapshot$ => (snapshot$.class$ as typeof md_document).codes_periodicity$))
+            const projectedNumerators$ = mainEmissionOrder$.filter(snapshot$ => snapshot$.class$.prototype instanceof md_document_numerator)
+                .map(snapshot$ => ({...snapshot$, values$: snapshot$.values$.filter(row$ => usedNumerators$.has(row$.md$ as md_document_numerator))}))
+                .filter(snapshot$ => snapshot$.values$.length)
             const selectedForms$ = formRoots$.filter(snapshot$ =>
                 includesSite$(snapshot$.class$, site$))
             const selectedFormSnapshots$ = liveClasses$.filter(snapshot$ => {
@@ -1309,11 +1530,12 @@ export async function saveSitesToTs(
                 return !!formRoot$ && selectedForms$.includes(formRoot$)
             })
             materializeDynamicViewFields$(selectedFormSnapshots$, configuration$)
-            validateSiteDynamicViewFields$(selectedFormSnapshots$, new Set([
+            const siteErrorStart$ = siteDependencyErrors$.length
+            validateSiteDynamicViewFields$(siteName$, selectedFormSnapshots$, new Set([
                 configuration$,
                 ...selectedSnapshots$.map(snapshot$ => snapshot$.class$),
                 ...selectedFormSnapshots$.map(snapshot$ => snapshot$.class$),
-            ]))
+            ]), isConfigurationOwned$, siteDependencyErrors$, seenSiteDependencyErrors$)
             const projectedSubsystemSnapshots$ = projectSiteSubsystems$(
                 subsystemSnapshots$,
                 [...selectedSnapshots$, ...selectedForms$],
@@ -1377,10 +1599,27 @@ export async function saveSitesToTs(
             }
             const siteSnapshots$ = [
                 ...projectedSubsystemSnapshots$,
-                ...projectedGroups$,
+                ...projectedGroups$, ...projectedNumerators$,
                 ...siteDataSnapshots$,
                 ...projectedTriggerSnapshots$,
             ]
+            validateSiteDependencies$(
+                siteName$,
+                site$,
+                configuration$,
+                isConfigurationOwned$,
+                siteSnapshots$,
+                selectedForms$,
+                liveClasses$,
+                nearestForm$,
+                referenceOnlyTargets$,
+                excludedStaticFields$,
+                excludedDefaultRoles$,
+                contractStaticFields$,
+                siteDependencyErrors$,
+                seenSiteDependencyErrors$,
+            )
+            if (siteDependencyErrors$.length > siteErrorStart$) continue
             const siteOwnClasses$ = [configurationSnapshot$, ...siteSnapshots$]
             const siteBody$ = preserveClassExtensions$(sourceResult$.content, [
                 classToTs(context$,
@@ -1411,6 +1650,37 @@ export async function saveSitesToTs(
                     )),
             ].join("\n\n"), undefined, new Set(["characteristics_binding_$"]), new Set([...referenceOnlyTargets$].map(sourceName$)))
             const sitePath$ = `${sourcePrefix$}sites/${siteName$}/md.tsx`
+            const siteOwnTokens$ = new Set(siteOwnClasses$.map(snapshot$ => snapshot$.class$))
+            const siteSource$ = relocateSourceImports$(sourceResult$.content, mdPath$, sitePath$)
+            const projectedRefs$ = projectedSourceReferences$(siteSource$, siteBody$)
+            const canonicalModule$ = relativeModulePath$(sitePath$, mdPath$)
+            const typeImports$ = new Set<string>()
+            const typeOnlyExcluded$ = new Set<string>()
+            const mergedTypeAliases$: string[] = []
+            for (const snapshot$ of [configurationSnapshot$, ...mainEmissionOrder$]) {
+                if (siteOwnTokens$.has(snapshot$.class$) || isSharedScalar$(snapshot$.class$)) continue
+                const className$ = sourceName$(snapshot$.class$)
+                const aliasName$ = typeAlias$(className$)
+                if (projectedRefs$.values$.has(className$)) {
+                    const message$ = `Site ${siteName$}: preserved source references ${className$} - missing`
+                    if (!seenSiteDependencyErrors$.has(message$)) {
+                        seenSiteDependencyErrors$.add(message$)
+                        siteDependencyErrors$.push(message$)
+                    }
+                    continue
+                }
+                for (const name$ of [className$, aliasName$]) {
+                    if (!projectedRefs$.types$.has(name$)) continue
+                    typeOnlyExcluded$.add(name$)
+                    const valueKind$ = projectedRefs$.topLevelValues$.get(name$)
+                    if (valueKind$) {
+                        mergedTypeAliases$.push(`${valueKind$ === "local" ? "" : "export "}type ${name$} = import(${JSON.stringify(canonicalModule$)}).${name$};`)
+                    } else {
+                        typeImports$.add(name$)
+                    }
+                }
+            }
+            if (siteDependencyErrors$.length > siteErrorStart$) continue
             const platformImports$ = generatedImports$(
                 siteBody$,
                 siteOwnClasses$,
@@ -1420,19 +1690,11 @@ export async function saveSitesToTs(
                 sitePath$,
                 (module$, type$) => module$.startsWith("src/platform/") ||
                     isSharedScalar$(type$) && module$.startsWith(sourcePrefix$),
+                [configuration$],
+                typeOnlyExcluded$,
             )
-            const siteOwnTokens$ = new Set(siteOwnClasses$.map(snapshot$ => snapshot$.class$))
-            const typeImports$ = new Set<string>()
-            for (const snapshot$ of [configurationSnapshot$, ...mainEmissionOrder$]) {
-                if (siteOwnTokens$.has(snapshot$.class$)) continue
-                for (const name$ of [sourceName$(snapshot$.class$), typeAlias$(sourceName$(snapshot$.class$))]) {
-                    if (outsideReferences$.has(name$)) {
-                        typeImports$.add(name$)
-                    }
-                }
-            }
             const sourceTypeImport$ = typeImports$.size
-                ? `import type {${[...typeImports$].sort().join(", ")}} from ${JSON.stringify(relativeModulePath$(sitePath$, mdPath$))};`
+                ? `import type {${[...typeImports$].sort().join(", ")}} from ${JSON.stringify(canonicalModule$)};`
                 : ""
             const siteStyleSheet$ = styleSheet$(selectedSnapshots$)
             if (siteStyleSheet$) {
@@ -1442,13 +1704,15 @@ export async function saveSitesToTs(
                 pendingFiles$.push({sourceFilePath: cssPath$, targetFilePath: target$, replacements: [], expectedContent: css$.content, replacementContent: siteStyleSheet$})
                 generatedFiles$.push(target$)
             }
-            const replacement$ = [platformImports$, sourceTypeImport$, siteStyleSheet$ ? 'import mdStyles$ from "./md-styles.module.css";' : "", "", siteBody$]
+            const siteManagedBody$ = mergedTypeAliases$.length
+                ? [...mergedTypeAliases$.sort(), "", siteBody$].join("\n")
+                : siteBody$
+            const replacement$ = [platformImports$, sourceTypeImport$, siteStyleSheet$ ? 'import mdStyles$ from "./md-styles.module.css";' : "", "", siteManagedBody$]
                 .filter((part$, index$) => part$ || index$ === 2)
                 .join("\n")
             const omittedClasses$ = new Set(mainEmissionOrder$.filter(snapshot$ =>
                 !selectedSnapshots$.includes(snapshot$))
                 .map(snapshot$ => sourceName$(snapshot$.class$)))
-            const siteSource$ = relocateSourceImports$(sourceResult$.content, mdPath$, sitePath$)
             pendingFiles$.push({
                 sourceFilePath: mdPath$,
                 targetFilePath: sitePath$,
@@ -1533,6 +1797,7 @@ export async function saveSitesToTs(
         }
     }
     // Complete metadata/import preflight for every site before clearing or replacing any file.
+    if (siteDependencyErrors$.length) throw new Error(siteDependencyErrors$.join("\n"))
     if (firstStart$) return firstSourcePost$<SaveSitesToTsResult$>("sites", {runId: firstStart$.runId$, sourceFilePath: mdPath$, sites: firstSites$, files: pendingFiles$})
     const cleared$ = siteNames$.length
         ? await devPost$("clear-site-forms", {sourceFilePath: mdPath$, siteNames: siteNames$}) as {removed_files: number}
@@ -1724,16 +1989,13 @@ export async function saveConfigurationToTs(
                             source$ === md_enum || source$.prototype instanceof md_enum ||
                             source$ === md_characteristic_type_plan || source$.prototype instanceof md_characteristic_type_plan ||
                             source$ === md_settings || source$.prototype instanceof md_settings ||
-                            source$ === md_info_register || source$.prototype instanceof md_info_register ||
-                            source$ === md_independent_info_register || source$.prototype instanceof md_independent_info_register ||
-                            source$ === md_accumulation_register || source$.prototype instanceof md_accumulation_register ||
-                            source$ === md_turnover_register || source$.prototype instanceof md_turnover_register
+                            isRegisterMetadata$(source$)
                         : rlsPolicy$ ? source$ === md_independent_info_register || source$.prototype instanceof md_independent_info_register
                         : source$ === md_catalog || source$.prototype instanceof md_catalog ||
                             source$ === md_document || source$.prototype instanceof md_document ||
                             source$ === md_characteristic_type_plan || source$.prototype instanceof md_characteristic_type_plan ||
                             source$ === md_settings || source$.prototype instanceof md_settings ||
-                            source$ === md_independent_info_register || source$.prototype instanceof md_independent_info_register)
+                            isRegisterMetadata$(source$))
                     if (!sourceToken$ || source$.parent_$ !== configuration$ || !supportedSource$) {
                         throw new Error(
                             `${sourceName$(snapshot$.class$)}.${trigger$.predefined_name$}.event_source$ contains unavailable type ` +

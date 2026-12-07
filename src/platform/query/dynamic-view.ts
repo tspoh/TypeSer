@@ -21,6 +21,8 @@ import {
     md_enum,
     md_memory_object,
     md_object,
+    md_number,
+    isSharedScalar$,
     md_root,
     attr_unknown,
     type Md_object,
@@ -32,6 +34,7 @@ import {
     sys_enum,
     sys_integer,
     sys_any_scalar_ref_union,
+    sys_any_number,
     sys_multi_line_text,
     sys_string,
     sys_string100,
@@ -43,6 +46,7 @@ import {
     q_available_field,
     q_data_parameter_values,
     q_parameter,
+    q_parameter_value,
     q_field,
     q_filter,
     q_order,
@@ -50,6 +54,13 @@ import {
     q_schema_parameter,
     q_settings,
 } from "src/platform/query/query-metadata"
+
+export function customQueryParameterWire$(type$: Md_root | null | undefined, value$: q_parameter_value["value$"]): unknown {
+    if (isSharedScalar$(type$)) return [4, type$.adjust_value$(value$).toJSON("0")]
+    if (type$?.prototype instanceof md_number && typeof value$ === "string" && /^-?\d+(?:\.\d+)?(?:e[+-]?\d+)?$/iu.test(value$))
+        return [2, Number(value$)]
+    return q_parameter_value.fields_$.value$.valueToJSON$(value$, "0")
+}
 
 type DynamicViewResultFieldName$<Field$> = Field$ extends {
     readonly field$: infer Name$ extends string
@@ -148,8 +159,8 @@ export type Q_dynamic_view_api_branch_request = Readonly<{
     "1": 1 | 2
     "2": readonly (readonly number[])[]
     "3": null | string | readonly (readonly [readonly number[], string, unknown])[]
-    /** Resolve this persistent detail against the effective View instead of reading a window. */
-    "4"?: string | null
+    /** Resolve the published main-table key against the effective View. */
+    "4"?: string | readonly unknown[] | null
     /** One toggle set relative to the initial tree level, independent of cached rows. */
     "5"?: readonly (string | readonly (readonly [readonly number[], string, unknown])[])[]
     "6"?: 0 | 1 | -1
@@ -491,6 +502,7 @@ export class q_dynamic_list_key_type extends md_enum {
 export type Q_register_virtual_operation = typeof q_register_virtual_operation
 export class q_register_virtual_operation extends md_enum {
     static readonly folder_$ = "sys/skd"
+    declare static readonly balance_and_turnovers$: q_register_virtual_operation
     declare static readonly balance$: q_register_virtual_operation
     declare static readonly turnovers$: q_register_virtual_operation
     declare static readonly slice_last$: q_register_virtual_operation
@@ -499,7 +511,8 @@ export class q_register_virtual_operation extends md_enum {
     static spec_$ = /* @__PURE__ */ registerType(this, {
         staticFieldValues$: () => ({code$: -1335, description$: "Register Virtual Operation"} as const satisfies SpecStaticValues<Q_register_virtual_operation>),
         values$: () => ({balance$: {ref$: 1, description$: "Balance"}, turnovers$: {ref$: 2, description$: "Turnovers"},
-            slice_last$: {ref$: 3, description$: "Slice last"}, slice_first$: {ref$: 4, description$: "Slice first"}} as const satisfies SpecValues<Q_register_virtual_operation>),
+            slice_last$: {ref$: 3, description$: "Slice last"}, slice_first$: {ref$: 4, description$: "Slice first"},
+            balance_and_turnovers$: {ref$: 5, description$: "Balance and turnovers"}} as const satisfies SpecValues<Q_register_virtual_operation>),
     } as const satisfies MdModelClassSpec<Q_register_virtual_operation>)
 }
 
@@ -528,13 +541,33 @@ export class md_dynamic_view<ResultRow$ extends object = any> extends md_catalog
     declare register_source$: Md_object | null
     declare register_operation$: Ref<q_register_virtual_operation> | null
 
-    set_parameter$(name$: string, value$: Parameters<typeof sys_any_scalar_ref_union.adjust_value$>[0]) {
+    set_parameter$(name$: string, value$: Parameters<typeof sys_any_scalar_ref_union.adjust_value$>[0] | Parameters<typeof sys_any_scalar_ref_union.adjust_value$>[0][]) {
         const definition$ = [...this.data_parameters$].find(parameter$ => parameter$.name$ === name$)
         if (!definition$) throw new Error("Unknown list parameter " + name$)
-        const value = sys_any_scalar_ref_union.adjust_value$(value$)
-        const existing = [...this.parameters$.items$].find(item$ => item$.parameter$.name$ === name$)
-        if (existing) { existing.value$ = value; existing.use$ = true }
-        else this.parameters$.items$.addLast({use$: true, parameter$: q_parameter.adjust_value$({name$:name$}), value$:value})
+        if (Array.isArray(value$) !== !!definition$.value_list_allowed$)
+            throw new Error("Unexpected list parameter cardinality for " + name$)
+        const type$ = definition$.value_type$
+        const parameterValue$ = (value: Parameters<typeof sys_any_scalar_ref_union.adjust_value$>[0]) => {
+            // The settings union's generic number has five decimal places. Keep the
+            // declared domain's full precision until the typed wire value is built.
+            if (type$?.prototype instanceof md_number) {
+                if (typeof value !== "number" || !Number.isFinite(value)) throw new Error("Query parameter requires a finite number")
+                try { if (sys_any_number.adjust_value$(value) === value) return value }
+                catch { /* A published number can exceed the generic settings number's range. */ }
+                return String(value)
+            }
+            if (isSharedScalar$(type$)) return type$.adjust_value$(value).toJSON("0")
+            return sys_any_scalar_ref_union.adjust_value$(value)
+        }
+        const values = Array.isArray(value$) ? value$.map(value => ({value$: parameterValue$(value)})) : undefined
+        const scalar = values ? undefined : parameterValue$(value$)
+        const item = [...this.parameters$.items$].find(item$ => item$.parameter$.name$ === name$)
+            ?? this.parameters$.items$.addLast({parameter$: q_parameter.adjust_value$({name$: name$})})
+        if (values) {
+            item.value_list$.clear()
+            for (const value of values) item.value_list$.addLast(value)
+        } else item.value$ = scalar
+        item.use$ = true
     }
 
     get auto_fill_enabled_$(): boolean {

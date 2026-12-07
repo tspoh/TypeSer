@@ -1,11 +1,15 @@
-import {md_independent_info_register, md_trigger, sys_trigger_type, type Md_root} from "src/platform/metadata/metadata";
+import {md_accumulation_register, md_info_register, md_independent_info_register, md_turnover_register, md_trigger, sys_trigger_type, type Md_root} from "src/platform/metadata/metadata";
 import {md_api_operation} from "src/platform/metadata/api-service";
 
+export function isRegisterMetadata$(type$: Md_root): boolean {
+    return [md_independent_info_register, md_info_register, md_accumulation_register, md_turnover_register]
+        .some(base$ => type$ === base$ || type$.prototype instanceof base$)
+}
+
 export function triggerRegisterContext$(sources$: readonly Md_root[]): boolean {
-    const registerSources$ = sources$.filter(source$ =>
-        source$ === md_independent_info_register || source$.prototype instanceof md_independent_info_register)
+    const registerSources$ = sources$.filter(isRegisterMetadata$)
     if (registerSources$.length && registerSources$.length !== sources$.length) {
-        throw new Error("A write trigger cannot mix object and independent-register event sources")
+        throw new Error("A write trigger cannot mix object and register event sources")
     }
     return registerSources$.length > 0
 }

@@ -4,7 +4,7 @@ import {attr_memory, attr_memory_union, attr_ref, attr_ref_union, attr_ref_union
 import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "src/platform/types/types";
 import type {FForm, Sys_ui_event} from "src/platform/ui/contracts/types-ui";
 import type {Ref} from "src/platform/runtime/impl-ref";
-import {demo_attachment_owner, demo_feat_ui_action, demo_feat_ui_inspection, demo_feat_ui_review, demo_feat_ui_step, demo_field_value, demo_sku, demo_sku_kind, demo_subsystems, app_user, app_web_socket, configuration, demo_attachment, demo_attachment_file, demo_attachment_name, demo_feat_capacity, demo_feat_decimal, demo_feat_entry_kind, demo_feat_ledger_input, demo_feat_ledger_result, demo_feat_release, demo_feat_service_policy, demo_feat_tariff, demo_feat_time, demo_feat_ui_date, demo_feat_ui_hours, demo_feat_ui_link, demo_feat_ui_month, demo_feat_work_entry, demo_feat_work_line, demo_feat_workstream, demo_feature_ticket, demo_field_code, demo_field_markdown, demo_field_notes, demo_field_short_text, demo_link_input, demo_link_result, demo_practice_settings, demo_print_batch, demo_print_document, demo_print_line, demo_print_request, demo_request, demo_request_state, demo_sku_kind_property, demo_sku_minimum, demo_sku_property, demo_sku_property_value, demo_sku_stock, demo_sku_value, demo_stock_access, demo_stock_balance_input, demo_stock_balance_result, demo_stock_balance_row, demo_stock_document, demo_stock_document$audit, demo_stock_document$expense, demo_stock_document$minimum, demo_stock_document$print, demo_stock_document$receipt, demo_stock_document$transfer, demo_stock_kind, demo_stock_line, demo_stock_pack_input, demo_stock_pack_result, demo_stock_pack_size, demo_stock_quantity, demo_uom, demo_warehouse, low_stock, sku_stock_template, trigger} from "../md";
+import {demo_attachment_owner, demo_feat_cascade_line, demo_feat_ui_action, demo_feat_ui_inspection, demo_feat_ui_review, demo_feat_ui_step, demo_field_value, demo_sku, demo_sku_kind, demo_stock_document, demo_subsystems, demo_warehouse, app_user, app_web_socket, configuration, demo_attachment, demo_attachment_file, demo_attachment_name, demo_feat_capacity, demo_feat_decimal, demo_feat_entry_kind, demo_feat_erp_line, demo_feat_ledger_input, demo_feat_ledger_result, demo_feat_release, demo_feat_service_policy, demo_feat_tariff, demo_feat_time, demo_feat_ui_date, demo_feat_ui_hours, demo_feat_ui_link, demo_feat_ui_month, demo_feat_work_entry, demo_feat_work_line, demo_feat_workstream, demo_feature_ticket, demo_field_code, demo_field_markdown, demo_field_notes, demo_field_short_text, demo_link_input, demo_link_result, demo_practice_settings, demo_print_batch, demo_print_document, demo_print_line, demo_print_request, demo_request, demo_request_state, demo_sku_kind_property, demo_sku_minimum, demo_sku_property, demo_sku_property_value, demo_sku_stock, demo_sku_value, demo_stock_access, demo_stock_balance_input, demo_stock_balance_result, demo_stock_balance_row, demo_stock_document$audit, demo_stock_document$expense, demo_stock_document$minimum, demo_stock_document$print, demo_stock_document$receipt, demo_stock_document$transfer, demo_stock_kind, demo_stock_line, demo_stock_pack_input, demo_stock_pack_result, demo_stock_pack_size, demo_stock_quantity, demo_uom, low_stock, sku_stock_template, trigger} from "../md";
 import {Decoration} from "src/platform/ui/field/decoration/Decoration";
 import {sys_ui_f_button, sys_ui_f_field, sys_ui_f_field_check_box, sys_ui_f_field_input, sys_ui_f_field_label, sys_ui_f_group_columns, sys_ui_f_group_command_bar, sys_ui_f_group_page, sys_ui_f_group_pages, sys_ui_f_list_view, sys_ui_f_table_view, sys_ui_f_tree_view, sys_ui_form_command} from "src/platform/ui/model/ui-items";
 import {attr_list_wrapper, attr_table_wrapper, attr_tree_wrapper} from "src/platform/metadata/tree-wrappers";
@@ -30,14 +30,17 @@ export class demo_feat_ui_lists extends md_form {
     declare proposal$: MU<typeof demo_feat_ui_action>
     declare kind$: Ref<demo_sku_kind>
     declare sku$: Ref<demo_sku>
+    declare union_warehouse$: Ref<demo_warehouse>
+    declare filtered_owner$: RU<typeof demo_attachment_owner>
+    declare cascade_lines$: attr_table_wrapper<demo_feat_cascade_line>
     declare steps$: attr_tree_wrapper<demo_feat_ui_step>
     declare review$: demo_feat_ui_review
     declare grouped_columns_steps$: attr_table_wrapper<demo_feat_ui_inspection>
     declare static readonly render_form_$: typeof FormJSX
     static spec_$: any = {
         static$: () => ({render_form_$: FormJSX} as const satisfies SpecStatic<Form>),
-        staticFieldValues$: () => ({route_path$: "feature-lists", include_in_interface$: sys_include_in_interface.yes$, sub_system$: demo_subsystems.forms$, navigation_text$: "Scalar, reference and memory unions, dependent choice, inline row editing, totals, embedded trees", code$: 2219, description$: "Unions, choices & inline tables"} as const satisfies SpecStaticValues<Form>),
-        instanceFields$: () => ({labels$: {role: attr_scalar_list, type: sys_string100, code$: 1, description$: "Labels"}, related$: {role: attr_ref_union_list, type: demo_attachment_owner, code$: 2, description$: "Related records"}, value$: {role: attr_scalar_ref_union, type: demo_field_value, code$: 3, description$: "Property value"}, target$: {role: attr_ref_union, type: demo_attachment_owner, code$: 4, description$: "Related record"}, proposal$: {role: attr_memory_union, type: demo_feat_ui_action, code$: 5, description$: "Proposed action"}, kind$: {role: attr_ref, type: demo_sku_kind, code$: 10, description$: "Item kind"}, sku$: {role: attr_ref, type: demo_sku, code$: 11, description$: "SKU", choice_parameter_links$: [{parameter$: {field$: {root_type$: demo_sku, path$: path<typeof demo_sku>().kind$}}, source$: {root_type$: demo_feat_ui_lists, path$: path<typeof demo_feat_ui_lists>().kind$}, scope$: "Local"}]}, steps$: {role: attr_tree, type: demo_feat_ui_step, code$: 7, description$: "Checklist"}, review$: {role: attr_memory, type: demo_feat_ui_review, code$: 8, description$: "Review"}, grouped_columns_steps$: {role: attr_table, type: demo_feat_ui_inspection, code$: 9, description$: "Review steps"}} as const satisfies SpecFields<Form>),
+        staticFieldValues$: () => ({route_path$: "feature-lists", include_in_interface$: sys_include_in_interface.yes$, sub_system$: demo_subsystems.forms$, navigation_text$: "Scalar, reference and memory unions, union choice policies, cascading table clear, prefix search, inline row editing, totals, embedded trees", code$: 2219, description$: "Unions, choices & inline tables"} as const satisfies SpecStaticValues<Form>),
+        instanceFields$: () => ({labels$: {role: attr_scalar_list, type: sys_string100, code$: 1, description$: "Labels"}, related$: {role: attr_ref_union_list, type: demo_attachment_owner, code$: 2, description$: "Related records"}, value$: {role: attr_scalar_ref_union, type: demo_field_value, code$: 3, description$: "Property value"}, target$: {role: attr_ref_union, type: demo_attachment_owner, code$: 4, description$: "Related record"}, proposal$: {role: attr_memory_union, type: demo_feat_ui_action, code$: 5, description$: "Proposed action"}, kind$: {role: attr_ref, type: demo_sku_kind, code$: 10, description$: "Item kind"}, sku$: {role: attr_ref, type: demo_sku, code$: 11, description$: "SKU", choice_parameter_links$: [{parameter$: {field$: {root_type$: demo_sku, path$: path<typeof demo_sku>().kind$}}, source$: {root_type$: demo_feat_ui_lists, path$: path<typeof demo_feat_ui_lists>().kind$}, scope$: "Local"}]}, union_warehouse$: {role: attr_ref, type: demo_warehouse, code$: 12, description$: "Warehouse (try typing NTH)"}, filtered_owner$: {role: attr_ref_union, type: demo_attachment_owner, code$: 13, description$: "Filtered union owner", choice_parameter_links$: [{parameter$: {field$: {root_type$: demo_sku, path$: path<typeof demo_sku>().kind$}}, source$: {root_type$: demo_feat_ui_lists, path$: path<typeof demo_feat_ui_lists>().kind$}, scope$: "Local"}, {parameter$: {field$: {root_type$: demo_stock_document, path$: path<typeof demo_stock_document>().warehouse$}}, source$: {root_type$: demo_feat_ui_lists, path$: path<typeof demo_feat_ui_lists>().union_warehouse$}, scope$: "Local"}]}, cascade_lines$: {role: attr_table, type: demo_feat_cascade_line, code$: 14, description$: "Cascade lines"}, steps$: {role: attr_tree, type: demo_feat_ui_step, code$: 7, description$: "Checklist"}, review$: {role: attr_memory, type: demo_feat_ui_review, code$: 8, description$: "Review"}, grouped_columns_steps$: {role: attr_table, type: demo_feat_ui_inspection, code$: 9, description$: "Review steps"}} as const satisfies SpecFields<Form>),
     } as const satisfies MdModelClassSpec<Form>
 }
 /*MD>>*/
@@ -54,11 +57,11 @@ function FormJSX(form$: FForm<Form>) {
             proves$: "Choose the active type of a draft value and bind editors and table commands to it.",
             steps$: [
                 "Open **Scalar union**, clear the number and enter a text value.",
-                "On **Memory union**, choose **Draft a step**, edit it, then choose **Link a SKU** and observe the new editor.",
+                "On **Dependent choice**, change **Item kind** to watch the union owner and table rows clear while the `DontChange` column keeps its selection.",
                 "On **Nested editor**, open the sign-off, its inspection and the checklist step. Choose **OK** at each level to carry your change back to the form.",
             ],
             excerpt$: "ui_lists",
-            contract$: "The active metadata type travels with a union value. Table and nested editors work on the current draft until its owner saves.",
+            contract$: "The active metadata type travels with a union value. Branch-qualified choice policies filter union targets and cascade Clear across table rows while preserving DontChange columns.",
         })}
         <ShowcasePages$>
             <ScalarUnionTab$ title$="Scalar union">{ScalarUnionPage$(form$)}</ScalarUnionTab$>
@@ -167,13 +170,34 @@ function MemoryUnionPage$(form$: FForm<Form>) {
 
 function DependentChoicePage$(form$: FForm<Form>) {
     const {createMaterializedItems_$, path_$} = form$
-    const {DependentChoiceGuide$} = createMaterializedItems_$(Decoration)
+    const {DependentChoiceGuide$, CascadeGuide$} = createMaterializedItems_$(Decoration)
     form$.kind$ = demo_sku_kind.getRef$(demo_sku_kind.ingredient$.ref_guid_$)
-    const {ItemKind$, Item$} = createMaterializedItems_$(sys_ui_f_field_input)
+    form$.union_warehouse$ = demo_warehouse.getRef$(demo_warehouse.north$.ref_guid_$)
+    form$.filtered_owner$ = demo_attachment_owner.adjust_value$(demo_sku.oats$.ref$)
+    if (!form$.cascade_lines$.firstRow) {
+        form$.cascade_lines$.addLast({label$: "Row 1", cleared_sku$: demo_sku.getRef$(demo_sku.oats$.ref_guid_$), kept_sku$: demo_sku.getRef$(demo_sku.oats$.ref_guid_$)})
+        form$.cascade_lines$.addLast({label$: "Row 2", cleared_sku$: demo_sku.getRef$(demo_sku.oats$.ref_guid_$), kept_sku$: demo_sku.getRef$(demo_sku.oats$.ref_guid_$)})
+    }
+    const {ItemKind$, Item$, UnionWarehouse$, FilteredOwner$} = createMaterializedItems_$(sys_ui_f_field_input)
+    const {CascadeTable$} = createMaterializedItems_$(sys_ui_f_table_view<typeof form$.cascade_lines$>)
+    const {CascadeBar$} = createMaterializedItems_$(sys_ui_f_group_command_bar)
+    const {CascadeLabel$, ClearedSku$, KeptSku$} = createMaterializedItems_$(sys_ui_f_field)
+    const skuKindParam$ = {field$: {root_type$: demo_sku, path$: path<typeof demo_sku>().kind$}}
     return <>
-        <DependentChoiceGuide$ title$="Choose Ingredient and select Rolled oats. Switch to Finished product and reopen the SKU picker to see the new choices."/>
+        <DependentChoiceGuide$ title$="Choose Ingredient and select Rolled oats. Switch to Finished product: SKU and Filtered union owner clear automatically and offer matching choices. In Warehouse, type NTH or North NTH to test multi-word prefix search via included_in_search_representation$."/>
         <ItemKind$ title$="Item kind" data_path$={path_$.kind$}/>
         <Item$ title$="SKU" data_path$={path_$.sku$}/>
+        <UnionWarehouse$ title$="Warehouse (prefix search: NTH, STH)" data_path$={path_$.union_warehouse$} input_hint$="Type NTH or North NTH"/>
+        <FilteredOwner$ title$="Filtered union owner (SKU by kind · Document by warehouse)" data_path$={path_$.filtered_owner$}/>
+        <CascadeGuide$ title$="Table cascade: changing Item kind clears Cleared on kind change in every row (Clear) while preserving Kept on kind change (DontChange) and updating its candidate filter."/>
+        <CascadeTable$ title$="Cascade lines" data_path$={path_$.cascade_lines$} class_name$={styles.collection} height_in_table_rows$={3}>
+            <CascadeBar$/>
+            <CascadeLabel$ title$="Line" data_path$={CascadeTable$.rowPath_$.label$} width$={10}/>
+            <ClearedSku$ title$="Cleared on kind change" data_path$={CascadeTable$.rowPath_$.cleared_sku$} edit_mode$={ui_enum_column_edit_mode.directly$}
+                choice_parameter_links$={[{parameter$: skuKindParam$, source$: path_$.kind$}]}/>
+            <KeptSku$ title$="Kept on kind change" data_path$={CascadeTable$.rowPath_$.kept_sku$} edit_mode$={ui_enum_column_edit_mode.directly$}
+                choice_parameter_links$={[{parameter$: skuKindParam$, source$: path_$.kind$, change_mode$: "DontChange"}]}/>
+        </CascadeTable$>
 
     </>
 }

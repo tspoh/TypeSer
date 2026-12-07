@@ -1,3 +1,4 @@
+import {numberingCodeType$} from "src/platform/configurator/document-numbering";
 import {ui_enum_row_actions_show_type} from "src/platform/ui/model/ui-enums";
 import {folderCatalog$, referenceChoiceAttribute$} from "src/platform/metadata/hierarchy"
 import {formApplicationContext$} from "src/platform/runtime/application-context";
@@ -26,6 +27,7 @@ import {valuesIncludingInherited} from "src/platform/core/helpers";
 import type {FForm, MaterializedRuntimeFormItem, RuntimeFormItem, RuntimeTreeCell} from "src/platform/ui/contracts/types-ui";
 import {identifierCaption$, nameRepresentation$} from "src/platform/metadata/metadata-representations";
 import {isCommandListTarget$, commandTrigger$, commandFieldAccepts$} from "src/platform/metadata/configuration-commands";
+import {isValidRecorderType$} from "src/platform/metadata/recorder-register";
 import {attr_list_wrapper as RuntimeAttrList, attr_table_wrapper as RuntimeAttrTable, type attr_tree_wrapper as RuntimeAttrTree, type attr_type_list_wrapper} from "src/platform/metadata/tree-wrappers";
 import {
     attr_collection_list,
@@ -57,7 +59,7 @@ import {
     md_boolean,
     md_catalog,
     md_command,
-    metadataFieldId$, md_command_group, md_template, md_style,
+    metadataFieldId$, md_command_group, md_document_numerator, sys_document_codes_periodicity, sys_codes_periodicity, md_template, md_style,
     sys_command_group, sys_command_group_category,
     md_characteristic_type_plan,
     md_document,
@@ -86,6 +88,7 @@ import {
     sys_bool_null,
     sys_data_time,
     sys_integer,
+    sys_uuid,
     sys_info_register_field_kind, sys_info_register_periodicity,
     isSharedScalar$,
     sys_pg_name,
@@ -421,7 +424,7 @@ function metadataTypeUsages(
         const ownerRow$ = findMetadataRow(rows$, row$ => row$.md$ === owner$)
         if (!ownerRow$) {
             const baseType$ = Object.getPrototypeOf(owner$)
-            if (baseType$ === md_site || baseType$ === md_subsystem || baseType$ === md_command_group || owner$.prototype instanceof md_trigger || owner$.prototype instanceof md_api_service || owner$.prototype instanceof md_api_operation || owner$.prototype instanceof md_api_resource) continue
+            if (baseType$ === md_site || baseType$ === md_subsystem || baseType$ === md_command_group || baseType$ === md_document_numerator || owner$.prototype instanceof md_trigger || owner$.prototype instanceof md_api_service || owner$.prototype instanceof md_api_operation || owner$.prototype instanceof md_api_resource) continue
             throw new Error(`Missing configurator type row for ${owner$.name}`)
         }
         for (const field$ of valuesIncludingInherited(owner$.fields_$)) {
@@ -547,15 +550,15 @@ const metadataFieldTypeGroups = new Map<Attr_field, readonly Md_root[] | null>([
 
 const standardAttributeRules: readonly MetadataStandardAttributeRule[] = [
     {name$: "ref$", owners: [md_catalog, md_document, md_characteristic_type_plan, md_enum], optional: false},
-    {name$: "description$", owners: [md_catalog, md_characteristic_type_plan], allowedTypeGroups: [md_string], optional: false},
+    {name$: "description$", owners: [md_catalog, md_characteristic_type_plan], allowedTypeGroups: [md_string], typeFilter$: type$ => type$ !== sys_uuid, optional: false},
     {name$: "description$", owners: [md_enum], fixedTypeGroups: sys_string100, optional: false},
-    {name$: "code$", owners: [md_catalog, md_characteristic_type_plan], allowedTypeGroups: [md_number, md_string], defaultValueType$: sys_integer, typeFilter$: type$ => type$ === sys_integer || type$.prototype instanceof md_string, optional: true},
-    {name$: "code$", owners: [md_document], allowedTypeGroups: [md_number, md_string], defaultValueType$: sys_integer, typeFilter$: type$ => type$ === sys_integer || type$.prototype instanceof md_string, optional: false},
+    {name$: "code$", owners: [md_catalog, md_characteristic_type_plan], allowedTypeGroups: [md_number, md_string], defaultValueType$: sys_integer, typeFilter$: numberingCodeType$, optional: true},
+    {name$: "code$", owners: [md_document], allowedTypeGroups: [md_number, md_string], defaultValueType$: sys_integer, typeFilter$: numberingCodeType$, optional: false},
     {name$: "date$", owners: [md_document], fixedTypeGroups: sys_data_time, optional: false},
     {name$: "type$", owners: [md_characteristic_type_plan], allowedTypeGroups: [md_scalar_ref_union], defaultValueType$: null, typeFilter$: type$ => type$.prototype instanceof md_scalar_ref_union, optional: true},
     {name$: "parent$", owners: [md_catalog, md_characteristic_type_plan], optional: true},
     {name$: "is_group$", owners: [md_catalog, md_characteristic_type_plan], fixedTypeGroups: sys_bool, optional: true},
-    {name$: "owner$", owners: [md_catalog], allowedTypeGroups: [md_persistent, md_ref_union], defaultValueType$: null, optional: true},
+    {name$: "owner$", owners: [md_catalog, md_characteristic_type_plan], allowedTypeGroups: [md_persistent, md_ref_union], defaultValueType$: null, optional: true},
     {name$: "is_deleted$", owners: [md_catalog, md_document, md_characteristic_type_plan], allowedTypeGroups: [md_boolean], defaultValueType$: sys_bool, optional: true},
     {name$: "posted$", owners: [md_document], allowedTypeGroups: [md_boolean], defaultValueType$: sys_bool, optional: true},
     {name$: "is_debit$", owners: [md_accumulation_register], allowedTypeGroups: [md_boolean], defaultValueType$: sys_bool, optional: false},
@@ -563,7 +566,7 @@ const standardAttributeRules: readonly MetadataStandardAttributeRule[] = [
     {name$: "rn$", owners: [md_info_register, md_accumulation_register, md_turnover_register], fixedTypeGroups: sys_integer, optional: false},
     {name$: "period$", owners: [md_info_register, md_independent_info_register], allowedTypeGroups: [md_temporal], optional: true},
     {name$: "period$", owners: [md_accumulation_register, md_turnover_register], fixedTypeGroups: sys_timestamp, optional: true},
-    {name$: "recorder$", owners: [md_info_register, md_accumulation_register, md_turnover_register], allowedTypeGroups: [md_document], optional: false},
+    {name$: "recorder$", owners: [md_info_register, md_accumulation_register, md_turnover_register], allowedTypeGroups: [md_document, md_ref_union], typeFilter$: isValidRecorderType$, optional: false},
 ]
 function reservedStandardAttributeName(owner: Md_root, name: string, existing?: attr_field) {
     if (name === "posted$" && existing && owner.fields_$.posted$ === existing && !(existing instanceof attr_standard) && existing.code$ > 0)
@@ -736,12 +739,12 @@ export function metadataFieldSaveError$(
     }
 }
 
-function isPredefinedValue(value: MetadataData): value is md_catalog | md_enum | md_characteristic_type_plan | md_settings | md_site | md_subsystem | md_command_group | md_trigger | md_api_service | md_api_operation | md_api_resource {
-    return value instanceof md_catalog || value instanceof md_enum || value instanceof md_characteristic_type_plan || value instanceof md_settings || value instanceof md_command_group || value instanceof md_site || value instanceof md_subsystem || value instanceof md_trigger || value instanceof md_api_service || value instanceof md_api_operation || value instanceof md_api_resource
+function isPredefinedValue(value: MetadataData): value is md_catalog | md_enum | md_characteristic_type_plan | md_settings | md_site | md_subsystem | md_command_group | md_document_numerator | md_trigger | md_api_service | md_api_operation | md_api_resource {
+    return value instanceof md_catalog || value instanceof md_enum || value instanceof md_characteristic_type_plan || value instanceof md_settings || value instanceof md_command_group || value instanceof md_document_numerator || value instanceof md_site || value instanceof md_subsystem || value instanceof md_trigger || value instanceof md_api_service || value instanceof md_api_operation || value instanceof md_api_resource
 }
 
-function predefinedValueText(value: md_catalog | md_enum | md_characteristic_type_plan | md_settings | md_site | md_subsystem | md_command_group | md_trigger | md_api_service | md_api_operation | md_api_resource) {
-    if (value instanceof md_command_group) return displayMetadataName(value.predefined_name$)
+function predefinedValueText(value: md_catalog | md_enum | md_characteristic_type_plan | md_settings | md_site | md_subsystem | md_command_group | md_document_numerator | md_trigger | md_api_service | md_api_operation | md_api_resource) {
+    if (value instanceof md_command_group || value instanceof md_document_numerator) return displayMetadataName(value.predefined_name$)
     if (value instanceof md_api_service || value instanceof md_api_operation || value instanceof md_api_resource)
         return `${displayMetadataName(value.predefined_name$)} (${value.description$})`
     if (value instanceof md_site || value instanceof md_subsystem) return String(value)
@@ -814,7 +817,12 @@ function MetadataCell(use$: <T extends any[]>(...p: T) => T, row$: Row<dba_metad
 
 type AttachedMetadataTypes = ReadonlyMap<Md_root, readonly Md_root[]>
 
-function fillMetadataTree(form: Pick<dba_root_layout, "metadata_tree$">, configuration: Md_root, metadataGroups: readonly MetadataGroup[]) {
+function fillMetadataTree(
+    form: Pick<dba_root_layout, "metadata_tree$">,
+    configuration: Md_root,
+    metadataGroups: readonly MetadataGroup[],
+    addedStandardFields$?: {readonly ownerName$: string, readonly fieldName$: string, readonly typeName$: string}[],
+) {
     const tree = form.metadata_tree$
     tree.clear()
 
@@ -874,7 +882,7 @@ function fillMetadataTree(form: Pick<dba_root_layout, "metadata_tree$">, configu
     }
     for (const owner of applicationTypes) registerNestedAttachedTypes(owner)
     for (const group of metadataGroups) {
-        fillMetadataGroup(root.children, group, applicationTypes, attachedTypesByOwner, metadataGroups)
+        fillMetadataGroup(root.children, group, applicationTypes, attachedTypesByOwner, metadataGroups, addedStandardFields$)
     }
     return attachedTypesByOwner
 }
@@ -887,9 +895,10 @@ function fillMetadataGroup(
     applicationTypes: Md_root[],
     attachedTypesByOwner: AttachedMetadataTypes,
     metadataGroups: readonly MetadataGroup[],
+    addedStandardFields$?: {readonly ownerName$: string, readonly fieldName$: string, readonly typeName$: string}[],
 ) {
     const row = addMetadataRow(rows, group.md)
-    if (group.md === md_site || group.md === md_command_group) {
+    if (group.md === md_site || group.md === md_command_group || group.md === md_document_numerator) {
         for (const owner of applicationTypes) {
             if (Object.getPrototypeOf(owner) !== group.md) continue
             for (const value$ of Object.values(owner.values_$)) {
@@ -959,7 +968,7 @@ function fillMetadataGroup(
     }
     if (group.children) {
         for (const child of group.children) {
-            fillMetadataGroup(row.children, child, applicationTypes, attachedTypesByOwner, metadataGroups)
+            fillMetadataGroup(row.children, child, applicationTypes, attachedTypesByOwner, metadataGroups, addedStandardFields$)
         }
         return
     }
@@ -977,6 +986,8 @@ function fillMetadataGroup(
                     : undefined,
             attachedTypesByOwner,
             metadataGroups,
+            false,
+            addedStandardFields$,
         )
     }
 }
@@ -1025,6 +1036,7 @@ function addMetadataElement(
     attachedTypesByOwner: AttachedMetadataTypes,
     metadataGroups: readonly MetadataGroup[],
     isNew = false,
+    addedStandardFields$?: {readonly ownerName$: string, readonly fieldName$: string, readonly typeName$: string}[],
 ) {
     const row = addMetadataRow(rows, md, isNew)
     const autoGroupRows = new Map<Md_root, Row<dba_metadata_row>>()
@@ -1033,7 +1045,7 @@ function addMetadataElement(
     for (const childAutoGroup of childAutoGroups) {
         const autoGroupToken = typeof childAutoGroup === "function" ? childAutoGroup : childAutoGroup.md
         if (autoGroupToken === attr_field && standardAttributes?.length) {
-            standardGroupRow = addStandardAttributes(row, md, standardAttributes)
+            standardGroupRow = addStandardAttributes(row, md, standardAttributes, addedStandardFields$)
             standardGroupAdded = true
         }
         const autoGroupRow = addMetadataRow(row.children, autoGroupToken)
@@ -1070,6 +1082,8 @@ function addMetadataElement(
             baseGroup.standardAttributes,
             attachedTypesByOwner,
             metadataGroups,
+            false,
+            addedStandardFields$,
         )
     }
     return row
@@ -1093,6 +1107,7 @@ function addStandardAttributes(
     ownerRow: Row<dba_metadata_row>,
     owner: Md_root,
     rules: readonly MetadataStandardAttribute[],
+    addedStandardFields$?: {readonly ownerName$: string, readonly fieldName$: string, readonly typeName$: string}[],
 ) {
     const groupRow = addMetadataRow(ownerRow.children, standard)
     const fields = owner.fields_$ as Record<string, attr_field>
@@ -1122,6 +1137,11 @@ function addStandardAttributes(
         if (!existing && !rule.optional) {
             projectConfiguratorInstanceField(owner, field)
             markChangedUpward(ownerRow)
+            addedStandardFields$?.push({
+                ownerName$: owner.name$ || owner.name,
+                fieldName$: rule.name$,
+                typeName$: field.value_type$?.name$ || field.value_type$?.name || "null",
+            })
         }
         const fieldRow = addMetadataRow(groupRow.children, field)
         if (!existing && rule.optional) fieldRow.marked_deleted$ = true
@@ -1178,9 +1198,9 @@ function metadataRowPolicy(
             movable: true,
         }
     }
-    if (sourceRow.md$ === md_command_group || sourceRow.md$ === md_api_service || sourceRow.md$ === md_api_operation || sourceRow.md$ === md_api_resource)
+    if (sourceRow.md$ === md_document_numerator || sourceRow.md$ === md_command_group || sourceRow.md$ === md_api_service || sourceRow.md$ === md_api_operation || sourceRow.md$ === md_api_resource)
         return {baseRow: sourceRow, containerRow: sourceRow, editable: false, movable: false}
-    if (sourceRow.md$ instanceof md_command_group || sourceRow.md$ instanceof md_api_service || sourceRow.md$ instanceof md_api_operation || sourceRow.md$ instanceof md_api_resource)
+    if (sourceRow.md$ instanceof md_document_numerator || sourceRow.md$ instanceof md_command_group || sourceRow.md$ instanceof md_api_service || sourceRow.md$ instanceof md_api_operation || sourceRow.md$ instanceof md_api_resource)
         return {baseRow: sourceRow.parentRow, containerRow: sourceRow.parentRow, editable: true, movable: true}
     if (sourceRow.md$ === md_trigger) {
         return {baseRow: sourceRow, containerRow: sourceRow, editable: false, movable: false}
@@ -1235,7 +1255,7 @@ function metadataRowNameValue(row: Row<dba_metadata_row>) {
     const md = row.md$
     return isMetadataClassToken(md) ? md.name$ || md.name
         : md instanceof folder ? md.name$
-            : md instanceof md_site || md instanceof md_subsystem || md instanceof md_command_group || md instanceof md_api_service || md instanceof md_api_operation || md instanceof md_api_resource ? md.predefined_name$
+            : md instanceof md_site || md instanceof md_subsystem || md instanceof md_command_group || md instanceof md_document_numerator || md instanceof md_api_service || md instanceof md_api_operation || md instanceof md_api_resource ? md.predefined_name$
                 : md instanceof md_trigger
                     ? (md.predefined_name$.endsWith("$") ? md.predefined_name$.slice(0, -1) : md.predefined_name$).split("$").at(-1) ?? ""
                 : ""
@@ -1565,7 +1585,7 @@ function metadataRowName(row: Row<dba_metadata_row>) {
         const owner$ = row.parentRow.parentRow?.md$
         if (owner$ && isMetadataClassToken(owner$)) return displayMetadataName(commandName(owner$, md))
     }
-    if (md instanceof md_command_group) return `${md.metadata_$.name}.${displayMetadataName(md.predefined_name$)}`
+    if (md instanceof md_command_group || md instanceof md_document_numerator) return `${md.metadata_$.name}.${displayMetadataName(md.predefined_name$)}`
     if (md instanceof md_site || md instanceof md_subsystem) return displayMetadataName(md.predefined_name$)
     if (md instanceof md_catalog || md instanceof md_enum || md instanceof md_characteristic_type_plan) {
         return displayMetadataName(md.predefined_name$)
@@ -2014,7 +2034,7 @@ function confField(
     const standardRule$ = standardAttributeRuleForMetadataRow(row$)
     const fieldTypeGroups$ = fieldTypeGroupsForMetadataRow(row$)
     const editsStyleName$ = isMetadataClassToken(row$.md$) && row$.md$.prototype instanceof md_style && field$.name$ in {name$: 1}
-    const editsCommandGroupValueName$ = row$.md$ instanceof md_command_group && field$.name$ in {predefined_name$: 1}
+    const editsContainerValueName$ = (row$.md$ instanceof md_command_group || row$.md$ instanceof md_document_numerator) && field$.name$ in {predefined_name$: 1}
     const isValueType$ = field$.name$ in {value_type$: true}
     const isValueRow$ = row$.parentRow?.md$ === values || isPredefinedValue(row$.md$)
     const editedField$ = row$.md$ instanceof attr_field ? row$.md$ : undefined
@@ -2025,7 +2045,7 @@ function confField(
     if (editsRepresentation$ && representationError$) title$ += ` — ${representationError$}`
     if (editedField$ && field$.name$ in {indexing$: 1} && (fieldIndexBytes$(editedField$) === undefined || !(metadataFieldOwner(row$)?.prototype instanceof md_persistent))) return null
     if (editedField$ && field$.name$ in {choice_parameters$: 1, choice_parameter_links$: 1}) {
-        if (editedField$.value_type$?.prototype instanceof md_union) return null
+        if (editedField$.value_type$?.prototype instanceof md_memory_union) return null
         const ownerType$ = metadataFieldOwner(row$)
         if (!ownerType$) throw new Error("Choice policy attribute has no owner class")
         const links$ = field$.name$ in {choice_parameter_links$: 1}
@@ -2059,7 +2079,8 @@ function confField(
     const commandFieldId$ = owner$ === md_command && field$.name$ in {filter_field_id$: 1, trigger_field_id$: 1}
     const commandClass$ = row$.md$ as unknown as typeof md_command
     const commandInput$ = commandFieldId$ && (field$.name$ in {filter_field_id$: 1} ? commandClass$.list_target$ : commandTrigger$(commandClass$)?.in_type$)
-    const functionName$ = !isValueType$ && !editsTriggerIoType$ && !listTarget$ && typeof fieldValue$ === "function"
+    const editsNumeratorType$ = row$.md$ instanceof md_document_numerator && field$.name$ in {code_type$: 1}
+    const functionName$ = !isValueType$ && !editsTriggerIoType$ && !editsNumeratorType$ && !listTarget$ && typeof fieldValue$ === "function"
         ? fieldValue$.name
         : undefined
     const readOnly$ = !isValueRow$ && (Object.isFrozen((row$.md$ as any)[STORE_PATH]) ||
@@ -2071,7 +2092,7 @@ function confField(
         (owner$ === md_persistent || owner$.prototype instanceof md_persistent ||
             owner$ === md_site || owner$.prototype instanceof md_site ||
             owner$ === md_subsystem || owner$.prototype instanceof md_subsystem ||
-            owner$ === md_command_group || owner$.prototype instanceof md_command_group ||
+            owner$ === md_command_group || owner$.prototype instanceof md_command_group || owner$ === md_document_numerator || owner$.prototype instanceof md_document_numerator ||
             owner$ === md_trigger || owner$.prototype instanceof md_trigger ||
             owner$ === md_api_service || owner$ === md_api_operation || owner$ === md_api_resource) && field$.name$ in {predefined_name$: true}
     const updatesDescription$ = field$.name$ in {name$: true, predefined_name$: true} &&
@@ -2189,7 +2210,24 @@ function confField(
             }
         }
     }
-    const listChoiceProps$ = commandValueBase$ ? {
+    const numberingChoices$ = () => {
+        if (valueType$ === sys_document_codes_periodicity && isMetadataClassToken(row$.md$)) {
+            const codeType$ = row$.md$.fields_$.code$?.value_type$
+            const choices$ = Object.values(sys_codes_periodicity.values_$).filter(value$ => value$ instanceof sys_codes_periodicity).map(value$ => ({presentation$: value$.description$, value$: value$ as md_document_numerator | sys_codes_periodicity}))
+            const group$ = [...[...form$.metadata_tree$][0].children].find(child$ => child$.md$ === md_document_numerator)
+            for (const child$ of group$?.children ?? []) {
+                const value$ = child$.md$
+                if (child$.marked_deleted$ || !(value$ instanceof md_document_numerator) || !codeType$ || value$.code_type$ !== codeType$) continue
+                choices$.push({value$, presentation$: displayMetadataName(value$.predefined_name$) + " · " + value$.codes_periodicity$.description$ + " · " + codeType$.name$})
+            }
+            return choices$
+        }
+        if (editsNumeratorType$)
+            return [...new Set([...Object.values(md_root.children), ...Object.values(form$.parameters$.configuration.children)])]
+                .filter(numberingCodeType$).map(value$ => ({value$, presentation$: value$.name$}))
+    }
+    const numberingList$ = numberingChoices$()
+    const listChoiceProps$ = numberingList$ ? {list_choice_mode$: true, choice_list$: new RuntimeAttrTable<value_list_item_any>(numberingList$)} : commandValueBase$ ? {
         list_choice_mode$: true, choice_list$: new RuntimeAttrTable<value_list_item_any>([
             {presentation$: "<empty>", value$: commandValueBase$.empty_value_$},
             ...[...commandValues$].map(value$ => {
@@ -2282,8 +2320,11 @@ function confField(
     if (triggerEventSource$ || commandTypes$) {
         if (!(fieldValue$ instanceof Tree)) throw new Error(`Invalid metadata type list: ${field$.name$}`)
         const configuration$ = form$.parameters$.configuration
+        const objectTypes$ = [md_catalog, md_document, md_characteristic_type_plan, md_settings]
+        const writeEvent$ = trigger$ instanceof md_trigger &&
+            (trigger$.trigger_type$ === sys_trigger_type.before_write$ || trigger$.trigger_type$ === sys_trigger_type.on_write$)
         const availableTypes$ = commandTypes$ ? [md_persistent, md_catalog, md_document, md_enum, md_characteristic_type_plan] :
-            [md_catalog, md_document, md_characteristic_type_plan, md_settings]
+            writeEvent$ ? [...objectTypes$, md_independent_info_register, md_info_register, md_accumulation_register, md_turnover_register] : objectTypes$
         const candidateTypes$ = Object.values(configuration$.children).filter(type$ =>
             type$.parent_$ === configuration$ && availableTypes$.some(availableType$ =>
                 type$ === availableType$ || type$.prototype instanceof availableType$))
@@ -2390,10 +2431,11 @@ function confField(
                 event$.standard_processing$ = false
                 event$.validation_error$ = `Style "${event$.text$}" already exists.`
             }
-            if (editsCommandGroupValueName$ && event$.text$ !== fieldValue$ && [...row$.parentRow!.children].some(other$ => other$.id !== row$.id &&
-                !other$.marked_deleted$ && other$.md$ instanceof md_command_group && other$.md$.predefined_name$ === event$.text$)) {
+            if (editsContainerValueName$ && event$.text$ !== fieldValue$ && [...row$.parentRow!.children].some(other$ => other$.id !== row$.id &&
+                !other$.marked_deleted$ && (other$.md$ instanceof md_command_group || other$.md$ instanceof md_document_numerator) && other$.md$.predefined_name$ === event$.text$)) {
                 event$.standard_processing$ = false
-                event$.validation_error$ = `Command group "${displayMetadataName(event$.text$)}" already exists.`
+                const kind$ = row$.md$ instanceof md_document_numerator ? "Document numerator" : "Command group"
+                event$.validation_error$ = `${kind$} "${displayMetadataName(event$.text$)}" already exists.`
             }
             if (editsFieldName$ && editedFieldOwner$) {
                 const nextName$ = event$.text$
@@ -2574,6 +2616,7 @@ function configurationMetadataGroups$(configuration: Md_root) {
         {md: md_site, childAutoGroups: []},
         {md: md_subsystem, childAutoGroups: []},
         {md: md_command_group, childAutoGroups: []},
+        {md: md_document_numerator, childAutoGroups: []},
         {md: md_command, childAutoGroups: []},
         {md: md_style, childAutoGroups: []},
         {md: md_template, childAutoGroups: []},
@@ -2635,10 +2678,15 @@ function configurationMetadataGroups$(configuration: Md_root) {
     return metadataGroups
 }
 
-export function createConfigurationSaveTree$(configuration: Md_root) {
+export function createConfigurationSaveState$(configuration: Md_root) {
     const form$ = dba_root_layout.adjust_value$()
-    fillMetadataTree(form$, configuration, configurationMetadataGroups$(configuration))
-    return form$.metadata_tree$
+    const addedStandardFields$: {readonly ownerName$: string, readonly fieldName$: string, readonly typeName$: string}[] = []
+    fillMetadataTree(form$, configuration, configurationMetadataGroups$(configuration), addedStandardFields$)
+    return {tree$: form$.metadata_tree$, addedStandardFields$}
+}
+
+export function createConfigurationSaveTree$(configuration: Md_root) {
+    return createConfigurationSaveState$(configuration).tree$
 }
 
 export class dba_root_layout extends md_form {
@@ -2763,7 +2811,7 @@ export class dba_root_layout extends md_form {
                 const selected$ = canonicalMetadataRow(mdRow)
                 const context$ = metadataRowPolicy(selected$, terminalBaseTypes, generatedAutoGroupTokens)
                 AddMetadataButton$.enabled$ = !isSettingsValueRow$(selected$) && !!(fieldsGroupRow(selected$) || valuesGroupRow(selected$) || commandsGroupRow(selected$) || context$.baseRow)
-                AddGroupButton$.enabled$ = !!context$.baseRow && context$.baseRow.md$ !== md_site && context$.baseRow.md$ !== md_command_group
+                AddGroupButton$.enabled$ = !!context$.baseRow && context$.baseRow.md$ !== md_site && context$.baseRow.md$ !== md_command_group && context$.baseRow.md$ !== md_document_numerator
                 DeleteMetadataButton$.enabled$ = context$.editable && !isRequiredStandardAttributeRow(selected$) && !isSettingsValueRow$(selected$)
             }
             if (mdRow && sameRow(mdRow, MetadataTree.current_row$) && !sameRow(mdRow, navigationRef.current.mdRow)) {
@@ -2833,26 +2881,31 @@ export class dba_root_layout extends md_form {
             return addMetadataRow(triggerGroupRow$.children, value$, true)
         }
 
-        let newCommandGroupOwner$: Md_root | undefined
+        const newValueContainers$ = new Set<Md_root>()
         const addMetadata = (asGroup: boolean) => {
             const usedRow = navigationRef.current.mdRow
             const selectedRow = canonicalMetadataRow(usedRow)
-            if (selectedRow.md$ === md_command_group || selectedRow.md$ instanceof md_command_group) {
+            if (selectedRow.md$ === md_command_group || selectedRow.md$ instanceof md_command_group ||
+                selectedRow.md$ === md_document_numerator || selectedRow.md$ instanceof md_document_numerator) {
                 if (asGroup) return
-                const root$ = selectedRow.md$ === md_command_group ? selectedRow : selectedRow.parentRow!
+                const root$ = isMetadataClassToken(selectedRow.md$) ? selectedRow : selectedRow.parentRow!
+                const numerator$ = root$.md$ === md_document_numerator
+                const base$ = numerator$ ? md_document_numerator : md_command_group
+                const stem$ = numerator$ ? "document_numerator" : "command_group"
                 const types$ = Object.values(configuration.children)
-                let owner$ = selectedRow.md$ instanceof md_command_group ? selectedRow.md$.metadata_$ :
-                    types$.find(type$ => Object.getPrototypeOf(type$) === md_command_group)
+                let owner$ = !isMetadataClassToken(selectedRow.md$) ? selectedRow.md$.metadata_$ :
+                    types$.find(type$ => Object.getPrototypeOf(type$) === base$)
                 if (!owner$) {
-                    let name$ = "command_groups"
-                    for (let i$ = 2; types$.some(type$ => (type$.name$ || type$.name) === name$); i$++) name$ = "command_groups" + i$
-                    owner$ = createDynamicMetadataClass(md_command_group, name$, configuration)
+                    let name$ = stem$ + "s"
+                    for (let i$ = 2; types$.some(type$ => (type$.name$ || type$.name) === name$); i$++) name$ = stem$ + "s" + i$
+                    owner$ = createDynamicMetadataClass(base$, name$, configuration)
                     projectConfiguratorChild(configuration, owner$)
-                    newCommandGroupOwner$ = owner$
+                    newValueContainers$.add(owner$)
                 }
-                const name$ = nextMetadataName(root$, "command_group")
-                const value$ = (owner$ as typeof md_command_group).adjust_value$({
-                    predefined_name$: name$ + "$", description$: metadataDescription(name$), category$: sys_command_group_category.navigation$,
+                const name$ = nextMetadataName(root$, stem$)
+                const value$ = (owner$ as typeof md_command_group | typeof md_document_numerator).adjust_value$({
+                    predefined_name$: name$ + "$", description$: metadataDescription(name$),
+                    ...(numerator$ ? {code$: 0, code_type$: sys_integer} : {category$: sys_command_group_category.navigation$}),
                 })
                 const added$ = addMetadataRow(root$.children, value$, true)
                 markChangedUpward(root$)
@@ -3194,10 +3247,11 @@ export class dba_root_layout extends md_form {
                 if (!row.is_new$) throw new Error(`Cannot physically delete committed type ${row.md$.name}`)
                 discardConfiguratorChild(configuration, row.md$)
             }
-            if (newCommandGroupOwner$ && row.md$ instanceof md_command_group && row.md$.metadata_$ === newCommandGroupOwner$ &&
-                ![...row.parentRow!.children].some(other$ => other$.id !== row.id && other$.md$ instanceof md_command_group && other$.md$.metadata_$ === newCommandGroupOwner$)) {
-                discardConfiguratorChild(configuration, newCommandGroupOwner$)
-                newCommandGroupOwner$ = undefined
+            const draftOwner$ = row.md$ instanceof md_command_group || row.md$ instanceof md_document_numerator ? row.md$.metadata_$ : undefined
+            if (draftOwner$ && newValueContainers$.has(draftOwner$) &&
+                ![...row.parentRow!.children].some(other$ => other$.id !== row.id && (other$.md$ instanceof md_command_group || other$.md$ instanceof md_document_numerator) && other$.md$.metadata_$ === draftOwner$)) {
+                discardConfiguratorChild(configuration, draftOwner$)
+                newValueContainers$.delete(draftOwner$)
             }
             markChangedUpward(row.parentRow)
             return !!row.delete()
@@ -3396,7 +3450,7 @@ export class dba_root_layout extends md_form {
             generatedAutoGroupTokens,
         )
         const addMetadataDisabled = isSettingsValueRow$(selectedMetadataRow) || !selectedFieldsGroup && !selectedValuesGroup && !selectedCommandsGroup && !addContext.baseRow
-        const addGroupDisabled = !addContext.baseRow || addContext.baseRow.md$ === md_site || addContext.baseRow.md$ === md_command_group
+        const addGroupDisabled = !addContext.baseRow || addContext.baseRow.md$ === md_site || addContext.baseRow.md$ === md_command_group || addContext.baseRow.md$ === md_document_numerator
         const deleteMetadataDisabled = !addContext.editable || isRequiredStandardAttributeRow(selectedMetadataRow) || isSettingsValueRow$(selectedMetadataRow)
         return <Form$ on_before_close$={event$ => {
             if (!event$.exit$) event$.cancel$ = true

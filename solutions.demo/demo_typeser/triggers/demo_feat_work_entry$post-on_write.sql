@@ -20,7 +20,6 @@ DECLARE
     capacities demo_feat_capacity[] := '{}';
     times demo_feat_time[] := '{}';
     policies demo_feat_service_policy[] := '{}';
-    remaining numeric;
 BEGIN
     IF result.failed THEN RETURN; END IF;
     IF entry.posted$ AND entry.kind$ IN (allocation, work) THEN
@@ -58,12 +57,6 @@ BEGIN
     END IF;
     CALL a_call_save_register_set(ctx, result, entry.ref$, capacities, 'replace');
     IF result.failed THEN RETURN; END IF;
-    SELECT sum(CASE WHEN is_debit$ THEN hours$ ELSE -hours$ END) INTO remaining
-    FROM demo_feat_capacity WHERE active$ AND warehouse$ = entry.warehouse$ AND author$ = entry.author$;
-    IF remaining < 0 THEN
-        CALL a_log_error(result.msg, result.failed, 'Not enough allocated capacity. Reduce the hours or post an allocation first.');
-        RETURN;
-    END IF;
     CALL a_call_save_register_set(ctx, result, entry.ref$, times, 'replace');
     IF result.failed THEN RETURN; END IF;
     CALL a_call_save_register_set(ctx, result, entry.ref$, policies, 'replace');

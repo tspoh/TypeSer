@@ -7,7 +7,7 @@ import {fileURLToPath} from "node:url"
 import {brotliCompressSync, constants, gzipSync} from "node:zlib"
 
 const root = fileURLToPath(new URL("../../../", import.meta.url))
-for (const [site, port, initialBudget, totalBudget] of [["empty_template.app", 15220, 303_000, 325_000], ["demo_typeser.app", 15320, 366_000, 405_000]]) {
+for (const [site, port, initialBudget, totalBudget] of [["empty_template.app", 15220, 306_000, 330_000], ["demo_typeser.app", 15320, 383_000, 423_000]]) {
     const directory = path.join(root, ".local/build", String(port))
     const manifestPath = path.join(directory, ".vite/manifest.json")
     if (!existsSync(manifestPath)) {

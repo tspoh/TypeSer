@@ -9,6 +9,7 @@ import {demo_stock_setup} from "./forms/demo_stock_setup";
 import {demo_feat_index} from "./forms/demo_feat_index";
 import {demo_feat_print} from "./forms/demo_feat_print";
 import {demo_feat_work_turnovers} from "./forms/demo_feat_work_turnovers";
+import {demo_feat_stock_turnovers} from "./forms/demo_feat_stock_turnovers";
 import {demo_feat_dashboard} from "./forms/demo_feat_dashboard";
 import {demo_feat_grouping} from "./forms/demo_feat_grouping";
 import {demo_feat_link_text_view} from "./forms/demo_feat_link_text_view";
@@ -21,6 +22,7 @@ import {demo_feat_indexing} from "./forms/demo_feat_indexing";
 import {demo_feat_ui_lists} from "./forms/demo_feat_ui_lists";
 import {demo_feat_ui_text} from "./forms/demo_feat_ui_text";
 import {demo_feat_ui_reactive} from "./forms/demo_feat_ui_reactive";
+import {demo_feat_erp_controls} from "./forms/demo_feat_erp_controls";
 import {demo_feat_link_map} from "./forms/demo_feat_link_map";
 import {demo_owned_attachments} from "./forms/demo_owned_attachments";
 import {demo_home} from "./forms/demo_home";
@@ -41,6 +43,7 @@ export const forms = [
     demo_feat_index,
     demo_feat_print,
     demo_feat_work_turnovers,
+    demo_feat_stock_turnovers,
     demo_feat_dashboard,
     demo_feat_grouping,
     demo_feat_link_text_view,
@@ -53,6 +56,7 @@ export const forms = [
     demo_feat_ui_lists,
     demo_feat_ui_text,
     demo_feat_ui_reactive,
+    demo_feat_erp_controls,
     demo_feat_link_map,
     demo_owned_attachments,
     demo_home,

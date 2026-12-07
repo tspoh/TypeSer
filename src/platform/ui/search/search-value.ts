@@ -59,7 +59,7 @@ export function searchValueText$(value$: q_search_condition["value$"] | undefine
     }
     if (typeof value$ === "number" && type$?.prototype instanceof md_number) {
         const number$ = type$ as typeof md_number
-        return formatNumber$(value$, number$.precision$ || 0, parseNumberFormat$(number$.format$))
+        return formatNumber$(value$, number$.digit_count$ ? number$.precision$ : 0, parseNumberFormat$(number$.format$))
     }
     if (typeof value$ === "boolean") return value$ ? "Yes" : "No"
     return String(value$ ?? "")

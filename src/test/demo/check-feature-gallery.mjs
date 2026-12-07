@@ -220,6 +220,20 @@ async function exercise(name, form, api, siteProjection) {
             assert.equal(items.Identity$.title$, "No related record");
             assert.equal(form.kind$.ref_guid_$, model.demo_sku_kind.ingredient$.ref_guid_$);
             assert.ok(items.Item$.bound_path_$("data_path$"));
+            assert.equal(form.filtered_owner$?.ref_guid_$, model.demo_sku.oats$.ref_guid_$);
+            assert.equal(form.cascade_lines$.length, 2);
+            assert.equal(form.cascade_lines$.firstRow.cleared_sku$.ref_guid_$, model.demo_sku.oats$.ref_guid_$);
+            assert.equal(form.cascade_lines$.firstRow.kept_sku$.ref_guid_$, model.demo_sku.oats$.ref_guid_$);
+            // Confirming the same kind keeps dependent rows; changing kind clears the Clear column and union owner while preserving DontChange.
+            form.notify_interactive_change_$(items.ItemKind$, false);
+            assert.equal(form.filtered_owner$?.ref_guid_$, model.demo_sku.oats$.ref_guid_$);
+            assert.equal(form.cascade_lines$.firstRow.cleared_sku$.ref_guid_$, model.demo_sku.oats$.ref_guid_$);
+            form.kind$ = model.demo_sku_kind.getRef$(model.demo_sku_kind.product$.ref_guid_$);
+            form.notify_interactive_change_$(items.ItemKind$, true);
+            assert.equal(form.filtered_owner$, null);
+            assert.equal(form.cascade_lines$.firstRow.cleared_sku$, model.demo_sku.empty_value_$);
+            assert.equal(form.cascade_lines$.lastRow.cleared_sku$, model.demo_sku.empty_value_$);
+            assert.equal(form.cascade_lines$.firstRow.kept_sku$.ref_guid_$, model.demo_sku.oats$.ref_guid_$);
             assert.notEqual(items.GroupedColumnsDone$.visible$, false);
             await click(form, "Toggle$");
             assert.equal(items.GroupedColumnsDone$.visible$, false);
@@ -276,6 +290,41 @@ async function exercise(name, form, api, siteProjection) {
             form.doRender_$();
             assert.equal(items.Normal$.check$, true);
             assert.equal(items.Urgent$.check$, false);
+            break;
+        }
+        case "demo_feat_stock_turnovers": {
+            assert.equal(form.scope$, "public");
+            assert.equal(form.grain$, "month");
+            assert.ok(Array.isArray(items.Bounds$.formatted_title$) && items.Bounds$.formatted_title$.length >= 4);
+            const param = (view, name) => [...view.parameters$.items$].find(entry => entry.parameter$.name$ === name);
+            assert.equal(param(form.statement$, "warehouses").value_list$.length, 2);
+            assert.equal(param(form.statement$, "begin").use$, true);
+            assert.equal(param(form.statement$, "end").use$, true);
+            form.scope$ = "empty";
+            form.grain$ = "recorder";
+            form.doRender_$();
+            assert.equal(param(form.statement$, "warehouses").value_list$.length, 0);
+            assert.equal(items.DynRecorderCol$.visible$, true);
+            form.grain$ = "none";
+            form.doRender_$();
+            assert.equal(items.DynRecorderCol$.visible$, false);
+            assert.equal(items.DynPeriodCol$.visible$, false);
+            break;
+        }
+        case "demo_feat_erp_controls": {
+            assert.equal(form.pricing_mode$, "net");
+            assert.equal(form.adjustment$, -12.5);
+            assert.equal(form.lines$.length, 6);
+            assert.ok(Array.isArray(items.Summary$.formatted_title$) && items.Summary$.formatted_title$.length >= 4);
+            assert.equal(items.Comment$.input_hint$, "Appears on focus without overlapping the inside title");
+            assert.equal(items.Secret$.password_mode$, true);
+            assert.equal(items.Adjustment$.mark_negatives$, true);
+            assert.equal(form.correlation_id$, "00000000-0000-0000-0000-000000000000");
+            await click(form, "GenerateUuid$");
+            form.doRender_$();
+            assert.notEqual(form.correlation_id$, "00000000-0000-0000-0000-000000000000");
+            assert.match(form.correlation_id$, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+            assert.equal(form.any_catalog$?.ref_guid_$, model.demo_sku.oats$.ref_guid_$);
             break;
         }
         case "demo_feat_grouping": {
@@ -371,7 +420,7 @@ async function checkSite(prefix, expected, isGallerySite) {
             failures.push(type.name + ": " + error.message);
         }
     }
-    assert.equal(expected.length, 16, "One guide and fifteen working showcases");
+    assert.equal(expected.length, 18, "One guide and seventeen working showcases");
     assert.equal(sections.size, 6, "All six guide sections contain an exercise");
     assert.equal(failures.length, 0, prefix + "\n" + failures.join("\n"));
     return routes;
@@ -384,4 +433,4 @@ const canonical = await checkSite(template, expected, true);
 const app = await checkSite(template + "/sites/app$", expected, true);
 assert.deepEqual(app, canonical, "The published application exposes the same exercises as the authored configuration");
 await checkSite(template + "/sites/integration$", expected, false);
-console.log(`Feature gallery passed · ${canonical.length} routed forms in canonical and app · fifteen showcases in six sections · integration isolated`);
+console.log(`Feature gallery passed · ${canonical.length} routed forms in canonical and app · seventeen showcases in six sections · integration isolated`);

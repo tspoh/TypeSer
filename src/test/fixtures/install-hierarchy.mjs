@@ -57,7 +57,7 @@ ${members}
     } as const satisfies MdModelClassSpec<typeof hch_catalog>
 }
 `
-model = model.replace("/*<<MD*/", '/*<<MD*/\nimport {attr_memory, attr_scalar_list, attr_tree} from "src/platform/metadata/metadata";\nimport type {attr_tree_wrapper} from "src/platform/metadata/tree-wrappers";')
+model = model.replace("/*<<MD*/", '/*<<MD*/\nimport {attr_scalar_list, attr_tree} from "src/platform/metadata/metadata";\nimport type {attr_tree_wrapper} from "src/platform/metadata/tree-wrappers";')
     .replace(/children\$: \(\) => \(\[\s*app_site,/, m=>m+" hch_catalog,")
     .replace("export type Demo_sku_value =", spec+"\nexport type Demo_sku_value =")
 assert.ok(model.includes("app_site, hch_catalog,"))

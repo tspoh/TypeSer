@@ -6,6 +6,22 @@
  * do not inspect or mutate configuration-independent bootstrap storage.
  */
 
+-- Accept the same wire spelling as sys_uuid.adjust_value$. PostgreSQL also
+-- accepts compact and braced spellings, which the metadata contract excludes.
+CREATE OR REPLACE FUNCTION a_scalar_uuid(in_value text) RETURNS uuid
+LANGUAGE plpgsql IMMUTABLE STRICT PARALLEL SAFE AS $$
+DECLARE
+    parsed uuid;
+BEGIN
+    IF in_value = '' THEN RETURN '00000000-0000-0000-0000-000000000000'::uuid; END IF;
+    parsed := in_value::uuid;
+    IF lower(in_value) <> parsed::text THEN
+        RAISE EXCEPTION 'Expected a UUID in 8-4-4-4-12 format' USING ERRCODE = '22P02';
+    END IF;
+    RETURN parsed;
+END;
+$$;
+
 CREATE FUNCTION a_conf_shadow_assert_text(in_value text, in_max_length integer, in_path text)
 RETURNS text
 LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE AS
@@ -90,7 +106,8 @@ BEGIN
         CASE target.new_typ::text
             WHEN 'md_boolean' THEN RETURN format('false::%s', type_sql);
             WHEN 'md_number' THEN RETURN format('0::%s', type_sql);
-            WHEN 'md_string' THEN RETURN format('%L::%s', '', type_sql);
+            WHEN 'md_string' THEN RETURN format('%L::%s',
+                CASE WHEN target.new_checks[1] = 'uuid' THEN '00000000-0000-0000-0000-000000000000' ELSE '' END, type_sql);
             WHEN 'md_temporal' THEN RETURN format('timestamp %L::%s', '0001-01-01 00:00:00', type_sql);
             WHEN 'md_blob' THEN RETURN format('0::%s', type_sql);
             WHEN 'md_shared_scalar' THEN
@@ -223,10 +240,20 @@ BEGIN
     target_base := target.new_checks[1];
 
     IF target.new_typ::text = 'md_string' THEN
+        IF target_base = 'uuid' THEN
+            IF old_type.old_typ::text <> 'md_string' THEN
+                RAISE EXCEPTION 'UNSUPPORTED_CONVERSION at %: % -> sys_uuid', in_path, old_type.old_typ;
+            END IF;
+            IF old_type.old_checks[1] = 'uuid' THEN RETURN format('(%s)::uuid::%s', in_expression, target_sql); END IF;
+            RETURN format('a_scalar_uuid((%s)::text)::%s', in_expression, target_sql);
+        END IF;
         max_length := coalesce(
             nullif(substring(target_base FROM '^varchar\(([0-9]+)\)$'), ''),
             nullif(substring(target_base FROM '^character varying\(([0-9]+)\)$'), '')
         )::integer;
+        IF old_type.old_typ::text = 'md_string' AND old_type.old_checks[1] = 'uuid' AND max_length < 36 THEN
+            RAISE EXCEPTION 'STRING_LENGTH_OVERFLOW at %: length 36, target %', in_path, max_length;
+        END IF;
         IF old_type.old_typ::text = 'md_number' THEN
             scalar_expression := format('(%s)::numeric::text', in_expression);
         ELSIF old_type.old_typ::text = 'md_temporal' THEN
@@ -320,7 +347,7 @@ BEGIN
     -- old descriptors and protected heap identities before the first restructuring DDL.
     CREATE TEMPORARY TABLE tmp_conf_restructure_snapshot ON COMMIT DROP AS
     WITH protected_names(object_name) AS (
-        VALUES ('a_auth_user'), ('a_auth_session'), ('a_event_log'), ('a_event_log_delivery'),
+        VALUES ('a_auth_user'), ('a_auth_session'), ('a_edit_lock'), ('a_event_log'), ('a_event_log_delivery'),
                ('a_event_log_checkpoint'), ('a_runtime_publication'),
                ('a_runtime_site_publication'), ('a_blob'), ('a_object_creation_receipt'),
                ('a_hook_operation'), ('a_hook')
@@ -710,6 +737,7 @@ BEGIN
             -- A union's no-selection value may be NULL; its outer array is still required.
             type_sql := a_conf_shadow_target_type_sql(item2.new_type, item2.typ = 't') ||
                 CASE
+                    WHEN item2.id = '-14' THEN ' NOT NULL'
                     WHEN item2.id IN ('-15', '-17') THEN ''
                     WHEN item2.new_use_for IN ('for_item','for_folder') THEN ''
                     WHEN item2.typ <> 't' AND EXISTS (

@@ -8,9 +8,11 @@ import type {MdModelClassSpec, SpecFields} from "src/platform/types/types";
 import type {FForm} from "src/platform/ui/contracts/types-ui";
 import type {Sys_ui_form_parameters} from "src/platform/ui/model/ui-forms";
 import {sys_ui_f_button, sys_ui_f_field, sys_ui_f_field_input, sys_ui_f_group_command_bar, sys_ui_f_group_usual, sys_ui_f_table_view, sys_ui_form_command} from "src/platform/ui/model/ui-items";
+import {metadataTypeRoot$} from "src/platform/metadata/impl-attr";
+import {expandUnionMemberTypes$} from "src/platform/metadata/reference-family";
 import {metadataPathFromParts$} from "src/platform/metadata/metadata-path";
 import {valuesIncludingInherited} from "src/platform/core/helpers";
-import {choiceParameterKey$, choiceSourceType$, choiceTypeAssignable$, validateChoicePolicy$, validateChoiceValue$} from "src/platform/runtime/choice-parameters";
+import {choiceUnionType$, choiceParameterKey$, choiceSourceType$, choiceTypeAssignable$, validateChoicePolicy$, validateChoiceValue$} from "src/platform/runtime/choice-parameters";
 import {ui_enum_row_actions_show_type, ui_enum_form_view_mode, ui_enum_form_window_open_lock_mode} from "src/platform/ui/model/ui-enums";
 
 type ChoiceEditorParameters$ = Sys_ui_form_parameters & {
@@ -74,7 +76,7 @@ function availableChoiceClasses$(owner$: Md_root) {
         if (seen$.has(type$)) continue
         seen$.add(type$)
         queue$.push(...Object.values(type$.children ?? {}))
-        if (type$.prototype instanceof md_object) result$.push(type$)
+        if (type$.prototype instanceof md_object || choiceUnionType$(type$)) result$.push(type$)
     }
     return result$
 }
@@ -85,11 +87,11 @@ function choicePaths$(type$: Md_root, valueType$?: Md_root) {
         if (ancestors$.has(current$)) return
         const visited$ = new Set(ancestors$).add(current$)
         for (const field$ of valuesIncludingInherited(current$.fields_$)) {
+            if (!field$.value_type$) continue
             const next$ = valueType$ ? choiceSourceType$(field$) : field$.value_type$
-            if (!next$) continue
             const nextNames$ = [...names$, field$.name$]
-            if (next$.prototype instanceof md_persistent || next$.prototype instanceof md_scalars) {
-                if (!valueType$ || choiceTypeAssignable$(next$, valueType$)) result$.push(sys_choice_path.adjust_value$({root_type$: type$, path$: metadataPathFromParts$(nextNames$)}))
+            if (next$.prototype instanceof md_persistent || next$.prototype instanceof md_scalars || choiceUnionType$(next$)) {
+                if (!valueType$ || choiceTypeAssignable$(next$, valueType$, metadataTypeRoot$(type$))) result$.push(sys_choice_path.adjust_value$({root_type$: type$, path$: metadataPathFromParts$(nextNames$)}))
             } else if (field$ instanceof attr_memory && next$.prototype instanceof md_object) visit$(next$, nextNames$, visited$)
         }
     }
@@ -99,7 +101,7 @@ function choicePaths$(type$: Md_root, valueType$?: Md_root) {
 
 function setChoiceList$(field$: Pick<sys_ui_f_field_input, "choice_list$">, values$: readonly unknown[]) {
     field$.choice_list$.clear()
-    for (const value$ of values$) field$.choice_list$.addLast({value$: value$, presentation$: String(value$)})
+    for (const value$ of values$) field$.choice_list$.addLast({value$: value$, presentation$: value$ instanceof sys_choice_target && value$.field$?.root_type$ ? String(value$.field$) : String(value$)})
 }
 
 function copyChoiceTarget$(target$: ChoiceTargetInput$) {
@@ -131,9 +133,10 @@ function renderChoiceEditor$(form$: FForm<typeof dba_choice_editor>, links$: boo
     const {LinkRows$} = createMaterializedItems_$(sys_ui_f_table_view<typeof form$.draft$.choice_parameter_links$>)
     const {FixedName$, FixedValue$, LinkName$, LinkSource$, LinkMode$} = createMaterializedItems_$(sys_ui_f_field)
     const type$ = form$.parameters$.field$.value_type$
-    const targets$ = type$?.prototype instanceof md_object ? choicePaths$(type$).map(path$ => sys_choice_target.adjust_value$({
+    const branches$ = choiceUnionType$(type$) ? expandUnionMemberTypes$(type$, metadataTypeRoot$(form$.parameters$.owner_type$)) : type$ ? [type$] : []
+    const targets$ = branches$.filter(branch$ => branch$.prototype instanceof md_object).flatMap(branch$ => choicePaths$(branch$)).map(path$ => sys_choice_target.adjust_value$({
         name$: `Filter.${path$.names_$().join(".")}`, field$: path$,
-    })) : []
+    }))
     const selected$ = () => links$ ? form$.selected_link$.parameter$ : form$.selected_fixed$.parameter$
     const updateSources$ = () => {
         if (!form$.editor_active$ || !links$) return
@@ -175,10 +178,10 @@ function renderChoiceEditor$(form$: FForm<typeof dba_choice_editor>, links$: boo
     setChoiceList$(Target$, targets$)
     setChoiceList$(Scope$, ["Local", "Root", "Form"])
     setChoiceList$(ChangeMode$, ["Clear", "DontChange"])
-    setChoiceList$(SourceType$, availableChoiceClasses$(form$.parameters$.owner_type$))
+    setChoiceList$(SourceType$, availableChoiceClasses$(form$.parameters$.owner_type$).filter(type$ => type$.prototype instanceof md_object))
     setChoiceList$(ValueType$, [...new Set([
-        ...Object.values(md_object.parent_$?.children ?? {}).filter(type$ => type$.prototype instanceof md_scalars),
-        ...availableChoiceClasses$(form$.parameters$.owner_type$).filter(type$ => type$.prototype instanceof md_persistent),
+        ...Object.values(md_object.parent_$?.children ?? {}).filter(type$ => type$.prototype instanceof md_scalars || choiceUnionType$(type$)),
+        ...availableChoiceClasses$(form$.parameters$.owner_type$).filter(type$ => type$.prototype instanceof md_persistent || choiceUnionType$(type$)),
     ])])
     if (links$) use$(LinkRows$.path$.current_data$!)(row$ => {
         form$.selected_link$ = row$ ?? sys_choice_parameter_link.adjust_value$({})
@@ -230,7 +233,7 @@ function renderChoiceEditor$(form$: FForm<typeof dba_choice_editor>, links$: boo
     }
     const parameterPath$ = links$ ? path_$.selected_link$.parameter$ : path_$.selected_fixed$.parameter$
     Help$.title$ = links$
-        ? "Select a parameter and a compatible source field. Local refers to this object or row. Root declares the required containing object class. Clear affects only the same occurrence; Root links only update the filter. Cancel discards this draft."
+        ? "Select a parameter and a compatible source field. Local refers to this object or row. Root declares the required containing object class. Clear resets dependent fields in this occurrence and in rows or embedded objects linked to the changed root or form field. DontChange keeps the value. Cancel discards this draft."
         : "Choose a standard filter field or add a typed named parameter. Named parameters are kept for custom consumers. Quick choice ignores unsupported parameters. Any local field policy replaces both attribute collections. Cancel discards this draft."
     Help$.title$ += ` Attribute ${form$.parameters$.owner_type$.name}.${form$.parameters$.field$.name$}.`
     return <Form$ auto_title$={false} class_name$={styles.editor} title$={links$ ? "Choice parameter links" : "Choice parameters"}>

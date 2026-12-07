@@ -26,7 +26,7 @@ export const fetchAny = async <T extends object>(path: string, options: RequestI
     try {
         response = await (context$?.request_$ ?? browserRuntimeRequest$)(path, {...options, headers});
     } catch (error) {
-        console.log(error);
+        if (!options.signal?.aborted) console.log(error);
         return {ok: 0, er: "Network error"};
     }
     const headerVersion$ = configurationVersionFromHeader$(response.headers.get("X-Configuration-Version"));
@@ -58,10 +58,11 @@ export const fetchAny = async <T extends object>(path: string, options: RequestI
     return {ok: 0, er: "Invalid API response envelope"};
 }
 
-export const fetchPost = <T extends object>(path: string, body: any = {}, context$?: ConfigurationRequestContext$) => {
+export const fetchPost = <T extends object>(path: string, body: any = {}, context$?: ConfigurationRequestContext$, signal$?: AbortSignal) => {
     return fetchAny<T>(path, {
         method: "post",
         body: JSON.stringify(body),
         headers: {"Content-Type": "application/json"},
+        ...(signal$ ? {signal: signal$} : {}),
     }, context$)
 }

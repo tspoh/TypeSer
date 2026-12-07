@@ -32,7 +32,9 @@ BEGIN
     ASSERT NOT EXISTS (TABLE original_functions EXCEPT TABLE a_generated_register_function_map);
     ASSERT NOT EXISTS (TABLE original_fields EXCEPT TABLE a_type_field_map);
     ASSERT NOT EXISTS (SELECT FROM a_dynamic_view_map d JOIN a_type_map m ON m.id=d.register_result_type_id
-        WHERE d.source_kind='register_virtual' AND d.source_relation_oid IS DISTINCT FROM m.class_oid);
+        WHERE d.source_kind='register_virtual' AND d.source_sql IS NULL AND d.source_relation_oid IS DISTINCT FROM m.class_oid);
+    ASSERT NOT EXISTS (SELECT FROM a_dynamic_view_map d WHERE d.source_kind='register_virtual' AND d.source_sql IS NOT NULL
+        AND obj_description(d.source_relation_oid,'pg_class') IS DISTINCT FROM 'R1 custom Dynamic View '||d.view_ref::text);
     FOR v IN SELECT DISTINCT source_type_id,function_name FROM a_generated_register_function_map
         WHERE function_name IN ('balance','turnovers') AND view_ref='00000000-0000-0000-0000-000000000000' LOOP
         EXECUTE format('SELECT * FROM %I(NULL::%s) LIMIT 1',v.function_name,

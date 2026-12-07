@@ -1,3 +1,4 @@
+import {validateDocumentNumerator$, validateNumerator$} from "src/platform/configurator/document-numbering";
 import {commandGroup$, validateCommand$} from "src/platform/metadata/configuration-commands"
 import {cellStyleDeclarations} from "src/platform/styles/cell-style"
 import {validateMainFormSites$} from "src/platform/configurator/site-policy";
@@ -6,6 +7,7 @@ import {sys_attribute_use, ui_enum_folders_and_items, md_form} from "src/platfor
 import {md_api_operation} from "src/platform/metadata/api-service";
 import {planIdentityCodes$} from "src/platform/configurator/source-authoring";
 import {validateFieldIndexing$} from "src/platform/configurator/field-indexing";
+import {effectiveNumberQualifiers$} from "src/platform/metadata/impl-metadata";
 import {parseNumberFormat$, temporalFormat$} from "src/platform/core/format";
 import {assertRepresentationField$, effectivePresentationTemplate$, isRepresentationField$} from "src/platform/runtime/reference-presentation-policy";
 import {STORE_PATH, standardAttributeIds} from "src/platform/core/constants";
@@ -22,6 +24,7 @@ import {
     md_catalog,
     md_blob,
     md_command_group,
+    md_document_numerator,
     md_document,
     md_enum,
     md_settings,
@@ -39,6 +42,7 @@ import {
     md_temporal,
     sys_command_group,
     sys_integer,
+    sys_uuid,
 } from "src/platform/metadata/metadata";
 import {
     compactPredefinedRef$,
@@ -83,6 +87,10 @@ function isPostgresRuntimeOnlyField$(field$: attr_field) {
 
 /** Validate active descriptors, including inherited fields, before either source or PG publication. */
 export function validateRequiredStandardFields$(owner$: Md_root, fields$ = valuesIncludingInherited(owner$.fields_$ ?? {})) {
+    for (const field$ of fields$) {
+        if (field$.value_type$ === sys_uuid && field$.name$ in {description$: 1, code$: 1} && isStandardField$(field$))
+            throw new Error(`${metadataTypeName(owner$)}.${field$.name$}: sys_uuid is unavailable for this standard field`)
+    }
     const required$ = owner$.prototype instanceof md_document ? {code$: 1, date$: 1} :
         owner$.prototype instanceof md_catalog || owner$.prototype instanceof md_enum ||
         owner$.prototype instanceof md_characteristic_type_plan ? {description$: 1} : {}
@@ -115,7 +123,8 @@ export function validateRepresentationFields$(owner$: Md_root, fields$: readonly
         assertRepresentationField$(owner$, field$)
         const type$ = field$.value_type$!
         let bytes$: number
-        if (type$ === md_string || type$.prototype instanceof md_string) {
+        if (type$ === sys_uuid) bytes$ = 24
+        else if (type$ === md_string || type$.prototype instanceof md_string) {
             const length$ = (type$ as typeof md_string).length$
             if (!Number.isInteger(length$) || length$ < 1 || length$ > 1024)
                 throw new Error(`${metadataTypeName(owner$)}.${field$.name$}: representation string ${metadataTypeName(type$)} must have length$ between 1 and 1024; found ${length$}`)
@@ -232,6 +241,8 @@ export function validateConfigurationSave$(
     }
 
     const styleNames$ = new Set<string>()
+    const availableNumerators$ = new Set(snapshots$.filter(item$ => item$.class$.prototype instanceof md_document_numerator)
+        .flatMap(item$ => item$.values$))
     const availableGroups$ = new Set(snapshots$.filter(item$ => item$.class$.prototype instanceof md_command_group)
         .flatMap(item$ => item$.values$))
     for (const snapshot$ of snapshots$) {
@@ -257,6 +268,11 @@ export function validateConfigurationSave$(
             catch (error$) { errors$.push(name$ + ": " + String(error$)) }
         }
         try {
+            if (class$.prototype instanceof md_document_numerator)
+                for (const value$ of snapshot$.values$) if (value$ instanceof md_document_numerator) validateNumerator$(value$)
+            if (class$.prototype instanceof md_document)
+                validateDocumentNumerator$(class$, snapshot$.fields$.find(field$ => field$.name$ === "code$")?.value_type$,
+                    (class$ as typeof md_document).codes_periodicity$, availableNumerators$)
             if (class$.prototype instanceof md_command) {
                 const command$ = class$ as typeof md_command
                 const group$ = commandGroup$(command$)
@@ -265,6 +281,7 @@ export function validateConfigurationSave$(
                 validateCommand$(command$, snapshot$.owner$ ?? class$.parent_$)
             }
             if (class$ === md_number || class$.prototype instanceof md_number) {
+                effectiveNumberQualifiers$(class$ as typeof md_number)
                 parseNumberFormat$((class$ as typeof md_number).format$)
                 parseNumberFormat$((class$ as typeof md_number).edit_format$)
             }
@@ -378,12 +395,12 @@ export function validateConfigurationSave$(
         } catch (error$) { errors$.push(error$ instanceof Error ? error$.message : String(error$)) }
     }
 
-    const triggerValueAssignments$ = new Map<md_trigger | md_api_operation, number>()
+    const triggerValueAssignments$ = new Map<md_trigger | md_api_operation | md_document_numerator, number>()
     try {
         const entries$ = snapshots$.filter(snapshot$ =>
-            snapshot$.class$.prototype instanceof md_trigger || snapshot$.class$.prototype instanceof md_api_operation)
+            snapshot$.class$.prototype instanceof md_trigger || snapshot$.class$.prototype instanceof md_api_operation || snapshot$.class$.prototype instanceof md_document_numerator)
             .flatMap(snapshot$ => snapshot$.values$.map(value$ => {
-                if (!(value$ instanceof md_trigger || value$ instanceof md_api_operation))
+                if (!(value$ instanceof md_trigger || value$ instanceof md_api_operation || value$ instanceof md_document_numerator))
                     throw new Error(`${metadataTypeName(snapshot$.class$)} contains an invalid operation value`)
                 return {key$: value$, name$: metadataTypeName(snapshot$.class$) + "." + value$.predefined_name$, code$: Number(value$.code$)}
             }))

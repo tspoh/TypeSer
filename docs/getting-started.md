@@ -55,4 +55,8 @@ WHERE a.attrelid = 'receiving.goods_receipt'::regclass
   AND a.attname = 'supplier$';
 ~~~
 
-The result should name `supplier$_ref` and its UUID base. Add [read policies](sql-triggers-and-rls.md) before giving visitors access to the catalog and documents.
+The result should name `supplier$_ref` and its UUID base. Add [read policies](sql-triggers-and-rls.md#how-rls-drives-navigation-and-initial-list-access) before giving users or visitors access to the catalog and documents.
+
+## Start from TypeScript metadata
+
+To author a configuration directly in TypeScript without opening the Configurator UI or writing custom forms, write triggers or demo data, follow [Metadata-first onboarding](metadata-first-guide.md). For the full list of public `typeser` and `typeser/*` imports, see [Package entry points](platform-utilities.md#package-entry-points).

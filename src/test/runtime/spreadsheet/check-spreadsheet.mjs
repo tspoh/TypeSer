@@ -89,6 +89,11 @@ assert.ok((bands.match(/counter\(sheet0_0Number\)/g)??[]).length>=2, "Horizontal
 assert.ok(!bands.includes("Band1Number"))
 const sparse=Sheet.from_json_$(join.to_json_$());sparse.model.column_format_sets[sparse.model.rows[0].column_format_set_id].columns={1:15,4:9}
 assert.equal(sparse.get_area$('R1C4').model.column_format_sets[0].columns[1],9)
+const decimalBoundary = doc.to_json_$();
+decimalBoundary.formats[0].format = {decimals:15};
+assert.equal(readSpreadsheet(decimalBoundary).formats[0].format.decimals,15);
+decimalBoundary.formats[0].format.decimals = 16;
+assert.throws(() => readSpreadsheet(decimalBoundary),/precision/);
 const badFonts=doc.to_json_$();badFonts.fonts=[{size_pt:-2}];assert.throws(()=>readSpreadsheet(badFonts),/font/)
 const badAnchor=doc.to_json_$();badAnchor.drawings[0].anchor.offset_left_mm="invalid";assert.throws(()=>readSpreadsheet(badAnchor),/drawing position/)
 const typed=parsed.get_area$('Row')

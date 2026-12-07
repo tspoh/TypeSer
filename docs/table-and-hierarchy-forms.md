@@ -47,6 +47,8 @@ At 100% form scale, an editable row reserves at least 29 CSS pixels. The editor 
 
 ## Hierarchical catalogs and characteristic plans
 
+For the structural constraints on `md_scalar_ref_union`, `characteristic_string_types$` and `characteristics_binding_$`, see [Union and characteristic constraints](architecture.md#union-and-characteristic-constraints).
+
 The automatic list can start grouped by one or more fields. In the catalog's `static$` specification, return the typed field descriptors from `default_list_group_fields_$`. For example, `demo_sku_kind_property` returns `[demo_sku_kind_property.fields_$.owner$]` to group assignments by **Item kind**. A saved grouping takes precedence on the next visit. **All actions → Reset settings** restores the configured grouping and column settings for that list.
 
 A standard `parent$` field gives each row an optional parent. Add the standard Boolean `is_group$` to distinguish folders from items. A saved row keeps its kind for its entire lifetime. In a folder hierarchy the parent must be an existing folder. In either tree a row cannot be its own ancestor.
@@ -79,3 +81,9 @@ A reference field accepts `choice_folders_and_items$` on its metadata or its for
 Save to PG preserves data when widening `use_for$`. Narrowing or switching it clears fields and table rows that no longer apply. Promoting an item tree to a folder hierarchy converts referenced parents into folders and preserves links. Converting a folder hierarchy to an item tree preserves all records and links. A direct change to a flat catalog is refused while folders exist. To keep their identities and discard the links, publish the item tree first, then publish the flat catalog.
 
 On older schemas, Save to PG also repairs a `NOT NULL` column that already has item-only or folder-only metadata. It clears values on rows where the field does not apply and preserves values where it does. Repeating the publication leaves those rows intact.
+
+## Keeping columns visible during horizontal scrolling
+
+Set a field or column group's `fixing_in_table$` to `ui_enum_fixing_in_table.left$` or `right$`. A group occupies one physical column, so its children stay together. The header, visible rows and footer use the same pinned positions. Selection checkboxes and row actions occupy the outermost positions when present. Dragging a column divider updates the offsets, including those of cached rows in a Dynamic View.
+
+A field column accepts `password_mode$` and `mark_negatives$`. The same settings apply to the bound footer value. The table uses `--ts-negative-color` for negative numbers.

@@ -428,6 +428,7 @@ BEGIN
             family_rank := array_position(families, family);
             IF family_rank IS NULL THEN RAISE EXCEPTION 'Invalid scalar/reference union branch'; END IF;
             result := result || jsonb_build_object(family, format('(%s).%I', expr, branch.field_name));
+            IF branch.field_type_name = 'sys_uuid' THEN result := result || jsonb_build_object('uuid', result ->> family); END IF;
             rank_sql := rank_sql || format(' WHEN (%s).%I IS NOT NULL THEN %s', expr, branch.field_name, family_rank);
             allowed := allowed || to_jsonb(family);
         END LOOP;
@@ -438,6 +439,7 @@ BEGIN
                 WHEN 'md_temporal' THEN 't' WHEN 'md_string' THEN 's' END END;
         IF family IS NULL THEN RAISE EXCEPTION 'Embedded or unsupported value cannot be compared or ordered'; END IF;
         result := jsonb_build_object(family, expr, 'rank', format('CASE WHEN (%s) IS NULL THEN NULL ELSE %s END', expr, array_position(families, family)));
+        IF descriptor.type_name = 'sys_uuid' THEN result := result || jsonb_build_object('uuid', expr); END IF;
         allowed := jsonb_build_array(family);
     END IF;
     IF result ? 's' THEN result := jsonb_set(result, '{s}', to_jsonb(a_list_text_expr(result ->> 's'))); END IF;
@@ -498,6 +500,9 @@ BEGIN
        (tag = 1 AND payload NOT IN ('0'::jsonb, '1'::jsonb)) OR
        (tag = 2 AND jsonb_typeof(payload) NOT IN ('number', 'string')) OR
        (tag IN (3, 4) AND jsonb_typeof(payload) <> 'string') THEN RAISE EXCEPTION 'Malformed typed filter literal'; END IF;
+    IF tag = 3 AND in_left ? 'uuid' AND in_left ? 'text_pattern' THEN
+        RETURN jsonb_build_object('allowed', jsonb_build_array('s'), 's', a_list_text_expr(format('%L::text', payload #>> '{}')));
+    END IF;
     -- The existing descriptor codec quotes values, casts to the exact published
     -- domain and enforces numeric/temporal/reference restrictions at execution.
     expr := a_conf_json_value_sql('field', descriptor.id, role,
@@ -544,11 +549,15 @@ BEGIN
     IF in_left ->> 'native' = 'true' AND in_right ->> 'native' = 'true'
        AND in_left -> 'allowed' = in_right -> 'allowed' THEN
         family := in_left #>> '{allowed,0}';
+        IF family = 's' AND in_left ? 'uuid' AND in_right ? 'uuid' THEN family := 'uuid'; END IF;
         RETURN format('((%s) %s (%s))', in_left ->> family, in_operator, in_right ->> family);
     END IF;
     FOREACH family IN ARRAY families LOOP
         IF in_left ? family AND in_right ? family THEN
             lhs := in_left ->> family; rhs := in_right ->> family;
+            IF family = 's' AND in_left ? 'uuid' AND in_right ? 'uuid' THEN
+                lhs := in_left ->> 'uuid'; rhs := in_right ->> 'uuid';
+            END IF;
             branches := branches || format(' WHEN %s THEN ((%s) %s (%s))', array_position(families, family), lhs, in_operator, rhs);
         END IF;
     END LOOP;
@@ -561,7 +570,8 @@ CREATE OR REPLACE FUNCTION a_list_filled(in_value jsonb) RETURNS text AS $$
 BEGIN
     RETURN format('CASE (%s) WHEN 1 THEN true WHEN 2 THEN (%s) <> 0 WHEN 3 THEN (%s) <> timestamp %L WHEN 4 THEN btrim(%s) <> %L WHEN 5 THEN (%s)::text !~ %L ELSE false END',
         in_value ->> 'rank', coalesce(in_value ->> 'n', 'NULL::numeric'), coalesce(in_value ->> 't', 'NULL::timestamp'),
-        '0001-01-01 00:00:00', coalesce(in_value ->> 's', 'NULL::text'), '', coalesce(in_value ->> 'r', 'NULL::uuid'),
+        '0001-01-01 00:00:00', coalesce(in_value ->> 's', 'NULL::text'),
+        CASE WHEN in_value ? 'uuid' THEN '00000000-0000-0000-0000-000000000000' ELSE '' END, coalesce(in_value ->> 'r', 'NULL::uuid'),
         '^00000000-0000-0000-0000-00000000[0-9a-f]{4}$');
 END;
 $$ LANGUAGE plpgsql;
@@ -673,7 +683,8 @@ BEGIN
         PERFORM a_list_object(right_value -> '2', ARRAY['1','2','3']);
         CALL a_list_resolve_path(in_context, a_list_settings_field_path(right_value -> '2'), io_plan, field);
         rhs := a_list_value(field);
-    ELSIF right_value ? '1' THEN rhs := a_list_literal(lhs, right_value -> '1');
+    ELSIF right_value ? '1' THEN
+        rhs := a_list_literal(CASE WHEN comparison IN (9,14,15,17,18,20) THEN lhs || '{"text_pattern":true}' ELSE lhs END, right_value -> '1');
     ELSE RAISE EXCEPTION 'This comparison requires a scalar value or field'; END IF;
     IF comparison IN (9,14,15,17,18,20) THEN
         IF lhs -> 'allowed' <> '["s"]'::jsonb OR rhs -> 'allowed' <> '["s"]'::jsonb THEN
@@ -1289,6 +1300,7 @@ BEGIN
         FOREACH family IN ARRAY ARRAY['b','n','t','s','r'] LOOP
             IF NOT value_plan ? family THEN CONTINUE; END IF;
             term := value_plan ->> family;
+            IF family = 's' AND value_plan ? 'uuid' THEN term := value_plan ->> 'uuid'; END IF;
             IF family = 'r' THEN
                 CALL a_list_reference_path(in_context, field, '[-18]'::jsonb, io_plan, presentation_field);
                 term := a_list_text_expr(presentation_field ->> 'expr');

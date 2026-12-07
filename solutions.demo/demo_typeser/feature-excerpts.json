@@ -16,6 +16,16 @@
     "bind$()",
     "form$.use$(Grid$.path$.current_row$)(bind$)"
   ],
+  "erp_controls": [
+    "<Pricing$ title$=\"Pricing basis\" choice_list$={pricingChoices$} columns_count$={3} equal_columns_width$",
+    "    radio_button_variant$={ui_enum_radio_button_variant.tumbler$} data_path$={path_$.pricing_mode$}/>",
+    "<Row$ group$={ui_enum_child_form_items_group.horizontal_if_possible$}>",
+    "    <DocKind$ title$=\"Document kind (auto enum)\" data_path$={path_$.doc_kind$} columns_count$={2}/>",
+    "    <Approved$ title$=\"Approval (auto Boolean)\" orientation$={ui_enum_orientation.vertical$} data_path$={path_$.approved$}/>",
+    "    <Locked$ title$=\"Read-only mirror\" data_path$={path_$.approved$} read_only$/>",
+    "</Row$>",
+    "<Period$ title$=\"Reporting period\" data_path$={path_$.period$}"
+  ],
   "grant_paths": [
     "CREATE OR REPLACE FUNCTION demo_warehouse_visible_for(warehouse_ref uuid, subject uuid)",
     "RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER AS $scope$",
@@ -99,6 +109,18 @@
     "    {id: 3, name: \"MCP integration\", token: \"integration$\", role: \"Request tools, OAuth discovery and an embedded widget.\"},",
     "]",
     "return <div className={styles.siteTable}><table><caption>Sites registered for this configuration</caption>"
+  ],
+  "stock_turnovers": [
+    "const {start_date$, end_date$} = resolveStandardPeriod$(current$)",
+    "setBoundary$(form$.statement$, \"begin\", start_date$, false)",
+    "setBoundary$(form$.statement$, \"end\", end_date$, true)",
+    "setBoundary$(form$.periodic$, \"begin\", start_date$, false)",
+    "setBoundary$(form$.periodic$, \"end\", end_date$, true)",
+    "const warehouses$ = form$.scope$ === \"north\" ? [demo_warehouse.north$.ref$]",
+    "    : form$.scope$ === \"south\" ? [demo_warehouse.south$.ref$]",
+    "        : form$.scope$ === \"empty\" ? []",
+    "            : [demo_warehouse.north$.ref$, demo_warehouse.south$.ref$]",
+    "form$.statement$.set_parameter$(\"warehouses\", warehouses$)"
   ],
   "ui_lists": [
     "const value$ = form$.proposal$",

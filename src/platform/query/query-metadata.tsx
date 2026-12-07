@@ -143,11 +143,31 @@ export class q_register_turnover_periodicity extends md_enum {
     declare static readonly none$: q_register_turnover_periodicity
     declare static readonly day$: q_register_turnover_periodicity
     declare static readonly month$: q_register_turnover_periodicity
+    declare static readonly second$: q_register_turnover_periodicity
+    declare static readonly minute$: q_register_turnover_periodicity
+    declare static readonly hour$: q_register_turnover_periodicity
+    declare static readonly week$: q_register_turnover_periodicity
+    declare static readonly ten_days$: q_register_turnover_periodicity
+    declare static readonly quarter$: q_register_turnover_periodicity
+    declare static readonly half_year$: q_register_turnover_periodicity
+    declare static readonly year$: q_register_turnover_periodicity
+    declare static readonly recorder$: q_register_turnover_periodicity
+    declare static readonly auto$: q_register_turnover_periodicity
 
     static spec_$ = /* @__PURE__ */ registerType(this, {
         staticFieldValues$: () => ({code$: -1336, description$: "Register Turnover Periodicity"} as const satisfies SpecStaticValues<Q_register_turnover_periodicity>),
         values$: () => ({none$: {ref$: 0, description$: "None"}, day$: {ref$: 1, description$: "Day"},
-            month$: {ref$: 2, description$: "Month"}} as const satisfies SpecValues<Q_register_turnover_periodicity>),
+            month$: {ref$: 2, description$: "Month"},
+            second$: {ref$: 3, description$: "Second"},
+            minute$: {ref$: 4, description$: "Minute"},
+            hour$: {ref$: 5, description$: "Hour"},
+            week$: {ref$: 6, description$: "Week"},
+            ten_days$: {ref$: 7, description$: "Ten days"},
+            quarter$: {ref$: 8, description$: "Quarter"},
+            half_year$: {ref$: 9, description$: "Half year"},
+            year$: {ref$: 10, description$: "Year"},
+            recorder$: {ref$: 11, description$: "Recorder"},
+            auto$: {ref$: 12, description$: "Auto"}} as const satisfies SpecValues<Q_register_turnover_periodicity>),
     } as const satisfies MdModelClassSpec<Q_register_turnover_periodicity>)
 }
 
@@ -1018,11 +1038,12 @@ export class q_parameter_value extends md_memory_object {
     declare position_value$: sys_register_document_position | null
     declare source_filter_value$: q_filter | null
     declare periodicity_value$: Ref<q_register_turnover_periodicity> | null
+    declare value_list$: attr_list_wrapper<typeof sys_any_scalar_ref_union>
     // Retired field codes 11 and 12 are reserved; do not reuse them.
 
     static spec_$ = /* @__PURE__ */ registerType(this, {
         staticFieldValues$: () => ({code$: -1166, description$: __IS_DEV__ ? "Parameter Value" : ""} as const satisfies SpecStaticValues<Q_parameter_value>),
-        instanceFields$: () => ({use$: {role: attr_scalar, type: sys_bool, code$: 1}, user_setting_id$: {role: attr_scalar, type: sys_string, code$: 2}, user_setting_presentation$: {role: attr_scalar, type: sys_string, code$: 3}, view_mode$: {role: attr_ref, type: q_settings_item_view_mode, code$: 4}, parameter$: {role: attr_memory, type: q_parameter, code$: 5}, value$: {role: attr_scalar_ref_union, type: sys_any_scalar_ref_union, code$: 6}, boundary_value$: {role: attr_memory, type: sys_register_boundary, code$: 7}, position_value$: {role: attr_memory, type: sys_register_document_position, code$: 8}, source_filter_value$: {role: attr_memory, type: q_filter, code$: 9}, periodicity_value$: {role: attr_ref, type: q_register_turnover_periodicity, code$: 10}} as const satisfies SpecFields<Q_parameter_value>),
+        instanceFields$: () => ({use$: {role: attr_scalar, type: sys_bool, code$: 1}, user_setting_id$: {role: attr_scalar, type: sys_string, code$: 2}, user_setting_presentation$: {role: attr_scalar, type: sys_string, code$: 3}, view_mode$: {role: attr_ref, type: q_settings_item_view_mode, code$: 4}, parameter$: {role: attr_memory, type: q_parameter, code$: 5}, value$: {role: attr_scalar_ref_union, type: sys_any_scalar_ref_union, code$: 6}, boundary_value$: {role: attr_memory, type: sys_register_boundary, code$: 7}, position_value$: {role: attr_memory, type: sys_register_document_position, code$: 8}, source_filter_value$: {role: attr_memory, type: q_filter, code$: 9}, periodicity_value$: {role: attr_ref, type: q_register_turnover_periodicity, code$: 10}, value_list$: {role: attr_scalar_ref_union_list, type: sys_any_scalar_ref_union, code$: 13}} as const satisfies SpecFields<Q_parameter_value>),
     } as const satisfies MdModelClassSpec<Q_parameter_value>)
 }
 

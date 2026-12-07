@@ -505,7 +505,250 @@ END;
 $query_nonnull$;
 REVOKE ALL ON FUNCTION a_dynamic_query_nonnull_columns(oid) FROM PUBLIC;
 
+-- Inspect the prospective model including the physical domain CHECK, before any restructuring.
+CREATE OR REPLACE FUNCTION a_conf_validate_recorder_types(in_types jsonb) RETURNS void AS $$
+DECLARE
+    recorder record;
+    expected_check text;
+BEGIN
+    FOR recorder IN
+        WITH types AS MATERIALIZED (
+            SELECT * FROM jsonb_to_recordset(in_types) AS t(id text, t_typ text, typ text,
+                new_name text, new_base text, new_checks text[], reference_type_ids text[], reference_family boolean, attributes jsonb, sites text[])
+            WHERE new_name IS NOT NULL
+        ), documents AS (
+            SELECT id, new_name, sites FROM types WHERE t_typ = 't' AND typ = 'md_document' AND left(id,1) = '1'
+        )
+        SELECT reg.new_name AS register_name, ref.id, ref.t_typ, ref.typ, ref.new_base, ref.new_checks, ref.reference_type_ids, ref.reference_family,
+            missing.new_name AS missing_type, missing.site AS missing_site,
+            NOT EXISTS (
+                SELECT FROM unnest(ref.reference_type_ids) member(id)
+                LEFT JOIN documents doc ON doc.id = member.id WHERE doc.id IS NULL
+            ) AS all_documents
+        FROM types reg
+        LEFT JOIN LATERAL jsonb_to_recordset(reg.attributes) field(id text, new_name text, typ text, new_type text)
+            ON field.id = '-14' AND field.new_name = 'recorder$' AND field.typ = 's'
+        LEFT JOIN types ref ON ref.id = field.new_type
+        LEFT JOIN LATERAL (
+            SELECT dependency.new_name, required.site
+            FROM unnest(reg.sites) required(site)
+            CROSS JOIN (
+                SELECT ref.new_name, ref.sites
+                UNION ALL
+                SELECT doc.new_name, doc.sites FROM documents doc WHERE doc.id = ANY(ref.reference_type_ids)
+            ) dependency
+            WHERE ref.t_typ = 'u' AND NOT (required.site = ANY(coalesce(dependency.sites, '{}'::text[])))
+            ORDER BY required.site, dependency.new_name LIMIT 1
+        ) missing ON true
+        WHERE reg.t_typ = 't' AND left(reg.id,1) = '1'
+            AND reg.typ IN ('md_info_register','md_accumulation_register','md_turnover_register')
+    LOOP
+        IF recorder.all_documents AND recorder.t_typ = 'f' AND recorder.typ = 'md_document'
+           AND recorder.reference_type_ids = ARRAY['1' || recorder.id] THEN CONTINUE; END IF;
+        IF recorder.all_documents AND recorder.t_typ = 'u' AND recorder.typ = 'md_ref_union'
+           AND recorder.reference_family IS NOT TRUE
+           AND cardinality(recorder.reference_type_ids) > 0 THEN
+            IF recorder.missing_type IS NOT NULL THEN
+                RAISE EXCEPTION 'Register %.recorder$: site % is missing %', recorder.register_name, recorder.missing_site, recorder.missing_type;
+            END IF;
+            SELECT format('check (VALUE::text ~ %L)', '(' ||
+                string_agg(DISTINCT right(id,4), '|' ORDER BY right(id,4)) || ')$')
+              INTO expected_check FROM unnest(recorder.reference_type_ids) member(id);
+            IF a_domain_normalize(recorder.new_base, recorder.new_checks) = a_domain_normalize('uuid', ARRAY[expected_check])
+            THEN CONTINUE; END IF;
+        END IF;
+        RAISE EXCEPTION 'Register recorder$ (-14) requires a concrete document or a nonempty document-only reference union with matching UUID suffixes';
+    END LOOP;
+END;
+$$ LANGUAGE plpgsql;
+
+-- A decimal published to a JavaScript Number must retain every digit through JSON.
+CREATE OR REPLACE FUNCTION a_conf_validate_number_domains(in_types jsonb) RETURNS void AS $$
+DECLARE
+    number_type record;
+    qualifiers text[];
+BEGIN
+    FOR number_type IN
+        SELECT t->>'new_name' AS name, t->>'new_base' AS base
+        FROM jsonb_array_elements(in_types) t WHERE t->>'typ' = 'md_number' AND t->>'t_typ' = 'd'
+    LOOP
+        IF number_type.base = 'integer' THEN CONTINUE; END IF;
+        qualifiers := regexp_match(number_type.base, '^numeric\(([0-9]{1,2}),([0-9]{1,2})\)$');
+        IF qualifiers IS NULL OR qualifiers[1]::integer NOT BETWEEN 1 AND 15
+           OR qualifiers[2]::integer NOT BETWEEN 0 AND qualifiers[1]::integer THEN
+            RAISE EXCEPTION 'Invalid md_number domain % for %; expected integer or numeric(D,P) with 1 <= D <= 15 and 0 <= P <= D',
+                number_type.base, number_type.name USING ERRCODE = '22023';
+        END IF;
+    END LOOP;
+END;
+$$ LANGUAGE plpgsql;
+
 DROP PROCEDURE IF EXISTS a_call_conf CASCADE;
+CREATE OR REPLACE FUNCTION a_conf_validate_numbering(in_types jsonb,in_numerators jsonb) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE n record; t record; code_type text;
+BEGIN
+    IF jsonb_typeof(coalesce(in_numerators,'[]')) <> 'array' THEN RAISE EXCEPTION 'Document numerators must be an array'; END IF;
+    FOR n IN SELECT * FROM jsonb_to_recordset(in_numerators) AS x(id text,name text,code_type text,periodicity text,check_unique boolean) LOOP
+        IF n.id IS NULL OR n.id !~ '^n[1-9][0-9]*$' OR nullif(n.name,'') IS NULL OR n.check_unique IS NULL OR n.periodicity IS NULL OR
+            n.periodicity NOT IN ('non_periodical','year','quarter','month','day') THEN RAISE EXCEPTION 'Invalid document numerator %',n.id; END IF;
+        IF NOT EXISTS (SELECT FROM jsonb_array_elements(in_types) p WHERE p->>'id'=n.code_type AND p->>'t_typ'='d' AND
+            (p->>'typ'='md_string' AND p->>'new_base' ~ '^(text|varchar\([0-9]+\))$' OR
+             p->>'typ'='md_number' AND p->>'new_base' ~ '^(integer|numeric\([0-9]+, *0\))$'))
+            THEN RAISE EXCEPTION 'Invalid document numerator code type % for %',n.code_type,n.name; END IF;
+    END LOOP;
+    FOR t IN SELECT * FROM jsonb_to_recordset(in_types) AS x(id text,new_name text,typ text,t_typ text,
+            numbering_series_id text,numbering_scope text,auto_numbering boolean,check_unique boolean,attributes jsonb)
+        WHERE numbering_series_id IS NOT NULL OR numbering_scope IS NOT NULL OR auto_numbering IS NOT NULL OR check_unique IS NOT NULL LOOP
+        SELECT f->>'new_type' INTO code_type FROM jsonb_array_elements(t.attributes) f WHERE f->>'new_name'='code$';
+        IF t.t_typ <> 't' OR t.numbering_scope IS NULL OR t.numbering_series_id IS NULL OR t.auto_numbering IS NULL OR t.check_unique IS NULL OR
+            code_type IS NULL OR NOT (t.typ='md_document' AND t.numbering_scope IN ('non_periodical','year','quarter','month','day')
+            OR t.typ IN ('md_catalog','md_characteristic_type_plan') AND t.numbering_scope IN ('whole_catalog','within_owner','within_parent'))
+            THEN RAISE EXCEPTION 'Invalid numbering policy for %',t.new_name; END IF;
+        IF t.numbering_scope IN ('within_owner','within_parent') AND NOT EXISTS (SELECT FROM jsonb_array_elements(t.attributes) f
+            WHERE f->>'new_name'=CASE t.numbering_scope WHEN 'within_owner' THEN 'owner$' ELSE 'parent$' END)
+            THEN RAISE EXCEPTION 'Numbering scope % requires its reference field on %',t.numbering_scope,t.new_name; END IF;
+        IF t.numbering_series_id <> t.id AND NOT EXISTS (SELECT FROM jsonb_array_elements(in_numerators) AS provider(value)
+            WHERE t.typ='md_document' AND provider.value->>'id'=t.numbering_series_id AND provider.value->>'code_type'=code_type
+              AND provider.value->>'periodicity'=t.numbering_scope AND (provider.value->>'check_unique')::boolean=t.check_unique)
+            THEN RAISE EXCEPTION 'Document % code type % or numbering policy does not match numerator %',t.new_name,code_type,t.numbering_series_id; END IF;
+    END LOOP;
+END $$;
+REVOKE ALL ON FUNCTION a_conf_validate_numbering(jsonb,jsonb) FROM PUBLIC,r1_runtime;
+
+CREATE OR REPLACE FUNCTION a_conf_rewrite_register_function_sql(
+    in_function_name text,
+    in_view_ref text,
+    in_source_type_id text,
+    in_result_type_id text,
+    in_function_sql text
+) RETURNS text LANGUAGE plpgsql AS $$
+DECLARE
+    rewritten_sql text := in_function_sql;
+    marker_start integer;
+    marker_end integer;
+    columns_sql text;
+    source_oid oid;
+    source_typ a_type_typ;
+    storage_oid oid;
+    storage_id text;
+    missing_col text;
+BEGIN
+    IF in_function_name IN ('slice_last', 'slice_first') THEN
+        marker_start := strpos(rewritten_sql, 'SELECT /*slice_columns*/ ');
+        IF marker_start > 0 THEN
+            marker_start := marker_start + length('SELECT ');
+            marker_end := strpos(substr(rewritten_sql, marker_start), ' /*end_slice_columns*/ FROM ');
+            IF marker_end <= 0 THEN
+                RAISE EXCEPTION 'Malformed slice_columns marker in generated register function % for View %',
+                    in_function_name, in_view_ref;
+            END IF;
+            marker_end := marker_start + marker_end - 1;
+            SELECT source_type.class_oid, source_type.typ
+              INTO source_oid, source_typ
+              FROM a_type_map source_type
+             WHERE source_type.id = in_source_type_id
+               AND source_type.t_typ = 't'
+               AND source_type.typ IN ('md_info_register', 'md_independent_info_register');
+            storage_id := CASE WHEN in_function_name = 'slice_first' THEN '3' ELSE '4' END
+                || right(in_source_type_id, 4);
+            SELECT storage_type.class_oid
+              INTO storage_oid
+              FROM a_type_map storage_type
+             WHERE storage_type.id = storage_id
+               AND storage_type.t_typ = 't';
+            IF source_oid IS NULL OR storage_oid IS NULL THEN
+                RAISE EXCEPTION 'Generated % storage relation is unavailable for source type %',
+                    in_function_name, in_source_type_id;
+            END IF;
+            -- Project physical non-dropped columns in pg_attribute.attnum order so
+            -- RETURNS SETOF <register> matches the table rowtype even after
+            -- collation ordering or ALTER TABLE ADD/DROP COLUMN.
+            SELECT src_att.attname::text
+              INTO missing_col
+              FROM pg_attribute src_att
+              LEFT JOIN pg_attribute stg_att
+                ON stg_att.attrelid = storage_oid
+               AND stg_att.attname = src_att.attname
+               AND stg_att.attnum > 0
+               AND NOT stg_att.attisdropped
+             WHERE src_att.attrelid = source_oid
+               AND src_att.attnum > 0
+               AND NOT src_att.attisdropped
+               AND NOT (source_typ = 'md_info_register' AND src_att.attname = 'active$')
+               AND (stg_att.attnum IS NULL
+                    OR stg_att.atttypid IS DISTINCT FROM src_att.atttypid
+                    OR stg_att.atttypmod IS DISTINCT FROM src_att.atttypmod)
+             ORDER BY src_att.attnum
+             LIMIT 1;
+            IF missing_col IS NOT NULL THEN
+                RAISE EXCEPTION 'Slice storage table for % is missing or mismatched on column %',
+                    in_source_type_id, missing_col;
+            END IF;
+            SELECT string_agg(
+                CASE
+                    WHEN source_typ = 'md_info_register' AND src_att.attname = 'active$'
+                    THEN format('TRUE::%s AS %I', format_type(src_att.atttypid, src_att.atttypmod), src_att.attname)
+                    ELSE format('source.%I', src_att.attname)
+                END,
+                ', ' ORDER BY src_att.attnum
+            )
+              INTO columns_sql
+              FROM pg_attribute src_att
+             WHERE src_att.attrelid = source_oid
+               AND src_att.attnum > 0
+               AND NOT src_att.attisdropped;
+            IF coalesce(columns_sql, '') = '' THEN
+                RAISE EXCEPTION 'Register source type % has no physical columns for %',
+                    in_source_type_id, in_function_name;
+            END IF;
+            rewritten_sql := left(rewritten_sql, marker_start - 1)
+                || columns_sql
+                || substr(rewritten_sql, marker_end + length(' /*end_slice_columns*/'));
+        END IF;
+    END IF;
+    IF in_function_name IN ('balance', 'turnovers') THEN
+        -- Project physical non-dropped columns in pg_attribute.attnum order so
+        -- RETURNS SETOF <$balance/$turnover> matches the table rowtype without
+        -- per-row jsonb_populate_record even after ALTER TABLE ADD/DROP COLUMN.
+        LOOP
+            marker_start := strpos(rewritten_sql, 'SELECT /*result_columns*/ ');
+            EXIT WHEN marker_start <= 0;
+            marker_start := marker_start + length('SELECT ');
+            marker_end := strpos(substr(rewritten_sql, marker_start), ' /*end_result_columns*/ FROM ');
+            IF marker_end <= 0 THEN
+                RAISE EXCEPTION 'Malformed result_columns marker in generated register function % for View %',
+                    in_function_name, in_view_ref;
+            END IF;
+            marker_end := marker_start + marker_end - 1;
+            SELECT result_type.class_oid
+              INTO storage_oid
+              FROM a_type_map result_type
+             WHERE result_type.id = in_result_type_id
+               AND result_type.t_typ = 't';
+            IF storage_oid IS NULL THEN
+                RAISE EXCEPTION 'Generated % result relation is unavailable for result type %',
+                    in_function_name, in_result_type_id;
+            END IF;
+            SELECT string_agg(format('result_rows.%I', res_att.attname), ', ' ORDER BY res_att.attnum)
+              INTO columns_sql
+              FROM pg_attribute res_att
+             WHERE res_att.attrelid = storage_oid
+               AND res_att.attnum > 0
+               AND NOT res_att.attisdropped;
+            IF coalesce(columns_sql, '') = '' THEN
+                RAISE EXCEPTION 'Register result type % has no physical columns for %',
+                    in_result_type_id, in_function_name;
+            END IF;
+            rewritten_sql := left(rewritten_sql, marker_start - 1)
+                || columns_sql
+                || substr(rewritten_sql, marker_end + length(' /*end_result_columns*/'));
+        END LOOP;
+    END IF;
+    RETURN rewritten_sql;
+END $$;
+REVOKE ALL ON FUNCTION a_conf_rewrite_register_function_sql(text,text,text,text,text) FROM PUBLIC,r1_runtime;
+
 CREATE PROCEDURE a_call_conf(IN ctx a_ctx, INOUT result a_result, IN in_json jsonb, INOUT out_json jsonb) AS
 $$
 DECLARE
@@ -537,14 +780,6 @@ dynamic_view_key_fields text[];
 dynamic_view_key_type text;
 platform_role name;
 slice_function_sql text;
-slice_marker_start integer;
-slice_marker_end integer;
-slice_columns_sql text;
-slice_source_oid oid;
-slice_source_typ a_type_typ;
-slice_storage_oid oid;
-slice_storage_id text;
-slice_missing_col text;
 BEGIN
 IF ctx.proc IS DISTINCT FROM 'conf-save' THEN
     RAISE EXCEPTION 'Unsupported DBA procedure: %', ctx.proc;
@@ -560,7 +795,10 @@ IF in_json ->> 'schema_name' IS DISTINCT FROM current_schema() THEN
         in_json ->> 'schema_name', current_schema();
 END IF;
 -- Reject invalid presentation metadata before restructuring any application table.
+PERFORM a_conf_validate_numbering(in_json->'types',in_json->'numerators');
+PERFORM a_conf_validate_number_domains(in_json -> 'types');
 PERFORM a_conf_validate_standard_fields(in_json -> 'types');
+PERFORM a_conf_validate_recorder_types(in_json -> 'types');
 PERFORM a_conf_validate_representation(in_json -> 'types');
 IF EXISTS (
     SELECT 1 FROM jsonb_array_elements(in_json -> 'types') AS item
@@ -623,6 +861,7 @@ new_types as (
         array(select jsonb_array_elements_text(x.before_delete))::text[] as before_delete,
         array(select jsonb_array_elements_text(x.on_delete))::text[] as on_delete,
         x.numbering_scope::text as numbering_scope,
+        x.numbering_series_id, x.auto_numbering, x.check_unique,
         CASE
             WHEN x.t_typ = 's' THEN
                 ARRAY[x.new_base] || array(select jsonb_array_elements_text(x.new_checks))::text[]
@@ -658,6 +897,7 @@ new_types as (
         before_delete jsonb,
         on_delete jsonb,
         numbering_scope text,
+        numbering_series_id text, auto_numbering boolean, check_unique boolean,
         attributes jsonb
     )
 ),
@@ -854,6 +1094,7 @@ merged_types as (
         coalesce(n.before_delete, o.before_delete) as before_delete,
         coalesce(n.on_delete, o.on_delete) as on_delete,
         n.numbering_scope as numbering_scope,
+        n.numbering_series_id, n.auto_numbering, n.check_unique,
         o.register_periodicity as old_register_periodicity,
         n.register_periodicity as new_register_periodicity,
         n.register_periodicity as register_periodicity,
@@ -930,6 +1171,7 @@ IF EXISTS (
     WHERE owner.new_typ IN ('md_independent_info_register','md_info_register','md_accumulation_register','md_turnover_register')
         AND field.new_name IS NOT NULL AND field.typ <> 'a'
 ) THEN RAISE EXCEPTION 'Shared scalar register fields must be attributes'; END IF;
+
 -- Existing installations acquire namespace lookup when a shared domain is published.
 -- Table privileges and the runtime search_path remain independent of schema USAGE.
 IF EXISTS (SELECT FROM tmp_types WHERE new_typ::text = 'md_shared_scalar')
@@ -957,6 +1199,10 @@ FROM tmp_types t CROSS JOIN LATERAL unnest(t.attributes) a
 LEFT JOIN pg_attribute col ON col.attrelid = t.class_oid AND col.attname = a.old_name AND NOT col.attisdropped
 WHERE t.new_typ IN ('md_catalog','md_characteristic_type_plan') AND t.t_typ = 't'
   AND t.class_oid IS NOT NULL AND a.old_name IS NOT NULL;
+DELETE FROM a_numerator_map;
+INSERT INTO a_numerator_map(id,name,code_type,periodicity,check_unique)
+    SELECT id,name,code_type,periodicity,check_unique FROM jsonb_to_recordset(in_json->'numerators')
+        AS n(id text,name text,code_type text,periodicity text,check_unique boolean);
 CALL a_conf_restructure_shadow(ctx, result, in_json);
 
 call a_log_debug(result.msg, ctx.is_debug, '21) rebuild comments');
@@ -976,7 +1222,8 @@ LOOP
         coalesce(r.register_periodicity, '') || ':' ||
         coalesce(array_to_string(r.before_delete, ','), '') || ':' ||
         coalesce(array_to_string(r.on_delete, ','), '') || ':' ||
-        coalesce(r.numbering_scope, '')
+        coalesce(r.numbering_scope, '') || ':' || coalesce(r.numbering_series_id, '') || ':' ||
+        coalesce(r.auto_numbering::text, '') || ':' || coalesce(r.check_unique::text, '')
     );
     call a_log_debug(result.msg, ctx.is_debug, '                           '||sql_cmd);
     EXECUTE sql_cmd;
@@ -1461,85 +1708,14 @@ FOR r IN
             AS function_json(value)
     ) generated
 LOOP
-    IF r.function_name NOT IN ('balance', 'turnovers', 'slice_last', 'slice_first')
+    IF r.function_name NOT IN ('balance', 'balance_and_turnovers', 'turnovers', 'slice_last', 'slice_first')
        OR r.function_signature IS NULL OR r.function_sql IS NULL
        OR r.source_type_id IS NULL OR r.result_type_id IS NULL THEN
         RAISE EXCEPTION 'Malformed generated register function for View %', r.view_ref;
     END IF;
-    slice_function_sql := r.function_sql;
-    IF r.function_name IN ('slice_last', 'slice_first') THEN
-        slice_marker_start := strpos(slice_function_sql, 'SELECT /*slice_columns*/ ');
-        IF slice_marker_start > 0 THEN
-            slice_marker_start := slice_marker_start + length('SELECT ');
-            slice_marker_end := strpos(substr(slice_function_sql, slice_marker_start), ' /*end_slice_columns*/ FROM ');
-            IF slice_marker_end <= 0 THEN
-                RAISE EXCEPTION 'Malformed slice_columns marker in generated register function % for View %',
-                    r.function_name, r.view_ref;
-            END IF;
-            slice_marker_end := slice_marker_start + slice_marker_end - 1;
-            SELECT source_type.class_oid, source_type.typ
-              INTO slice_source_oid, slice_source_typ
-              FROM a_type_map source_type
-             WHERE source_type.id = r.source_type_id
-               AND source_type.t_typ = 't'
-               AND source_type.typ IN ('md_info_register', 'md_independent_info_register');
-            slice_storage_id := CASE WHEN r.function_name = 'slice_first' THEN '3' ELSE '4' END
-                || right(r.source_type_id, 4);
-            SELECT storage_type.class_oid
-              INTO slice_storage_oid
-              FROM a_type_map storage_type
-             WHERE storage_type.id = slice_storage_id
-               AND storage_type.t_typ = 't';
-            IF slice_source_oid IS NULL OR slice_storage_oid IS NULL THEN
-                RAISE EXCEPTION 'Generated % storage relation is unavailable for source type %',
-                    r.function_name, r.source_type_id;
-            END IF;
-            -- Project physical non-dropped columns in pg_attribute.attnum order so
-            -- RETURNS SETOF <register> matches the table rowtype even after
-            -- collation ordering or ALTER TABLE ADD/DROP COLUMN.
-            SELECT src_att.attname::text
-              INTO slice_missing_col
-              FROM pg_attribute src_att
-              LEFT JOIN pg_attribute stg_att
-                ON stg_att.attrelid = slice_storage_oid
-               AND stg_att.attname = src_att.attname
-               AND stg_att.attnum > 0
-               AND NOT stg_att.attisdropped
-             WHERE src_att.attrelid = slice_source_oid
-               AND src_att.attnum > 0
-               AND NOT src_att.attisdropped
-               AND NOT (slice_source_typ = 'md_info_register' AND src_att.attname = 'active$')
-               AND (stg_att.attnum IS NULL
-                    OR stg_att.atttypid IS DISTINCT FROM src_att.atttypid
-                    OR stg_att.atttypmod IS DISTINCT FROM src_att.atttypmod)
-             ORDER BY src_att.attnum
-             LIMIT 1;
-            IF slice_missing_col IS NOT NULL THEN
-                RAISE EXCEPTION 'Slice storage table for % is missing or mismatched on column %',
-                    r.source_type_id, slice_missing_col;
-            END IF;
-            SELECT string_agg(
-                CASE
-                    WHEN slice_source_typ = 'md_info_register' AND src_att.attname = 'active$'
-                    THEN format('TRUE::%s AS %I', format_type(src_att.atttypid, src_att.atttypmod), src_att.attname)
-                    ELSE format('source.%I', src_att.attname)
-                END,
-                ', ' ORDER BY src_att.attnum
-            )
-              INTO slice_columns_sql
-              FROM pg_attribute src_att
-             WHERE src_att.attrelid = slice_source_oid
-               AND src_att.attnum > 0
-               AND NOT src_att.attisdropped;
-            IF coalesce(slice_columns_sql, '') = '' THEN
-                RAISE EXCEPTION 'Register source type % has no physical columns for %',
-                    r.source_type_id, r.function_name;
-            END IF;
-            slice_function_sql := left(slice_function_sql, slice_marker_start - 1)
-                || slice_columns_sql
-                || substr(slice_function_sql, slice_marker_end + length(' /*end_slice_columns*/'));
-        END IF;
-    END IF;
+    slice_function_sql := a_conf_rewrite_register_function_sql(
+        r.function_name, r.view_ref, r.source_type_id, r.result_type_id, r.function_sql
+    );
     EXECUTE slice_function_sql;
     SELECT p.oid, p.prosecdef, p.proretset, p.prorettype, p.provolatile, p.prolang,
            p.proargtypes[0] AS first_argument_type, n.nspname AS function_schema, p.proname AS actual_name
@@ -1555,10 +1731,13 @@ LOOP
             WHERE source_type.id = r.source_type_id AND source_type.t_typ = 't'
               AND CASE r.function_name
                   WHEN 'balance' THEN source_type.typ = 'md_accumulation_register'
-                  WHEN 'turnovers' THEN source_type.typ = 'md_turnover_register'
+                  WHEN 'balance_and_turnovers' THEN source_type.typ = 'md_accumulation_register'
+                  WHEN 'turnovers' THEN source_type.typ IN ('md_turnover_register','md_accumulation_register')
                   ELSE source_type.typ IN ('md_info_register','md_independent_info_register')
                       AND source_type.register_periodicity <> 'nonperiodic' END)
-       OR r2.prorettype IS DISTINCT FROM
+       OR NOT (r.function_name IN ('turnovers','balance_and_turnovers') AND r.source_type_id = r.result_type_id
+               AND r2.prorettype = 'record'::regtype AND EXISTS (SELECT FROM pg_proc p WHERE p.oid = r2.oid AND 't' = ANY(p.proargmodes)))
+          AND r2.prorettype IS DISTINCT FROM
            (SELECT result_class.reltype FROM a_type_map result_type
             JOIN pg_class result_class ON result_class.oid = result_type.class_oid
             WHERE result_type.id = r.result_type_id AND result_type.t_typ = 't') THEN
@@ -1592,9 +1771,11 @@ IF EXISTS (
               view_name text,
               main_type_id text,
               custom_query boolean,
-              register_source_type_id text
+              register_source_type_id text,
+              register_operation text
           )
-         WHERE active_view.custom_query AND active_view.register_source_type_id IS NULL
+         WHERE active_view.custom_query AND (active_view.register_source_type_id IS NULL
+             OR active_view.register_operation IN ('turnovers','balance_and_turnovers'))
     )
     UNION ALL
     (
@@ -1604,9 +1785,11 @@ IF EXISTS (
               view_name text,
               main_type_id text,
               custom_query boolean,
-              register_source_type_id text
+              register_source_type_id text,
+              register_operation text
           )
-         WHERE active_view.custom_query AND active_view.register_source_type_id IS NULL
+         WHERE active_view.custom_query AND (active_view.register_source_type_id IS NULL
+             OR active_view.register_operation IN ('turnovers','balance_and_turnovers'))
         EXCEPT
         SELECT query_view.ref, query_view.view_name, query_view.main_type_id
           FROM jsonb_to_recordset(in_json -> 'dynamic_views') AS query_view(
@@ -1859,10 +2042,10 @@ LOOP
        OR (r.register_source_type_id IS NULL) <> (r.register_operation IS NULL)
        OR r.register_source_type_id IS NOT NULL AND
           (r.main_type_id IS NOT NULL OR NOT r.custom_query OR r.required_recorder OR
-           r.register_operation NOT IN ('balance', 'turnovers', 'slice_last', 'slice_first') OR
+           r.register_operation NOT IN ('balance', 'balance_and_turnovers','turnovers', 'slice_last', 'slice_first') OR
            r.register_source_type_id !~ '^1[0-9a-f]{4}$' OR
            r.register_result_type_id IS DISTINCT FROM
-             (CASE r.register_operation WHEN 'balance' THEN '5' WHEN 'turnovers' THEN '6' ELSE '1' END || right(r.register_source_type_id, 4))) THEN
+             (CASE r.register_operation WHEN 'balance' THEN '5' WHEN 'turnovers' THEN CASE WHEN EXISTS (SELECT FROM a_type_map t WHERE t.id=r.register_source_type_id AND t.typ='md_turnover_register') THEN '6' ELSE '1' END ELSE '1' END || right(r.register_source_type_id, 4))) THEN
         RAISE EXCEPTION 'Active Dynamic View register source publication is invalid: %', r.view_name;
     END IF;
     IF jsonb_typeof(r.parameter_schema) IS DISTINCT FROM 'array' THEN
@@ -1874,16 +2057,16 @@ LOOP
     IF r.custom_query AND r.register_source_type_id IS NULL THEN
         FOR r2 IN SELECT value FROM jsonb_array_elements(r.parameter_schema) LOOP
             IF jsonb_typeof(r2.value) IS DISTINCT FROM 'object'
-               OR (SELECT count(*) FROM jsonb_object_keys(r2.value)) <> (CASE WHEN r2.value ? 'register_sources' THEN 4 ELSE 3 END)
+               OR r2.value - ARRAY['name','type_id','required','register_sources','is_list'] <> '{}'::jsonb
+               OR (r2.value ? 'is_list' AND jsonb_typeof(r2.value -> 'is_list') IS DISTINCT FROM 'boolean')
                OR coalesce(r2.value ->> 'name', '') !~ '^[a-z][a-z0-9_]{0,31}$'
                OR jsonb_typeof(r2.value -> 'required') IS DISTINCT FROM 'boolean'
                OR NOT EXISTS (SELECT 1 FROM a_type_map parameter_type
                    WHERE parameter_type.id = r2.value ->> 'type_id'
-                     AND (parameter_type.t_typ = 'f' OR
-                          parameter_type.t_typ = 'd' AND parameter_type.typ::text IN ('md_temporal','md_shared_scalar') OR
+                     AND (parameter_type.t_typ IN ('f','u') OR parameter_type.t_typ='d' AND parameter_type.typ<>'md_blob' OR
                           parameter_type.t_typ = 'c' AND parameter_type.typ = 'md_memory_object'
                             AND parameter_type.type_name IN ('sys_register_document_position', 'sys_register_boundary')
-                            AND r2.value ? 'register_sources')) THEN
+                            AND r2.value ? 'register_sources' AND NOT coalesce((r2.value ->> 'is_list')::boolean,false))) THEN
                 RAISE EXCEPTION 'Custom-query parameter schema has an unsupported typed value: %', r.view_name;
             END IF;
             IF r2.value ? 'register_sources' THEN
@@ -1910,8 +2093,8 @@ LOOP
         SELECT 1 FROM a_type_map source_type
         WHERE source_type.id = r.register_source_type_id AND source_type.t_typ = 't'
           AND source_type.pg_object_kind = 'table'
-          AND (r.register_operation = 'balance' AND source_type.typ = 'md_accumulation_register'
-            OR r.register_operation = 'turnovers' AND source_type.typ = 'md_turnover_register'
+          AND (r.register_operation IN ('balance','balance_and_turnovers') AND source_type.typ = 'md_accumulation_register'
+            OR r.register_operation = 'turnovers' AND source_type.typ IN ('md_turnover_register','md_accumulation_register')
             OR r.register_operation IN ('slice_last', 'slice_first') AND source_type.typ IN ('md_info_register','md_independent_info_register')
                 AND source_type.register_periodicity <> 'nonperiodic')
     ) THEN
@@ -1924,10 +2107,10 @@ LOOP
                OR jsonb_typeof(r2.value -> 'name') IS DISTINCT FROM 'string'
                OR jsonb_typeof(r2.value -> 'type_id') IS DISTINCT FROM 'string'
                OR jsonb_typeof(r2.value -> 'required') IS DISTINCT FROM 'boolean'
-               OR r2.value ->> 'name' NOT IN (CASE WHEN r.register_operation = 'turnovers'
+               OR r2.value ->> 'name' NOT IN (CASE WHEN r.register_operation IN ('turnovers','balance_and_turnovers')
                    THEN 'begin' ELSE 'at' END, 'end', 'filter', 'periodicity')
-               OR r.register_operation <> 'turnovers' AND r2.value ->> 'name' = 'end'
-               OR r.register_operation <> 'turnovers' AND r2.value ->> 'name' = 'periodicity'
+               OR r.register_operation NOT IN ('turnovers','balance_and_turnovers') AND r2.value ->> 'name' = 'end'
+               OR r.register_operation NOT IN ('turnovers','balance_and_turnovers') AND r2.value ->> 'name' = 'periodicity'
                OR r2.value ->> 'type_id' IS DISTINCT FROM
                   (SELECT id FROM a_type_map WHERE type_name = CASE WHEN r2.value ->> 'name' = 'filter'
                       THEN 'q_filter' WHEN r2.value ->> 'name' = 'periodicity'
@@ -1971,7 +2154,7 @@ LOOP
             SELECT 1 FROM a_type_field_map recorder_field
             WHERE recorder_field.owner_id = r.main_type_id
               AND recorder_field.field_name = 'recorder$'
-              AND recorder_field.field_type_t_typ = 'f'
+              AND recorder_field.field_id = '-14' AND recorder_field.field_type_t_typ IN ('f', 'u')
         ) THEN
             RAISE EXCEPTION 'Required-recorder View has no published typed recorder: %', r.view_name;
         END IF;
@@ -1981,7 +2164,7 @@ LOOP
             (SELECT count(DISTINCT ordinal) FROM unnest(r.key_ordinals) ordinal) <> cardinality(r.key_ordinals) THEN
             RAISE EXCEPTION 'Dynamic View explicit key fields are invalid: %', r.view_name;
         END IF;
-        IF r.register_source_type_id IS NOT NULL THEN
+        IF r.register_source_type_id IS NOT NULL AND r.register_operation NOT IN ('turnovers','balance_and_turnovers') THEN
             SELECT result_type.class_oid INTO dynamic_view_class_oid
             FROM a_type_map result_type
             WHERE result_type.id = r.register_result_type_id AND result_type.t_typ = 't'
@@ -2019,7 +2202,8 @@ LOOP
         JOIN a_type_map mapped_type ON mapped_type.type_oid = attribute.atttypid
         WHERE attribute.attrelid = CASE WHEN r.custom_query THEN dynamic_view_class_oid ELSE dynamic_view_main_class_oid END
           AND attribute.attname = ref_field_name AND attribute.attnum > 0 AND NOT attribute.attisdropped
-          AND mapped_type.t_typ IN ('d','f');
+          AND (mapped_type.t_typ IN ('d','f') OR
+               r.key_type = 'row_key' AND mapped_type.t_typ = 'u' AND mapped_type.typ = 'md_ref_union');
         IF NOT FOUND THEN RAISE EXCEPTION 'Dynamic View key field is absent or not a comparable scalar: %.%', r.view_name, ref_field_name; END IF;
         IF r.custom_query AND r.main_type_id IS NOT NULL AND r2.atttypid IS DISTINCT FROM
             (SELECT attribute.atttypid FROM pg_attribute attribute
@@ -2052,10 +2236,11 @@ LOOP
     ELSIF r.register_source_type_id IS NOT NULL THEN
         INSERT INTO a_dynamic_view_map (view_ref, main_type_id, key_type, key_fields, sites, source_kind,
             source_relation_oid, required_recorder, register_source_type_id, register_result_type_id,
-            register_operation, parameter_schema)
+            register_operation, parameter_schema, source_sql)
         VALUES (value_ref, NULL, dynamic_view_key_type, dynamic_view_key_fields, r.sites, 'register_virtual',
             dynamic_view_class_oid, false, r.register_source_type_id, r.register_result_type_id,
-            r.register_operation, r.parameter_schema);
+            r.register_operation, r.parameter_schema,
+            (SELECT (v->'register_plans')::text FROM jsonb_array_elements(in_json->'dynamic_views') v WHERE v->>'ref'=r.view_ref));
     ELSE
         INSERT INTO a_dynamic_view_map (view_ref, main_type_id, key_type, key_fields, sites, source_kind, source_relation_oid, required_recorder)
         VALUES (value_ref, r.main_type_id, dynamic_view_key_type, dynamic_view_key_fields, r.sites, 'table', dynamic_view_main_class_oid, r.required_recorder);
@@ -2078,7 +2263,7 @@ SELECT published.view_ref,
    AND dependency.refclassid = 'pg_class'::regclass
   JOIN pg_class dependency_class ON dependency_class.oid = dependency.refobjid
   JOIN pg_namespace dependency_namespace ON dependency_namespace.oid = dependency_class.relnamespace
- WHERE published.source_kind = 'view'
+ WHERE (published.source_kind='view' OR published.source_kind='register_virtual' AND published.source_sql IS NOT NULL)
    AND dependency.refobjid <> published.source_relation_oid
    AND NOT EXISTS (
        SELECT 1
@@ -2128,7 +2313,7 @@ SELECT published.view_ref,
    AND dependency.refclassid = 'pg_proc'::regclass
   JOIN pg_proc dependency_proc ON dependency_proc.oid = dependency.refobjid
   JOIN pg_namespace dependency_namespace ON dependency_namespace.oid = dependency_proc.pronamespace
- WHERE published.source_kind = 'view'
+ WHERE (published.source_kind='view' OR published.source_kind='register_virtual' AND published.source_sql IS NOT NULL)
    AND dependency_namespace.nspname <> 'pg_catalog'
    -- The effective principal is server-bound and shares the source tables' RLS context.
    AND NOT (
@@ -2180,7 +2365,7 @@ SELECT published.view_ref,
    AND dependency.refclassid = 'pg_operator'::regclass
   JOIN pg_operator dependency_operator ON dependency_operator.oid = dependency.refobjid
   JOIN pg_namespace dependency_namespace ON dependency_namespace.oid = dependency_operator.oprnamespace
- WHERE published.source_kind = 'view'
+ WHERE (published.source_kind='view' OR published.source_kind='register_virtual' AND published.source_sql IS NOT NULL)
    AND dependency_namespace.nspname <> 'pg_catalog'
  ORDER BY published.view_ref, dependency.refobjid
  LIMIT 1;
@@ -2295,6 +2480,7 @@ END IF;
 -- No Java helper call or second metadata authority participates in this phase.
 CALL a_call_conf_set_dynamic_view_fields(dynamic_view_shapes, in_json -> 'dynamic_views');
 
+CALL a_rebuild_object_numbers();
 out_json := jsonb_build_object(
     'dynamic_views', dynamic_view_shapes,
     'restructure', jsonb_build_object(
@@ -2368,6 +2554,7 @@ BEGIN
             EXECUTE r.trigger_sql;
         END IF;
     END LOOP;
+    CALL a_rebuild_object_numbers();
     out_json := '{}'::jsonb;
 
 EXCEPTION

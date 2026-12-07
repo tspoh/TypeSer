@@ -42,14 +42,19 @@ async function checkFilterSemantics() {
     class q_filter_item {}
     class q_filter_item_group {}
     class Tree {}
-    const context = {Date, Intl, RegExp, Error, STORE_PATH: Symbol('filter-fixture-storage'), hasOwn: Object.hasOwn,
+    class sys_uuid extends md_string {}
+    sys_uuid.empty_value_$ = '00000000-0000-0000-0000-000000000000';
+    const context = {Date, Intl, RegExp, Error, sys_uuid, md_scalar_ref_union: class extends md_union {}, STORE_PATH: Symbol('filter-fixture-storage'), hasOwn: Object.hasOwn,
         md_boolean, md_number, md_temporal, md_string, md_persistent, md_union, q_filter_item, q_filter_item_group, Tree,
         q_comparison: enumValues('q_comparison'), q_filter_items_group_type: enumValues('q_filter_items_group_type')};
     vm.createContext(context);
-    const source = extract('src/platform/query/dynamic-view-appearance.ts', ['normalized$', 'likePattern$', 'compare$', 'filled$', 'families$', 'filterPredicate$']) + '\n' +
+    const source = extract('src/platform/metadata/metadata.ts', ['isEmptyUuidValue$']) + '\n' +
+        extract('src/platform/query/dynamic-view-appearance.ts', ['normalized$', 'likePattern$', 'compare$', 'filled$', 'families$', 'filterPredicate$']) + '\n' +
         extract('src/platform/runtime/impl-ref.ts', ['isRef$']) + '\n' +
         extract('src/platform/query/dynamic-view-settings-context.ts', ['qFieldPathIds$']);
     vm.runInContext((await transformWithOxc(source, 'filter-semantics.ts')).code, context);
+    assert.equal(context.filled$(sys_uuid.empty_value_$, sys_uuid), false);
+    assert.equal(context.filled$(sys_uuid.empty_value_$, md_string), true);
     function decoded(wire) {
         if (wire === null || wire?.empty_union) return null;
         assert.ok(Array.isArray(wire) && wire.length === 2, 'Fixture value must use full-union wire');

@@ -1,3 +1,4 @@
+import {ExtendedTooltipJSX, useExtendedTooltip$} from "src/platform/ui/common/ExtendedTooltipJSX"
 import {formItemLayout$, itemTextAlign$} from "src/platform/ui/group/group-usual/group-layout"
 import {resolveFormHeight$} from "src/platform/ui/form/form-height-units"
 import {formItemFontStyle$} from "src/platform/ui/field/form-label/FormLabelJSX"
@@ -11,6 +12,7 @@ import alignmentStyles from "src/platform/styles/value-alignment.module.css";
 
 export function MaterializedFieldCheckBoxJSX({item$}: {item$: unknown}) {
     const runtimeItem$ = item$ as sys_ui_f_field_check_box & RuntimeItem<any>
+    const tip$ = useExtendedTooltip$(runtimeItem$)
     const inputRef$ = useRef<HTMLInputElement>(null)
     const value$ = runtimeItem$.data_path$ as unknown
     const valueType$ = runtimeItem$.attributes$?.data_path$?.value_type$
@@ -35,7 +37,7 @@ export function MaterializedFieldCheckBoxJSX({item$}: {item$: unknown}) {
     const mode$ = runtimeItem$.check_box_variant$
     const width$ = mode$ === variant.switch$ ? 37 : mode$ === variant.tumbler$ ? 3 + 20 * (runtimeItem$.item_width$ || 6) : 16
     const height$ = mode$ === variant.switch$ ? 21 : mode$ === variant.tumbler$ ? 25 * (runtimeItem$.item_height$ || 2) : 16
-    return <label
+    return <ExtendedTooltipJSX tip$={tip$}><label
         ref={runtimeItem$.set_cover_element_$}
         style={runtimeItem$.class_name$ ? undefined : {...formItemLayout$(runtimeItem$), ...formItemFontStyle$(runtimeItem$.font$),
             flexDirection: titleLocation$ === location.left$ ? "row-reverse" : titleLocation$ === location.top$ ? "column-reverse" : titleLocation$ === location.bottom$ ? "column" : undefined}}
@@ -48,7 +50,7 @@ export function MaterializedFieldCheckBoxJSX({item$}: {item$: unknown}) {
                 runtimeItem$.set_element_$(element$)
             }}
             id={runtimeItem$.html_id$ || undefined}
-            type="checkbox" data-variant={mode$ === variant.switch$ ? "switch" : mode$ === variant.tumbler$ ? "tumbler" : undefined}
+            aria-describedby={tip$.id$} type="checkbox" data-variant={mode$ === variant.switch$ ? "switch" : mode$ === variant.tumbler$ ? "tumbler" : undefined}
             style={runtimeItem$.class_name$ ? undefined : {inlineSize: Math.round(width$ * scale$), blockSize: Math.round(height$ * scale$)}}
             checked={numeric$ ? numericValue$ === 1 : value$ === true}
             disabled={runtimeItem$.enabled$ === false || readOnly$}
@@ -64,5 +66,5 @@ export function MaterializedFieldCheckBoxJSX({item$}: {item$: unknown}) {
             }}
         />
         {titleLocation$ !== location.none$ && <span style={runtimeItem$.class_name$ ? undefined : {minHeight: resolveFormHeight$(runtimeItem$.title_height$, runtimeItem$.form$.Form$.scale$)}}>{runtimeItem$.title$ || runtimeItem$.attributes$?.data_path$?.description$ || runtimeItem$.attributes$?.data_path$?.name$}</span>}
-    </label>
+    </label></ExtendedTooltipJSX>
 }

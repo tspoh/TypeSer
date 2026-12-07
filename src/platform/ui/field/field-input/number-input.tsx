@@ -1,3 +1,4 @@
+import {MAX_SAFE_NUMBER_DIGITS$} from "src/platform/core/format";
 import type {FocusEventHandler, InputHTMLAttributes, KeyboardEventHandler, RefObject} from "react";
 import {useLayoutEffect, useRef} from "react";
 
@@ -11,6 +12,7 @@ export type NumberInputProps = Omit<InputHTMLAttributes<HTMLInputElement>, "onBe
     presentation_of_zero$?: string
     value$: string
     dirty$: boolean
+    mark_negatives$?: boolean
     /** Retain an optional draft verbatim; the typed consumer validates before committing. */
     preserve_draft$?: boolean
     allow_empty$?: boolean
@@ -26,7 +28,7 @@ type NumericParts = {negative$: boolean, integer$: string, fraction$: string}
 
 function assertFormat$(props$: NumberInputProps) {
     const {digit_count$, precision$, group_separator$ = ",", decimal_separator$ = ".", group_size$ = 3} = props$
-    if (!Number.isInteger(digit_count$) || digit_count$ < 1) throw new Error(`digit_count$ must be a positive integer: ${digit_count$}`)
+    if (!Number.isInteger(digit_count$) || digit_count$ < 1 || digit_count$ > MAX_SAFE_NUMBER_DIGITS$) throw new Error(`digit_count$ must be an integer between 1 and ${MAX_SAFE_NUMBER_DIGITS$}: ${digit_count$}`)
     if (!Number.isInteger(precision$) || precision$ < 0 || precision$ > digit_count$) {
         throw new Error(`precision$ must be an integer between 0 and digit_count$: ${precision$}`)
     }
@@ -114,7 +116,7 @@ export function NumberInput(props$: NumberInputProps) {
         group_size$ = 3,
         presentation_of_zero$,
         value$,
-        dirty$,
+        dirty$, mark_negatives$,
         preserve_draft$,
         allow_empty$,
         input_ref$,
@@ -128,6 +130,7 @@ export function NumberInput(props$: NumberInputProps) {
     const effectiveProps$ = {digit_count$, precision$, unsigned$, group_separator$, decimal_separator$, group_size$} as NumberInputProps
     // Owner values are canonical; only DOM text uses the presentation separators.
     const parts$ = parseNumericText$(value$, {...effectiveProps$, group_separator$: "", decimal_separator$: "."}) ?? parseNumericText$("0", effectiveProps$)!
+    const negative$ = mark_negatives$ && (dirty$ ? value$.startsWith("-") : Number(value$) < 0) ? "1" : undefined
     const formatted$ = formatParts$(parts$, effectiveProps$)
     const display$ = allow_empty$ && !value$ ? "" :
         !dirty$ && presentation_of_zero$ !== undefined && isZero$(parts$) ? presentation_of_zero$ : formatted$
@@ -173,7 +176,7 @@ export function NumberInput(props$: NumberInputProps) {
         }
     })
 
-    if (preserve_draft$) return <input {...inputProps$} inputMode="decimal" value={value$}
+    if (preserve_draft$) return <input {...inputProps$} data-negative={negative$} inputMode="decimal" value={value$}
         ref={element$ => { element_ref$.current = element$; input_ref$?.(element$) }}
         onChange={event$ => on_change$(event$.currentTarget.value)} onFocus={on_focus$} onBlur={on_blur$} onKeyDown={on_key_down$}/>
 
@@ -291,7 +294,7 @@ export function NumberInput(props$: NumberInputProps) {
     }
 
     return <input
-        {...inputProps$}
+        {...inputProps$} data-negative={negative$}
         ref={element$ => {
             element_ref$.current = element$
             input_ref$?.(element$)

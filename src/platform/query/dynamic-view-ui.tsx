@@ -1,9 +1,11 @@
+import {expandUnionMemberTypes$} from "src/platform/metadata/reference-family"
 import {locked$ as listSettingLocked$, openListOptions$, replaceListGroupingFields$, restoreProtectedListFilters$, sys_ui_list_options} from "./list-options"
 import {getReferenceChoices$} from "src/platform/runtime/reference-choice-runtime"
 import {hasReferenceObjectForm$, resolvePersistentObjectForm$, resolveChoiceForm$, effectiveChoiceFoldersAndItems$, hierarchyChoiceWire$, objectIsFolder$} from "src/platform/metadata/hierarchy"
 import {ui_enum_folders_and_items} from "src/platform/metadata/metadata"
 import {shareableFormUrl$} from "src/platform/runtime/app-system-menu"
 import {findReferencesForm$} from "src/platform/ui/form/reference-tools"
+import {isRecorderRegister$, recorderDocumentMembers$} from "src/platform/metadata/recorder-register"
 import type {Sys_ui_default_list_parameters} from "src/platform/ui/form/system-forms"
 import {changeObjectStatus$, copyPersistentDraft$, createGroupSupported$, objectMarked$, postingField$, setCreationParent$, standardObjectType$} from "src/platform/runtime/persistent-standard-commands"
 import {confirmObjectAction$, persistentEditorParameters$, standardObjectCommand$, withObjectCommandErrors$} from "src/platform/ui/form/standard-object-actions"
@@ -41,6 +43,7 @@ import type {DollarKey} from "src/platform/core/constants"
 import {keyNames$} from "src/platform/core/key-names"
 import {PROXY_PATH, STORE_PATH} from "src/platform/core/constants"
 import {fetchAny, fetchPost, valuesIncludingInherited} from "src/platform/core/helpers"
+import {isSubtype$} from "src/platform/core/utils"
 import {
     isRef$,
     getRef$,
@@ -89,7 +92,6 @@ import {
     md_persistent,
     sys_register_boundary,
     sys_register_document_position,
-    isSharedScalar$,
     registerType,
     metadataFieldId$,
 } from "src/platform/metadata/metadata"
@@ -97,8 +99,8 @@ import {choicePathResolved$, type EffectiveChoiceParameter$} from "src/platform/
 import {metadataPathToJSON$} from "src/platform/metadata/impl-attr"
 import {applyPreparedReferencePresentations$, prepareReferencePresentations$} from "src/platform/runtime/reference-presentation-runtime"
 import {materializeServerFieldValue$, materializeServerRoleValue$} from "src/platform/runtime/server-value-runtime"
-import {ui_enum_update_on_data_change, ui_enum_current_row_use, ui_enum_form_view_mode, ui_enum_form_window_open_lock_mode, ui_enum_question_dialog_mode, ui_enum_dialog_return_code, ui_enum_form_item_addition_type, ui_enum_search_on_input, ui_enum_search_control_location, ui_enum_search_string_location, ui_enum_view_status_location, ui_enum_table_representation} from "src/platform/ui/model/ui-enums"
-import {sys_ui_addon, sys_ui_f_item, sys_ui_f_field, sys_ui_f_field_input, sys_ui_f_group_command_bar, sys_ui_f_group_columns, sys_ui_f_tree_view, sys_ui_form_command, sys_ui_picture} from "src/platform/ui/model/ui-items"
+import {ui_enum_update_on_data_change, ui_enum_current_row_use, ui_enum_form_view_mode, ui_enum_form_window_open_lock_mode, ui_enum_question_dialog_mode, ui_enum_dialog_return_code, ui_enum_form_item_addition_type, ui_enum_search_on_input, ui_enum_search_control_location, ui_enum_search_string_location, ui_enum_view_status_location, ui_enum_table_representation, ui_enum_usual_group_behavior} from "src/platform/ui/model/ui-enums"
+import {sys_ui_addon, sys_ui_f_item, sys_ui_f_field, sys_ui_f_field_input, sys_ui_f_group_command_bar, sys_ui_f_group_columns, sys_ui_f_group_page, sys_ui_f_group_pages, sys_ui_f_group_usual, sys_ui_f_tree_view, sys_ui_form_command, sys_ui_picture} from "src/platform/ui/model/ui-items"
 import {Tree, type Row, type TreeDataPathRuntimeRow} from "src/platform/metadata/impl-tree"
 import {MaterializedTreeJSX} from "src/platform/ui/tree/tree"
 import type {TreeWindowController$} from "src/platform/ui/tree/tree-window-contract"
@@ -109,6 +111,7 @@ import {
     q_dynamic_view_effective_mode,
     q_dynamic_view_api_req,
     q_dynamic_view_api_res,
+    customQueryParameterWire$,
     q_view_text_command,
     q_view_text_outcome,
     q_view_text_result,
@@ -179,15 +182,16 @@ function openPersistentObjectForm$<DataPath$ extends md_dynamic_view>(
     if (!main$) item$.on_create_object$?.(object$)
     const {form$, manager$} = persistentObjectForm$(item$, mainTable$, object$)
     const parameters$ = persistentEditorParameters$(object$, item$.form$)
+    const ownsRow$ = item$.form$.main_field_$ === item$ && item$.data_path$.main_table$ === mainTable$
     return form$.open_$({
         ...parameters$,
         read_only$: item$.object_forms_read_only_$,
-        ...(item$.form$.main_field_$ === item$
+        ...(ownsRow$
             ? {row_object_item_$: item$} : {}),
-        before_accept$: async (value$, acceptedForm$) => {
+        before_accept$: async (value$, acceptedForm$, options$) => {
             if (!(value$ instanceof md_persistent)) throw new Error("Persistent object form returned an invalid value")
             const newObject$ = value$.ref$ === mainTable$.empty_value_$
-            const writeResult$ = await manager$.run_long_operation_$(() => parameters$.before_accept$(value$, acceptedForm$))
+            const writeResult$ = await manager$.run_long_operation_$(() => parameters$.before_accept$(value$, acceptedForm$, options$))
             if (newObject$ && isRef$(value$.ref$)) item$.notify_writing_new_$(value$.ref$)
             return writeResult$
         },
@@ -195,7 +199,7 @@ function openPersistentObjectForm$<DataPath$ extends md_dynamic_view>(
         // Positioning/warnings belong to the originating list after successful OK,
         // outside the manager's write lock and the object's already closed lifetime.
         if (saved$ instanceof md_persistent && isRef$(saved$.ref$) &&
-            !item$.form$.lifetime_signal_$.aborted && item$.form$.main_field_$ === item$ &&
+            !item$.form$.lifetime_signal_$.aborted && ownsRow$ &&
             item$.update_on_data_change$ !== ui_enum_update_on_data_change.dont_update$)
             item$.form$.request_row_$({row$: saved$.ref$}, true)
         return saved$
@@ -369,13 +373,28 @@ async function openCurrentDynamicViewRow$<DataPath$ extends md_dynamic_view>(
         void openIndependentRegisterForm$(item$, registerType$, recordManager$)
         return true
     }
-    const ref$ = (item$.current_data$ as unknown as dynamic_view_stub_row | undefined)?.ref$
-    if (!hasReferenceObjectForm$(mainTable$) || !isRef$(ref$)) return false
-    const {manager$} = persistentObjectForm$(item$, mainTable$ as Md_persistent)
+    const selectedRef$ = () => {
+        if (!item$.data_path$.custom_query$ && isRecorderRegister$(mainTable$)) {
+            const row$ = item$.current_row$ as unknown as Row<dynamic_view_stub_row> | undefined
+            const key$ = row$ && item$.selection_key_$(row$)
+            // A recorder register's published primary key starts with recorder$, even when that column is hidden.
+            const guid$ = Array.isArray(key$) ? key$[0] : undefined
+            if (typeof guid$ !== "string") return
+            const code$ = Number.parseInt(guid$.slice(-4), 16)
+            const type$ = recorderDocumentMembers$(mainTable$.fields_$.recorder$.value_type$)
+                .find(member$ => (member$.code$ & 0xffff) === code$)
+            return type$ && getRef$(type$, strictPersistentGuidForType$(type$, guid$, "Movement recorder"))
+        }
+        if (hasReferenceObjectForm$(mainTable$)) return (item$.current_data$ as unknown as dynamic_view_stub_row | undefined)?.ref$
+    }
+    const ref$ = selectedRef$()
+    if (!isRef$(ref$) || !hasReferenceObjectForm$(ref$.metadata_$) || !typeAllows$(item$.form$, {type$: ref$.metadata_$.code$})) return false
+    const type$ = ref$.metadata_$
+    const {manager$} = persistentObjectForm$(item$, type$)
     const object$ = await manager$.run_long_operation_$(() => ref$.get_object_$())
     if (!object$ || !current$() || !typeAllows$(item$.form$,{type$: mainTable$.code$}) ||
-        ref$ !== (item$.current_data$ as unknown as dynamic_view_stub_row | undefined)?.ref$) return false
-    void openPersistentObjectForm$(item$, mainTable$ as Md_persistent, object$)
+        !typeAllows$(item$.form$, {type$: type$.code$}) || ref$ !== selectedRef$()) return false
+    void openPersistentObjectForm$(item$, type$, object$)
     return true
 }
 
@@ -517,13 +536,16 @@ function MaterializedDynamicViewJSX<DataPath$ extends md_dynamic_view>(
     const [error$, setError$] = useState<unknown>()
     useLayoutEffect(() => {
         let active$ = true
+        if (!item$.begin_mount_$()) return () => { active$ = false }
         const initialize$ = () => {
             if (!active$) return
             item$.initialize_view_$()
             setMounted$(true)
         }
         const capabilities$ = item$.load_characteristic_capabilities_$()
-        if (capabilities$) void capabilities$.then(initialize$).catch(error$ => {
+        if (capabilities$) void capabilities$.then(loaded$ => {
+            if (active$ && loaded$ !== false) initialize$()
+        }).catch(error$ => {
             if (active$) setError$(error$)
         })
         else initialize$()
@@ -847,10 +869,12 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
     declare window_failed_top_$?: number
     declare window_pending_$?: {kind$: "refresh" | "viewport" | "seek" | "expand"; index$?: number; ref$?: Ref<md_persistent>; key$?: FormRowKey$; scope$?: string}
     declare private row_subscription_$?: () => void
+    declare private form_dispose_$?: () => void
     declare private acquisition_subscription_$?: () => void
     declare private acquisition_revision_$?: number
     declare private deferred_refresh_$?: boolean
     declare private deferred_load_$?: {key$?: FormRowKey$}
+    declare private deferred_capabilities_$?: boolean
     declare private last_detail_key_$?: FormRowKey$
     declare window_navigation_index_$?: number
     declare window_rows_by_guid_$?: Map<string, Row<dynamic_view_stub_row>>
@@ -883,7 +907,12 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
     declare private active_characteristic_kind_$?: string
     declare private active_characteristic_filters_$?: Record<string, string>
     declare private characteristic_capabilities_request_$?: {readonly signature$: string; readonly operation$: Promise<boolean>}
+    declare private capabilities_continuation_$?: {readonly capabilities$: Promise<boolean>; readonly promise$: Promise<void>}
+    declare private mount_generation_$?: number
+    declare private remount_load_pending_$?: boolean
     declare reconcile_browser_columns_$?: () => void
+
+    get characteristic_capabilities_promise_$() { return this.characteristic_capabilities_request_$?.operation$ }
 
     get preserve_unavailable_browser_columns_$() { return !!this.characteristic_kind_scope_$ }
 
@@ -1192,9 +1221,7 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
         if (initialSeek$) await this.load_$(key$)
         else await this.load_promise_$
         if (!current$() || this.window_disposed_$) return false
-        if (this.branch_tree_$ && !initialSeek$) {
-            if (!main$?.prototype || !(main$.prototype instanceof md_persistent) || typeof key$ !== "string")
-                throw new Error("This tree requires a persistent reference row key")
+        if (this.branch_tree_$ && !initialSeek$ && main$?.prototype instanceof md_persistent && typeof key$ === "string") {
             const ref$ = getRef$(main$ as Md_persistent, key$)
             await this.queue_branch_reconciliation_$(() => this.reconcile_branch_change_$(ref$, true, false, current$))
         } else if (!initialSeek$) {
@@ -1378,10 +1405,20 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
     }
 
     private acquisition_visible_$() {
-        if (!this.form$.layout_states_$.visible$) return false
+        if (this.form$.lifetime_signal_$.aborted || !this.form$.layout_states_$.visible$) return false
         for (let item$: sys_ui_f_item | undefined = this; item$;) {
             if (item$.visible$ === false) return false
             const parent$: sys_ui_f_item["parent$"] = item$.parent$
+            if (isSubtype$(item$.metadata_$, sys_ui_f_group_page) && parent$ && isSubtype$(parent$.metadata_$, sys_ui_f_group_pages)) {
+                if ((parent$ as sys_ui_f_group_pages).effective_visible_page_$() !== (item$ as sys_ui_f_group_page)) return false
+            }
+            if (isSubtype$(item$.metadata_$, sys_ui_f_group_usual)) {
+                const group$ = item$ as sys_ui_f_group_usual
+                if (!group$.class_name$ && (
+                    group$.behavior$ === ui_enum_usual_group_behavior.collapsible$ && group$.collapsed$ ||
+                    group$.behavior$ === ui_enum_usual_group_behavior.pop_up$ && !group$.popup_open_$
+                )) return false
+            }
             // The root Form$ has no item visibility; RuntimeForm owns that gate.
             item$ = parent$ && parent$ !== this.form$.Form$ ? parent$ as sys_ui_f_item : undefined
         }
@@ -1389,14 +1426,14 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
     }
 
     private defer_acquisition_$(refresh$ = true) {
-        if (this.window_disposed_$) return
+        if (this.window_disposed_$ || this.form$.lifetime_signal_$.aborted) return
         if (refresh$) this.deferred_refresh_$ = true
         this.acquisition_revision_$ = (this.acquisition_revision_$ ?? 0) + 1
         invalidateUI()
     }
 
     private acquisition_allowed_$() {
-        if (this.window_disposed_$) return false
+        if (this.window_disposed_$ || this.form$.lifetime_signal_$.aborted) return false
         if (this.acquisition_visible_$()) return true
         this.defer_acquisition_$()
         return false
@@ -1405,25 +1442,44 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
     /** A hidden form skips subscription scans. Every deferred intent gets a fresh
      * revision, including immediate re-hide before the previous consume is scanned. */
     get acquisition_resume_revision_$() {
-        return !this.window_disposed_$ && this.acquisition_visible_$() &&
-            (this.deferred_refresh_$ || this.deferred_load_$ || this.window_pending_$)
+        return !this.window_disposed_$ && !this.form$.lifetime_signal_$.aborted && this.acquisition_visible_$() &&
+            (this.deferred_capabilities_$ || this.deferred_refresh_$ || this.deferred_load_$ || this.window_pending_$)
             ? this.acquisition_revision_$ ?? 0 : 0
     }
 
-    private resume_acquisition_$() {
-        if (!this.acquisition_allowed_$()) return
+    private has_characteristic_columns_$() {
+        const view$ = this.data_path$
+        const table$ = view$.main_table$
+        return !view$.custom_query$ && !!table$ && table$.prototype instanceof md_catalog &&
+            !!(table$ as typeof md_catalog).characteristic_columns$
+    }
+
+    private run_deferred_data_$(): Promise<void> {
+        if (!this.acquisition_allowed_$()) return Promise.resolve()
+        if (this.deferred_capabilities_$ || this.characteristic_capabilities_request_$) return Promise.resolve()
         const load$ = this.deferred_load_$
         const refresh$ = this.deferred_refresh_$
         const seek$ = this.window_pending_$?.kind$ === "seek" ? this.window_pending_$ : undefined
         delete this.deferred_load_$
         delete this.deferred_refresh_$
-        const operation$ = load$ ? this.load_$(load$.key$, seek$) : refresh$
-            ? this.refresh_$(seek$).then(() => this.window_pending_$ ? this.drain_window_$() : undefined)
-            : this.drain_window_$()
+        this.initialize_characteristic_kind_control_$()
+        const operation$ = (() => {
+            if (load$) {
+                if (refresh$) {
+                    delete this.text_applied_query_signature_$
+                    delete this.request_fields_$
+                    delete this.appearance_plan_$
+                    delete this.appearance_columns_$
+                }
+                return this.load_$(load$.key$, seek$)
+            }
+            if (refresh$) return this.refresh_$(seek$).then(() => this.window_pending_$ ? this.drain_window_$() : undefined)
+            return this.window_pending_$ ? this.drain_window_$() : Promise.resolve()
+        })()
         const revision$ = this.search_load_revision_$
         const branchOperation$ = this.branch_reconcile_promise_$
-        void operation$.catch(error$ => {
-            if (this.window_disposed_$ || revision$ !== this.search_load_revision_$ ||
+        return operation$.catch(error$ => {
+            if (this.window_disposed_$ || this.form$.lifetime_signal_$.aborted || revision$ !== this.search_load_revision_$ ||
                 branchOperation$ && this.branch_reconcile_promise_$ && this.branch_reconcile_promise_$ !== branchOperation$) return
             this.load_state_$ = "error"
             this.load_error_$ = error$
@@ -1434,10 +1490,78 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
         })
     }
 
+    private resume_acquisition_$() {
+        if (!this.acquisition_allowed_$()) return
+        const needsCapabilities$ = !!this.deferred_capabilities_$ || !!this.characteristic_capabilities_request_$
+        if (!needsCapabilities$) {
+            void this.run_deferred_data_$()
+            return
+        }
+        const pendingOp$ = this.load_characteristic_capabilities_$()
+        if (!pendingOp$) {
+            void this.run_deferred_data_$()
+            return
+        }
+        if (this.capabilities_continuation_$?.capabilities$ === pendingOp$) return
+        const revision$ = this.search_load_revision_$
+        const branchOperation$ = this.branch_reconcile_promise_$
+        const continuation$ = pendingOp$.then(loaded$ => {
+            if (this.capabilities_continuation_$?.capabilities$ === pendingOp$) delete this.capabilities_continuation_$
+            if (this.window_disposed_$ || this.form$.lifetime_signal_$.aborted) return
+            if (loaded$ === false) {
+                // Keep pending deferred_load_$/deferred_refresh_$ when superseded; bump revision if no newer capabilities request is in flight.
+                if (!this.characteristic_capabilities_request_$ &&
+                    (this.deferred_capabilities_$ || this.deferred_load_$ || this.deferred_refresh_$ || this.window_pending_$)) {
+                    this.defer_acquisition_$(false)
+                }
+                return
+            }
+            if (!this.acquisition_visible_$() || this.deferred_capabilities_$) {
+                // Re-hidden (or invalidated again) before capabilities returned: retain deferred data work for the next show.
+                if (this.deferred_capabilities_$ || this.deferred_load_$ || this.deferred_refresh_$ || this.window_pending_$) {
+                    this.defer_acquisition_$(false)
+                }
+                return
+            }
+            this.initialize_characteristic_kind_control_$()
+            this.update_$()
+            return this.run_deferred_data_$()
+        }).catch(error$ => {
+            if (this.capabilities_continuation_$?.capabilities$ === pendingOp$) delete this.capabilities_continuation_$
+            if (this.window_disposed_$ || this.form$.lifetime_signal_$.aborted || revision$ !== this.search_load_revision_$ ||
+                branchOperation$ && this.branch_reconcile_promise_$ && this.branch_reconcile_promise_$ !== branchOperation$) return
+            this.load_state_$ = "error"
+            this.load_error_$ = error$
+            if (this.acquisition_visible_$()) this.update_$()
+            else invalidateUI()
+            this.update_search_additions_$()
+            console.error("Dynamic View resumed request failed", error$)
+        })
+        this.capabilities_continuation_$ = {capabilities$: pendingOp$, promise$: continuation$}
+    }
+
+    begin_mount_$() {
+        const remounted$ = !!this.window_disposed_$
+        this.mount_generation_$ = (this.mount_generation_$ ?? 0) + 1
+        if (this.form$.lifetime_signal_$.aborted) {
+            this.dispose_window_$()
+            return false
+        }
+        this.window_disposed_$ = false
+        if (remounted$) this.remount_load_pending_$ = true
+        return true
+    }
+
     dispose_window_$() {
+        this.mount_generation_$ = (this.mount_generation_$ ?? 0) + 1
+        delete this.remount_load_pending_$
         delete this.characteristic_capabilities_request_$
+        delete this.capabilities_continuation_$
+        delete this.deferred_capabilities_$
         this.characteristic_kind_subscription_$?.()
         delete this.characteristic_kind_subscription_$
+        this.form_dispose_$?.()
+        delete this.form_dispose_$
         this.acquisition_subscription_$?.()
         delete this.acquisition_subscription_$
         delete this.deferred_refresh_$
@@ -1470,7 +1594,7 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
     }
 
     window_viewport_$(top$: number, screen$: number, keyboard$ = false) {
-        if (this.window_disposed_$ || screen$ <= 0) return
+        if (this.window_disposed_$ || this.form$.lifetime_signal_$.aborted || screen$ <= 0) return
         this.window_view_size_$ = Math.max(1, screen$)
         screen$ = Math.max(1, Math.min(90, Math.ceil(screen$)))
         top$ = Math.max(0, this.window_acquisition_index_$ ?? top$)
@@ -1481,7 +1605,8 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
         if (this.branch_reconciling_$ || this.text_pending_$) return
         if (this.load_state_$ === "idle") {
             // The first portion uses the mounted table's measured body height.
-            void this.load_$().catch(error$ => console.error("Dynamic View request failed", error$))
+            if (!this.deferred_load_$)
+                void this.load_$().catch(error$ => console.error("Dynamic View request failed", error$))
             return
         }
         if (this.window_total_$ === undefined || this.window_dirty_$ || this.window_failed_top_$ === Math.floor(top$)) return
@@ -1516,9 +1641,11 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
     get search_fields_$(): readonly DynamicSearchField$[] {
         if (this.search_enabled$ === false) return []
         const columns$ = this.explicit_column_fields_$()
+        const mainRoot$ = metadataTypeRoot$(this.data_path$.main_table$ ?? this.form$.form_class_$)
+        const root$ = mainRoot$.prototype instanceof md_metadata ? mainRoot$ : metadataTypeRoot$(this.form$.form_class_$)
         const families$ = (type$: DynamicViewEffectiveField$["value_type$"]): DynamicSearchField$["families$"] => {
             if (type$.prototype instanceof md_persistent) return ["reference"]
-            if (type$.prototype instanceof md_union) return [...new Set((type$ as typeof md_union).types_$.flatMap(families$))]
+            if (type$.prototype instanceof md_union) return [...new Set(expandUnionMemberTypes$(type$ as typeof md_union, root$).flatMap(families$))]
             return type$.prototype instanceof md_string ? ["string"] : type$.prototype instanceof md_number ? ["number"]
                 : type$.prototype instanceof md_temporal ? ["date"] : type$.prototype instanceof md_boolean ? ["boolean"] : []
         }
@@ -1538,7 +1665,7 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
                 return true
             })) return []
             const kinds$ = families$(field$.value_type$)
-            return kinds$.length ? [{...field$, field$: field$.available_field$.field$,
+            return kinds$.length ? [{...field$, resolution_root$: root$, field$: field$.available_field$.field$,
                 title$: matchingColumns$.find(column$ => column$?.visible$ !== false)?.title$ || field$.title$, families$: kinds$}] : []
         })
     }
@@ -1553,7 +1680,8 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
         // Parent graph erases row-specific callback types, just as auto columns do.
         const tableParent$ = this as unknown as NonNullable<sys_ui_addon["parent$"]>
         const first$ = this.search_fields_$[0]
-        if (first$ && searchFieldTypes$(first$).length === 1) this.search_state_$.quick_type$ = first$.value_type$
+        const initialTypes$ = first$ ? searchFieldTypes$(first$) : []
+        if (initialTypes$.length === 1) this.search_state_$.quick_type$ = initialTypes$[0]
         if (first$ && !qFieldPathIds$(this.search_state_$.selected$).length) this.search_state_$.selected$ = first$.field$
         let commandBar$ = this.child_items_$.find(item$ => item$.metadata_$ === sys_ui_f_group_command_bar) as sys_ui_f_group_command_bar | undefined
         if (!commandBar$ && this.show_command_bar$ !== false && this.form$.main_field_$ === tableParent$) {
@@ -1613,7 +1741,8 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
         if (!field$) throw new Error("Search column is unavailable")
         if (qFieldKey$(this.search_state_$.selected$) === key$) return
         this.search_state_$.selected$ = field$.field$
-        this.search_state_$.quick_type$ = searchFieldTypes$(field$).length === 1 ? field$.value_type$ : null
+        const types$ = searchFieldTypes$(field$)
+        this.search_state_$.quick_type$ = types$.length === 1 ? types$[0] : null
         this.set_search_text_$("")
     }
 
@@ -1653,7 +1782,8 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
         if (!field$) return
         state$.editor$ = q_search_condition.adjust_value$(condition$?.as_input_$() || {field$: field$.field$})
         const value$ = condition$?.value$
-        state$.editor_type$ = condition$?.value_type$ || (searchFieldTypes$(field$).length === 1 ? field$.value_type$ : null)
+        const types$ = searchFieldTypes$(field$)
+        state$.editor_type$ = condition$?.value_type$ || (types$.length === 1 ? types$[0] : null)
         state$.editor_family$ = condition$ ? (isRef$(value$) ? "reference" : value$ instanceof Date ? "date" : typeof value$)
             : field$.families$[0]
         state$.editor_text$ = condition$ ? typeof value$ === "boolean" ? String(value$) : searchValueText$(value$, state$.editor_type$ || undefined) : ""
@@ -2353,10 +2483,11 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
     }
 
     load_$(openingKey$?: FormRowKey$, pendingSeek$?: typeof this.window_pending_$): Promise<void> {
-        if (this.window_disposed_$) return Promise.resolve()
-        if (!this.acquisition_visible_$()) {
+        if (this.window_disposed_$ || this.form$.lifetime_signal_$.aborted) return Promise.resolve()
+        if (!this.acquisition_visible_$() || this.deferred_capabilities_$ || this.characteristic_capabilities_request_$) {
             this.deferred_load_$ = {key$: openingKey$}
             if (openingKey$ !== undefined) this.window_pending_$ = {kind$: "seek", key$: openingKey$}
+            else if (this.window_pending_$?.kind$ === "seek") delete this.window_pending_$
             this.defer_acquisition_$(false)
             return Promise.resolve()
         }
@@ -2402,7 +2533,7 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
 
     private drain_window_$(): Promise<void> {
         if (this.load_promise_$) return this.load_promise_$
-        if (this.window_disposed_$) return Promise.resolve()
+        if (this.window_disposed_$ || this.form$.lifetime_signal_$.aborted) return Promise.resolve()
         if (!this.acquisition_visible_$()) {
             this.defer_acquisition_$(false)
             return Promise.resolve()
@@ -2413,7 +2544,7 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
         this.update_$()
         this.update_search_additions_$()
         const run$ = async () => {
-            while (this.window_pending_$ && !this.window_disposed_$) {
+            while (this.window_pending_$ && !this.window_disposed_$ && !this.form$.lifetime_signal_$.aborted) {
                 if (!this.acquisition_visible_$()) {
                     this.defer_acquisition_$(false)
                     break
@@ -2436,14 +2567,15 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
                 const revision$ = this.search_load_revision_$ ?? 0
                 try { await this.request_window_$(intent$, revision$) }
                 catch (error$) {
-                    if (this.window_disposed_$ || revision$ !== this.search_load_revision_$ || this.window_pending_$) continue
+                    if (this.window_disposed_$ || this.form$.lifetime_signal_$.aborted || revision$ !== this.search_load_revision_$ || this.window_pending_$) continue
                     throw error$
                 }
             }
         }
         const load$ = run$().then(() => {
-            if (!this.window_disposed_$) this.load_state_$ = "ready"
+            if (!this.window_disposed_$ && !this.form$.lifetime_signal_$.aborted) this.load_state_$ = "ready"
         }).catch(error$ => {
+            if (this.window_disposed_$ || this.form$.lifetime_signal_$.aborted) return
             this.load_state_$ = "error"
             delete this.window_navigation_index_$
             this.load_error_$ = error$
@@ -2451,7 +2583,7 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
             throw error$
         }).finally(() => {
             if (this.load_promise_$ === load$) delete this.load_promise_$
-            if (this.window_disposed_$) return
+            if (this.window_disposed_$ || this.form$.lifetime_signal_$.aborted) return
             this.update_$()
             this.update_search_additions_$()
             // A producer may queue work after run$ has drained but before this completion.
@@ -2464,6 +2596,10 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
 
     refresh_$(pendingSeek$?: typeof this.window_pending_$): Promise<void> {
         if (!this.acquisition_allowed_$()) return Promise.resolve()
+        if (this.deferred_capabilities_$ || this.characteristic_capabilities_request_$) {
+            this.defer_acquisition_$(true)
+            return Promise.resolve()
+        }
         delete this.text_applied_query_signature_$
         delete this.deferred_refresh_$
         if (!this.applying_list_options_$) this.save_browser_settings_$?.()
@@ -2515,9 +2651,12 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
                 throw new Error(`Dynamic View parameter has an absent or duplicate name: ${name$ || "<empty>"}`)
             }
             parameterNames$.add(name$)
-            const declaredType$ = [...(dynamicView$.data_parameters$ ?? [])]
-                .find(declaration$ => declaration$.name$ === name$)?.value_type$
-            const value$ = declaredType$ === sys_register_boundary
+            const declaration$ = [...(dynamicView$.data_parameters$ ?? [])].find(item$ => item$.name$ === name$)
+            const declaredType$ = declaration$?.value_type$
+            const wireValue$ = (value: q_parameter_value["value$"]) => customQueryParameterWire$(declaredType$, value)
+            const value$ = declaration$?.value_list_allowed$
+                ? {kind: "list", value: [...parameter$.value_list$].map(row => wireValue$(row.value$))}
+                : declaredType$ === sys_register_boundary
                 ? {kind: "boundary", value: q_parameter_value.fields_$.boundary_value$.valueToJSON$(parameter$.boundary_value$, "0")}
                 : declaredType$ === sys_register_document_position
                     ? {kind: "position", value: q_parameter_value.fields_$.position_value$.valueToJSON$(parameter$.position_value$, "0")}
@@ -2525,9 +2664,7 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
                         ? {kind: "source_filter", value: q_parameter_value.fields_$.source_filter_value$.valueToJSON$(parameter$.source_filter_value$, "0")}
                         : declaredType$ === q_register_turnover_periodicity
                             ? {kind: "periodicity", value: parameter$.periodicity_value$?.ref_guid_$}
-                        : isSharedScalar$(declaredType$)
-                            ? [4, declaredType$.adjust_value$(parameter$.value$).toJSON("0")]
-                            : q_parameter_value.fields_$.value$.valueToJSON$(parameter$.value$, "0")
+                        : wireValue$(parameter$.value$)
             if (value$ === undefined || value$ === null) throw new Error(`Dynamic View parameter ${name$} has no value`)
             parameterValues$.push([name$, value$])
         }
@@ -2655,7 +2792,7 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
                     "3": scopes$.get(tree$.root_scope$)!, "4": refGuid$ ?? null,
                     ...(wasCurrent$ || refreshAll$ ? this.branch_expansion_request_$() : {})} satisfies Q_dynamic_view_api_branch_request,
             }, configurationRequestContext$(metadataTypeRoot$(mainTable$).prototype instanceof md_metadata
-                ? mainTable$ : this.form$.form_class_$))
+                ? mainTable$ : this.form$.form_class_$), this.form$.lifetime_signal_$)
             if (!this.acquisition_allowed_$()) return
             if (stale$()) return
             if (response$.ok !== 1) throw operationResponseError$(response$, "View branch focus request failed")
@@ -2804,13 +2941,18 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
     private async request_opening_branch_$(key$: FormRowKey$, revision$: number): Promise<void> {
         if (!this.acquisition_allowed_$()) return
         const tree$ = this.branch_tree_$, execution$ = this.branch_execution_$(), main$ = this.data_path$.main_table$
-        if (!tree$ || !execution$ || !main$ || !(main$.prototype instanceof md_persistent) || typeof key$ !== "string")
-            throw new Error("Opening a tree requires a persistent reference key")
-        strictPersistentGuidForType$(main$ as Md_persistent, key$, "Opening tree row")
+        if (!tree$ || !execution$ || !main$) throw new Error("Opening a tree requires a main table")
+        if (typeof key$ === "string") {
+            if (!(main$.prototype instanceof md_persistent)) throw new Error("Expected a composite main-table key")
+            strictPersistentGuidForType$(main$ as Md_persistent, key$, "Opening tree row")
+        } else if (execution$.mode$ !== 2 || main$.prototype instanceof md_persistent || !Array.isArray(key$) ||
+            !key$.length || !key$.every(part$ => typeof part$ === "string" || typeof part$ === "boolean" || Number.isFinite(part$))) {
+            throw new Error("Invalid grouped main-table key")
+        }
         const generation$ = tree$.generation$, navigation$ = this.window_navigation_revision_$
         const expansionRevision$ = this.branch_expansion_revision_$ ?? 0
         const request$ = this.request_payload_$, signature$ = JSON.stringify([request$, execution$])
-        const stale$ = () => this.window_disposed_$ || this.branch_tree_$ !== tree$ || tree$.generation$ !== generation$ ||
+        const stale$ = () => this.window_disposed_$ || this.form$.lifetime_signal_$.aborted || this.branch_tree_$ !== tree$ || tree$.generation$ !== generation$ ||
             revision$ !== this.search_load_revision_$ || navigation$ !== this.window_navigation_revision_$ ||
             expansionRevision$ !== (this.branch_expansion_revision_$ ?? 0) ||
             signature$ !== JSON.stringify([this.request_payload_$, this.branch_execution_$()])
@@ -2820,7 +2962,7 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
             [q_dynamic_view_api_req.fields_$.branch$.code$]: {"1": execution$.mode$, "2": execution$.levels$,
                 "3": execution$.mode$ === 1 ? null : [], "4": key$, "7": requestedSize$,
                 ...this.branch_expansion_request_$()} satisfies Q_dynamic_view_api_branch_request,
-        }, configurationRequestContext$(metadataTypeRoot$(main$).prototype instanceof md_metadata ? main$ : this.form$.form_class_$))
+        }, configurationRequestContext$(metadataTypeRoot$(main$).prototype instanceof md_metadata ? main$ : this.form$.form_class_$), this.form$.lifetime_signal_$)
         if (stale$()) return
         if (response$.ok !== 1) throw operationResponseError$(response$, "Opening tree request failed")
         if (!Array.isArray(response$["1"]) || response$["1"].length ||
@@ -2912,7 +3054,7 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
                 position$: target$.position$, size$: capacity$})
             : q_window_request.adjust_value$({mode$: q_window_mode.around$.ref$,
                 anchor$: placement$.anchor$, before$: Math.floor((capacity$ - 1) / 2), size$: capacity$})
-        const stale$ = () => this.window_disposed_$ || this.branch_tree_$ !== tree$ ||
+        const stale$ = () => this.window_disposed_$ || this.form$.lifetime_signal_$.aborted || this.branch_tree_$ !== tree$ ||
             expansionRevision$ !== (this.branch_expansion_revision_$ ?? 0) ||
             generation$ !== tree$.generation$ || revision$ !== (this.search_load_revision_$ ?? 0) ||
             signature$ !== JSON.stringify([this.request_payload_$, this.branch_execution_$()])
@@ -2923,7 +3065,7 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
                 "3": scopeValue$, ...this.branch_expansion_request_$(),
                 "8": tree$.index$.retained_identities_$(target$.scope$).map(identity$ => JSON.parse(identity$.slice(2)))} satisfies Q_dynamic_view_api_branch_request,
         }, configurationRequestContext$(mainTable$ && metadataTypeRoot$(mainTable$).prototype instanceof md_metadata
-            ? mainTable$ : this.form$.form_class_$))
+            ? mainTable$ : this.form$.form_class_$), this.form$.lifetime_signal_$)
         if (stale$()) return
         if (response$.ok !== 1) throw operationResponseError$(response$, "View branch request failed")
         const messages$ = decodeOperationMessages$(response$)
@@ -3068,7 +3210,7 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
         const before$ = Math.min(size$ - 1, rebasedAnchor$ ? 3 * screen$ : first$ - start$)
         const window$ = anchor$ !== undefined ? q_window_request.adjust_value$({mode$: q_window_mode.around$, anchor$, before$, size$, position$: start$})
             : q_window_request.adjust_value$({mode$: q_window_mode.position$, position$: start$, size$})
-        const stale$ = () => this.window_disposed_$ || revision$ !== (this.search_load_revision_$ ?? 0) ||
+        const stale$ = () => this.window_disposed_$ || this.form$.lifetime_signal_$.aborted || revision$ !== (this.search_load_revision_$ ?? 0) ||
             settings$ !== JSON.stringify(this.request_payload_$)
         const read$ = async (window$: q_window_request, fallbackPosition$?: number) => {
             if (!this.acquisition_allowed_$()) return
@@ -3080,7 +3222,7 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
                     ...(fallbackPosition$ !== undefined ? {[q_window_request.fields_$.position$.code$]: fallbackPosition$} : {}),
                 },
             }, configurationRequestContext$(mainTable$ && metadataTypeRoot$(mainTable$).prototype instanceof md_metadata
-                ? mainTable$ : this.form$.form_class_$))
+                ? mainTable$ : this.form$.form_class_$), this.form$.lifetime_signal_$)
             if (stale$()) {
                 // A settings change may invalidate the response without scheduling another window.
                 if (!this.window_disposed_$ && this.window_dirty_$) this.window_pending_$ ??= {kind$: "refresh"}
@@ -3336,8 +3478,46 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
     }
 
     async refresh_characteristic_list_$() {
-        if (!this.acquisition_allowed_$()) return
-        if (await this.load_characteristic_capabilities_$() !== false) await this.refresh_$()
+        if (this.window_disposed_$ || this.form$.lifetime_signal_$.aborted) return
+        if (!this.acquisition_visible_$()) {
+            if (this.has_characteristic_columns_$()) {
+                this.deferred_capabilities_$ = true
+                delete this.characteristic_capabilities_request_$
+                delete this.capabilities_continuation_$
+            }
+            this.defer_acquisition_$(true)
+            return
+        }
+        const capabilities$ = this.load_characteristic_capabilities_$()
+        if (capabilities$) {
+            if (this.capabilities_continuation_$?.capabilities$ === capabilities$) {
+                this.deferred_refresh_$ = true
+                return this.capabilities_continuation_$.promise$
+            }
+            const continuation$ = (async () => {
+                try {
+                    const loaded$ = await capabilities$
+                    if (loaded$ === false || this.window_disposed_$ || this.form$.lifetime_signal_$.aborted) return
+                    if (!this.acquisition_visible_$()) {
+                        this.defer_acquisition_$(true)
+                        return
+                    }
+                    this.initialize_characteristic_kind_control_$()
+                    this.update_$()
+                    if (this.deferred_load_$) {
+                        this.deferred_refresh_$ = true
+                        await this.run_deferred_data_$()
+                        return
+                    }
+                    await this.refresh_$()
+                } finally {
+                    if (this.capabilities_continuation_$?.capabilities$ === capabilities$) delete this.capabilities_continuation_$
+                }
+            })()
+            this.capabilities_continuation_$ = {capabilities$, promise$: continuation$}
+            return continuation$
+        }
+        await this.refresh_$()
     }
 
     private selected_characteristic_kind_$() {
@@ -3369,6 +3549,7 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
         const Primary$ = inputs$['DynamicView' + this.name$ + 'CharacteristicKind$']
         const values$ = this.characteristic_match_values_$ ??= Object.create(null)
         let kind$ = this.selected_characteristic_kind_$()
+        let filtersSignature$ = JSON.stringify(kind$ ? this.selected_characteristic_filters_$() : undefined)
         const matches$ = scope$.matches$.map(field$ => {
             const id$ = String(metadataFieldId$(field$))
             values$[id$] ??= sys_ui_characteristic_value_draft.adjust_value$()
@@ -3390,6 +3571,13 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
                     Input$.enabled$ = !!kind$
                 }
             }
+            const nextFiltersSignature$ = JSON.stringify(kind$ ? this.selected_characteristic_filters_$() : undefined)
+            const unchanged$ = nextFiltersSignature$ === filtersSignature$ &&
+                kind$ === this.active_characteristic_kind_$ &&
+                nextFiltersSignature$ === JSON.stringify(this.active_characteristic_filters_$) &&
+                !this.deferred_capabilities_$ && !this.characteristic_capabilities_request_$
+            filtersSignature$ = nextFiltersSignature$
+            if (unchanged$) return
             void this.refresh_characteristic_list_$().catch(error$ => {
                 this.load_state_$ = "error"
                 this.load_error_$ = error$
@@ -3428,13 +3616,23 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
     }
 
     load_characteristic_capabilities_$() {
+        if (!this.has_characteristic_columns_$()) {
+            delete this.deferred_capabilities_$
+            return
+        }
         const view$ = this.data_path$
-        const table$ = view$.main_table$
-        if (view$.custom_query$ || !table$ || !(table$.prototype instanceof md_catalog) ||
-            !(table$ as typeof md_catalog).characteristic_columns$) return
+        const table$ = view$.main_table$!
+        if (!this.acquisition_visible_$()) {
+            this.deferred_capabilities_$ = true
+            delete this.characteristic_capabilities_request_$
+            delete this.capabilities_continuation_$
+            this.defer_acquisition_$(false)
+            return
+        }
+        const generation$ = this.mount_generation_$ ?? 0
         const kind$ = this.selected_characteristic_kind_$()
         const filters$ = kind$ ? this.selected_characteristic_filters_$() : undefined
-        const signature$ = JSON.stringify([kind$, filters$])
+        const signature$ = JSON.stringify([generation$, kind$, filters$])
         const pending$ = this.characteristic_capabilities_request_$
         if (pending$?.signature$ === signature$) return pending$.operation$
         const root$ = metadataTypeRoot$(table$)
@@ -3448,8 +3646,9 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
             [field$.characteristic_capabilities$.code$]: true,
             ...kind$ ? {[field$.characteristic_kind$.code$]: kind$} : {},
             ...filters$ ? {[field$.characteristic_filters$.code$]: filters$} : {},
-        }, configurationRequestContext$(table$)).then(response$ => {
-            if (this.characteristic_capabilities_request_$?.operation$ !== operation$ || this.form$.lifetime_signal_$.aborted) return false
+        }, configurationRequestContext$(table$), this.form$.lifetime_signal_$).then(response$ => {
+            if (this.characteristic_capabilities_request_$?.operation$ !== operation$ || generation$ !== (this.mount_generation_$ ?? 0) ||
+                this.window_disposed_$ || this.form$.lifetime_signal_$.aborted) return false
             if (response$.ok !== 1) throw operationResponseError$(response$, "Characteristic capability request failed")
             const entries$ = response$[q_dynamic_view_api_res.fields_$.characteristic_capabilities$.code$]
             if (!Array.isArray(entries$)) throw new Error("Characteristic capability response must contain an array")
@@ -3502,6 +3701,7 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
             this.characteristic_kind_scope_$ = scope$
             this.active_characteristic_kind_$ = kind$
             this.active_characteristic_filters_$ = filters$
+            delete this.deferred_capabilities_$
             if (!scopeChanged$ && previous$?.length === fields$.length && previous$.every((field$, index$) =>
                 qFieldKey$(field$.field$) === qFieldKey$(fields$[index$].field$) &&
                 field$.title$ === fields$[index$].title$ && field$.value_type$ === fields$[index$].value_type$)) return true
@@ -3517,7 +3717,9 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
             }
             return true
         }).catch(error$ => {
-            if (this.characteristic_capabilities_request_$?.operation$ !== operation$ || this.form$.lifetime_signal_$.aborted) return false
+            if (this.characteristic_capabilities_request_$?.operation$ !== operation$ || generation$ !== (this.mount_generation_$ ?? 0) ||
+                this.window_disposed_$ || this.form$.lifetime_signal_$.aborted) return false
+            this.deferred_capabilities_$ = true
             throw error$
         }).finally(() => {
             if (this.characteristic_capabilities_request_$?.operation$ === operation$) delete this.characteristic_capabilities_request_$
@@ -3527,10 +3729,16 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
     }
 
     initialize_view_$() {
-        if (this.window_disposed_$) {
+        if (this.form$.lifetime_signal_$.aborted) {
+            this.dispose_window_$()
+            return
+        }
+        if (this.window_disposed_$ || this.remount_load_pending_$) {
             this.window_disposed_$ = false
+            delete this.remount_load_pending_$
             void this.load_$().catch(error$ => console.error("Dynamic View remount failed", error$))
         }
+        this.form_dispose_$ ??= this.form$.on_dispose_$(() => this.dispose_window_$())
         this.acquisition_subscription_$ ??= this.form$.use$(this.path$.acquisition_resume_revision_$)(() => {
             if (this.acquisition_resume_revision_$) this.resume_acquisition_$()
         })

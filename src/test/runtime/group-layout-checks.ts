@@ -1,7 +1,8 @@
 import {ui_enum_form_item_spacing as spacing} from "src/platform/ui/model/ui-enums"
 import {app_user} from "../../../solutions.demo/empty_template/md"
 import {sys_multi_line_text, sys_string100} from "src/platform/metadata/metadata"
-import {groupAxis$, groupContentStyle$, groupItemStyle$, layoutStretch$} from "src/platform/ui/group/group-usual/group-layout"
+import {formFieldAxisStyle$} from "src/platform/ui/form/form-field-width"
+import {groupAxis$, groupContentStyle$, groupItemStyle$, layoutStretch$, resolveFormItemLayout$} from "src/platform/ui/group/group-usual/group-layout"
 import {sys_ui_f_field_input, sys_ui_f_group_page, sys_ui_f_group_pages, sys_ui_f_group_usual, sys_ui_f_table_view} from "src/platform/ui/model/ui-items"
 import {sys_ui_pages_mode as mode, ui_enum_child_form_items_group as grouping, ui_enum_item_horizontal_location as x,
     ui_enum_item_vertical_align as y, ui_enum_usual_group_behavior as behavior} from "src/platform/ui/model/ui-enums"
@@ -53,5 +54,16 @@ export function checkGroupLayout$() {
     check$(flow$.flexDirection === "row" && flow$.flexWrap === "nowrap", "Desktop HorizontalIfPossible preserves its row at reduced width")
     check$(flow$.justifyContent === "flex-end" && flow$.alignItems === "center", "Child alignments follow the selected axes")
     check$(flow$.rowGap === 5 && flow$.columnGap === 10, "Independent horizontal and vertical spacing")
+    const axisCases$ = [
+        {stretch$: false, stretch_weight$: 0, preferred_outer_css_pixels$: 120, min_outer_css_pixels$: 60, max_outer_css_pixels$: 240, axis$: "vertical" as const},
+        {stretch$: true, stretch_weight$: 1, preferred_outer_css_pixels$: 120, min_outer_css_pixels$: 60, max_outer_css_pixels$: 240, axis$: "vertical" as const},
+        {stretch$: false, stretch_weight$: 0, preferred_outer_css_pixels$: 120, min_outer_css_pixels$: 60, max_outer_css_pixels$: null, axis$: "horizontal" as const},
+        {stretch$: true, stretch_weight$: 2, preferred_outer_css_pixels$: 120, min_outer_css_pixels$: 60, max_outer_css_pixels$: 320, axis$: "horizontal" as const},
+    ]
+    for (const axisCase$ of axisCases$) {
+        const merged$ = {...resolveFormItemLayout$(text$, {axis$: axisCase$.axis$}, 100, "input"), ...formFieldAxisStyle$(axisCase$, axisCase$.axis$)}
+        check$(!("flex" in merged$) && typeof merged$.flexGrow === "number" && typeof merged$.flexShrink === "number" && merged$.flexBasis !== undefined,
+            `Axis ${axisCase$.axis$} stretch=${String(axisCase$.stretch$)} keeps longhand flex properties without shorthand flex`)
+    }
     return checks$
 }

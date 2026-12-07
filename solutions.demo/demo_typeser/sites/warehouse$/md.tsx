@@ -9,7 +9,7 @@ import sku_stockTemplateSource from "../../templates/sku_stock.tsdoc.json?raw";
 
 
 /*<<MD*/
-import {attr_ref, attr_ref_list, attr_scalar, attr_scalar_ref_union, attr_standard, attr_table, md_accumulation_register, md_boolean, md_catalog, md_characteristic_type_plan, md_document, md_enum, md_independent_info_register, md_info_register, md_memory_object, md_metadata, md_number, md_scalar_ref_union, md_style, md_subsystem, md_template, md_trigger, sys_attribute_use, sys_bool, sys_data_time, sys_include_in_interface, sys_info_register_field_kind, sys_info_register_periodicity, sys_integer, sys_string, sys_string100, sys_timestamp, sys_trigger_type} from "src/platform/metadata/metadata";
+import {attr_ref, attr_ref_list, attr_scalar, attr_scalar_ref_union, attr_standard, attr_table, md_accumulation_register, md_boolean, md_catalog, md_characteristic_type_plan, md_document, md_enum, md_independent_info_register, md_info_register, md_memory_object, md_metadata, md_number, md_scalar_ref_union, md_style, md_subsystem, md_template, md_trigger, sys_attribute_use, sys_bool, sys_data_time, sys_field_indexing, sys_include_in_interface, sys_info_register_field_kind, sys_info_register_periodicity, sys_integer, sys_string, sys_string100, sys_timestamp, sys_trigger_type} from "src/platform/metadata/metadata";
 import type {Ref} from "src/platform/runtime/impl-ref";
 import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "src/platform/types/types";
 import {attr_list_wrapper, attr_table_wrapper} from "src/platform/metadata/tree-wrappers";
@@ -265,8 +265,8 @@ export class demo_warehouse extends md_catalog {
     declare static readonly west$: demo_warehouse
     declare static readonly east$: demo_warehouse
     static spec_$: any = {
-        staticFieldValues$: () => ({include_in_interface$: sys_include_in_interface.yes$, sub_system$: demo_subsystems.stock_catalogs$, route_path$: "warehouses", navigation_text$: "Warehouse folder hierarchy, public and private locations", code$: 3446, description$: "Warehouses"} as const satisfies SpecStaticValues<Demo_warehouse>),
-        instanceFields$: () => ({description$: {role: attr_standard, type: sys_string100, description$: "Warehouse or department", included_in_representation$: true}, code$: {role: attr_standard, type: sys_string100, description$: "Document prefix"}, parent$: {role: attr_standard, type: demo_warehouse, description$: "Department"}, is_group$: {role: attr_standard, type: sys_bool, description$: "Department folder"}, is_deleted$: {role: attr_standard, type: sys_bool, description$: "Marked for deletion"}, public$: {role: attr_scalar, type: sys_bool, code$: 1, description$: "Public warehouse", use_for$: sys_attribute_use.for_folder_and_item$}} as const satisfies SpecFields<Demo_warehouse>),
+        staticFieldValues$: () => ({include_in_interface$: sys_include_in_interface.yes$, sub_system$: demo_subsystems.stock_catalogs$, auto_numbering$: false, check_unique$: false, route_path$: "warehouses", navigation_text$: "Warehouse folder hierarchy, public and private locations", code$: 3446, description$: "Warehouses"} as const satisfies SpecStaticValues<Demo_warehouse>),
+        instanceFields$: () => ({description$: {role: attr_standard, type: sys_string100, description$: "Warehouse or department", included_in_representation$: true}, code$: {role: attr_standard, type: sys_string100, description$: "Document prefix", indexing$: sys_field_indexing.yes$, included_in_search_representation$: true}, parent$: {role: attr_standard, type: demo_warehouse, description$: "Department"}, is_group$: {role: attr_standard, type: sys_bool, description$: "Department folder"}, is_deleted$: {role: attr_standard, type: sys_bool, description$: "Marked for deletion"}, public$: {role: attr_scalar, type: sys_bool, code$: 1, description$: "Public warehouse", use_for$: sys_attribute_use.for_folder_and_item$}} as const satisfies SpecFields<Demo_warehouse>),
         values$: () => ({operations$: {ref$: 1}, north$: {ref$: 2}, south$: {ref$: 3}, west$: {ref$: 4}, east$: {ref$: 5}} as const satisfies SpecValues<Demo_warehouse>),
     } as const satisfies MdModelClassSpec<Demo_warehouse>
 }
@@ -280,8 +280,8 @@ export class demo_uom extends md_catalog {
     declare static readonly box$: demo_uom
     declare static readonly piece$: demo_uom
     static spec_$: any = {
-        staticFieldValues$: () => ({include_in_interface$: sys_include_in_interface.yes$, sub_system$: demo_subsystems.stock_catalogs$, route_path$: "units-of-measure", navigation_text$: "Units and typed SKU references", code$: 3447, description$: "Units of measure"} as const satisfies SpecStaticValues<Demo_uom>),
-        instanceFields$: () => ({description$: {role: attr_standard, type: sys_string100, description$: "Unit of measure", included_in_representation$: true}, code$: {role: attr_standard, type: sys_string100, description$: "Symbol"}, is_deleted$: {role: attr_standard, type: sys_bool, description$: "Marked for deletion"}} as const satisfies SpecFields<Demo_uom>),
+        staticFieldValues$: () => ({include_in_interface$: sys_include_in_interface.yes$, sub_system$: demo_subsystems.stock_catalogs$, auto_numbering$: false, route_path$: "units-of-measure", navigation_text$: "Units and typed SKU references", code$: 3447, description$: "Units of measure"} as const satisfies SpecStaticValues<Demo_uom>),
+        instanceFields$: () => ({description$: {role: attr_standard, type: sys_string100, description$: "Unit of measure", included_in_representation$: true}, code$: {role: attr_standard, type: sys_string100, description$: "Symbol", indexing$: sys_field_indexing.yes$, included_in_search_representation$: true}, is_deleted$: {role: attr_standard, type: sys_bool, description$: "Marked for deletion"}} as const satisfies SpecFields<Demo_uom>),
         values$: () => ({kg$: {ref$: 1}, box$: {ref$: 2}, piece$: {ref$: 3}} as const satisfies SpecValues<Demo_uom>),
     } as const satisfies MdModelClassSpec<Demo_uom>
 }

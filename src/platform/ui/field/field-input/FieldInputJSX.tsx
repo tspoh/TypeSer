@@ -1,3 +1,5 @@
+import {ExtendedTooltipJSX, useExtendedTooltip$} from "src/platform/ui/common/ExtendedTooltipJSX"
+import {expandUnionMemberTypes$} from "src/platform/metadata/reference-family";
 import {resolveFormHeight$} from "src/platform/ui/form/form-height-units"
 import {resolveFormItemLayout$, itemTextAlign$} from "src/platform/ui/group/group-usual/group-layout"
 import {ui_enum_item_height_control_variant as heightMode} from "src/platform/ui/model/ui-enums"
@@ -34,7 +36,7 @@ import {characteristicTypeChoices$, isCharacteristicTypeField$, isReferenceUnion
 import {TypeCapability, typeAllows$} from "src/platform/runtime/live-capabilities"
 import {matchesShortcut$, formatShortcut$, shortcutTooltip$} from "src/platform/ui/common/shortcut"
 import {getReferenceChoices$} from "src/platform/runtime/reference-choice-runtime";
-import {choiceParameterName$, choiceValueIsFilled$, matchesChoiceParameters$} from "src/platform/runtime/choice-parameters";
+import {choiceParameterName$, choiceValueIsFilled$, choiceValueMatchesField$, matchesChoiceParameters$} from "src/platform/runtime/choice-parameters";
 import {
     attr_memory,
     attr_memory_union,
@@ -124,7 +126,10 @@ export function FieldInputJSX(
     const characteristicValue$ = dataPathAttribute$ === sys_ui_characteristic_value_draft.fields_$.value$
     const characteristicTypes$ = dataPathAttribute$ && isCharacteristicTypeField$(dataPathAttribute$)
         ? characteristicTypeChoices$(dataPathAttribute$) : undefined
-    const listChoiceMode$ = item$.list_choice_mode$ || !!characteristicTypes$
+    const tip$ = useExtendedTooltip$(item$)
+    const [focused$, setFocused$] = useState(false)
+    const password$ = item$.password_mode$ === true
+    const listChoiceMode$ = !password$ && (item$.list_choice_mode$ || !!characteristicTypes$)
     const readOnly$ = item$.read_only$ === true ||
         item$.read_only$ == null && dataPathAttribute$?.frozen$ === true ||
         runtimeItem$.form$.item_read_only_$(runtimeItem$)
@@ -245,14 +250,14 @@ export function FieldInputJSX(
     const choiceKey$ = choiceButtonEnabled$ && !disabled$ && !readOnly$ ? formatShortcut$(selectShortcut$, true) : undefined
     if (runtimeProps$.state_lastVersion$ !== version$) initStates()
     const editText$ = textEditingAllowed$ || runtimeProps$.state_choice_panel$ ? runtimeProps$.state_edit_text$ : undefined
-    const filledForClear$ = editText$ === undefined ? choiceValueIsFilled$(dataPathValue$) :
+    const filledForClear$ = editText$ === undefined ? choiceValueIsFilled$(dataPathValue$, choiceType$) :
         numberType$ ? /[1-9]/.test(editText$) : !!editText$.trim()
     const clearDisabled$ = disabled$ || readOnly$ || inputProcessing$ ||
         !fieldCanClearValue$(characteristicValue$ || (!!unionType$ && !restrictedType$), dataPathValue$, filledForClear$, !!booleanType$)
     const fillCheckMessages$ = runtimeItem$.form$.fill_check_messages_for_item_$(runtimeItem$)
     const selectedFillCheckMessage$ = runtimeItem$.form$.selected_fill_check_message_for_item_$(runtimeItem$)
     const preliminaryIncomplete$ = editText$ === undefined && (item$.mark_incomplete$ === true ||
-        item$.auto_mark_incomplete$ === true && typeof dataPathValue$ !== "boolean" && !choiceValueIsFilled$(dataPathValue$))
+        item$.auto_mark_incomplete$ === true && typeof dataPathValue$ !== "boolean" && !choiceValueIsFilled$(dataPathValue$, choiceType$))
     const invalid$ = fillCheckMessages$.length > 0 || !!runtimeProps$.state_validation_error$
     const fillCheckMessageId$ = selectedFillCheckMessage$
         ? `form-${runtimeItem$.form$.open_id_$}-fill-check-${runtimeItem$.form$.fill_check_state_$.selected_index$}`
@@ -273,10 +278,10 @@ export function FieldInputJSX(
         runtimeItem$.form$.notify_interactive_change_$(runtimeItem$, changed$)
         itemStore$.on_change$?.({item$})
     }
-    const dropListOpen$ = !!runtimeProps$.state_drop_list_open$
+    const dropListOpen$ = !password$ && !!runtimeProps$.state_drop_list_open$
     const visible$ = item$.visible$ !== false
-    const choiceInput$ = !!listChoiceMode$ || unionEmpty$ || !!booleanType$ || !!choiceType$ &&
-        (choiceType$.prototype instanceof md_persistent || isSubtype$(choiceType$, sys_enum))
+    const choiceInput$ = !password$ && (!!listChoiceMode$ || unionEmpty$ || !!booleanType$ || !!choiceType$ &&
+        (choiceType$.prototype instanceof md_persistent || isSubtype$(choiceType$, sys_enum)))
     const mobileChoiceAvailable$ = !readOnly$ && viewport$.compact$ && choiceInput$ && !numberType$ && !temporalPickerAvailable$
     const mobilePanelOpen$ = dropListOpen$ && !!runtimeProps$.state_choice_panel$
     function readViewport$() {
@@ -374,7 +379,7 @@ export function FieldInputJSX(
         if (fontMetrics$?.reference_font$ === context$.reference_font$ && fontMetrics$.effective_font$ === context$.effective_font$) return
         setFontMetrics$({...context$, ...tenWFontMetrics$(context$), measurement_count$: (fontMetrics$?.measurement_count$ ?? 0) + 1})
     }, [fontStyle$, fontMetrics$, fontContextVersion$, runtimeItem$, useCustomFontMetrics$, visible$])
-    const serverChoice$ = referenceChoiceAvailable$ && !enumChoice$
+    const serverChoice$ = !password$ && referenceChoiceAvailable$ && !enumChoice$
     const suggestions$ = useRef<{
         type$?: Md_root, text$?: string, quick$?: boolean, anchor$?: Ref<md_persistent>, values$?: readonly unknown[], more$?: boolean,
         loading$?: boolean, error$?: string, in_flight$?: Promise<void>, composing$?: boolean, choice_signature$?: string, occurrence$?: object,
@@ -385,7 +390,7 @@ export function FieldInputJSX(
         ? dataPathValue$ : undefined
     useEffect(() => {
         // Mobile keyboards may keep composition open until Go; preview searches must not wait for it.
-        if (!visible$ || readOnly$ || !dropListOpen$ || runtimeProps$.state_drop_list_mode$ !== "value" ||
+        if (password$ || !visible$ || readOnly$ || !dropListOpen$ || runtimeProps$.state_drop_list_mode$ !== "value" ||
             !serverChoice$ && !itemStore$.auto_complete$) return
         let cancelled$ = false
         const state$ = suggestions$.current
@@ -453,11 +458,11 @@ export function FieldInputJSX(
     const stringType$ = choiceType$ && isSubtype$(choiceType$, md_string)
         ? choiceType$ as typeof md_string
         : undefined
-    const markdown$ = !!stringType$ && !choiceInput$ && (item$.extended_edit$ ?? stringType$.mode$ === sys_string_mode.markdown$)
+    const markdown$ = !password$ && !!stringType$ && !choiceInput$ && (item$.extended_edit$ ?? stringType$.mode$ === sys_string_mode.markdown$)
     const markdownEditor$ = markdown$ && !mobilePanelOpen$
-    const multiLine$ = markdown$ || !!stringType$ && (item$.multi_line$ ?? stringType$.multi_line$ ?? false)
+    const multiLine$ = markdown$ || !password$ && !!stringType$ && (item$.multi_line$ ?? stringType$.multi_line$ ?? false)
     const stringMaxLength$ = stringType$ ? Math.abs(Number(stringType$.length$) || 0) : 0
-    const mask$ = item$.mask$ || ""
+    const mask$ = !password$ && item$.mask$ || ""
     if (mask$ && (!stringType$ || multiLine$ || listChoiceMode$ || choiceInput$)) throw new Error("Input masks require a single-line scalar string field.")
     if (mask$ && stringMaxLength$ && stringMaskSlots$(mask$) > stringMaxLength$) throw new Error("Input mask exceeds the string type length.")
     if (mask$) stringMaskSlots$(mask$)
@@ -475,7 +480,7 @@ export function FieldInputJSX(
         !!Object.keys(choiceType$.values_$ ?? {}).length
     )
     type ChoiceRow$ = {key$: string, value$: unknown, presentation$: string}
-    const explicitChoiceRows$: ChoiceRow$[] = characteristicTypes$ ? characteristicTypes$.map(type$ => ({
+    const explicitChoiceRows$: ChoiceRow$[] = password$ ? [] : characteristicTypes$ ? characteristicTypes$.map(type$ => ({
         key$: `type-${type$.code$}`, value$: type$, presentation$: type$.description$ || identifierCaption$(type$.name$ || type$.name),
     })) : [...item$.choice_list$].map((row$, index$) => ({
         key$: `list-${row$.id ?? index$}`,
@@ -499,7 +504,9 @@ export function FieldInputJSX(
             ? Array.from(registeredValues$).filter(value$ => matchesChoiceParameters$(value$, choiceType$!, choiceSnapshot$.parameters$)).map((value$, index$) => ({key$: `instance-${index$}`, value$, presentation$: String(value$)}))
             : explicitChoiceRows$
     if (!listChoiceMode$ && !serverChoice$ && !enumChoice$) valueChoiceRows$.sort((left$, right$) => left$.presentation$.localeCompare(right$.presentation$))
-    const typeChoiceRows$: ChoiceRow$[] = (unionType$?.types_$ ?? []).map((type$, index$) => ({
+    const form$ = runtimeItem$.form$
+    const choiceRoot$ = metadataTypeRoot$(form$.choice_context_$?.root$?.metadata_$ ?? form$.form_class_$)
+    const typeChoiceRows$: ChoiceRow$[] = (unionType$ ? expandUnionMemberTypes$(unionType$, choiceRoot$) : []).map((type$, index$) => ({
         key$: `type-${index$}`,
         value$: type$,
         presentation$: type$.description$ || identifierCaption$(type$.name$ || type$.name),
@@ -509,13 +516,13 @@ export function FieldInputJSX(
     const validationOnly$ = runtimeProps$.state_drop_list_mode$ === "validation"
     const validationOpen$ = !!runtimeProps$.state_validation_error$
     const choiceRows$ = validationOnly$ ? [] : typeListOpen$ ? typeChoiceRows$ : valueChoiceRows$
-    const dropListAvailable$ = !readOnly$ && !disabled$ && (unionEmpty$ || choiceRows$.length > 0 || serverChoice$ || !!itemStore$.auto_complete$ || !!itemStore$.on_start_list_choice$)
-    const selectionRequired$ = listChoiceMode$ || unionEmpty$ || !!booleanType$ || registeredChoiceSource$ || valueChoiceRows$.length > 0
+    const dropListAvailable$ = !password$ && !readOnly$ && !disabled$ && (unionEmpty$ || choiceRows$.length > 0 || serverChoice$ || !!itemStore$.auto_complete$ || !!itemStore$.on_start_list_choice$)
+    const selectionRequired$ = !password$ && (listChoiceMode$ || unionEmpty$ || !!booleanType$ || registeredChoiceSource$ || valueChoiceRows$.length > 0)
     const committedChoiceValue$ = listChoiceMode$ ? dataPathValue$ : committedValue$
     const committedChoice$ = valueChoiceRows$.find(row$ =>
-        Object.is(row$.value$, committedChoiceValue$))
+        choiceValueMatchesField$(row$.value$, committedChoiceValue$, choiceType$ ?? unionType$))
     const referenceText$ = useReferencePresentation$(visible$ && !committedChoice$ && !listChoiceMode$ && isRef$(dataPathValue$) ? dataPathValue$ : undefined)
-    const committedText$ = committedChoice$
+    const committedText$ = password$ ? String(dataPathValue$ ?? "") : committedChoice$
         ? committedChoice$.presentation$
         : characteristicTypes$ && committedChoiceValue$ == null ? ""
         : listChoiceMode$ ? "<wrong value>"
@@ -536,7 +543,7 @@ export function FieldInputJSX(
         : undefined
     // After portal refs and the earlier showModal layout effect, not before the rows commit.
     useLayoutEffect(() => { syncActiveScroll$() })
-    const buttonCount$ = Number(!readOnly$ && !listChoiceMode$ && unionEmpty$)
+    const buttonCount$ = Number(!password$ && !readOnly$ && !listChoiceMode$ && unionEmpty$)
         + Number(fieldChoiceButton$)
         + Number(!!temporalType$ && !readOnly$ && !inputProcessing$ && !!runtimeProps$.state_showChoiceButton$)
         + Number(!!runtimeProps$.state_showDropListButton$ && (listChoiceMode$ || !unionEmpty$))
@@ -544,7 +551,7 @@ export function FieldInputJSX(
         + Number(!markdownEditor$ && !!runtimeProps$.state_showClearButton$)
         + Number(!!runtimeProps$.state_showOpenButton$)
     const buttonSignature$ = [
-        !readOnly$ && !listChoiceMode$ && unionEmpty$,
+        !password$ && !readOnly$ && !listChoiceMode$ && unionEmpty$,
         fieldChoiceButton$,
         !!temporalType$ && !readOnly$ && !inputProcessing$ && !!runtimeProps$.state_showChoiceButton$,
         !!runtimeProps$.state_showDropListButton$ && (listChoiceMode$ || !unionEmpty$),
@@ -595,7 +602,6 @@ export function FieldInputJSX(
         }
     }
     if (stretchHeight$ && layout$.axis$ === "vertical") {
-        delete fieldStyle$.flex
         fieldStyle$.flexGrow = item$.height$ || 1
         fieldStyle$.flexShrink = 1
     }
@@ -617,22 +623,22 @@ export function FieldInputJSX(
     function initButtonStates$() {
         const autoChoiceButton$ = customChoiceAvailable$ || !listChoiceMode$ &&
             (temporalPickerAvailable$ || referenceField$ || objectChoiceAvailable$ || collectionChoiceAvailable$)
-        runtimeProps$.state_showChoiceButton$ = readOnly$ || item$.choice_button$ === false
+        runtimeProps$.state_showChoiceButton$ = password$ || readOnly$ || item$.choice_button$ === false
             ? undefined
             : item$.choice_button$ === true || autoChoiceButton$ ? 1 : undefined
         const autoDropListButton$ = !!listChoiceMode$ || !!booleanType$ ||
             !collectionChoiceAvailable$ && !objectChoiceAvailable$ &&
             (referenceValue$ || dataPathAttribute$ instanceof attr_ref || isReferenceUnionField$(dataPathAttribute$) ||
                 !!choiceType$ && isSubtype$(choiceType$, sys_enum))
-        runtimeProps$.state_showDropListButton$ = readOnly$ || item$.drop_list_button$ === false
+        runtimeProps$.state_showDropListButton$ = password$ || readOnly$ || item$.drop_list_button$ === false
             ? undefined
             : item$.drop_list_button$ === true || autoDropListButton$ ? 1 : undefined
         runtimeProps$.state_showClearButton$ = !readOnly$ && item$.clear_button$ !== false ? 1 : undefined
         const autoSpinButton$ = !listChoiceMode$ && !!numberType$
-        runtimeProps$.state_showSpinButton$ = readOnly$ || item$.spin_button$ === false
+        runtimeProps$.state_showSpinButton$ = password$ || readOnly$ || item$.spin_button$ === false
             ? undefined
             : item$.spin_button$ === true || autoSpinButton$ ? 1 : undefined
-        runtimeProps$.state_showOpenButton$ = item$.open_button$ === false
+        runtimeProps$.state_showOpenButton$ = password$ || item$.open_button$ === false
             ? undefined
             : !!itemStore$.on_opening$ || openRef$ ? 1 : undefined
     }
@@ -654,7 +660,7 @@ export function FieldInputJSX(
                 delete runtimeProps$.state_drop_list_mode$
             }
         }
-        if (readOnly$) {
+        if (readOnly$ || password$ && runtimeProps$.state_drop_list_mode$ !== "validation") {
             delete runtimeProps$.state_drop_list_open$
             delete runtimeProps$.state_drop_list_active_index$
             delete runtimeProps$.state_drop_list_mode$
@@ -725,6 +731,7 @@ export function FieldInputJSX(
             const committedIndex$ = choiceRows$.indexOf(committedChoice$)
             return committedIndex$ < 0 ? undefined : committedIndex$
         }
+        if (serverChoice$) return suggestionCurrent$ && suggestionValues$?.length && text$ === suggestionText$ ? 0 : undefined
         const normalized$ = text$.toLocaleLowerCase()
         return choiceRows$.some(row$ => row$.presentation$.toLocaleLowerCase().startsWith(normalized$)) ? 0 : undefined
     }
@@ -747,7 +754,7 @@ export function FieldInputJSX(
     }
 
     function openTypeList$(filterTextToUse$ = filterText$, selectAll$ = false) {
-        if (readOnly$ || inputProcessing$) {
+        if (password$ || readOnly$ || inputProcessing$) {
             focusInput$(selectAll$)
             return
         }
@@ -806,7 +813,7 @@ export function FieldInputJSX(
             clearEditText$()
             closeDropList$()
             delete runtimeProps$.state_validation_error$
-            notifyChange$(!Object.is(previousValue$, event$.selected_value$), true)
+            notifyChange$(!Object.is(previousValue$, item$.data_path$), true)
         } catch (error$) {
             runtimeProps$.state_validation_error$ = errorMessage$(error$)
         } finally {
@@ -884,7 +891,7 @@ export function FieldInputJSX(
 
     function offerIncompleteChoice$(onEnter$: boolean) {
         if (!choiceInput$ || readOnly$ || disabled$ || inputProcessing$ || referenceDialogPending$.current ||
-            runtimeProps$.state_drop_list_open$ || runtimeProps$.state_edit_text$ !== undefined || choiceValueIsFilled$(item$.data_path$) ||
+            runtimeProps$.state_drop_list_open$ || runtimeProps$.state_edit_text$ !== undefined || choiceValueIsFilled$(item$.data_path$, choiceType$) ||
             !(item$.auto_choice_incomplete$ ?? preliminaryIncomplete$) ||
             (item$.incomplete_choice_mode$ === ui_enum_incomplete_choice_mode.on_enter_pressed$) !== onEnter$) return false
         if (unionEmpty$) openTypeList$()
@@ -1444,7 +1451,7 @@ export function FieldInputJSX(
     }
 
     function startChoice$() {
-        if (!choiceActionAvailable$ || readOnly$ || inputProcessing$ || item$.choice_button$ === false) return
+        if (password$ || !choiceActionAvailable$ || readOnly$ || inputProcessing$ || item$.choice_button$ === false) return
         void runUiIntent$(runtimeItem$.form$, () => fieldCurrent$() && item$.choice_button$ !== false && !runtimeItem$.form$.item_read_only_$(runtimeItem$) && item$.read_only$ !== true,
             () => {continueStartChoice$(); return true}, choiceLifetime$, runtimeItem$.elementRef$.current ?? undefined).catch(error$ => console.log("Choice departure failed", error$))
     }
@@ -1495,6 +1502,10 @@ export function FieldInputJSX(
         if (matchesShortcut$(event, {key$: "F8"}) && runtimeProps$.state_drop_list_mode$ === "value" && runtimeProps$.state_drop_list_open$ && createChoiceAllowed$()) {
             stopEvent$(event)
             startCreate$()
+            return
+        }
+        if (password$ && event.key === "F4") {
+            stopEvent$(event)
             return
         }
         if (matchesShortcut$(event, openShortcut$) && runtimeProps$.state_showOpenButton$) {
@@ -1584,7 +1595,7 @@ export function FieldInputJSX(
     }
 
     function dropList$() {
-        if (!runtimeProps$.state_drop_list_open$) return null
+        if (!runtimeProps$.state_drop_list_open$ || password$ && runtimeProps$.state_drop_list_mode$ !== "validation") return null
         const input$ = runtimeItem$.elementRef$.current
         if (!input$) return null
         const inputRect$ = input$.getBoundingClientRect()
@@ -1756,6 +1767,8 @@ export function FieldInputJSX(
         : !listChoiceMode$ && numberType$ ? typeof dataPathValue$ === "number"
             : !listChoiceMode$ && temporalType$ ? formatTemporal$(dataPathValue$ as Date, temporalType$, true).length > 0
                 : displayedText$.length > 0
+    const hint$ = insideTitle$ && !focused$ && !labelFilled$ ? undefined : item$.input_hint$ || undefined
+    const describedBy$ = [fillCheckMessageId$, tip$.id$].filter(Boolean).join(" ") || undefined
     const caption$ = item$.title$ || dataPathAttribute$?.description$ || identifierCaption$(dataPathAttribute$?.name$)
     const titleLabel$ = <span ref={labelRef$} id={labelId$} className={styles.fieldLabel}
         style={managed$ ? {minHeight: resolveFormHeight$(item$.title_height$, formScale$, "group", ratio$), textAlign: layout$.captionAlign$} : undefined}
@@ -1766,7 +1779,7 @@ export function FieldInputJSX(
     const FieldTag$ = markdown$ ? "div" : "label"
     const ControlTag$ = markdown$ ? "div" : "span"
     const alignmentClass$ = cell$ ? "" : alignmentStyles[itemTextAlign$(item$) ?? alignmentType$?.horizontal_align_value_$(dataPathValue$) ?? "left"]
-    return <FieldTag$ htmlFor={markdown$ ? undefined : inputId$} ref={runtimeItem$.set_cover_element_$} className={`${styles.field} ${alignmentClass$} ${item$.class_name$ || ""}`} style={fieldStyle$}
+    return <ExtendedTooltipJSX tip$={tip$}><FieldTag$ htmlFor={markdown$ ? undefined : inputId$} ref={runtimeItem$.set_cover_element_$} className={`${styles.field} ${alignmentClass$} ${item$.class_name$ || ""}`} style={fieldStyle$}
         data-grid-editor={cell$ ? true : undefined} data-content-height={managed$ && item$.height_control_variant$ === heightMode.use_content_height$ || undefined} data-editor-height={managed$ && editorHeight$ != null || undefined} data-markdown={markdown$ || undefined} data-stretch-height={stretchHeight$ || undefined}
         data-title-location={borderTitle$ ? "border" : insideTitle$ ? "inside" : leftTitle$ ? "left" : rightTitle$ ? "right" :
             location$ === ui_enum_form_item_title_location.bottom$ ? "bottom" : location$ === ui_enum_form_item_title_location.none$ ? "none" : undefined}
@@ -1777,7 +1790,9 @@ export function FieldInputJSX(
         data-width-buttons={__IS_DEV__ ? buttonCount$ : undefined}
         data-width-buttons-css={__IS_DEV__ ? buttonsCssPixels$ : undefined}
         data-font-measurement-count={__IS_DEV__ ? fontMetrics$?.measurement_count$ : undefined}
+        onBlurCapture={event$ => { if (!event$.currentTarget.contains(event$.relatedTarget)) setFocused$(false) }}
         onFocusCapture={() => {
+        setFocused$(true)
         runtimeItem$.form$.set_active_item_$(runtimeItem$)
         runtimeItem$.form$.show_fill_check_message_for_item_$(runtimeItem$)
     }}>
@@ -1792,12 +1807,14 @@ export function FieldInputJSX(
                 id={inputId$} ref={runtimeItem$.set_element_$} type="button"
                 className={`${styles.fieldInput} ${styles.fieldChoiceTrigger}`}
                 aria-labelledby={labelId$} aria-keyshortcuts={choiceKey$} aria-haspopup="dialog" aria-expanded={mobilePanelOpen$}
-                aria-invalid={invalid$} aria-describedby={fillCheckMessageId$}
+                aria-invalid={invalid$} aria-describedby={describedBy$}
                 disabled={disabled$ || readOnly$ || inputProcessing$}
                 onKeyDown={event$ => { if (event$.key === "F4") inputKeyDown$(event$) }}
                 onClick={() => { if (unionEmpty$) openTypeList$(); else openDropList$() }}>
-                {displayedText$ || "Choose value"}
+                {displayedText$ || hint$ || "Choose value"}
             </button> : !listChoiceMode$ && numberType$ ? <NumberInput
+                placeholder={hint$}
+                mark_negatives$={item$.mark_negatives$ === true}
                 interaction_ref_$={numericInteraction$}
                 {...parseNumberFormat$(numberType$.edit_format$)}
                 id={inputId$}
@@ -1806,15 +1823,15 @@ export function FieldInputJSX(
                 input_ref$={runtimeItem$.set_element_$}
                 className={styles.fieldInput}
                 digit_count$={numberType$.digit_count$ || 10}
-                precision$={numberType$.precision$ || 0}
+                precision$={numberType$.digit_count$ ? numberType$.precision$ : 0}
                 unsigned$={numberType$.mode$ === sys_number_mode.unsigned$}
                 allow_empty$={characteristicValue$}
                 value$={editText$ ?? (characteristicValue$ && dataPathValue$ == null ? ""
-                    : numberFixedText$(Number(dataPathValue$ ?? 0), numberType$.precision$ || 0))}
+                    : numberFixedText$(Number(dataPathValue$ ?? 0), numberType$.digit_count$ ? numberType$.precision$ : 0))}
                 dirty$={editText$ !== undefined}
                 readOnly={!textEditingAllowed$ || inputProcessing$}
                 aria-invalid={invalid$}
-                aria-describedby={fillCheckMessageId$}
+                aria-describedby={describedBy$}
                 aria-expanded={!!runtimeProps$.state_drop_list_open$}
                 aria-controls={runtimeProps$.state_drop_list_open$ ? runtimeProps$.state_drop_list_id$ : undefined}
                 on_focus$={inputFocus$}
@@ -1827,13 +1844,14 @@ export function FieldInputJSX(
                 disabled={disabled$}
                 input_ref$={runtimeItem$.set_element_$}
                 className={styles.fieldInput}
+                placeholder={hint$}
                 type$={temporalType$}
                 value$={dataPathValue$ as Date}
                 edit_text$={editText$}
                 show_picker$={!readOnly$ && !inputProcessing$ && !!runtimeProps$.state_showChoiceButton$}
                 readOnly={!textEditingAllowed$ || inputProcessing$}
                 aria-invalid={invalid$}
-                aria-describedby={fillCheckMessageId$}
+                aria-describedby={describedBy$}
                 onFocus={inputFocus$}
                 onBlur={inputBlur$}
                 on_change$={editTextChange$}
@@ -1844,6 +1862,7 @@ export function FieldInputJSX(
                 disabled={disabled$}
                 input_ref$={runtimeItem$.set_element_$}
                 className={styles.fieldInput}
+                placeholder={hint$}
                 mask$={mask$}
                 text$={displayedText$}
                 draft$={editText$ !== undefined}
@@ -1851,7 +1870,7 @@ export function FieldInputJSX(
                 inputMode="tel"
                 readOnly={!textEditingAllowed$ || inputProcessing$}
                 aria-invalid={invalid$}
-                aria-describedby={fillCheckMessageId$}
+                aria-describedby={describedBy$}
                 onFocus={inputFocus$}
                 onBlur={inputBlur$}
                 on_change$={editTextChange$}
@@ -1863,7 +1882,7 @@ export function FieldInputJSX(
                 id={inputId$} input_ref$={runtimeItem$.set_element_$} className={styles.fieldInput}
                 source_mode$={markdownSourceMode$} on_source_mode$={setMarkdownSourceMode$}
                 on_clear$={runtimeProps$.state_showClearButton$ ? clearValue$ : undefined} clear_disabled$={clearDisabled$} clear_ref$={clearButtonRef$}
-                aria-labelledby={labelId$} aria-invalid={invalid$} aria-describedby={fillCheckMessageId$}
+                aria-labelledby={labelId$} aria-invalid={invalid$} aria-describedby={describedBy$}
                 aria-expanded={!!runtimeProps$.state_drop_list_open$}
                 aria-controls={runtimeProps$.state_drop_list_open$ ? runtimeProps$.state_drop_list_id$ : undefined}
                 disabled={disabled$} readOnly={!textEditingAllowed$ || inputProcessing$} text$={displayedText$}
@@ -1872,6 +1891,7 @@ export function FieldInputJSX(
             /></Suspense> : multiLine$ ? <textarea
                 id={inputId$}
                 aria-labelledby={labelId$}
+                placeholder={hint$}
                 aria-keyshortcuts={choiceKey$}
                 disabled={disabled$}
                 ref={runtimeItem$.set_element_$}
@@ -1882,7 +1902,7 @@ export function FieldInputJSX(
                 rows={1}
                 readOnly={!textEditingAllowed$ || inputProcessing$}
                 aria-invalid={invalid$}
-                aria-describedby={fillCheckMessageId$}
+                aria-describedby={describedBy$}
                 aria-expanded={!!runtimeProps$.state_drop_list_open$}
                 aria-controls={runtimeProps$.state_drop_list_open$ ? runtimeProps$.state_drop_list_id$ : undefined}
                 onFocus={inputFocus$}
@@ -1892,18 +1912,20 @@ export function FieldInputJSX(
                 onCompositionEnd={() => { suggestions$.current.composing$ = false; rerenderItem$() }}
                 onKeyDown={inputKeyDown$}
             /> : <input
+                type={password$ ? "password" : "text"}
                 id={inputId$}
                 aria-labelledby={labelId$}
+                placeholder={hint$}
                 aria-keyshortcuts={choiceKey$}
                 disabled={disabled$}
                 ref={runtimeItem$.set_element_$}
                 className={styles.fieldInput}
                 value={displayedText$}
                 maxLength={stringMaxLength$ || undefined}
-                autoComplete={choiceInput$ || !!unionType$ || explicitChoiceRows$.length > 0 || !!itemStore$.auto_complete$ ? "off" : item$.auto_fill_hint$ || undefined}
+                autoComplete={password$ ? item$.auto_fill_hint$ || "current-password" : choiceInput$ || !!unionType$ || explicitChoiceRows$.length > 0 || !!itemStore$.auto_complete$ ? "off" : item$.auto_fill_hint$ || undefined}
                 readOnly={!textEditingAllowed$ || inputProcessing$}
                 aria-invalid={invalid$}
-                aria-describedby={fillCheckMessageId$}
+                aria-describedby={describedBy$}
                 aria-expanded={!!runtimeProps$.state_drop_list_open$}
                 aria-controls={runtimeProps$.state_drop_list_open$ ? runtimeProps$.state_drop_list_id$ : undefined}
                 role={choiceInput$ ? "combobox" : undefined}
@@ -1916,7 +1938,7 @@ export function FieldInputJSX(
                 onCompositionEnd={() => { suggestions$.current.composing$ = false; rerenderItem$() }}
                 onKeyDown={inputKeyDown$}
             />}
-            {!readOnly$ && !listChoiceMode$ && unionEmpty$ && <button ref={typeButtonRef$} className={styles.fieldButton} type="button" tabIndex={-1} title="Choose type" disabled={disabled$ || readOnly$ || inputProcessing$} onPointerDown={event => event.preventDefault()} onClick={() => {
+            {!password$ && !readOnly$ && !listChoiceMode$ && unionEmpty$ && <button ref={typeButtonRef$} className={styles.fieldButton} type="button" tabIndex={-1} title="Choose type" disabled={disabled$ || readOnly$ || inputProcessing$} onPointerDown={event => event.preventDefault()} onClick={() => {
                 if (typeListOpen$ && runtimeProps$.state_drop_list_open$) {
                     closeDropList$()
                     focusInput$(true)
@@ -1939,7 +1961,7 @@ export function FieldInputJSX(
         </ControlTag$>
         {dropList$()}
         {fillCheckBalloon$()}
-    </FieldTag$>
+    </FieldTag$></ExtendedTooltipJSX>
 }
 
 class FieldInputState {

@@ -71,6 +71,7 @@
    The viewport offset keeps parity stable when cached row elements are reused. */
 .tableContainer table[data-alternating-rows] > tbody:not([data-row-offset-odd]) > tr:nth-child(even of :not([data-start], [data-end])),
 .tableContainer table[data-alternating-rows] > tbody[data-row-offset-odd] > tr:nth-child(odd of :not([data-start], [data-end])) {
+  --ts-fixed-row-bg: color-mix(in srgb, var(--v-t-bg) 96%, light-dark(black, white));
   background-color: light-dark(#0000000a, #ffffff0a);
 }
 
@@ -514,3 +515,18 @@
   flex-grow: var(--column-part-weight, 1);
   flex-basis: 0;
 }
+
+.tableContainer tbody > tr > td[data-fixed],
+.tableContainer table[data-row-entry] td.rowToolsCell[data-fixed] {
+  position: sticky;
+  z-index: 2;
+  background-color: var(--ts-fixed-row-bg, var(--v-t-bg));
+}
+.tableContainer thead > tr > th[data-fixed], .tableContainer tfoot td[data-fixed] {
+  position: sticky;
+  z-index: 3;
+  background-color: var(--header-bg);
+}
+.tableContainer [data-fixed="left"][data-fixed-edge] { box-shadow: inset -2px 0 var(--v-border-color); }
+.tableContainer [data-fixed="right"][data-fixed-edge] { box-shadow: inset 2px 0 var(--v-border-color); }
+.tableContainer [data-negative="1"] { color: var(--ts-negative-color, #c62828); }

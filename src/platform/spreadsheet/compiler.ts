@@ -1,3 +1,4 @@
+import {MAX_SAFE_NUMBER_DIGITS$} from "src/platform/core/format"
 import {checkPictureSource} from "./picture-source"
 import {emptyDocument,intern,type TemplateJson,type DocumentJson,type Style,type Grid,type Row,type Cell,type Format,type Drawing} from "./schema"
 
@@ -108,7 +109,7 @@ function validate(d:DocumentJson){
     for(const f of d.formats){
         requireValue(index(f.font,d.fonts.length)&&index(f.border,d.borders.length),'style reference')
         for(const c of [f.back_color,f.text_color])if(c)requireValue(/^#[a-f\d]{6}$/i.test(c),'color')
-        if(f.format?.decimals!==undefined)requireValue(Number.isInteger(f.format.decimals)&&f.format.decimals>=0&&f.format.decimals<=28,'precision')
+        if(f.format?.decimals!==undefined)requireValue(Number.isInteger(f.format.decimals)&&f.format.decimals>=0&&f.format.decimals<=MAX_SAFE_NUMBER_DIGITS$,'precision')
     }
     let previous=0
     const normalized:Row[]=[], occupied=new Map<number,number>()

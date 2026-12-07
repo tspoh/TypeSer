@@ -1,43 +1,6 @@
 import assert from 'node:assert/strict';
-import {spawn} from 'node:child_process';
-import {createInterface} from 'node:readline';
+import {session} from './register-test-session.mjs';
 import {setTimeout as delay} from 'node:timers/promises';
-
-// The standard libpq environment selects the server. Only this disposable database is accepted.
-function session() {
-    const child = spawn('psql', ['-X', '-qAtw', '-v', 'ON_ERROR_STOP=1', '-d', 'register_auxiliary_verification'],
-        {stdio: ['pipe','pipe','pipe'], windowsHide: true});
-    let pending;
-    let errors = '';
-    let ended;
-    child.stderr.setEncoding('utf8').on('data', chunk => { errors += chunk; });
-    function fail(error) {
-        ended = error;
-        pending?.reject(error);
-        pending = undefined;
-    }
-    child.on('error', fail);
-    child.on('close', code => fail(new Error(errors || 'psql closed with ' + code)));
-    createInterface({input: child.stdout}).on('line', line => {
-        if (!pending) return;
-        if (line === 'register_command_end') {
-            const command = pending;
-            pending = undefined;
-            command.resolve(command.lines.join('\n'));
-        } else pending.lines.push(line);
-    });
-    return {
-        sql(statement) {
-            if (ended) return Promise.reject(ended);
-            assert.ok(!pending, 'One command at a time per connection');
-            return new Promise((resolve, reject) => {
-                pending = {lines: [], resolve, reject};
-                child.stdin.write(statement + '\n\\echo register_command_end\n');
-            });
-        },
-        close() { child.stdin.end(); },
-    };
-}
 
 const setup = `
 SET search_path=demo_typeser,pg_temp;
@@ -68,6 +31,82 @@ const balances = `SELECT string_agg(total::text, ',' ORDER BY sku, warehouse) FR
     SELECT s.predefined_name$ AS sku, w.predefined_name$ AS warehouse, coalesce(b.quantity$,0)::numeric AS total
     FROM demo_sku s CROSS JOIN demo_warehouse w LEFT JOIN demo_sku_stock$balance b ON b.sku$=s.ref$ AND b.warehouse$=w.ref$
     WHERE s.predefined_name$ IN ('carton$','tea$') AND w.predefined_name$ IN ('north$','south$')) amounts;`;
+
+// The installed fixture redirects the warehouse in its published BeforeWrite and
+// checks the resulting balance in OnWrite. Each run owns these UUIDs and warehouse names.
+async function checkRecorderTriggers(commitWhileBlocked) {
+    const ids = await observer.sql("SELECT a_uuid_v7(right(id,4)) FROM a_type_map CROSS JOIN generate_series(1,5) WHERE type_name='rrw_document' AND t_typ='t';");
+    const [seed, winner, loser, unchanged, moved] = ids.split('\n');
+    for (const id of [seed,winner,loser,unchanged,moved]) assert.match(id,/^[0-9a-f-]{36}$/);
+    const a = 'RRW-'+seed, b = 'RRW-'+winner;
+    const setupTrigger = `CREATE PROCEDURE pg_temp.rrw_post(doc uuid, original text, destination text, qty integer, debit boolean,
+        expected text DEFAULT NULL) LANGUAGE plpgsql AS $body$
+    DECLARE ctx a_ctx; result a_result; movement rrw_stock; rows rrw_stock[]:='{}'; messages text[];
+    BEGIN
+        SELECT id INTO STRICT ctx.current_user_ref FROM a_auth_user WHERE dba AND email='1@localhost';
+        ctx.real_user_ref:=ctx.current_user_ref; ctx.site:=a_runtime_site_ref(1::smallint); CALL a_set_user_context(ctx);
+        IF qty IS NOT NULL THEN
+            movement.recorder$:=doc; movement.rn$:=1; movement.active$:=true; movement.is_debit$:=debit; movement.period$:=timestamp '2041-05-01';
+            movement.warehouse$:=original; movement.quantity$:=qty; rows:=ARRAY[movement];
+        END IF;
+        CALL a_call_save_register_set(ctx,result,doc,rows,'replace',jsonb_build_object('warehouse',destination));
+        SELECT array_agg(substr(m,3)::jsonb->>'text') INTO messages FROM unnest(result.msg) m WHERE left(m,2)='e:';
+        IF expected IS NULL AND result.failed OR expected IS NOT NULL AND
+            (result.failed IS NOT TRUE OR messages IS DISTINCT FROM ARRAY[expected]) THEN RAISE EXCEPTION 'Unexpected write result: %', result.msg; END IF;
+    END $body$;`;
+    await Promise.all(connections.map(connection=>connection.sql(setupTrigger)));
+    const post = (doc, origin, dest, qty, debit=true, expectNegative=false) =>
+        `CALL pg_temp.rrw_post('${doc}','${origin}','${dest}',${qty ?? 'NULL'},${debit},${expectNegative ? "'Negative stock'" : 'NULL'});`;
+    const balance = dest => observer.sql(`SELECT coalesce((SELECT quantity$ FROM rrw_stock$balance WHERE warehouse$='${dest}'),0);`);
+    try {
+        await observer.sql(post(seed, 'input', a, 10));
+        await first.sql('BEGIN; '+post(winner, 'different-input', a, 7, false));
+        await Promise.all([second.sql(post(loser, 'other-input', a, 5, false, true)),
+            commitWhileBlocked(post(unchanged,'input',b,3))]);
+        assert.equal(await balance(a),'3');
+        assert.equal(await balance(b),'3');
+        assert.equal(await observer.sql(`SELECT count(*) FROM rrw_stock WHERE recorder$='${loser}';`),'0');
+        // Replacing two sets in opposite directions takes both old and final dimension locks in the same order.
+        await observer.sql(post(winner,'input',a,null));
+        await observer.sql(post(moved,'input',a,4));
+        await first.sql('BEGIN; '+post(moved,'input',b,4));
+        await Promise.all([second.sql(post(unchanged,'input',a,3)),commitWhileBlocked()]);
+        assert.equal(await balance(a),'13');
+        assert.equal(await balance(b),'4');
+        // Both connections keep using the published dispatcher. Restore the original
+        // handler before committing so no other session ever sees the test procedure.
+        await first.sql(`BEGIN;
+            ALTER PROCEDURE event_rrw_stock$balance(a_ctx,a_result,a_register_on_write_ctx) RENAME TO rrw_commit_balance;
+            CREATE PROCEDURE event_rrw_stock$balance(ctx a_ctx, INOUT result a_result, w a_register_on_write_ctx)
+            LANGUAGE plpgsql AS $hook$
+            DECLARE movements rrw_turnover[];
+            BEGIN
+                CALL rrw_commit_balance(ctx,result,w);
+                IF result.failed THEN RETURN; END IF;
+                EXECUTE format('SELECT array_agg(jsonb_populate_record(NULL::rrw_turnover,to_jsonb(s))) FROM %s s',w.stored_data_rel)
+                    INTO movements;
+                CALL a_call_save_register_set(ctx,result,w.recorder,movements,'replace');
+            END $hook$;
+            ${post(loser,'input',a,2)}`);
+        const nestedState = `SELECT (SELECT count(*) FROM rrw_stock WHERE recorder$='${loser}'),
+            (SELECT count(*) FROM rrw_turnover WHERE recorder$='${loser}');`;
+        assert.equal(await observer.sql(nestedState),'0|0');
+        await first.sql(`DROP PROCEDURE event_rrw_stock$balance(a_ctx,a_result,a_register_on_write_ctx);
+            ALTER PROCEDURE rrw_commit_balance(a_ctx,a_result,a_register_on_write_ctx) RENAME TO event_rrw_stock$balance;
+            COMMIT;`);
+        assert.equal(await observer.sql(nestedState),'1|1');
+        assert.equal(await observer.sql(`SELECT quantity$ FROM rrw_turnover$turnover WHERE warehouse$='${a}';`),'2');
+    } finally {
+        await Promise.allSettled([first.sql('ROLLBACK;'),second.sql('ROLLBACK;')]);
+        await observer.sql(`DO $cleanup$ DECLARE ctx a_ctx; r a_result; rows rrw_turnover[]:='{}'; BEGIN
+            SELECT id INTO STRICT ctx.current_user_ref FROM a_auth_user WHERE dba AND email='1@localhost';
+            ctx.real_user_ref:=ctx.current_user_ref; ctx.site:=a_runtime_site_ref(1::smallint); CALL a_set_user_context(ctx);
+            CALL a_call_save_register_set(ctx,r,'${loser}',rows,'replace');
+            IF r.failed THEN RAISE EXCEPTION 'Cannot clean up nested record set: %',r.msg; END IF;
+        END $cleanup$;`);
+        for (const doc of [winner,loser,moved,unchanged,seed]) await observer.sql(post(doc,'input',a,null));
+    }
+}
 
 try {
     await Promise.all(connections.map(c => c.sql(setup)));
@@ -103,6 +142,10 @@ try {
         commitWhileSecondWaits(),
     ]);
     assert.deepEqual((await observer.sql(balances)).split(',').map(Number), initial.map((n,i) => n+(i%2 ? 7 : 16)));
+    if (process.argv.includes('--recorder-triggers')) {
+        await checkRecorderTriggers(commitWhileSecondWaits);
+        console.log('PASS redirected dimensions, serialized spending, losing transaction rolled back, opposite warehouse transfers and atomic visibility of nested writes');
+    }
     console.log('PASS overlapping keys, independent warehouse, opposite key order, rollback and concurrent replacements of one recorder');
 } finally {
     first.close();

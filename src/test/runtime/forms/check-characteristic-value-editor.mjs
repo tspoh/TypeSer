@@ -23,7 +23,7 @@ async function checkCharacteristicValueEditor$() {
     }
 
     const isRef$ = value$ => value$ instanceof DefinitionRef$
-    const bind$ = new Function("isRef$", functionSource$("src/platform/ui/form/system-forms.tsx", "bindCharacteristicValueInput$"))(isRef$)
+    const bind$ = new Function("isRef$", "errorMessage$", functionSource$("src/platform/ui/form/system-forms.tsx", "bindCharacteristicValueInput$"))(isRef$, error$ => error$.message)
     class Register$ {}
     class ObjectValueDraft$ { static fields_$ = {value$: {}} }
     const ownerChoice$ = new Function("md_independent_info_register", "sys_ui_characteristic_value_draft", "isRef$", "metadataPathFromParts$",
@@ -75,8 +75,13 @@ async function checkCharacteristicValueEditor$() {
     assert.equal(ownerChoice$(draft$, binding$.value$, numericType$), undefined, "A scalar member has no catalog-owner filter")
 
     change$()
+    first$.requests$[2].reject$(new Error("Cannot load property definition"))
+    await new Promise(resolve$ => setImmediate(resolve$))
+    assert.equal(input$.input_hint$, "Cannot load property definition", "The system editor presents a definition error as the input hint")
+    change$()
+    assert.equal(input$.input_hint$, "")
     lifecycle$.abort()
-    first$.requests$[2].resolve$({type$: choicesType$})
+    first$.requests$[3].resolve$({type$: choicesType$})
     await Promise.resolve()
     assert.equal(input$.type_restriction$, numericType$, "Disposing the form prevents a delayed result from changing it")
     assert.equal(input$.read_only$, true)
