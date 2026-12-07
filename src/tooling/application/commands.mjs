@@ -174,22 +174,39 @@ function watchNpmSession(onLost) {
     if (!managedByNpm) return {ready: Promise.resolve(), dispose() {}};
     let disposed = false;
     let pollTimer;
+    let resolved = false;
+    let npmPid = null;
+    let stdinClosed = false;
     const lookupController = new AbortController();
     const notify = () => { if (!disposed) onLost(); };
+    const onStdinClosed = () => {
+        stdinClosed = true;
+        if (disposed || !resolved) return;
+        if (npmPid !== null) {
+            if (!isPidAlive(npmPid)) notify();
+            return;
+        }
+        notify();
+    };
     const watchStdin = !isNullStdin();
     if (watchStdin) {
         if (process.stdin.readableEnded || process.stdin.destroyed) {
-            queueMicrotask(notify);
+            stdinClosed = true;
         } else {
-            process.stdin.once('end', notify);
-            process.stdin.once('close', notify);
+            process.stdin.once('end', onStdinClosed);
+            process.stdin.once('close', onStdinClosed);
             process.stdin.resume();
         }
     }
     const ready = findNpmAncestorPid(npmExecPath, lookupController.signal).then(result => {
-        if (disposed || !result || result.status === 'none') return;
+        if (disposed) return;
+        resolved = true;
+        if (!result || result.status === 'none') {
+            if (stdinClosed) notify();
+            return;
+        }
         if (result.status === 'exited' || !isPidAlive(result.pid)) { notify(); return; }
-        const npmPid = result.pid;
+        npmPid = result.pid;
         pollTimer = setInterval(() => {
             if (!isPidAlive(npmPid)) {
                 clearInterval(pollTimer);
@@ -198,7 +215,11 @@ function watchNpmSession(onLost) {
             }
         }, 250);
         pollTimer.unref();
-    }).catch(() => {});
+    }).catch(() => {
+        if (disposed) return;
+        resolved = true;
+        if (stdinClosed) notify();
+    });
     return {
         ready,
         dispose() {
@@ -206,8 +227,8 @@ function watchNpmSession(onLost) {
             lookupController.abort();
             if (pollTimer) clearInterval(pollTimer);
             if (watchStdin) {
-                process.stdin.off('end', notify);
-                process.stdin.off('close', notify);
+                process.stdin.off('end', onStdinClosed);
+                process.stdin.off('close', onStdinClosed);
                 process.stdin.pause();
             }
         },
@@ -302,7 +323,7 @@ export async function developApplication(project) {
         }
         if (stopping) return;
         console.log('Press q and Enter, or Ctrl+C, to stop.');
-        if (!isNullStdin()) {
+        if (!isNullStdin() && !process.stdin.readableEnded && !process.stdin.destroyed) {
             input = createInterface({input: process.stdin, terminal: false});
             input.on('line', line => { if (line.trim().toLowerCase() === 'q') finish(); });
         }
