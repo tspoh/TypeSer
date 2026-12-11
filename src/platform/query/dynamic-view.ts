@@ -1,4 +1,5 @@
 import type {MdTsSourceContext$, MdJsonMode, MdModelClassSpec, MdNewResult, SpecFields, SpecStatic, SpecStaticValues, SpecValues, U} from "src/platform/types/types"
+import {metadataResolutionRoot$, metadataTypeRoot$} from "src/platform/metadata/impl-attr"
 import {STORE_PATH} from "src/platform/core/constants"
 import type {Guid} from "src/platform/core/constants"
 import {
@@ -557,7 +558,9 @@ export class md_dynamic_view<ResultRow$ extends object = any> extends md_catalog
                 return String(value)
             }
             if (isSharedScalar$(type$)) return type$.adjust_value$(value).toJSON("0")
-            return sys_any_scalar_ref_union.adjust_value$(value)
+            const root$ = metadataResolutionRoot$(this,this.metadata_$)
+            return sys_any_scalar_ref_union.adjust_value$(value, root$ && root$ !== md_root ? root$ :
+                type$ ? metadataTypeRoot$(type$) : undefined)
         }
         const values = Array.isArray(value$) ? value$.map(value => ({value$: parameterValue$(value)})) : undefined
         const scalar = values ? undefined : parameterValue$(value$)

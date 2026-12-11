@@ -1,7 +1,7 @@
 import {useEffect,useState} from "react"
 import type {ApplicationContext$} from "src/platform/runtime/application-context"
 import type {Ref} from "typeser/ref"
-import type {demo_warehouse,demo_warehouse_overview} from "./md"
+import type {demo_warehouse,demo_warehouse_overview} from "../md"
 import {WarehousePerspectives} from "./warehouse-perspectives"
 import styles from "./warehouse-portal.module.css"
 
@@ -72,7 +72,7 @@ export function WarehouseDashboard({context,load,print}: {context:ApplicationCon
             <tbody>{docs.map(r=><tr key={r.document$.ref_guid_$}><td>{r.number$}</td><td>{r.kind$}</td><td>{r.date$.toLocaleDateString()}</td><td>{r.warehouse$}</td><td>{r.destination$||"—"}</td><td>{r.posted$?"Posted":"Draft"}</td></tr>)}</tbody></table>
             : <table><thead><tr><th>SKU</th><th>Document</th><th>Date</th><th>Change</th></tr></thead><tbody>{movements.map((r,i)=><tr key={i}>
                 <td>{r.label$}</td><td>{r.number$}</td><td>{r.date$.toLocaleDateString()}</td><td>{format(r.quantity$)}</td></tr>)}</tbody></table>}</div>
-        {section==="Overview & Stock" ? <footer>{format(rows.length)} positions {rows.length>limit && <button type="button" onClick={()=>more(limit+50)}>Show more</button>}</footer> :
+        {section==="Overview & Stock" ? <footer>{format(rows.length)} {rows.length === 1 ? "SKU" : "SKUs"} {rows.length>limit && <button type="button" onClick={()=>more(limit+50)}>Show more</button>}</footer> :
             <footer>{section==="Documents"?docs.length:movements.length} most recent {section.toLowerCase()}</footer>}</section>}
         {section!=="Warehouses" && <WarehousePerspectives context={context}/>}</div></div>
 }

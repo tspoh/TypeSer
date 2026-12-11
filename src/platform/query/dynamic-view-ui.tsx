@@ -1450,8 +1450,9 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
     private has_characteristic_columns_$() {
         const view$ = this.data_path$
         const table$ = view$.main_table$
-        return !view$.custom_query$ && !!table$ && table$.prototype instanceof md_catalog &&
-            !!(table$ as typeof md_catalog).characteristic_columns$
+        return !view$.custom_query$ && !!table$ &&
+            (table$.prototype instanceof md_catalog || table$.prototype instanceof md_document) &&
+            !!(table$ as typeof md_catalog | typeof md_document).characteristic_columns$
     }
 
     private run_deferred_data_$(): Promise<void> {
@@ -3667,7 +3668,7 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
                 const type$ = metadataType$(wireScope$.type, md_catalog) as typeof md_catalog
                 const kindField$ = valuesIncludingInherited(table$.fields_$).find(field$ => metadataFieldId$(field$) === Number(wireScope$.field))
                 if (!(kindField$ instanceof attr_ref || kindField$ instanceof attr_standard) || kindField$.value_type$ !== type$) {
-                    throw new Error("Characteristic kind capability does not match the catalog field")
+                    throw new Error("Characteristic kind capability does not match the object field")
                 }
                 if (!("matches" in wireScope$) || !Array.isArray(wireScope$.matches) ||
                     new Set([Number(wireScope$.field), ...wireScope$.matches]).size !== wireScope$.matches.length + 1) {
@@ -3677,7 +3678,7 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
                     const field$ = valuesIncludingInherited(table$.fields_$).find(field$ => metadataFieldId$(field$) === id$)
                     if (!(field$ instanceof attr_ref || field$ instanceof attr_standard) ||
                         !(field$.value_type$?.prototype instanceof md_enum || field$.value_type$?.prototype instanceof md_catalog)) {
-                        throw new Error("Characteristic selector is unavailable on the catalog")
+                        throw new Error("Characteristic selector is unavailable on the object")
                     }
                     return field$
                 })

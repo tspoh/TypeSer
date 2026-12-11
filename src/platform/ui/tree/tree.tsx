@@ -5,6 +5,7 @@ import {proxyPath$} from "src/platform/core/helpers"
 import {useContext} from "react"
 import {allowsAction$} from "src/platform/runtime/live-capabilities"
 import {closeAllPortals$} from "src/platform/ui/common/DropDownPortal"
+import {notifyAutoCommandSource$} from "src/platform/ui/common/CorpMenu"
 import {RowCheck$, RowTools$, SelectionBar$, SelectRowsHeader$, TableMenuPopup$, type TableMenu$} from "src/platform/ui/tree/table-actions"
 import {TableSelection$} from "src/platform/ui/tree/table-selection"
 import type {FormRowKey$} from "src/platform/ui/form/form-row-runtime"
@@ -15,6 +16,7 @@ import {TableRowEdit$, InlineCell$} from "src/platform/ui/tree/table-row-edit"
 import {tableCellText$} from "src/platform/ui/tree/table-cell-text";
 import {WindowScrollGeometry$, measureScrollBudget$} from "src/platform/ui/tree/window-scroll-geometry";
 import {TreeSearchRows$} from "src/platform/ui/tree/tree-search";
+import {createInMemoryRowComparator$, isInMemoryColumnSortable$} from "src/platform/ui/tree/tree-sort";
 import {createTreeInteraction$} from "src/platform/ui/common/tree-interaction";
 import {uiElementAccessible$} from "src/platform/ui/contracts/ui-interaction";
 import {nextUiLayout$} from "src/platform/ui/contracts/ui-tabs-interaction";
@@ -30,7 +32,7 @@ import styles from "src/platform/styles/table.module.css";
 import alignmentStyles from "src/platform/styles/value-alignment.module.css";
 import {invalidateUI} from "src/platform/runtime/globals";
 import {identifierCaption$} from "src/platform/metadata/metadata-representations"
-import {md_boolean, md_catalog, md_characteristic_type_plan, md_document, md_enum, md_number, md_object, md_persistent, sys_command_parameter_usage_mode, sys_number_mode, type Md_root} from "src/platform/metadata/metadata";
+import {md_boolean, md_catalog, md_characteristic_type_plan, md_document, md_enum, md_memory_object, md_number, md_object, md_persistent, sys_command_parameter_usage_mode, sys_number_mode, type Md_memory_object, type Md_root} from "src/platform/metadata/metadata";
 import {ui_enum_fixing_in_table, ui_enum_current_row_use, ui_enum_column_edit_mode, ui_enum_table_row_input_mode, ui_enum_columns_group, ui_enum_form_view_mode, ui_enum_form_window_open_lock_mode, ui_enum_form_item_addition_type, ui_enum_item_horizontal_location, ui_enum_search_string_location, ui_enum_view_status_location} from "src/platform/ui/model/ui-enums";
 import type {RuntimeTreeCell, Sys_ui_f_tree_row_props, UiTreeCommandActions} from "src/platform/ui/contracts/types-ui";
 import type {Sys_ui_f_tree_view_on_user_click_event} from "src/platform/ui/contracts/types-ui-events";
@@ -267,9 +269,19 @@ function treeColumnDeclaredItems$(item$: TreeRuntimeItem<any>) {
 
 function treeColumnFallbackIdentity$(item$: (sys_ui_f_field | sys_ui_f_group_columns) & RuntimeItem<any> & {settings_identity$?: string}) {
     if (item$.settings_identity$) return item$.settings_identity$
-    const field$ = item$.attributes$?.data_path$ as {code$?: unknown} | undefined
+    const directField$ = item$.attributes$?.data_path$ as {code$?: unknown, name$?: string} | undefined
+    const rowField$ = isSubtype$(item$.metadata_$, sys_ui_f_field)
+        ? rowFieldAttribute$(item$ as sys_ui_f_field & RuntimeItem<any>) as {code$?: unknown, name$?: string} | undefined
+        : undefined
+    const field$ = directField$ ?? rowField$
     const code$ = Number(field$?.code$)
-    return Number.isSafeInteger(code$) && code$ !== 0 ? `field:${code$}` : undefined
+    if (Number.isSafeInteger(code$) && code$ !== 0) return `field:${code$}`
+    if (field$?.name$) return `row:${field$.name$}`
+    const path$ = isSubtype$(item$.metadata_$, sys_ui_f_field)
+        ? proxyPath$((item$ as sys_ui_f_field & RuntimeItem<any>).data_path$)
+        : undefined
+    if (path$?.length === 2 && path$[0] in {row$: 1} && path$[1]) return `row:${path$[1]}`
+    return item$.name$ || undefined
 }
 
 function treeColumnValueType$(column$: TreeColumnFieldNode<any>) {
@@ -377,7 +389,11 @@ function compactCheckClass$(column$: TreeColumnFieldNode<any>) {
     return column$.check_box$ && column$.item$.horizontal_stretch$ !== true ? styles.compactCheck : ""
 }
 
-function TreeColumnHeader$<R extends object>({column$, item$}: {column$: TreeColumnNode<R>; item$: TreeRuntimeItem<R>}) {
+function TreeColumnHeader$<R extends object>({column$, item$, onSelectField$}: {
+    column$: TreeColumnNode<R>
+    item$: TreeRuntimeItem<R>
+    onSelectField$?: (field$: sys_ui_f_field) => void
+}) {
     let sortOperation$: Promise<void> | undefined;
     const headerAlignment$ = explicitHorizontalAlignment$(column$.item$.header_horizontal_align$)
         ?? (column$.type$ === "field" && column$.check_box$ ? "center" : undefined)
@@ -396,7 +412,8 @@ function TreeColumnHeader$<R extends object>({column$, item$}: {column$: TreeCol
                     title$: "Disable sorting (Ctrl+click removes only this level)"}
                 : {label$: `Sort ascending by ${title$}; Ctrl+click adds a sorting level.`,
                     title$: "Sort ascending (Ctrl+click adds a level)"}
-        return <div className={headerClass$} style={columnPartStyle$(column$)}>
+        return <div className={headerClass$} style={columnPartStyle$(column$)}
+            onPointerDown={() => { if (!item$.window_controller_$) onSelectField$?.(column$.item$) }}>
             <span className={styles.tableColumnHeaderText} title={column$.item$.tooltip$ || undefined} data-has-sort-indicator={sort$ ? "" : undefined}>{title$}</span>
             {sortable$ && item$.sort_by_column_$ && <button type="button" draggable={false}
                 ref={element$=>{
@@ -426,7 +443,7 @@ function TreeColumnHeader$<R extends object>({column$, item$}: {column$: TreeCol
             <span className={styles.tableColumnHeaderText} title={column$.item$.tooltip$ || undefined}>{treeColumnTitle$(column$.item$)}</span>
         </div>}
         {!inCell$ && <div className={styles.tableColumnChildren}>
-            {column$.children$.map(child$ => <TreeColumnHeader$ key={child$.item$.name$} column$={child$} item$={item$}/>)}
+            {column$.children$.map(child$ => <TreeColumnHeader$ key={child$.item$.name$} column$={child$} item$={item$} onSelectField$={onSelectField$}/>)}
         </div>}
     </div>
 }
@@ -475,7 +492,80 @@ export class TreeTableState<R extends object = any> {
     rowTools$ = false
     private lastSelection$?: readonly FormRowKey$[]
     private lastEnabled$?: boolean | null
+    private lastCurrentItem$?: sys_ui_f_field
     contextField$?: sys_ui_f_field
+    setContextField$(field$: sys_ui_f_field | undefined) {
+        const previous$ = this.item$?.window_controller_$ ? undefined : this.activeSortField$()?.item$
+        this.contextField$ = field$
+        if (this.item$ && !this.item$.window_controller_$ && this.activeSortField$()?.item$ !== previous$) {
+            notifyAutoCommandSource$(this.item$)
+        }
+    }
+    private rowValueType$(): Md_root | undefined {
+        return this.item$?.attributes$?.data_path$?.value_type$ ??
+            (this.data_path$?.firstRow as (Row<R> & {metadata_$?: Md_root}) | undefined)?.metadata_$
+    }
+    private isFieldSortable$(field$: TreeColumnFieldNode<R>): boolean {
+        return isInMemoryColumnSortable$(field$, this.rowValueType$(), this.isLockedCheckBoxItem$(field$.item$))
+    }
+    activeSortField$(): TreeColumnFieldNode<R> | undefined {
+        if (!this.item$ || this.item$.window_controller_$) return
+        const fields$ = this.column_plan$.fields$
+        if (!fields$.length) return
+        if (this.contextField$) {
+            const matched$ = fields$.find(field$ => field$.item$ === this.contextField$)
+            if (matched$) return matched$
+        }
+        if (this.item$.current_item$) {
+            const matched$ = fields$.find(field$ => field$.item$ === this.item$.current_item$)
+            if (matched$) return matched$
+        }
+        return fields$.find(field$ => this.isFieldSortable$(field$)) ?? fields$[0]
+    }
+    hasSortableColumns$ = (): boolean => {
+        if (!this.item$ || this.item$.window_controller_$ || !this.data_path$?.editable_$) return false
+        if (this.column_plan$.automatic$) return true
+        return this.column_plan$.fields$.some(field$ => this.isFieldSortable$(field$))
+    }
+    canSortCurrentColumn$ = (): boolean => {
+        if (!this.hasSortableColumns$()) return false
+        if (this.column_plan$.automatic$) return true
+        const field$ = this.activeSortField$()
+        return !!field$ && this.isFieldSortable$(field$)
+    }
+    sortColumnTitle$ = (): string | undefined => {
+        if (!this.item$ || this.item$.window_controller_$ || this.column_plan$.automatic$) return
+        const field$ = this.activeSortField$()
+        return field$ ? treeColumnTitle$(field$.item$) : undefined
+    }
+    sortByCurrentColumn$ = async (direction$: "asc" | "desc", recursive$: boolean): Promise<boolean> => {
+        const item$ = this.item$
+        if (!item$ || item$.window_controller_$ || this.modalEdit$ || item$.enabled$ === false ||
+            item$.change_row_order$ === false || item$.choice_mode$ || this.form$.parameters$.choice_mode$ ||
+            this.form$.parameters$.check_mode$ || item$.attributes$?.data_path$?.frozen$ === true) return false
+        if (this.form$.item_stored_data_$(item$) && (item$.rows_read_only_$ || this.form$.Form$.read_only$ || this.form$.parameters$.read_only$)) return false
+        if (this.inline$.session$ && !await this.inline$.finish$(false)) return false
+        if (!this.canSortCurrentColumn$()) return false
+        const field$ = this.column_plan$.automatic$ ? undefined : this.activeSortField$()
+        if (!this.column_plan$.automatic$ && (!field$ || !this.isFieldSortable$(field$))) return false
+        const comparator$ = createInMemoryRowComparator$(this.form$, field$, this.rowValueType$(), direction$)
+        const targetRows$ = recursive$ ? this.data_path$ : (this.currentRow$?.parentRow?.children ?? this.data_path$)
+        const changed$ = targetRows$.sort(comparator$, recursive$)
+        if (!changed$) return false
+        this.renderedRows$.clear()
+        this.propsUpdated$ = true
+        if (this.currentRow$) this.currentMakeVisible$ = 1
+        this.form$.notify_interactive_change_$(item$)
+        item$.on_change$?.({item$})
+        this.rerenderTable$()
+        this.rerenderBody$()
+        invalidateUI()
+        return true
+    }
+    sort_ascending_$ = () => this.sortByCurrentColumn$("asc", false)
+    sort_descending_$ = () => this.sortByCurrentColumn$("desc", false)
+    sort_recursive_ascending_$ = () => this.sortByCurrentColumn$("asc", true)
+    sort_recursive_descending_$ = () => this.sortByCurrentColumn$("desc", true)
     showMenu$!: (menu$: TableMenu$) => void
     filterColumn$(row$: Row<R>, preferred$?: sys_ui_f_field) {
         const filters$ = this.item$.quick_filter_commands_$
@@ -722,7 +812,7 @@ export class TreeTableState<R extends object = any> {
         title$: "Reset settings",
         only_in_all_actions$: true,
     })
-    browser_column_defaults$ = new Map<object, {readonly order$: number; readonly visible$: boolean | null}>()
+    browser_column_defaults$ = new Map<object, {readonly order$: number; visible$: boolean | null; applied$: boolean | null; override$?: boolean}>()
     browser_default_query_settings$?: {appearance$?: BrowserListQueryOverride$; filter$?: BrowserListQueryOverride$; order$?: BrowserListQueryOverride$; group$?: BrowserListGroupingState$}
     column_drag_item$?: (sys_ui_f_field | sys_ui_f_group_columns) & RuntimeItem<any>
     column_resize_gesture$?: {
@@ -774,8 +864,10 @@ export class TreeTableState<R extends object = any> {
         this.browser_settings_generation$ = 0
         this.browser_settings_payload$ = {version$: 1}
         this.browser_column_defaults$.clear()
-        treeColumnDeclaredItems$(this.item$).forEach((column$, index$) =>
-            this.browser_column_defaults$.set(column$, {order$: index$, visible$: column$.visible$ ?? null}))
+        treeColumnDeclaredItems$(this.item$).forEach((column$, index$) => {
+            const visible$ = column$.visible$ ?? null
+            this.browser_column_defaults$.set(column$, {order$: index$, visible$, applied$: visible$})
+        })
         this.browser_default_query_settings$ = this.item$.browser_query_settings_$?.()
         this.item$.get_list_settings_auto_commands_$ = (): Record<string, sys_ui_form_command> =>
             address$ || this.browser_settings_reset_command_$.action$ ? {reset_settings$: this.browser_settings_reset_command_$} : {}
@@ -811,17 +903,29 @@ export class TreeTableState<R extends object = any> {
         }
     }
 
+    private syncProgrammaticColumnVisibility$() {
+        for (const column$ of treeColumnDeclaredItems$(this.item$)) {
+            const state$ = this.browser_column_defaults$.get(column$)
+            const current$ = column$.visible$ ?? null
+            if (!state$ || current$ === state$.applied$) continue
+            state$.visible$ = state$.applied$ = current$
+            state$.override$ = undefined
+        }
+    }
+
     reconcileBrowserColumns$() {
+        this.syncProgrammaticColumnVisibility$()
         const columns$ = treeColumnDeclaredItems$(this.item$)
         const current$ = new Set<object>(columns$)
         let order$ = 0
-        for (const [column$, defaults$] of this.browser_column_defaults$) {
-            if (current$.has(column$)) order$ = Math.max(order$, defaults$.order$ + 1)
+        for (const [column$, state$] of this.browser_column_defaults$) {
+            if (current$.has(column$)) order$ = Math.max(order$, state$.order$ + 1)
             else this.browser_column_defaults$.delete(column$)
         }
         for (const column$ of columns$) {
             if (!this.browser_column_defaults$.has(column$)) {
-                this.browser_column_defaults$.set(column$, {order$: order$++, visible$: column$.visible$ ?? null})
+                const visible$ = column$.visible$ ?? null
+                this.browser_column_defaults$.set(column$, {order$: order$++, visible$, applied$: visible$})
             }
         }
         this.applyBrowserColumnSettingsPayload$(this.browser_settings_payload$)
@@ -833,8 +937,13 @@ export class TreeTableState<R extends object = any> {
         const columnByIdentity$ = new Map([...identityByColumn$].map(([column$, identity$]) => [identity$, column$] as const))
         const hidden$ = new Set(payload$.hidden_columns$ ?? [])
         const shown$ = new Set(payload$.shown_columns$ ?? [])
-        for (const [column$, identity$] of identityByColumn$) column$.visible$ = shown$.has(identity$) ? true : hidden$.has(identity$) ? false :
-            this.browser_column_defaults$.get(column$)?.visible$ ?? null
+        for (const [column$, identity$] of identityByColumn$) {
+            const state$ = this.browser_column_defaults$.get(column$)
+            const override$ = shown$.has(identity$) ? true : hidden$.has(identity$) ? false : undefined
+            const effective$ = override$ ?? state$?.visible$ ?? null
+            if (state$) { state$.override$ = override$; state$.applied$ = effective$ }
+            column$.visible$ = effective$
+        }
         if (payload$.column_order$) {
             const order$ = payload$.column_order$.flatMap(identity$ => columnByIdentity$.has(identity$) ? [columnByIdentity$.get(identity$)!] : [])
             for (const column$ of treeColumnDeclaredItems$(this.item$)) if (!order$.includes(column$)) order$.push(column$)
@@ -847,6 +956,7 @@ export class TreeTableState<R extends object = any> {
     }
 
     currentBrowserSettingsPayload$(): BrowserListSettingsPayload$ {
+        this.syncProgrammaticColumnVisibility$()
         const identityByColumn$ = this.columnIdentityMap$()
         const order$ = treeColumnDeclaredItems$(this.item$).flatMap(column$ => {
             const identity$ = identityByColumn$.get(column$)
@@ -856,10 +966,14 @@ export class TreeTableState<R extends object = any> {
             .sort(([left$], [right$]) => (this.browser_column_defaults$.get(left$)?.order$ ?? 0) -
                 (this.browser_column_defaults$.get(right$)?.order$ ?? 0))
             .map(([, identity$]) => identity$)
-        const hidden$ = [...identityByColumn$].flatMap(([column$, identity$]) =>
-            column$.visible$ === false && this.browser_column_defaults$.get(column$)?.visible$ !== false ? [identity$] : [])
-        const shown$ = [...identityByColumn$].flatMap(([column$, identity$]) =>
-            column$.visible$ !== false && this.browser_column_defaults$.get(column$)?.visible$ === false ? [identity$] : [])
+        const hidden$ = [...identityByColumn$].flatMap(([column$, identity$]) => {
+            const s$ = this.browser_column_defaults$.get(column$)
+            return s$?.override$ === false && s$.visible$ !== false ? [identity$] : []
+        })
+        const shown$ = [...identityByColumn$].flatMap(([column$, identity$]) => {
+            const s$ = this.browser_column_defaults$.get(column$)
+            return s$?.override$ === true && s$.visible$ === false ? [identity$] : []
+        })
         if (this.item$.preserve_unavailable_browser_columns_$) {
             const known$ = new Set(identityByColumn$.values())
             const previous$ = this.browser_settings_payload$
@@ -925,6 +1039,7 @@ export class TreeTableState<R extends object = any> {
     notifyBrowserSettingsUi$() {
         this.syncBrowserSettingsResetCommand$()
         this.item$.update_$()
+        notifyAutoCommandSource$(this.item$)
         invalidateUI()
     }
 
@@ -953,10 +1068,12 @@ export class TreeTableState<R extends object = any> {
     }
 
     private async applyBrowserDefaults$() {
-        for (const [column$, defaults$] of this.browser_column_defaults$) {
+        this.syncProgrammaticColumnVisibility$()
+        for (const [column$, state$] of this.browser_column_defaults$) {
             const item$ = column$ as (sys_ui_f_field | sys_ui_f_group_columns) & RuntimeItem<any>
-            item$.item_order_$ = defaults$.order$
-            item$.visible$ = defaults$.visible$
+            item$.item_order_$ = state$.order$
+            item$.visible$ = state$.applied$ = state$.visible$
+            state$.override$ = undefined
         }
         this.column_resize_offsets$.clear()
         this.browser_settings_payload$ = {version$: 1}
@@ -970,6 +1087,7 @@ export class TreeTableState<R extends object = any> {
     }
 
     browserSettingsCommandGroups$() {
+        this.syncProgrammaticColumnVisibility$()
         const identityByColumn$ = this.columnIdentityMap$()
         const columns$ = treeColumnDeclaredItems$(this.item$).filter(column$ => identityByColumn$.has(column$))
         if (!columns$.length) return []
@@ -981,8 +1099,15 @@ export class TreeTableState<R extends object = any> {
                 checked$: column$.visible$ !== false,
                 disabled$: column$.visible$ !== false && visibleCount$ <= 1,
                 command$: sys_ui_form_command.adjust_value$({title$: treeColumnTitle$(column$), action$: async () => {
+                    this.syncProgrammaticColumnVisibility$()
                     if (column$.visible$ !== false && columns$.filter(candidate$ => candidate$.visible$ !== false).length <= 1) return
-                    column$.visible$ = column$.visible$ === false ? true : false
+                    const nextVisible$ = column$.visible$ === false
+                    const state$ = this.browser_column_defaults$.get(column$)
+                    const defaultVisible$ = state$?.visible$ ?? null
+                    const override$ = (nextVisible$ === false) === (defaultVisible$ === false) ? undefined : nextVisible$
+                    const appliedVisible$ = override$ ?? defaultVisible$
+                    if (state$) { state$.override$ = override$; state$.applied$ = appliedVisible$ }
+                    column$.visible$ = appliedVisible$
                     this.persistBrowserSettings$()
                     this.column_width_policy_key$ = ""
                     this.rerenderTable$()
@@ -990,17 +1115,18 @@ export class TreeTableState<R extends object = any> {
                 }}),
             }
         })
-        const order$ = columns$.flatMap((column$, index$) => {
+        const orderColumns$ = columns$.filter(column$ => !this.isLockedCheckBoxItem$(column$))
+        const order$ = orderColumns$.flatMap((column$, index$) => {
             const identity$ = identityByColumn$.get(column$)!
             const move$ = (delta$: number) => {
-                const current$ = treeColumnDeclaredItems$(this.item$)
+                const current$ = treeColumnDeclaredItems$(this.item$).filter(candidate$ => !this.isLockedCheckBoxItem$(candidate$))
                 const from$ = current$.indexOf(column$), to$ = from$ + delta$
                 if (from$ < 0 || to$ < 0 || to$ >= current$.length) return
                 this.moveColumnRelative$(column$, current$[to$], delta$ > 0)
             }
             return [{key$: `left:${identity$}`, disabled$: index$ === 0,
                 command$: sys_ui_form_command.adjust_value$({title$: `Move ${treeColumnTitle$(column$)} left`, action$: () => move$(-1)})},
-            {key$: `right:${identity$}`, disabled$: index$ === columns$.length - 1,
+            {key$: `right:${identity$}`, disabled$: index$ === orderColumns$.length - 1,
                 command$: sys_ui_form_command.adjust_value$({title$: `Move ${treeColumnTitle$(column$)} right`, action$: () => move$(1)})}]
         })
         return [{key$: "browser-column-visibility", title$: "Columns", options$: visibility$},
@@ -1033,14 +1159,25 @@ export class TreeTableState<R extends object = any> {
         return matches$.length === 1 ? matches$[0][0] : undefined
     }
 
-    private adjustableColumn$(column$: TreeColumnNode<R>) {
+    private isLockedCheckBoxItem$(item$: (sys_ui_f_field | sys_ui_f_group_columns) & RuntimeItem<any>) {
+        return this.selection$.reusedCheck$?.item$ === item$ ||
+            isSubtype$(item$.metadata_$, sys_ui_f_field_check_box) && (item$ as unknown as sys_ui_f_field_check_box).show_in_header$ === false
+    }
+
+    private resizableColumn$(column$: TreeColumnNode<R>) {
         return this.column_plan$.columns$.length > 1 && !(column$.type$ === "field" && column$.check_box$)
+    }
+
+    private reorderableColumn$(column$: TreeColumnNode<R>) {
+        if (column$.type$ === "field" && this.isLockedCheckBoxItem$(column$.item$)) return false
+        return this.column_plan$.columns$.filter(candidate$ =>
+            !(candidate$.type$ === "field" && this.isLockedCheckBoxItem$(candidate$.item$))).length > 1
     }
 
     startColumnDrag$(column$: TreeColumnNode<R>, event$: React.DragEvent<HTMLTableCellElement>) {
         const item$ = this.declaredColumnForNode$(column$)
         const identity$ = item$ && this.columnIdentityMap$().get(item$)
-        if (!this.adjustableColumn$(column$) || !item$ || !identity$) {
+        if (!this.reorderableColumn$(column$) || !item$ || !identity$) {
             event$.preventDefault()
             return
         }
@@ -1051,7 +1188,7 @@ export class TreeTableState<R extends object = any> {
 
     allowColumnDrop$(column$: TreeColumnNode<R>, event$: React.DragEvent<HTMLTableCellElement>) {
         const target$ = this.declaredColumnForNode$(column$)
-        if (!this.adjustableColumn$(column$) || !target$ || !this.column_drag_item$ || this.column_drag_item$ === target$) return
+        if (!this.reorderableColumn$(column$) || !target$ || !this.column_drag_item$ || this.column_drag_item$ === target$) return
         event$.preventDefault()
         event$.dataTransfer.dropEffect = "move"
     }
@@ -1060,7 +1197,7 @@ export class TreeTableState<R extends object = any> {
         const source$ = this.column_drag_item$
         this.column_drag_item$ = undefined
         const target$ = this.declaredColumnForNode$(column$)
-        if (!this.adjustableColumn$(column$) || !source$ || !target$ || source$ === target$) return
+        if (!this.reorderableColumn$(column$) || !source$ || !target$ || source$ === target$) return
         event$.preventDefault()
         const bounds$ = event$.currentTarget.getBoundingClientRect()
         this.moveColumnRelative$(source$, target$, event$.clientX >= bounds$.left + bounds$.width / 2)
@@ -1095,9 +1232,10 @@ export class TreeTableState<R extends object = any> {
         const previousRow$ = this.currentRow$
         const object$ = row$ as Row<R> & md_object
         const resolutionRoot$ = (object$[STORE_PATH] as {type_resolution_root$?: Md_root}).type_resolution_root$
-        const copy$ = (object$.metadata_$.adjust_value$ as (json$: unknown, root$?: Md_root) => R & md_object)(this.rowObjectJson$(object$), resolutionRoot$)
         let editorModified$ = false
-        const objectPropertiesForm$ = this.form$.layout_states_$?.manager$?.form_class_$?.standard_forms_$?.sys_ui_memory_object_properties
+        const objectPropertiesForm$ = (object$.metadata_$?.prototype instanceof md_memory_object
+            ? (object$.metadata_$ as Md_memory_object).main_object_form$
+            : undefined) ?? this.form$.layout_states_$?.manager$?.form_class_$?.standard_forms_$?.sys_ui_memory_object_properties
         if (!objectPropertiesForm$) throw new Error("Memory object properties form is unavailable")
         const session$: NonNullable<TreeTableState<R>["modalEdit$"]> = {}
         this.modalEdit$ = session$
@@ -1106,14 +1244,16 @@ export class TreeTableState<R extends object = any> {
             item$.on_before_edit_end$?.(event$)
             return !event$.cancel$
         }
-        if (newRow$) {
-            this.activateRow$(row$)
-            item$.on_activate_row$?.({item$})
-            this.form$.notify_interactive_change_$(item$)
-            item$.on_change$?.({item$})
-        }
-        item$.on_start_edit$?.({item$, new_row$: newRow$, clone$})
         try {
+            if (newRow$) {
+                this.activateRow$(row$)
+                item$.on_activate_row$?.({item$})
+                this.form$.notify_interactive_change_$(item$)
+                item$.on_change$?.({item$})
+            }
+            item$.on_start_edit$?.({item$, new_row$: newRow$, clone$})
+            if (!this.data_path$.contains_current_row$(row$)) return
+            const copy$ = (object$.metadata_$.adjust_value$ as (json$: unknown, root$?: Md_root) => R & md_object)(this.rowObjectJson$(object$), resolutionRoot$)
             const result$: unknown = await objectPropertiesForm$.open_$({
                 main$: copy$,
                 embedded_object_$: true,
@@ -1164,6 +1304,9 @@ export class TreeTableState<R extends object = any> {
             const resultJson$ = result$.toJSON() as Record<string, unknown>
             for (const key$ of new Set([...Object.keys(previousJson$), ...Object.keys(resultJson$)])) {
                 object$.set(key$, resultJson$[key$])
+                if (previousJson$[key$] !== resultJson$[key$]) {
+                    this.form$.clear_fill_check_messages_for_table_cell_$(item$, row$, key$)
+                }
             }
             this.form$.notify_interactive_change_$(item$, editorModified$)
             if (editorModified$) item$.on_change$?.({item$})
@@ -1230,9 +1373,63 @@ export class TreeTableState<R extends object = any> {
         const nextRow$ = row$.nextRow ?? row$.prevRow ?? row$.parentRow
         if (!this.activateRow$(nextRow$)) return
         row$.delete()
+        this.form$.prune_deleted_table_fill_check_messages_$(this.item$)
         this.form$.notify_interactive_change_$(this.item$)
         this.item$.on_after_delete_row$?.({item$: this.item$})
         this.item$.on_change$?.({item$: this.item$})
+    }
+
+    focusFillCheckCellBound$ = (row$: Row<R>, column$?: sys_ui_f_field, fieldName$?: string) => this.focusFillCheckCell$(row$, column$, fieldName$)
+
+    focusFillCheckCell$(row$: Row<R>, column$?: sys_ui_f_field, fieldName$?: string): boolean {
+        if (this.data_path$.getById(row$.id) !== row$) return false
+        this.form$.reveal_item_pages_$(this.item$)
+        this.form$.set_active_item_$(this.item$)
+        this.openAllParents$(row$)
+        if (this.item$.search_query$ && !this.inSearchResult$(row$)) this.item$.search_query$ = ""
+        // Find the matching VISIBLE column only — never unhide columns with visible$ === false!
+        const visibleField$ = this.column_plan$.fields$.find(candidate$ => {
+            if (column$ && candidate$.item$ === column$) return true
+            if (!fieldName$) return false
+            const path$ = proxyPath$(candidate$.path$)
+            return path$?.length === 2 && path$[0] in {row$: 1} && path$[1] === fieldName$
+        })
+        if (visibleField$ && this.inline$.eligible$(row$, visibleField$)) {
+            this.currentMakeVisible$ = 1
+            void this.inline$.select$(row$, visibleField$, true).then(ok$ => {
+                if (!ok$) return
+                this.currentMakeVisible$ = 1
+                this.renderedRows$.delete(row$.id)
+                this.rerenderBody$()
+                requestAnimationFrame(() => {
+                    if (this.inline$.session$?.row$ !== row$ || this.inline$.session$?.field$.item$ !== visibleField$.item$) return
+                    this.interaction_registration_$?.cell_element_$(row$, visibleField$.item$)?.scrollIntoView({block: "nearest", inline: "nearest"})
+                    this.inline$.session$.control$?.focus_$?.()
+                })
+            })
+            return true
+        }
+        const finishAndFocus$ = () => {
+            if (!this.activateRow$(row$)) return
+            this.currentMakeVisible$ = 1
+            this.item$.on_activate_row$?.({item$: this.item$})
+            if (visibleField$) {
+                this.item$.current_item$ = visibleField$.item$
+                this.setContextField$(visibleField$.item$)
+            }
+            this.renderedRows$.delete(row$.id)
+            this.rerenderBody$()
+            requestAnimationFrame(() => {
+                if (visibleField$) {
+                    const cellElement$ = this.interaction_registration_$?.cell_element_$(row$, visibleField$.item$)
+                    cellElement$?.scrollIntoView({block: "nearest", inline: "nearest"})
+                }
+                this.tableRef$.current?.focus({preventScroll: true})
+            })
+        }
+        if (this.inline$.session$) void this.inline$.finish$(false, true).then(ok$ => { if (ok$) finishAndFocus$() })
+        else finishAndFocus$()
+        return true
     }
 
     edit_row_$ = () => {
@@ -1513,9 +1710,13 @@ export class TreeTableState<R extends object = any> {
         const authored$ = t.permittedOptions$(item.authored_table_commands_$())
         t.selection$.configure$(authored$.some(o$ => o$.command$.parameter_usage_mode$ === sys_command_parameter_usage_mode.multi_row$))
         t.initializeBrowserSettings$()
+        t.syncProgrammaticColumnVisibility$()
         const nextColumnPlan$ = compileTreeColumnPlan$(item)
         const replaced$ = !!t.data_path$ && t.data_path$ !== dataPath
-        useLayoutEffect(() => t.selection$.reconcileLocal$(replaced$), [dataPath, treeRowsVersion, t.form$.parameters$.check_mode$ ? treeVersion : 0, t.selection$.enabled$])
+        useLayoutEffect(() => {
+            t.selection$.reconcileLocal$(replaced$)
+            t.form$.prune_deleted_table_fill_check_messages_$(item)
+        }, [dataPath, treeRowsVersion, t.form$.parameters$.check_mode$ ? treeVersion : 0, t.selection$.enabled$])
         const rowEntry$ = t.inline$.configured$(dataPath, nextColumnPlan$)
         // Taxi reserves one full single-line editor before the user activates a cell.
         const minRowHeight = rowEntry$ ? Math.round(29 * effectiveFormScalePercent$(item.form$.Form$.scale$) / 100) : 15
@@ -1524,7 +1725,16 @@ export class TreeTableState<R extends object = any> {
 
         ;(t as any).rerenderTable_$ = useState(0)[1]
         const visible$ = item.visible$ !== false
-        useLayoutEffect(() => item.browser_settings_ready_$?.(), [item])
+        useLayoutEffect(() => {
+            item.browser_settings_ready_$?.()
+            notifyAutoCommandSource$(item)
+            if (!visible$) return
+            item.focus_fill_check_cell_$ = t.focusFillCheckCellBound$
+            t.form$.consume_pending_fill_check_table_focus_$(item)
+            return () => {
+                if (item.focus_fill_check_cell_$ === t.focusFillCheckCellBound$) delete item.focus_fill_check_cell_$
+            }
+        }, [item, visible$])
         useLayoutEffect(() => {
             const container = t.containerRef$.current
             if (!container) return
@@ -1635,8 +1845,27 @@ export class TreeTableState<R extends object = any> {
         }
         item.editing_$ = () => !!(t.inline$.session$ || t.modalEdit$)
         item.end_edit_row_$ = cancel$ => t.modalEdit$ ? t.modalEdit$.finish_$?.(cancel$) ?? Promise.resolve(false) : t.inline$.finish$(cancel$)
+        item.invalidate_fill_check_marks_$ = () => { t.renderedRows$.clear(); t.rerenderBody$() }
         item.dispatch_table_shortcut_$ = t.dispatchShortcut$
         item.add_row_$ = t.add_row_$
+        if (item.current_item$ !== t.lastCurrentItem$) {
+            t.lastCurrentItem$ = item.current_item$
+            if (item.current_item$) t.contextField$ = item.current_item$
+        }
+        if (!item.window_controller_$) {
+            item.sort_ascending_$ = t.sort_ascending_$
+            item.sort_descending_$ = t.sort_descending_$
+            item.sort_recursive_ascending_$ = t.sort_recursive_ascending_$
+            item.sort_recursive_descending_$ = t.sort_recursive_descending_$
+            item.has_sortable_columns_$ = t.hasSortableColumns$
+            item.can_sort_current_column_$ = t.canSortCurrentColumn$
+            item.sort_column_title_$ = t.sortColumnTitle$
+        }
+        const sortStateKey$ = item.window_controller_$ ? "" :
+            `${t.hasSortableColumns$()}:${t.canSortCurrentColumn$()}:${t.sortColumnTitle$() ?? ""}`
+        useLayoutEffect(() => {
+            if (sortStateKey$) notifyAutoCommandSource$(item)
+        }, [item, sortStateKey$])
         if (t.currentRow$) {
             item.add_sub_row_$ = t.add_sub_row_$
             item.delete_row_$ = t.delete_row_$
@@ -2003,13 +2232,13 @@ export class TreeTableState<R extends object = any> {
             className={this.selection$.reusedCheck$ === column$ ? styles.selectionCell : undefined}
             data-column-id={__IS_DEV__ ? column$.item$.name$ : undefined}
             aria-label={column$.type$ === "field" && column$.check_box$ && column$.item$.show_in_header$ === false ? "Selected" : undefined}
-            draggable={this.adjustableColumn$(column$) && !!this.declaredColumnForNode$(column$)}
+            draggable={this.reorderableColumn$(column$) && !!this.declaredColumnForNode$(column$)}
             onDragStart={event$ => this.startColumnDrag$(column$, event$)}
             onDragOver={event$ => this.allowColumnDrop$(column$, event$)}
             onDrop={event$ => this.dropColumn$(column$, event$)}
             onDragEnd={() => this.column_drag_item$ = undefined}>
-            {this.selection$.reusedCheck$ === column$ ? <SelectRowsHeader$ table$={this}/> : <TreeColumnHeader$ column$={column$} item$={this.item$}/>}
-            {this.adjustableColumn$(column$) && <span className={styles.tableColumnResizeHandle}
+            {this.selection$.reusedCheck$ === column$ ? <SelectRowsHeader$ table$={this}/> : <TreeColumnHeader$ column$={column$} item$={this.item$} onSelectField$={field$ => this.setContextField$(field$)}/>}
+            {this.resizableColumn$(column$) && <span className={styles.tableColumnResizeHandle}
                 draggable={false}
                 role="separator" aria-orientation="vertical" aria-label={`Resize ${treeColumnTitle$(column$.item$)}`}
                 data-column-resize={__IS_DEV__ ? column$.item$.name$ : undefined}
@@ -2111,6 +2340,9 @@ export class TreeTableState<R extends object = any> {
 
         ;(t as any).rerenderBody_$ = useState(0)[1]
         useEffect(() => () => (t as any).rerenderBody_$ = undefined, [])
+        useLayoutEffect(() => {
+            t.form$?.prune_deleted_table_fill_check_messages_$(t.item$)
+        }, [t.data_path$, t.data_path$?.rVer])
 
         const {
             containerRef$,
@@ -2207,7 +2439,10 @@ export class TreeTableState<R extends object = any> {
             if (doRerender || currentRow$ && bodyHeight$ <= 0 && nextBodyHeight$ > 0) rerenderBody$()
         }, [doRerender, currentRow$, bodyHeight$])
         useLayoutEffect(() => {
-            if (scrollTopToSet$ !== undefined) containerRef$.current!.scrollTop = scrollTopToSet$
+            if (scrollTopToSet$ !== undefined) {
+                containerRef$.current!.scrollTop = scrollTopToSet$
+                if (currentRow$ && t.inline$.session$?.row$ === currentRow$) t.inline$.session$?.control$?.focus_$?.()
+            }
             if (containerRef$.current) t.updateViewport$(containerRef$.current.scrollTop / fixed_row_height$, bodyHeight$ / fixed_row_height$, t.totalRows$)
         })
 
@@ -2450,6 +2685,7 @@ function TreeTableRow<R extends object>({tableState$, row$, index$}: {tableState
                     ? numericValue$ === 0 ? 1 : numericValue$ === 1 ? 2 : 0
                     : threeState$ ? value$ == null ? true : value$ === true ? false : null
                         : value$ !== true
+                form$.clear_fill_check_messages_for_table_cell_$(item$, row$, checkField$)
                 form$.notify_interactive_change_$(checkField$)
                 checkField$.on_change$?.({item$: checkField$})
                 if (configured$ && inline$.session$?.row$ === row$) {
@@ -2523,34 +2759,44 @@ function TreeTableRow<R extends object>({tableState$, row$, index$}: {tableState
         const value$ = fieldValues$.get(field$)
         return field$.item$.mark_negatives$ && typeof value$ === "number" && value$ < 0 ? "1" : undefined
     }
+    const fieldInvalid$ = (field$: TreeColumnFieldNode<R>) => {
+        const path$ = proxyPath$(field$.path$)
+        const rowFieldName$ = path$?.length === 2 && path$[0] in {row$: 1} ? path$[1] : undefined
+        return form$.has_active_table_cell_error_$(item$, row$, field$.item$, rowFieldName$)
+    }
     const renderColumn$ = (column$: TreeColumnNode<R>): ReactNode => {
-        if (column$.type$ === "field") return <div ref={appearanceRef$(column$)} data-negative={negative$(column$)} style={columnPartStyle$(column$)}
-            onPointerDown={() => {tableState$.contextField$ = column$.item$}}
-            onContextMenu={e$ => {if (tableState$.openRowMenu$(row$, column$.item$, e$.currentTarget, {x: e$.clientX, y: e$.clientY})) {e$.preventDefault(); e$.stopPropagation()}}}
-            data-editing-cell={tableState$.inline$.session$?.row$ === row$ && tableState$.inline$.session$?.field$.item$ === column$.item$ || undefined}
-            data-current-cell={currentRow$ === row$ && item$.current_item$ === column$.item$ || undefined}
-            onClick={event$ => {
-                if (event$.ctrlKey || event$.metaKey || !tableState$.inline$.configured$() || column$.custom_cell$) return
-                event$.stopPropagation()
-                void tableState$.inline$.select$(row$, column$)
-            }}
-            onDoubleClick={event$ => {
-                if (!tableState$.inline$.eligible$(row$, column$)) return
-                event$.stopPropagation()
-                void tableState$.inline$.select$(row$, column$, true)
-            }} className={`${styles.tableColumnPart} ${compactCheckClass$(column$)} ${alignmentStyles[fieldValueAlignment$(column$, fieldValues$.get(column$), fieldAppearance$.get(column$)?.default_alignment$)] ?? ""} ${column$.item$.class_name$ || ""}`}>
-            {!column$.check_box$ && tableState$.inline$.session$?.row$ === row$ && tableState$.inline$.session$?.field$.item$ === column$.item$
-                ? <InlineCell$ key={column$.item$.name$} edit$={tableState$.inline$} session$={tableState$.inline$.session$}/>
-                : column$.check_box$ && !column$.custom_cell$ ? renderField$(column$) : <div className={styles.tableColumnValue}>{renderField$(column$)}</div>}
-        </div>
+        if (column$.type$ === "field") {
+            const cellInvalid$ = fieldInvalid$(column$)
+            return <div ref={appearanceRef$(column$)} data-negative={negative$(column$)} data-invalid-cell={cellInvalid$ ? "1" : undefined} aria-invalid={cellInvalid$ || undefined} style={columnPartStyle$(column$)}
+                onPointerDown={() => {tableState$.setContextField$(column$.item$)}}
+                onContextMenu={e$ => {if (tableState$.openRowMenu$(row$, column$.item$, e$.currentTarget, {x: e$.clientX, y: e$.clientY})) {e$.preventDefault(); e$.stopPropagation()}}}
+                data-editing-cell={tableState$.inline$.session$?.row$ === row$ && tableState$.inline$.session$?.field$.item$ === column$.item$ || undefined}
+                data-current-cell={currentRow$ === row$ && item$.current_item$ === column$.item$ || undefined}
+                onClick={event$ => {
+                    if (event$.ctrlKey || event$.metaKey || !tableState$.inline$.configured$() || column$.custom_cell$) return
+                    event$.stopPropagation()
+                    void tableState$.inline$.select$(row$, column$)
+                }}
+                onDoubleClick={event$ => {
+                    if (!tableState$.inline$.eligible$(row$, column$)) return
+                    event$.stopPropagation()
+                    void tableState$.inline$.select$(row$, column$, true)
+                }} className={`${styles.tableColumnPart} ${compactCheckClass$(column$)} ${alignmentStyles[fieldValueAlignment$(column$, fieldValues$.get(column$), fieldAppearance$.get(column$)?.default_alignment$)] ?? ""} ${column$.item$.class_name$ || ""}`}>
+                {!column$.check_box$ && tableState$.inline$.session$?.row$ === row$ && tableState$.inline$.session$?.field$.item$ === column$.item$
+                    ? <InlineCell$ key={column$.item$.name$} edit$={tableState$.inline$} session$={tableState$.inline$.session$}/>
+                    : column$.check_box$ && !column$.custom_cell$ ? renderField$(column$) : <div className={styles.tableColumnValue}>{renderField$(column$)}</div>}
+            </div>
+        }
         const layoutName$ = treeColumnLayoutName$(column$)
         const inCell$ = column$.mode$ !== ui_enum_columns_group.horizontal$ && column$.mode$ !== ui_enum_columns_group.vertical$
         if (inCell$) {
+            const groupInvalid$ = column$.fields$.some(fieldInvalid$)
             const values$ = column$.fields$
                 .map(field$ => ({field$, value$: renderField$(field$, true)}))
                 .filter(value$ => value$.value$ != null)
             return <div className={styles.tableColumnGroup} style={columnPartStyle$(column$)} data-column-layout={layoutName$}>
-                <div className={styles.tableColumnPart}>{values$.map(({field$, value$}, index$) => <span className={styles.tableColumnInline} data-negative={negative$(field$)} ref={appearanceRef$(field$)} key={field$.item$.name$}>
+                <div className={styles.tableColumnPart} data-invalid-cell={groupInvalid$ ? "1" : undefined} aria-invalid={groupInvalid$ || undefined}>{values$.map(({field$, value$}, index$) => <span className={styles.tableColumnInline} data-negative={negative$(field$)} ref={appearanceRef$(field$)} key={field$.item$.name$}
+                    onPointerDown={() => {tableState$.setContextField$(field$.item$)}}>
                     <span className={styles.tableColumnForeground}>{index$ > 0 && ", "}{value$}</span>
                 </span>)}</div>
             </div>
@@ -2566,16 +2812,18 @@ function TreeTableRow<R extends object>({tableState$, row$, index$}: {tableState
             key$: column$.item$.name$,
             content$: renderColumn$(column$),
             compact$: column$.type$ === "field" && column$.check_box$,
+            field$: column$.type$ === "field" ? column$.item$ : undefined,
         }))
         : tableState$.column_plan$.automatic$
-            ? [{key$: "auto$", content$: <div className={styles.tableColumnPart}><AutoCell row$={rowPath$} use$={use$}/></div>, compact$: false}]
+            ? [{key$: "auto$", content$: <div className={styles.tableColumnPart}><AutoCell row$={rowPath$} use$={use$}/></div>, compact$: false, field$: undefined}]
             : []
     const hierarchyCellIndex$ = Math.max(0, cells$.findIndex(cell$ => !cell$.compact$))
 
     return <tr {...rowProps}>
         {tableState$.selection$.width$ > 0 && <td {...tableState$.fixedCellProps$("selection")} className={styles.selectionCell}><RowCheck$ table$={tableState$} row$={row$} index$={index$}/></td>}
-        {cells$.map(({key$, content$, compact$}, index$) => <td key={key$} {...tableState$.fixedCellProps$(index$)} data-checkbox-column={compact$ || undefined}
+        {cells$.map(({key$, content$, compact$, field$}, index$) => <td key={key$} {...tableState$.fixedCellProps$(index$)} data-checkbox-column={compact$ || undefined}
                                                                      className={tableState$.selection$.reusedCheck$?.item$.name$ === key$ ? styles.selectionCell : undefined}
+                                                                     onPointerDown={field$ ? () => {tableState$.setContextField$(field$)} : undefined}
                                                                      onPointerEnter={updateCellOverflowTooltip$}>
             <div className={styles.tableCellContent}>
                 {hierarchyEnabled$ && index$ === hierarchyCellIndex$ && <div ref={disclosureRef$} data-hierarchy={hierarchy} onClick={e => onClickHierarchy$(row$, e)}/>}
@@ -2599,6 +2847,7 @@ function TreeRenderer<DataPath$>({item$, props$}: {
         const first$ = tableH.column_plan$.fields$[0]?.item$
         if (!tableH.currentRow$ || !first$ || item$.current_item$ || !tableH.inline$.configured$()) return
         item$.current_item$ = first$
+        tableH.setContextField$(first$)
         item$.on_activate_field$?.({item$})
         item$.on_activate_cell$?.({item$})
         item$.on_activate_row$?.({item$})

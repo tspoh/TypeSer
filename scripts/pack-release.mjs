@@ -81,6 +81,27 @@ async function packRelease() {
             }
         }
 
+        // Installed 2.0.7 registries refer to the original integration site directory.
+        // Keep its entry points and public URLs usable without forking the site sources.
+        const site = 'solutions.demo/demo_typeser/shared-ui/integration/';
+        const legacySite = 'solutions.demo/demo_typeser/integration/';
+        const compatibility = [];
+        for (const name of sources.filter(name => name.startsWith(site))) {
+            const rel = name.slice(site.length);
+            const target = legacySite + rel;
+            if (!(rel === 'index.html' || rel.startsWith('public/') || ['main.tsx', 'launcher.tsx', 'request-widget.tsx'].includes(rel))) continue;
+            assert.ok(!sources.includes(target), 'Legacy site entry already exists: ' + target);
+            await mkdir(path.dirname(path.join(stage, target)), {recursive: true});
+            if (rel.endsWith('.tsx')) {
+                const specifier = '../shared-ui/integration/' + path.posix.basename(rel, '.tsx');
+                const forward = rel === 'main.tsx' ? 'import ' : 'export * from ';
+                await writeFile(path.join(stage, target), forward + JSON.stringify(specifier) + ';\n', {flag: 'wx'});
+            } else {
+                await copyFile(path.join(stage, name), path.join(stage, target));
+            }
+            compatibility.push(target);
+        }
+
         delete manifest.private;
         delete manifest.workspaces;
         delete manifest.scripts;
@@ -92,7 +113,7 @@ async function packRelease() {
             assert.ok(!execFileSync('tar', ['-xOf', path.join(stage, filename), 'package/' + file]).includes(13), 'Expected LF in ' + file);
         assert.ok(!release.files.some(file => file.path.endsWith('.jar')), 'The platform archive must be JAR-free');
         const outputs = manifest.files.filter(name => name.startsWith('dist/'));
-        assert.deepEqual(release.files.map(file => file.path).sort(), [...sources, ...outputs].sort(),
+        assert.deepEqual(release.files.map(file => file.path).sort(), [...sources, ...outputs, ...compatibility].sort(),
             'The staged package must contain the selected sources and every declared build artifact');
         await rename(path.join(stage, filename), path.join(destination, filename));
         console.log(path.join(destination, filename) + '\n' + release.integrity);

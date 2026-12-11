@@ -103,13 +103,12 @@ const formsFile = path.join(dir,"md-forms.tsx")
 let forms = await readFile(formsFile,"utf8")
 for (const [i,role] of ["object","folder","choice","folder_choice"].entries()) {
     const id = "demo_warehouse$form_hch_" + role
-    const source = `/*<<MD*/
-import {md_form, sys_include_in_interface} from "src/platform/metadata/metadata";
+    const source = `import {md_form, sys_include_in_interface} from "src/platform/metadata/metadata";
 import type {FForm} from "src/platform/ui/contracts/types-ui";
 import type {MdModelClassSpec, SpecStatic, SpecStaticValues} from "src/platform/types/types";
 import {sys_ui_default_list, sys_ui_memory_object_properties} from "src/platform/ui/form/system-forms";
 import {app_site, demo_warehouse} from "../md";
-/*MD>>*/
+
 /*<<MD*/
 export type Form = typeof ${id}
 export class ${id} extends md_form {

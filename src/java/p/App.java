@@ -55,6 +55,11 @@ public class App {
     }
 
     public static void main(String[] args) {
+        if ("true".equals(System.getProperty("typeser.mcp.resolve"))) {
+            int code = p.root.McpResolveEntry.run(System.getProperties(), java.nio.file.Path.of(System.getProperty("user.dir")), System.out);
+            if (code != 0) System.exit(code);
+            return;
+        }
         if (databaseBootstrapEntry(args, System.getProperties(), java.nio.file.Path.of(System.getProperty("user.dir")),
                 System.in, System.out, p.root.SelectedDatabaseBootstrap::run)) return;
         if (databaseDoctorEntry(args, System.getProperties(), java.nio.file.Path.of(System.getProperty("user.dir")),

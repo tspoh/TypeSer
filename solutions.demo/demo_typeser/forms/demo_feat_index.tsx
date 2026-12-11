@@ -1,5 +1,3 @@
-// auto imports here:
-/*<<MD*/
 import {md_form, sys_include_in_interface} from "src/platform/metadata/metadata";
 import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "src/platform/types/types";
 import type {FForm, Sys_ui_event} from "src/platform/ui/contracts/types-ui";
@@ -8,12 +6,8 @@ import {Decoration} from "src/platform/ui/field/decoration/Decoration";
 import {app_manager} from "src/platform/runtime/app-manager";
 import type {Ref} from "src/platform/runtime/impl-ref";
 import {sys_ui_f_group_usual} from "src/platform/ui/model/ui-items";
-/*MD>>*/
-// custom imports here:
-
-
 import {withNavigationContext$} from "src/platform/auth/requested-user";
-import styles from "../feature-list.module.css";
+import styles from "../shared-ui/feature-list.module.css";
 
 
 // auto code here:

@@ -166,8 +166,14 @@ async function checkLocks() {
 
     const ids = (await observer.sql("SELECT a_uuid_v7(right(pg_temp.tid('rrw_document'),4)) FROM generate_series(1,4);")).split('\n');
     const [seed,a,b,writer] = ids, warehouse = 'DLK-' + seed.slice(15,28);
+    await observer.sql(`INSERT INTO rrw_document("ref$","code$","date$","version$","is_deleted$")
+        SELECT id, 74000 + ord, timestamp '2041-05-01', 1, false
+        FROM unnest(ARRAY[${ids.map(id=>`'${id}'`).join(',')}]::uuid[]) WITH ORDINALITY AS t(id, ord);`);
     const write = (id,qty) => `SELECT pg_temp.write_stock('${id}','${warehouse}',${qty},true);`;
-    cleanup.push(async () => { for (const id of [a,b,writer,seed]) await observer.sql(write(id,'NULL')); });
+    cleanup.push(async () => {
+        for (const id of [a,b,writer,seed]) await observer.sql(write(id,'NULL'));
+        await observer.sql(`DELETE FROM rrw_document WHERE "ref$" IN (${ids.map(id=>`'${id}'`).join(',')});`);
+    });
     await observer.sql(write(seed,10));
     assert.equal(await first.sql(`BEGIN; SELECT pg_temp.spend('${a}','${warehouse}');`),'spent 7');
     assert.equal(await blocked(`SELECT pg_temp.spend('${b}','${warehouse}');`),'refused 3');

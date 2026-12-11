@@ -127,18 +127,45 @@ function checkCharacteristicTypeInput$() {
     const input$ = readFileSync("src/platform/ui/field/field-input/FieldInputJSX.tsx", "utf8")
     const expression$ = /const committedText\$ = ([\s\S]+?)\r?\n\s+const displayedText\$/.exec(input$)?.[1]
     assert.ok(expression$, "Check the actual committed-text expression")
-    const render$ = new Function("committedChoice$", "listChoiceMode$", "characteristicTypes$", "committedChoiceValue$", "mask$", "item$", "referenceText$",
+    const render$ = new Function("committedChoice$", "listChoiceMode$", "characteristicTypes$", "committedChoiceValue$", "mask$", "item$", "referenceText$", "password$", "dataPathValue$",
         `return (${expression$});`)
     const allowedTypes$ = [class Quantity$ {}, class Choice$ {}]
-    assert.equal(render$(undefined, true, allowedTypes$, null), "")
-    assert.equal(render$(undefined, true, allowedTypes$, undefined), "")
-    assert.equal(render$(undefined, true, allowedTypes$, class Disallowed$ {}), "<wrong value>")
-    assert.equal(render$(undefined, true, allowedTypes$, 0), "<wrong value>")
-    assert.equal(render$({presentation$: "Quantity"}, true, allowedTypes$, allowedTypes$[0]), "Quantity")
-    assert.equal(render$(undefined, true, undefined, null), "<wrong value>")
-    assert.equal(render$(undefined, false, undefined, undefined, false, {data_path$: "Text"}), "Text")
-    assert.equal(render$(undefined, false, undefined, undefined, false, {data_path$: null}, "Reference caption"), "Reference caption")
+    assert.equal(render$(undefined, true, allowedTypes$, null, false, undefined, undefined, false, null), "")
+    assert.equal(render$(undefined, true, allowedTypes$, undefined, false, undefined, undefined, false, undefined), "")
+    assert.equal(render$(undefined, true, allowedTypes$, class Disallowed$ {}, false, undefined, undefined, false, null), "<wrong value>")
+    assert.equal(render$(undefined, true, allowedTypes$, 0, false, undefined, undefined, false, 0), "<wrong value>")
+    assert.equal(render$({presentation$: "Quantity"}, true, allowedTypes$, allowedTypes$[0], false, undefined, undefined, false, allowedTypes$[0]), "Quantity")
+    assert.equal(render$(undefined, true, undefined, null, false, undefined, undefined, false, null), "<wrong value>")
+    assert.equal(render$(undefined, false, undefined, undefined, false, {data_path$: "Text"}, undefined, false, "Text"), "Text")
+    assert.equal(render$(undefined, false, undefined, undefined, false, {data_path$: null}, "Reference caption", false, null), "Reference caption")
     console.log("PASS: an unset characteristic type is blank and an invalid selection still displays its error")
 }
 
 checkCharacteristicTypeInput$()
+
+function checkDocumentCharacteristicColumns$() {
+    const source$ = readFileSync("src/platform/query/dynamic-view-ui.tsx", "utf8")
+    const declarations$ = parse(source$, {sourceType: "module", plugins: ["typescript", "jsx"]}).program.body
+        .map(node$ => node$.declaration ?? node$)
+    const viewClass$ = declarations$.find(node$ => node$.id?.name === "sys_ui_f_dynamic_view")
+    const method$ = viewClass$.body.body.find(node$ => node$.key?.name === "has_characteristic_columns_$")
+    assert.ok(method$)
+    const body$ = stripTypeScriptTypes(`class View { ${source$.slice(method$.start, method$.end).replace(/^private /, "")} }`)
+    class Catalog {}
+    class Document {}
+    class Register {}
+    const View = new Function("md_catalog", "md_document", `${body$}\nreturn View;`)(Catalog, Document)
+    class CatWithChars extends Catalog { static characteristic_columns$ = true }
+    class DocWithChars extends Document { static characteristic_columns$ = true }
+    class DocNoChars extends Document { static characteristic_columns$ = false }
+    class RegWithChars extends Register { static characteristic_columns$ = true }
+    const check = (main_table$, custom_query$ = false) => Object.assign(new View(), {data_path$: {main_table$, custom_query$}}).has_characteristic_columns_$()
+    assert.equal(check(CatWithChars), true)
+    assert.equal(check(DocWithChars), true)
+    assert.equal(check(DocNoChars), false)
+    assert.equal(check(DocWithChars, true), false)
+    assert.equal(check(RegWithChars), false)
+    console.log("PASS: dynamic view enables characteristic columns for md_catalog and md_document only")
+}
+
+checkDocumentCharacteristicColumns$()

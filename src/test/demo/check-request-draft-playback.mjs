@@ -4,7 +4,7 @@ import {stripTypeScriptTypes} from 'node:module';
 import {parse} from '@babel/parser';
 
 async function main() {
-    const source = readFileSync('solutions.demo/demo_typeser/playback/request-draft-playback.ts', 'utf8');
+    const source = readFileSync('solutions.demo/demo_typeser/shared-ui/playback/request-draft-playback.ts', 'utf8');
     const declaration = parse(source, {sourceType:'module',plugins:['typescript']}).program.body
         .find(node => node.type === 'ExportNamedDeclaration' && node.declaration?.id?.name === 'createRequestDraftPlayback$').declaration;
     const cases = [];

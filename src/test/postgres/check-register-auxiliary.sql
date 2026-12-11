@@ -56,6 +56,14 @@ BEGIN
     SELECT ref$ INTO STRICT south FROM demo_warehouse WHERE predefined_name$='south$';
     SELECT id INTO STRICT actor FROM a_auth_user WHERE dba AND email='1@localhost';
     SELECT ref$ INTO STRICT work_sku FROM demo_sku WHERE NOT is_group$ ORDER BY ref$ LIMIT 1;
+    INSERT INTO demo_stock_document SELECT (jsonb_populate_record(d.row, jsonb_build_object(
+        'ref$', v.ref, 'code$', v.code, 'predefined_name$', NULL, 'posted$', false, 'is_deleted$', false, 'version$', 0))).*
+    FROM (SELECT d AS row FROM demo_stock_document d LIMIT 1) d
+    CROSS JOIN (VALUES (a, 'RAUX-A'), (b, 'RAUX-B')) AS v(ref, code);
+    INSERT INTO demo_feat_work_entry SELECT (jsonb_populate_record(w.row, jsonb_build_object(
+        'ref$', v.ref, 'code$', v.code, 'posted$', false, 'version$', 0))).*
+    FROM (SELECT w AS row FROM demo_feat_work_entry w LIMIT 1) w
+    CROSS JOIN (VALUES (doc_a, 91001), (doc_b, 91002)) AS v(ref, code);
     SELECT ctid INTO STRICT original_tid FROM demo_sku_stock$balance WHERE warehouse$=north AND sku$=oats;
     base:=jsonb_build_object('sku$',item,'warehouse$',north,'period$','2036-01-31 12:00:00');
     receipt:=base||'{"quantity$":10,"test_amount$":100}';
@@ -121,12 +129,41 @@ BEGIN
 END $verify$;
 
 -- A reference-only union has a SQL NULL default. An ordinary reference has a
--- typed empty UUID. Exercise both through each public query-plan builder.
+-- typed empty UUID. Exercise both through each public query-plan builder using
+-- distinguishing north$, south$, and NULL/non-NULL test_owner$ data without
+-- depending on SQL whitespace or table alias formatting.
 DO $filters$
 DECLARE
     fixture_table text; base_id text; output_id text; ordinary_field text; family text;
-    input jsonb; plan record; binding jsonb; hits bigint; checked_plans integer:=0;
+    plan record; binding jsonb;
+    hits bigint; match_wh bigint; match_null bigint;
+    total_hits bigint; total_north bigint; total_south bigint; total_null bigint;
+    north_ref uuid; south_ref uuid; actor_ref uuid; work_sku uuid;
+    doc_s uuid := a_uuid_v7('0d80'); work_s uuid := a_uuid_v7('0963');
+    wh_sfx text; expected_empty_wh text;
+    checked_plans integer := 0;
 BEGIN
+    SELECT ref$ INTO STRICT north_ref FROM demo_warehouse WHERE predefined_name$='north$';
+    SELECT ref$ INTO STRICT south_ref FROM demo_warehouse WHERE predefined_name$='south$';
+    SELECT right(id, 4) INTO STRICT wh_sfx FROM a_type_map WHERE type_name='demo_warehouse' AND t_typ='t';
+    expected_empty_wh := '00000000-0000-0000-0000-00000000' || wh_sfx;
+    SELECT id INTO STRICT actor_ref FROM a_auth_user WHERE dba AND email='1@localhost';
+    SELECT ref$ INTO STRICT work_sku FROM demo_sku WHERE NOT is_group$ ORDER BY ref$ LIMIT 1;
+
+    -- Ensure all three register families have active rows for both north$ and south$.
+    INSERT INTO demo_stock_document SELECT (jsonb_populate_record(d.row, jsonb_build_object(
+        'ref$', doc_s, 'code$', 'RAUX-S', 'predefined_name$', NULL, 'posted$', false, 'is_deleted$', false, 'version$', 0))).*
+    FROM (SELECT d AS row FROM demo_stock_document d LIMIT 1) d;
+    INSERT INTO demo_feat_work_entry SELECT (jsonb_populate_record(w.row, jsonb_build_object(
+        'ref$', work_s, 'code$', 91003, 'posted$', false, 'version$', 0))).*
+    FROM (SELECT w AS row FROM demo_feat_work_entry w LIMIT 1) w;
+    PERFORM pg_temp.save_set('demo_sku_stock', doc_s, 'replace', jsonb_build_array(
+        jsonb_build_object('sku$', work_sku, 'warehouse$', south_ref, 'period$', '2036-03-01 12:00:00', 'quantity$', 5, 'test_amount$', 50)));
+    PERFORM pg_temp.save_set('demo_feat_time', work_s, 'replace', jsonb_build_array(
+        jsonb_build_object('warehouse$', south_ref, 'author$', actor_ref, 'sku$', work_sku, 'period$', '2036-03-01 12:00:00', 'hours$', 3)));
+    PERFORM pg_temp.save_set('demo_feat_service_policy', work_s, 'replace', jsonb_build_array(
+        jsonb_build_object('warehouse$', south_ref, 'author$', actor_ref, 'period$', '2036-03-01 12:00:00', 'target$', 15)));
+
     FOREACH fixture_table IN ARRAY ARRAY['demo_sku_stock','demo_sku_stock$balance','demo_feat_time',
         'demo_feat_time$turnover','demo_feat_service_policy',
         'demo_feat_service_policy$slice_first','demo_feat_service_policy$slice_last'] LOOP
@@ -138,7 +175,10 @@ BEGIN
         FROM a_type_map t, a_type_field_map f JOIN pg_attribute a ON a.attrelid=f.class_oid AND a.attname='test_owner$'
         WHERE f.owner_name=fixture_table AND f.field_name='warehouse$'
           AND t.type_name='demo_attachment_owner' AND t.t_typ='u';
+        -- Populate non-NULL test_owner$ (valid demo_attachment_owner member) on south$ rows while leaving north$ rows SQL NULL.
+        EXECUTE format('UPDATE %I SET test_owner$ = $2 WHERE warehouse$ = $1', fixture_table) USING south_ref, work_sku;
     END LOOP;
+
     FOR family,base_id,output_id,ordinary_field IN
         SELECT t.typ,t.id,coalesce(aux.id,t.id),f.field_id FROM a_type_map t
         JOIN a_type_field_map f ON f.owner_id=t.id AND f.field_name='warehouse$'
@@ -146,26 +186,87 @@ BEGIN
             WHEN 'md_turnover_register' THEN '6' END||right(t.id,4)
         WHERE t.type_name IN ('demo_sku_stock','demo_feat_time','demo_feat_service_policy') AND left(t.id,1)='1'
     LOOP
-        FOREACH input IN ARRAY ARRAY[jsonb_build_object('8',NULL),jsonb_build_object(ordinary_field,NULL)] LOOP
-            CASE family
-                WHEN 'md_accumulation_register' THEN SELECT * INTO plan FROM a_register_balance_relational_plan(output_id,NULL,NULL,true,input,NULL);
-                WHEN 'md_turnover_register' THEN SELECT * INTO plan FROM a_register_turnovers_relational_plan(output_id,NULL,NULL,NULL,NULL,true,true,'month',input,NULL);
-                ELSE SELECT * INTO plan FROM a_register_slice_relational_plan(base_id,'last',NULL,NULL,NULL,true,input,NULL);
-            END CASE;
-            IF input ? '8' THEN
-                IF plan.out_bindings #> '{filter,8}' IS DISTINCT FROM 'null'::jsonb OR strpos(plan.out_sql,'source."test_owner$" IS NULL')=0 THEN
-                    RAISE EXCEPTION 'Missing SQL NULL predicate for %',family;
-                END IF;
-                EXECUTE 'SELECT count(*) FROM ('||plan.out_sql||') observed' INTO hits USING NULL::uuid,plan.out_bindings;
-                IF hits=0 THEN RAISE EXCEPTION 'SQL NULL filter lost existing rows for %',family; END IF;
-            ELSE
-                binding:=plan.out_bindings->'filter'->ordinary_field;
-                IF jsonb_typeof(binding) IS DISTINCT FROM 'string' OR binding#>>'{}' !~ '^00000000-0000-0000-0000-00000000'
-                        OR strpos(plan.out_sql,' = ((')=0 THEN RAISE EXCEPTION 'Lost typed reference default for %',family; END IF;
-            END IF;
-        END LOOP;
-        checked_plans:=checked_plans+1;
+        -- Baseline unfiltered plan must expose both north$ (test_owner$ IS NULL) and south$ (test_owner$ IS NOT NULL).
+        CASE family
+            WHEN 'md_accumulation_register' THEN SELECT * INTO plan FROM a_register_balance_relational_plan(output_id,NULL,NULL,true,'{}'::jsonb,NULL);
+            WHEN 'md_turnover_register' THEN SELECT * INTO plan FROM a_register_turnovers_relational_plan(output_id,NULL,NULL,NULL,NULL,true,true,'month','{}'::jsonb,NULL);
+            ELSE SELECT * INTO plan FROM a_register_slice_relational_plan(base_id,'last',NULL,NULL,NULL,true,'{}'::jsonb,NULL);
+        END CASE;
+        EXECUTE 'SELECT count(*), count(*) FILTER (WHERE (observed.record_value)."warehouse$" = $3), count(*) FILTER (WHERE (observed.record_value)."warehouse$" = $4), count(*) FILTER (WHERE (observed.record_value)."test_owner$" IS NULL) FROM (' || plan.out_sql || ') observed'
+            INTO total_hits, total_north, total_south, total_null
+            USING NULL::uuid, plan.out_bindings, north_ref, south_ref;
+        IF total_north <= 0 OR total_south <= 0 OR total_null <= 0 OR total_null >= total_hits THEN
+            RAISE EXCEPTION 'Unfiltered baseline for % lacks distinguishing rows (total=%, north=%, south=%, null_owner=%)',
+                family, total_hits, total_north, total_south, total_null;
+        END IF;
+
+        -- 1. Reference-only union filter with NULL must bind JSON null and return strictly the SQL NULL rows.
+        CASE family
+            WHEN 'md_accumulation_register' THEN SELECT * INTO plan FROM a_register_balance_relational_plan(output_id,NULL,NULL,true,jsonb_build_object('8',NULL),NULL);
+            WHEN 'md_turnover_register' THEN SELECT * INTO plan FROM a_register_turnovers_relational_plan(output_id,NULL,NULL,NULL,NULL,true,true,'month',jsonb_build_object('8',NULL),NULL);
+            ELSE SELECT * INTO plan FROM a_register_slice_relational_plan(base_id,'last',NULL,NULL,NULL,true,jsonb_build_object('8',NULL),NULL);
+        END CASE;
+        IF plan.out_bindings #> '{filter,8}' IS DISTINCT FROM 'null'::jsonb THEN
+            RAISE EXCEPTION 'Missing SQL NULL binding for %', family;
+        END IF;
+        EXECUTE 'SELECT count(*), count(*) FILTER (WHERE (observed.record_value)."test_owner$" IS NULL) FROM (' || plan.out_sql || ') observed'
+            INTO hits, match_null USING NULL::uuid, plan.out_bindings;
+        IF hits <> total_null OR match_null <> hits OR hits >= total_hits THEN
+            RAISE EXCEPTION 'SQL NULL union filter mismatch for % (hits=%, match_null=%, expected=%, total=%)',
+                family, hits, match_null, total_null, total_hits;
+        END IF;
+
+        -- 2. Ordinary reference filter with NULL must bind the exact typed empty warehouse UUID and return 0 rows.
+        CASE family
+            WHEN 'md_accumulation_register' THEN SELECT * INTO plan FROM a_register_balance_relational_plan(output_id,NULL,NULL,true,jsonb_build_object(ordinary_field,NULL),NULL);
+            WHEN 'md_turnover_register' THEN SELECT * INTO plan FROM a_register_turnovers_relational_plan(output_id,NULL,NULL,NULL,NULL,true,true,'month',jsonb_build_object(ordinary_field,NULL),NULL);
+            ELSE SELECT * INTO plan FROM a_register_slice_relational_plan(base_id,'last',NULL,NULL,NULL,true,jsonb_build_object(ordinary_field,NULL),NULL);
+        END CASE;
+        binding := plan.out_bindings->'filter'->ordinary_field;
+        IF jsonb_typeof(binding) IS DISTINCT FROM 'string' OR binding#>>'{}' IS DISTINCT FROM expected_empty_wh THEN
+            RAISE EXCEPTION 'Lost typed reference default for % (binding=%, expected=%)', family, binding, expected_empty_wh;
+        END IF;
+        EXECUTE 'SELECT count(*) FROM (' || plan.out_sql || ') observed' INTO hits USING NULL::uuid, plan.out_bindings;
+        IF hits <> 0 THEN
+            RAISE EXCEPTION 'Empty typed reference filter unexpectedly matched % rows for %', hits, family;
+        END IF;
+
+        -- 3. Concrete warehouse filter for north$ must return strictly the north$ rows and exclude south$.
+        CASE family
+            WHEN 'md_accumulation_register' THEN SELECT * INTO plan FROM a_register_balance_relational_plan(output_id,NULL,NULL,true,jsonb_build_object(ordinary_field,north_ref),NULL);
+            WHEN 'md_turnover_register' THEN SELECT * INTO plan FROM a_register_turnovers_relational_plan(output_id,NULL,NULL,NULL,NULL,true,true,'month',jsonb_build_object(ordinary_field,north_ref),NULL);
+            ELSE SELECT * INTO plan FROM a_register_slice_relational_plan(base_id,'last',NULL,NULL,NULL,true,jsonb_build_object(ordinary_field,north_ref),NULL);
+        END CASE;
+        binding := plan.out_bindings->'filter'->ordinary_field;
+        IF binding#>>'{}' IS DISTINCT FROM north_ref::text THEN
+            RAISE EXCEPTION 'Lost north$ filter binding for %', family;
+        END IF;
+        EXECUTE 'SELECT count(*), count(*) FILTER (WHERE (observed.record_value)."warehouse$" = $3) FROM (' || plan.out_sql || ') observed'
+            INTO hits, match_wh USING NULL::uuid, plan.out_bindings, north_ref;
+        IF hits <> total_north OR match_wh <> hits OR hits >= total_hits THEN
+            RAISE EXCEPTION 'Concrete north$ filter mismatch for % (hits=%, match_wh=%, expected=%, total=%)',
+                family, hits, match_wh, total_north, total_hits;
+        END IF;
+
+        -- 4. Concrete warehouse filter for south$ must return strictly the south$ rows and exclude north$.
+        CASE family
+            WHEN 'md_accumulation_register' THEN SELECT * INTO plan FROM a_register_balance_relational_plan(output_id,NULL,NULL,true,jsonb_build_object(ordinary_field,south_ref),NULL);
+            WHEN 'md_turnover_register' THEN SELECT * INTO plan FROM a_register_turnovers_relational_plan(output_id,NULL,NULL,NULL,NULL,true,true,'month',jsonb_build_object(ordinary_field,south_ref),NULL);
+            ELSE SELECT * INTO plan FROM a_register_slice_relational_plan(base_id,'last',NULL,NULL,NULL,true,jsonb_build_object(ordinary_field,south_ref),NULL);
+        END CASE;
+        binding := plan.out_bindings->'filter'->ordinary_field;
+        IF binding#>>'{}' IS DISTINCT FROM south_ref::text THEN
+            RAISE EXCEPTION 'Lost south$ filter binding for %', family;
+        END IF;
+        EXECUTE 'SELECT count(*), count(*) FILTER (WHERE (observed.record_value)."warehouse$" = $3) FROM (' || plan.out_sql || ') observed'
+            INTO hits, match_wh USING NULL::uuid, plan.out_bindings, south_ref;
+        IF hits <> total_south OR match_wh <> hits OR hits >= total_hits THEN
+            RAISE EXCEPTION 'Concrete south$ filter mismatch for % (hits=%, match_wh=%, expected=%, total=%)',
+                family, hits, match_wh, total_south, total_hits;
+        END IF;
+
+        checked_plans := checked_plans + 1;
     END LOOP;
-    IF checked_plans<>3 THEN RAISE EXCEPTION 'Expected three query-plan builders, checked %',checked_plans; END IF;
+    IF checked_plans <> 3 THEN RAISE EXCEPTION 'Expected three query-plan builders, checked %', checked_plans; END IF;
 END $filters$;
 ROLLBACK;

@@ -36,6 +36,9 @@ BEGIN
     SELECT id INTO STRICT ctx.current_user_ref FROM a_auth_user WHERE dba AND email='1@localhost';
     ctx.site:=a_runtime_site_ref(1::smallint); ctx.real_user_ref:=ctx.current_user_ref; CALL a_set_user_context(ctx);
     FOR doc_no IN SELECT DISTINCT doc FROM vt_input ORDER BY doc LOOP
+        INSERT INTO rrw_document("ref$","code$","date$","version$","is_deleted$")
+            VALUES (pg_temp.vt_doc(doc_no), 80000 + doc_no, timestamp '2026-01-01', 1, false)
+            ON CONFLICT ("ref$") DO NOTHING;
         SELECT array_agg(jsonb_populate_record(NULL::rrw_stock,jsonb_build_object('period$',p,'recorder$',pg_temp.vt_doc(doc),
             'rn$',rn,'active$',true,'is_debit$',debit,'warehouse$',w,'quantity$',vt_input.n)) ORDER BY rn),
             array_agg(jsonb_populate_record(NULL::rrw_turnover,jsonb_build_object('period$',p,'recorder$',pg_temp.vt_doc(doc),
@@ -154,6 +157,13 @@ BEGIN
     PERFORM pg_temp.bind(b,timestamp '2026-01-17');
     ASSERT (SELECT count(*)=2 FROM vt_bt_day_bounds WHERE warehouse$='VT210-B') AND
         NOT EXISTS(SELECT FROM vt_bt_day_bounds WHERE period$='2026-01-16' OR period$='2026-01-17' AND warehouse$='VT210-ZERO'),'B5d no fill';
+    PERFORM pg_temp.bind(e,b);
+    ASSERT NOT EXISTS(TABLE vt_bt_none_records) AND NOT EXISTS(TABLE vt_bt_recorder_bounds)
+        AND NOT EXISTS(TABLE vt_bt_month_bounds),'Reversed dates have no balance rows';
+    PERFORM pg_temp.bind(b,b,false,true);
+    ASSERT NOT EXISTS(TABLE vt_bt_recorder_bounds),'Equal endpoints excluding the timestamp have no rows';
+    PERFORM pg_temp.bind(b,b,true,true);
+    ASSERT EXISTS(TABLE vt_bt_recorder_bounds),'Inclusive equal timestamps retain their balance';
     PERFORM pg_temp.bind();
     ASSERT NOT EXISTS(TABLE vt_bt_recorder_bounds EXCEPT ALL TABLE vt_bt_recorder_records) AND
         NOT EXISTS(TABLE vt_bt_recorder_records EXCEPT ALL TABLE vt_bt_recorder_bounds),'B7 unbounded';

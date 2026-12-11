@@ -40,6 +40,8 @@ export function registryPlatform(version) {
 export function inspectArchive(file) {
     const tgz = physicalPath(file);
     if (!tgz.endsWith('.tgz') || !statSync(tgz, {throwIfNoEntry: false})?.isFile()) throw new Error('Select a local typeser-<version>.tgz file');
+    const entries = new Set(execFileSync('tar', ['-tf', tgz], {encoding: 'utf8', windowsHide: true})
+        .split(/\r?\n/).map(line => line.trim()).filter(Boolean));
     const manifest = member => JSON.parse(execFileSync('tar', ['-xOf', tgz, 'package/' + member], {encoding: 'utf8', windowsHide: true}));
     const platform = manifest('package.json');
     if (platform.name !== 'typeser' || !platform.bin?.typeser) throw new Error('The selected archive must contain the TypeSer platform');
@@ -48,7 +50,18 @@ export function inspectArchive(file) {
     if (!template.dependencies?.typeser || !template.devDependencies?.vite) throw new Error('The archive is missing the standalone blank application');
     if (platform.typeserHost !== undefined && !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(platform.typeserHost))
         throw new Error('Expected an exact typeserHost version in the platform manifest');
-    return {tgz, version: platform.version, typeserHost: platform.typeserHost, template, optionalModules: platform.peerDependencies};
+    const registry = entries.has('package/common-resources/typeser-demo-apps.json')
+        ? manifest('common-resources/typeser-demo-apps.json') : null;
+    const supportsOptionalMcp = entries.has('package/src/tooling/application/mcp.mjs')
+        && entries.has('package/src/platform/integrations/mcp/mcp-availability.ts')
+        && registry?.applications?.['demo_typeser.integration']?.mcp === true;
+    return {tgz, version: platform.version, typeserHost: platform.typeserHost, template, optionalModules: platform.peerDependencies, supportsOptionalMcp};
+}
+
+export function assertOptionalMcpSupport(archive, withDemo, withMcp) {
+    if (withDemo && !withMcp && !archive.supportsOptionalMcp) {
+        throw new Error('TypeSer ' + archive.version + ' does not support demo_typeser without MCP dependencies. Select a newer TypeSer release or install with MCP enabled (--with-mcp).');
+    }
 }
 
 export async function freePort(port) {
@@ -123,6 +136,7 @@ export function assertAvailable(root) {
 }
 
 export function scaffold(root, archive, plan, password) {
+    assertOptionalMcpSupport(archive, plan.withDemo, plan['with-mcp']);
     const parent = path.dirname(root);
     mkdirSync(parent, {recursive: true});
     const stage = mkdtempSync(path.join(parent, '.typeser-create-'));
@@ -144,8 +158,9 @@ export function scaffold(root, archive, plan, password) {
                 } else manifest.dependencies['@typeser/java-host'] = version;
             }
         }
+        manifest.typeser = {...manifest.typeser, mcp: Boolean(plan['with-mcp'])};
         for (const id of [...((plan.withDemo || plan['with-qr']) ? ['qrcode'] : []),
-            ...((plan.withDemo || plan['with-mcp']) ? ['@modelcontextprotocol/client', '@modelcontextprotocol/core', '@modelcontextprotocol/ext-apps'] : [])]) {
+            ...(plan['with-mcp'] ? ['@modelcontextprotocol/client', '@modelcontextprotocol/core', '@modelcontextprotocol/ext-apps'] : [])]) {
             const version = archive.optionalModules?.[id];
             if (!version) throw new Error('This platform archive does not declare the optional module ' + id);
             manifest.dependencies[id] = version;

@@ -93,15 +93,134 @@ public class ApplicationRegistryTests {
             ApplicationRegistry.configureEnvironment(environment);
             assertThat(environment.getProperty("server.port", Integer.class)).isEqualTo(expected.getValue());
             var initProperty = "spring.datasource.hikari.connection-init-sql";
-            var setEnvironment = "SET typeser.environment = '" + expected.getKey().replace("local_", "") + "';\n" + ApplicationRegistry.MESSAGE_LOCALE_SQL;
+            var setEnvironment = "SET typeser.environment = '" + expected.getKey().replace("local_", "") + "';\nSET typeser.mcp_enabled = 'true';\n" + ApplicationRegistry.MESSAGE_LOCALE_SQL;
             assertThat(environment.getProperty(initProperty)).isEqualTo(setEnvironment);
             environment.setProperty(initProperty, "SET statement_timeout = 9000 -- existing setting");
             ApplicationRegistry.configureEnvironment(environment);
             assertThat(environment.getProperty(initProperty)).isEqualTo("SET statement_timeout = 9000 -- existing setting\n;\n" + setEnvironment);
+            environment.setProperty("typeser.mcp.enabled", "false");
+            ApplicationRegistry.configureEnvironment(environment);
+            var setDisabled = "SET typeser.environment = '" + expected.getKey().replace("local_", "") + "';\nSET typeser.mcp_enabled = 'false';\n" + ApplicationRegistry.MESSAGE_LOCALE_SQL;
+            assertThat(environment.getProperty(initProperty)).isEqualTo("SET statement_timeout = 9000 -- existing setting\n;\n" + setDisabled);
         }
         assertThatThrownBy(() -> registry.select(environment())).hasMessageContaining("exactly one");
         assertThatThrownBy(() -> registry.select(environment("local_prod", "local_qa"))).hasMessageContaining("exactly one");
         assertThat(registry.select(environment("local_qa", "metrics")).environment()).isEqualTo("qa");
+    }
+
+    @Test void resolvesMcpSettingFromSpringPropertyOrProjectManifestAndPreservesApplicationPropertiesInitSql() throws Exception {
+        var root = Files.createTempDirectory("typeser-mcp-java-");
+        var previousRoot = System.getProperty("typeser.project-root");
+        try {
+            prepareSourceRoot(root);
+            Files.writeString(root.resolve("package.json"), "{\"name\":\"fixture\",\"typeser\":{\"mcp\":false}}\n");
+            System.setProperty("typeser.project-root", root.toString());
+
+            var env = new MockEnvironment()
+                    .withProperty("r1.apps.file", root.resolve("common-resources/typeser-demo-apps.json").toString())
+                    .withProperty("spring.datasource.hikari.connection-init-sql", "SET application_name = 'operator_custom'");
+            env.setActiveProfiles("dev");
+            ApplicationRegistry.configureEnvironment(env);
+            assertThat(ApplicationRegistry.mcpEnabled(env)).isFalse();
+            assertThat(env.getProperty("spring.datasource.hikari.connection-init-sql")).isEqualTo(
+                    "SET application_name = 'operator_custom'\n;\nSET typeser.environment = 'dev';\nSET typeser.mcp_enabled = 'false';\n"
+                            + ApplicationRegistry.MESSAGE_LOCALE_SQL);
+
+            // Matching Spring property agrees with package.json (MCP-R14).
+            env.setProperty("typeser.mcp.enabled", "false");
+            ApplicationRegistry.configureEnvironment(env);
+            assertThat(ApplicationRegistry.mcpEnabled(env)).isFalse();
+
+            // Conflicting Spring property without TYPESER_MCP_ENABLED fails fast (MCP-R14).
+            env.setProperty("typeser.mcp.enabled", "true");
+            assertThatThrownBy(() -> ApplicationRegistry.configureEnvironment(env))
+                    .hasMessageContaining("Conflicting MCP setting")
+                    .hasMessageContaining("TYPESER_MCP_ENABLED");
+
+            // Shared TYPESER_MCP_ENABLED env var overrides both application.properties and package.json (MCP-R14).
+            var sharedEnv = new MockEnvironment()
+                    .withProperty("r1.apps.file", root.resolve("common-resources/typeser-demo-apps.json").toString())
+                    .withProperty("spring.datasource.hikari.connection-init-sql", "SET application_name = 'operator_custom'")
+                    .withProperty("typeser.mcp.enabled", "false");
+            sharedEnv.getPropertySources().addFirst(
+                    new org.springframework.core.env.SystemEnvironmentPropertySource("systemEnvironment",
+                            java.util.Map.of("TYPESER_MCP_ENABLED", "true")));
+            sharedEnv.setActiveProfiles("dev");
+            ApplicationRegistry.configureEnvironment(sharedEnv);
+            assertThat(ApplicationRegistry.mcpEnabled(sharedEnv)).isTrue();
+            assertThat(sharedEnv.getProperty("spring.datasource.hikari.connection-init-sql")).isEqualTo(
+                    "SET application_name = 'operator_custom'\n;\nSET typeser.environment = 'dev';\nSET typeser.mcp_enabled = 'true';\n"
+                            + ApplicationRegistry.MESSAGE_LOCALE_SQL);
+
+            // Standalone deployment without package.json typeser.mcp accepts Spring typeser.mcp.enabled.
+            Files.writeString(root.resolve("package.json"), "{\"name\":\"fixture\"}\n");
+            var standalone = new MockEnvironment()
+                    .withProperty("r1.apps.file", root.resolve("common-resources/typeser-demo-apps.json").toString())
+                    .withProperty("typeser.mcp.enabled", "false");
+            standalone.setActiveProfiles("dev");
+            ApplicationRegistry.configureEnvironment(standalone);
+            assertThat(ApplicationRegistry.mcpEnabled(standalone)).isFalse();
+
+            // Invalid boolean fails fast.
+            standalone.setProperty("typeser.mcp.enabled", "maybe");
+            assertThatThrownBy(() -> ApplicationRegistry.configureEnvironment(standalone)).hasMessageContaining("typeser.mcp.enabled");
+
+            // MCP-R16: Spring placeholders with defaults, explicit env overrides, and invalid resolved values.
+            Files.writeString(root.resolve("package.json"), "{\"name\":\"fixture\",\"typeser\":{\"mcp\":true}}\n");
+            var placeholderDefault = new MockEnvironment()
+                    .withProperty("r1.apps.file", root.resolve("common-resources/typeser-demo-apps.json").toString())
+                    .withProperty("typeser.mcp.enabled", "${REVIEW_OWNED_MCP_FLAG:true}");
+            placeholderDefault.setActiveProfiles("dev");
+            ApplicationRegistry.configureEnvironment(placeholderDefault);
+            assertThat(ApplicationRegistry.mcpEnabled(placeholderDefault)).isTrue();
+
+            var placeholderConflict = new MockEnvironment()
+                    .withProperty("r1.apps.file", root.resolve("common-resources/typeser-demo-apps.json").toString())
+                    .withProperty("typeser.mcp.enabled", "${REVIEW_OWNED_MCP_FLAG:true}");
+            placeholderConflict.getPropertySources().addFirst(
+                    new org.springframework.core.env.SystemEnvironmentPropertySource("systemEnvironment",
+                            java.util.Map.of("REVIEW_OWNED_MCP_FLAG", "false")));
+            placeholderConflict.setActiveProfiles("dev");
+            assertThatThrownBy(() -> ApplicationRegistry.configureEnvironment(placeholderConflict))
+                    .hasMessageContaining("Conflicting MCP setting");
+
+            var placeholderInvalid = new MockEnvironment()
+                    .withProperty("r1.apps.file", root.resolve("common-resources/typeser-demo-apps.json").toString())
+                    .withProperty("typeser.mcp.enabled", "${REVIEW_OWNED_MCP_FLAG:not-a-bool}");
+            placeholderInvalid.setActiveProfiles("dev");
+            assertThatThrownBy(() -> ApplicationRegistry.configureEnvironment(placeholderInvalid))
+                    .hasMessageContaining("Expected boolean typeser.mcp.enabled");
+
+            var placeholderUnresolved = new MockEnvironment()
+                    .withProperty("r1.apps.file", root.resolve("common-resources/typeser-demo-apps.json").toString())
+                    .withProperty("typeser.mcp.enabled", "${REVIEW_MISSING_MCP_FLAG}");
+            placeholderUnresolved.setActiveProfiles("dev");
+            assertThatThrownBy(() -> ApplicationRegistry.configureEnvironment(placeholderUnresolved))
+                    .hasMessageContaining("Expected boolean typeser.mcp.enabled");
+
+            // Registry application mcp flag parses explicit true/null and recognizes upgraded 2.0.7 demo_typeser.integration (MCP-R12).
+            var bundledJson = Files.readString(ApplicationCatalog.bundledManifest(Path.of(previousRoot)));
+            var parsed = ApplicationRegistry.parse(bundledJson);
+            assertThat(parsed.applications().get("demo_typeser.integration").mcp()).isTrue();
+            assertThat(parsed.isMcpApplication("demo_typeser.integration")).isTrue();
+            assertThat(parsed.isMcpApplication("demo_typeser.app")).isFalse();
+
+            var legacyTree = (ObjectNode) new ObjectMapper().readTree(bundledJson);
+            ((ObjectNode) legacyTree.at("/applications/demo_typeser.integration")).remove("mcp");
+            var legacyParsed = ApplicationRegistry.parse(legacyTree.toString());
+            assertThat(legacyParsed.applications().get("demo_typeser.integration").mcp()).isNull();
+            assertThat(legacyParsed.isMcpApplication("demo_typeser.integration")).isTrue();
+
+            ((ObjectNode) legacyTree.at("/applications/demo_typeser.integration")).put("mcp", false);
+            var explicitOff = ApplicationRegistry.parse(legacyTree.toString());
+            assertThat(explicitOff.isMcpApplication("demo_typeser.integration")).isFalse();
+        } finally {
+            if (previousRoot == null) System.clearProperty("typeser.project-root");
+            else System.setProperty("typeser.project-root", previousRoot);
+            try (var walk = Files.walk(root)) {
+                walk.sorted(java.util.Comparator.reverseOrder()).forEach(p -> p.toFile().delete());
+            }
+        }
     }
 
     @Test void refusesCollisionsInvalidProfilesAndAmbiguousOrigins() throws Exception {
@@ -247,6 +366,51 @@ public class ApplicationRegistryTests {
         var registry=registry();var input=ApplicationRegistryInstaller.input(registry,registry.select(environment("dev")));var source=mock(DataSource.class);
         assertThatThrownBy(()->ApplicationRegistryInstaller.synchronize(source,input,null)).isInstanceOf(NullPointerException.class);verifyNoInteractions(source);
         assertThatThrownBy(()->ApplicationRegistryInstaller.synchronize(source,input,()->{throw new ExistingDatabasePreflight.Refusal("bootstrap_inputs_changed");})).hasMessage("bootstrap_inputs_changed");verifyNoInteractions(source);
+    }
+
+    @Test void mcpResolveEntryEvaluatesRealSpringConfigDataForProfile() throws Exception {
+        var root = Files.createTempDirectory("typeser-mcp-resolve-entry");
+        try {
+            // MCP-R24: spring.profiles.include=common must be ordered before active dev.
+            Files.writeString(root.resolve("package.json"), "{\"name\":\"resolve\",\"typeser\":{\"mcp\":true}}\n");
+            Files.writeString(root.resolve("application.properties"), "spring.profiles.include=common\n");
+            Files.writeString(root.resolve("application-common.properties"), "typeser.mcp.enabled=false\n");
+            Files.writeString(root.resolve("application-dev.properties"), "typeser.mcp.enabled=true\n");
+            var props = new java.util.Properties();
+            props.setProperty("typeser.project-root", root.toString());
+            props.setProperty("spring.profiles.active", "dev");
+            var buf = new java.io.ByteArrayOutputStream();
+            int code = McpResolveEntry.run(props, root, new java.io.PrintStream(buf, true, java.nio.charset.StandardCharsets.UTF_8));
+            assertThat(code).isEqualTo(0);
+            assertThat(buf.toString(java.nio.charset.StandardCharsets.UTF_8))
+                    .contains(McpResolveEntry.PREFIX + "{\"ok\":true,\"mcpEnabled\":true}");
+
+            // MCP-R25: profile-specific variant of explicitly imported shared.properties overrides base shared.properties.
+            Files.delete(root.resolve("application-common.properties"));
+            Files.delete(root.resolve("application-dev.properties"));
+            Files.writeString(root.resolve("application.properties"),
+                    "spring.config.import=shared.properties\ntypeser.mcp.enabled=${review.feature.mcp}\n");
+            Files.writeString(root.resolve("shared.properties"), "review.feature.mcp=false\n");
+            Files.writeString(root.resolve("shared-dev.properties"), "review.feature.mcp=true\n");
+            var buf2 = new java.io.ByteArrayOutputStream();
+            int code2 = McpResolveEntry.run(props, root, new java.io.PrintStream(buf2, true, java.nio.charset.StandardCharsets.UTF_8));
+            assertThat(code2).isEqualTo(0);
+            assertThat(buf2.toString(java.nio.charset.StandardCharsets.UTF_8))
+                    .contains(McpResolveEntry.PREFIX + "{\"ok\":true,\"mcpEnabled\":true}");
+
+            // Active qa without shared-qa.properties uses base shared.properties=false -> conflict with manifest true.
+            props.setProperty("spring.profiles.active", "qa");
+            var buf3 = new java.io.ByteArrayOutputStream();
+            int code3 = McpResolveEntry.run(props, root, new java.io.PrintStream(buf3, true, java.nio.charset.StandardCharsets.UTF_8));
+            assertThat(code3).isEqualTo(1);
+            assertThat(buf3.toString(java.nio.charset.StandardCharsets.UTF_8))
+                    .contains(McpResolveEntry.PREFIX + "{\"ok\":false,\"error\":")
+                    .contains("Conflicting MCP setting");
+        } finally {
+            try (var walk = Files.walk(root)) {
+                walk.sorted(java.util.Comparator.reverseOrder()).forEach(p -> p.toFile().delete());
+            }
+        }
     }
 
 }

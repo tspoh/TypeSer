@@ -1,4 +1,5 @@
 import {ui_enum_form_item_title_location as navTitleLocation} from "src/platform/ui/model/ui-enums"
+import {isEmptySubsystem$, includeInNavigation$} from "./navigation-visibility"
 import {isRegisterClass$, isSubtype$} from "src/platform/core/utils"
 import {configurationCommands$, commandCategory$, commandGroup$, commandTitle$, serviceCommand$} from "src/platform/metadata/configuration-commands"
 import {commandAvailable$, commandRequirement$, formCommandContext$, formCommands$, runConfigurationCommand$} from "./configuration-commands"
@@ -93,7 +94,7 @@ export function rowRoute$(manager$: FForm<AppManager>, form$: ManagedForm): stri
     const class$ = form$.form_class_$, owner$ = class$.owner$
     const listed$ = class$ === app_manager.standard_forms_$.sys_ui_default_list
         ? (form$.parameters$ as Sys_ui_default_list_parameters).list_class$ : undefined
-    const routeClass$ = listed$ ?? (owner$ && (
+    const routeClass$ = listed$ ?? (owner$ && owner$.prototype instanceof md_persistent && (
         (owner$ as Md_root & {main_list_form$?: Md_form}).main_list_form$ === class$ ||
         (owner$ as Md_root & {main_object_form$?: Md_form}).main_object_form$ === class$ ||
         (owner$ as Md_root & {main_folder_form$?: Md_form}).main_folder_form$ === class$ ||
@@ -222,17 +223,6 @@ export class app_manager$nav_tree extends md_memory_object {
             icon$: {role: attr_unknown, type: null, code$: 0},
         } as const satisfies SpecFields<App_manager$nav_tree>),
     } as const satisfies MdModelClassSpec<App_manager$nav_tree>)
-}
-
-function isEmptySubsystem$(value$: md_subsystem | undefined) {
-    return !value$ || value$ === value$.metadata_$.empty_value_$ as unknown as md_subsystem
-}
-
-function includeInNavigation$(class$: Md_root & {include_in_interface$?: sys_include_in_interface, sub_system$?: md_subsystem}) {
-    const include$ = class$.include_in_interface$
-    if (include$ === sys_include_in_interface.no$ || include$ === sys_include_in_interface.route_only$) return false
-    if (include$ === sys_include_in_interface.yes$) return true
-    return !isEmptySubsystem$(class$.sub_system$)
 }
 
 function fillNavigation$(form$: FForm<AppManager>, configuration$: Md_root, homeForm$: Md_form, routeForClass$: (class$: Md_root) => string) {
@@ -663,7 +653,7 @@ function activateForm(manager: AppManagerForm, form: ManagedForm, pushState$ = t
             const listedClass$ = formClass$ === app_manager.standard_forms_$.sys_ui_default_list
                 ? (form.parameters$ as Sys_ui_default_list_parameters).list_class$
                 : undefined
-            routeClass$ = listedClass$ ?? (owner$ && (
+            routeClass$ = listedClass$ ?? (owner$ && owner$.prototype instanceof md_persistent && (
                 (owner$ as Md_root & {main_list_form$?: Md_form}).main_list_form$ === formClass$ ||
                 (owner$ as Md_root & {main_object_form$?: Md_form}).main_object_form$ === formClass$ ||
                 (owner$ as Md_root & {main_folder_form$?: Md_form}).main_folder_form$ === formClass$ ||
@@ -971,6 +961,9 @@ function guardKeyDown(event: KeyboardEvent) {
     // Native button activation may need replay after async validation. Other shortcuts
     // enter through their command's own intent after the focused editor has handled the event.
     if ((event.key !== "Enter" && event.key !== " ") || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return
+    if (event.target instanceof HTMLInputElement && !["button", "submit", "reset", "checkbox", "radio"].includes(event.target.type) ||
+        event.target instanceof HTMLTextAreaElement ||
+        event.target instanceof HTMLElement && event.target.isContentEditable) return
     const interaction$ = nativeUiInteraction$(event.target)
     if (!interaction$) return
     const result$ = allowActiveItemDeactivation$(event.target, interaction$)
@@ -1500,7 +1493,7 @@ export class app_manager extends md_form {
             const listedClass$ = formClass$ === app_manager.standard_forms_$.sys_ui_default_list
                 ? (openedForm$.parameters$ as Sys_ui_default_list_parameters).list_class$
                 : undefined
-            return listedClass$ ?? (owner$ && (
+            return listedClass$ ?? (owner$ && owner$.prototype instanceof md_persistent && (
                 (owner$ as Md_root & {main_list_form$?: Md_form}).main_list_form$ === formClass$ ||
                 (owner$ as Md_root & {main_object_form$?: Md_form}).main_object_form$ === formClass$ ||
                 (owner$ as Md_root & {main_folder_form$?: Md_form}).main_folder_form$ === formClass$ ||

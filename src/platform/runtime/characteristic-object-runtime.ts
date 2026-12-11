@@ -2,9 +2,9 @@ import {fetchAny, valuesIncludingInherited} from "src/platform/core/helpers"
 import {characteristicTypeChoices$, metadataTypeByCode$, metadataTypeRoot$} from "src/platform/metadata/impl-attr"
 import {isRef$, strictPersistentGuidForType$, type Ref} from "src/platform/runtime/impl-ref"
 import {
-    attr_ref, attr_standard, md_boolean, md_catalog, md_characteristic_type_plan, md_enum, md_number, md_persistent, md_root,
+    attr_ref, attr_standard, md_boolean, md_catalog, md_characteristic_type_plan, md_document, md_enum, md_number, md_persistent, md_root,
     md_string, md_temporal, metadataFieldId$, sys_any_scalar_ref_union, sys_characteristic_definition_ref,
-    sys_ui_characteristic_value_draft, type attr_field, type Md_catalog, type Md_persistent, type Md_root,
+    sys_ui_characteristic_value_draft, type attr_field, type Md_catalog, type Md_document, type Md_persistent, type Md_root,
 } from "src/platform/metadata/metadata"
 import {configurationRequestContext$} from "src/platform/runtime/configuration-version"
 import {operationResponseError$} from "src/platform/runtime/operation-messages"
@@ -80,7 +80,7 @@ function characteristicValueToWire$(value$: sys_ui_characteristic_value_draft["v
 export class ObjectCharacteristicValuesDraft$ {
     readonly records_$: Record<string, sys_ui_characteristic_value_draft> = Object.create(null)
     readonly #entries_$ = new Map<string, CharacteristicEntry$>()
-    readonly #catalog_$: Md_catalog
+    readonly #owner_$: Md_catalog | Md_document
     readonly #root_$: Md_root
 
     reload_editor_$?: () => Promise<void>
@@ -91,14 +91,14 @@ export class ObjectCharacteristicValuesDraft$ {
         await this.reload_editor_$?.()
     }
 
-    constructor(readonly object$: md_catalog) {
-        this.#catalog_$ = object$.metadata_$ as unknown as Md_catalog
-        this.#root_$ = metadataTypeRoot$(this.#catalog_$)
+    constructor(readonly object$: md_catalog | md_document) {
+        this.#owner_$ = object$.metadata_$ as unknown as Md_catalog | Md_document
+        this.#root_$ = metadataTypeRoot$(this.#owner_$)
     }
 
     async read_$(kind$: string | null, signal$: AbortSignal, matches$?: Readonly<Record<string, string | null>>) {
         const ref$ = this.object$.ref$
-        const empty$ = this.#catalog_$.empty_value_$
+        const empty$ = this.#owner_$.empty_value_$
         if (!isRef$(ref$) || !isRef$(empty$)) throw new Error("Characteristic editor requires a typed object reference")
         const version$ = this.object$.version$
         const response$ = await fetchAny<Record<string, unknown>>("runtime/characteristics", {
@@ -111,7 +111,7 @@ export class ObjectCharacteristicValuesDraft$ {
                 ...(matches$ ? {"5": matches$} : {}),
             }),
             signal: signal$,
-        }, configurationRequestContext$(this.#catalog_$))
+        }, configurationRequestContext$(this.#owner_$))
         if (response$.ok !== 1) throw operationResponseError$(response$, "Characteristics could not be loaded")
         const rows$ = response$["1"]
         const plan$ = response$["2"]
@@ -130,7 +130,7 @@ export class ObjectCharacteristicValuesDraft$ {
         const allowedTypes$ = characteristicTypeChoices$(planType$.fields_$.type$)
         const fieldIds$ = kindFieldId$ === null ? [] : [kindFieldId$, ...matchIds$]
         if (new Set(fieldIds$).size !== fieldIds$.length) throw new Error("Repeated characteristic scope field")
-        const fields$ = valuesIncludingInherited(this.#catalog_$.fields_$)
+        const fields$ = valuesIncludingInherited(this.#owner_$.fields_$)
         const scopeFields$ = fieldIds$.map((id$, index$) => {
             const field$ = fields$.find(field$ => metadataFieldId$(field$) === id$)
             if (!Number.isSafeInteger(id$) || !(field$ instanceof attr_ref || field$ instanceof attr_standard) ||

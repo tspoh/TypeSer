@@ -18,6 +18,12 @@ import type {UiCommandBarInteraction$} from "src/platform/ui/contracts/ui-intera
 import {typeAllows$} from "src/platform/runtime/live-capabilities"
 import {createPagesInteraction$} from "src/platform/ui/common/pages-interaction"
 
+export function notifyAutoCommandSource$(source$: object | undefined) {
+    const listeners$ = (source$ as {[STORE_PATH]?: {auto_command_listeners_$?: Set<() => void>}} | undefined)?.[STORE_PATH]?.auto_command_listeners_$
+    if (!listeners$?.size) return
+    for (const listener$ of [...listeners$]) listener$()
+}
+
 export function CorpMenuLayout({
     children,
     all_actions_children$ = children,
@@ -229,6 +235,27 @@ export function CorpMenu({item$}: {item$: sys_ui_f_group_command_bar}) {
     const sourceForm$ = (commandSource$ as {form$?: RuntimeForm<any>} | undefined)?.form$
     const mainField$ = sourceForm$ && sourceForm$.Form$ === commandSource$ ? sourceForm$.main_field_$ : undefined
     const selectionSource$ = mainField$ ?? commandSource$
+    const sourcesToWatch$ = [mainField$, commandSource$].filter(
+        (source$): source$ is NonNullable<typeof commandSource$> => !!source$,
+    )
+    const autoSettingsKey$ = () => sourcesToWatch$.map(source$ => {
+        const dynamic$ = source$ as typeof source$ & {get_list_settings_auto_commands_$?: unknown; get_list_settings_auto_command_groups_$?: unknown}
+        return Number(!!dynamic$.get_list_settings_auto_commands_$) * 2 + Number(!!dynamic$.get_list_settings_auto_command_groups_$)
+    }).join()
+    const renderedAutoSettingsVersion$ = autoSettingsKey$()
+    useLayoutEffect(() => {
+        if (item$.auto_fill$ === false || !sourcesToWatch$.length) return
+        const listener$ = () => item$.update_$()
+        const stores$: {auto_command_listeners_$?: Set<() => void>}[] = []
+        for (const source$ of sourcesToWatch$) {
+            const store$ = (source$ as {[STORE_PATH]?: {auto_command_listeners_$?: Set<() => void>}})[STORE_PATH]
+            if (!store$) continue
+            ;(store$.auto_command_listeners_$ ??= new Set()).add(listener$)
+            stores$.push(store$)
+        }
+        if (autoSettingsKey$() !== renderedAutoSettingsVersion$) item$.update_$()
+        return () => { for (const store$ of stores$) store$.auto_command_listeners_$?.delete(listener$) }
+    }, [item$, commandSource$, mainField$, renderedAutoSettingsVersion$])
     useLayoutEffect(() => {
         if (item$.auto_fill$ === false || !sourceForm$?.layout_states_$.manager$?.configuration_commands_$?.length ||
             !selectionSource$ || !(selectionSource$.metadata_$.prototype instanceof sys_ui_f_tree)) return
@@ -347,7 +374,8 @@ export function CorpMenu({item$}: {item$: sys_ui_f_group_command_bar}) {
     return <CorpMenuLayout style={formItemLayout$(item$)}
         has_extra_actions_$={() => buttonItems$.some(button$ => {
             const activation$ = button$.resolve_activation_$?.()
-            return !!activation$ && !activation$.disabled && (button$.only_in_all_actions$ ?? activation$.command$.only_in_all_actions$) === true &&
+            return !!activation$ && (!activation$.disabled || activation$.keep_all_actions_$ === true) &&
+                (button$.only_in_all_actions$ ?? activation$.command$.only_in_all_actions$) === true &&
                 activation$.command$ !== item$.form$.Form$.metadata_$.commands_$?.close_form$
         })}
         interaction_ref_$={layout$}

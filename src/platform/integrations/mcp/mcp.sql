@@ -1,5 +1,10 @@
 -- Optional configuration library. The platform delivers HTTP; this adapter owns MCP.
 -- The registered ordinary site and its configuration policy own the MCP route.
+CREATE OR REPLACE FUNCTION a_mcp_enabled() RETURNS boolean LANGUAGE sql STABLE AS $$
+    SELECT lower(coalesce(current_setting('typeser.mcp_enabled', true), '')) NOT IN ('false', '0', 'off', 'no');
+$$;
+REVOKE ALL ON FUNCTION a_mcp_enabled() FROM PUBLIC,r1_runtime;
+
 CREATE OR REPLACE FUNCTION a_site_http_route_policy(site smallint, mode text, target text,
     method text, path text, origin text) RETURNS a_site_http_policy LANGUAGE plpgsql STABLE AS $policy$
 BEGIN
@@ -13,6 +18,20 @@ BEGIN
     RETURN ROW('bearer',false,target,origin || path)::a_site_http_policy;
 END; $policy$;
 REVOKE ALL ON FUNCTION a_site_http_route_policy(smallint,text,text,text,text,text) FROM PUBLIC,r1_runtime;
+
+CREATE OR REPLACE FUNCTION a_site_http_route_refusal(site smallint, mode text, target text,
+    method text, path text, origin text) RETURNS a_site_http_refusal LANGUAGE plpgsql STABLE AS $refusal$
+BEGIN
+    IF NOT a_mcp_enabled() AND (
+        (target = '' AND mode='auth' AND path IN ('/.well-known/oauth-authorization-server','/api/oauth/authorize','/api/oauth/token','/api/oauth/revoke'))
+        OR (mode='www' AND ((target='open-ai' AND path='/api/runtime-mcp/open-ai')
+            OR (target='' AND path='/.well-known/oauth-protected-resource/api/runtime-mcp/open-ai')))
+    ) THEN
+        RETURN ROW(503,'MCP is disabled for this project.')::a_site_http_refusal;
+    END IF;
+    RETURN ROW(NULL::integer,NULL::text)::a_site_http_refusal;
+END; $refusal$;
+REVOKE ALL ON FUNCTION a_site_http_route_refusal(smallint,text,text,text,text,text) FROM PUBLIC,r1_runtime;
 
 -- Configurations may refuse a tool with a public, user-facing reason before its handler runs.
 CREATE OR REPLACE FUNCTION a_mcp_tool_refusal(ctx a_ctx, tool_name text) RETURNS text
@@ -117,6 +136,11 @@ BEGIN
     response.headers$ := '{"Cache-Control":"no-store","Content-Type":"application/json"}';
     response.body$ := '';
     response.cookies$ := '[]';
+    IF NOT a_mcp_enabled() THEN
+        response.status$ := 503;
+        response.body$ := '{"error":"MCP is disabled for this project."}';
+        RETURN;
+    END IF;
     IF ctx.proc = 'protected_http' THEN
         SELECT e.auth_origin INTO STRICT issuer FROM app.entity_schema e WHERE e.id=current_schema();
         IF headers ? 'origin' AND headers ->> 'origin' IS DISTINCT FROM request.origin$ THEN
@@ -326,6 +350,7 @@ LANGUAGE plpgsql AS $$
 DECLARE target app.entity_root_entry_point; source_entry integer; source_site smallint; allowed_view uuid;
  request_id uuid:=gen_random_uuid(); browser_session uuid:=a_uuid_v7('0002');
 BEGIN
+ IF NOT a_mcp_enabled() THEN RAISE EXCEPTION 'MCP is disabled for this project.'; END IF;
  IF NOT a_configuration_is_published() OR input->>'request_mode' IS DISTINCT FROM 'www'
  OR input->>'nonce' IS NULL OR input->>'nonce' !~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN
  RAISE EXCEPTION 'Invalid embedded authentication start'; END IF;
@@ -350,6 +375,7 @@ CREATE OR REPLACE PROCEDURE a_approve_embedded_auth(ctx a_ctx, request_id uuid, 
 LANGUAGE plpgsql AS $$
 DECLARE w a_auth_embedded_request; ticket_version integer;
 BEGIN
+ IF NOT a_mcp_enabled() THEN RAISE EXCEPTION 'MCP is disabled for this project.'; END IF;
  SELECT * INTO w FROM a_auth_embedded_request WHERE id=request_id FOR UPDATE;
  IF w.id IS NULL OR w.expires_at<clock_timestamp() OR ctx.request_mode IS DISTINCT FROM 'www'
  OR ctx.real_user_ref IS DISTINCT FROM ctx.current_user_ref OR ctx.session_id IS NULL

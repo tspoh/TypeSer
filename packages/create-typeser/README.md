@@ -15,9 +15,9 @@ npm create typeser ../my-typeser-app -- --with-demo --platform ../TypeSer/.local
 
 Use the unversioned initializer name for the local test. From npm, `npm create typeser` (or `npm create typeser@latest`) selects the published initializer. Omit the directory to enter it at the prompt. Pass a local archive with `--platform`. Without that flag the wizard downloads the matching platform version from npm.
 
-On Windows PowerShell use `npm.cmd` to forward the arguments after `--`. Choose a configuration identifier and whether to connect the Warehouse demo, or supply `--with-demo` / `--no-demo`. The optional demo uses the copy in the platform dependency and its own PostgreSQL schema. QR and MCP modules are included with it.
+On Windows PowerShell use `npm.cmd` to forward the arguments after `--`. Choose a configuration identifier and whether to connect the Warehouse demo, or supply `--with-demo` / `--no-demo`. The optional demo uses the copy in the platform dependency and its own PostgreSQL schema. The QR module is included with it; MCP dependencies are optional and selected separately.
 
-For QR graphics, pass `--with-qr` after `--`. For MCP tools, pass `--with-mcp`. The wizard also offers both choices in an interactive terminal. Each module defaults to off and takes its dependency versions from the selected platform archive.
+For QR graphics, pass `--with-qr` after `--`. For MCP dependencies (`@modelcontextprotocol/client`, `@modelcontextprotocol/core` and `@modelcontextprotocol/ext-apps`), pass `--with-mcp`. In an interactive terminal the wizard asks `Add MCP dependencies (@modelcontextprotocol)? (y/N)` separately — including after selecting `demo_typeser` — and saves the choice in the setup plan for retries. Without an interactive terminal and without `--with-mcp`, MCP defaults to off. Each optional module takes its dependency versions from the selected platform archive. When MCP is disabled, the rest of the project and Warehouse demo build and run normally, while opening a registered MCP site or calling its MCP API returns an explicit disabled error.
 
 ## Java host
 

@@ -1,10 +1,16 @@
 -- Raw HTTP admission and typed CustomTrigger delivery. No protocol-specific parsing.
--- A configuration may replace this typed policy in its pre-policy installation.
+-- A configuration may replace these typed hooks in its pre-policy installation.
 CREATE OR REPLACE FUNCTION a_site_http_route_policy(site smallint, mode text, target text,
     method text, path text, origin text) RETURNS a_site_http_policy LANGUAGE sql STABLE AS $policy$
     SELECT ROW('bearer',false,target,origin || path)::a_site_http_policy;
 $policy$;
 REVOKE ALL ON FUNCTION a_site_http_route_policy(smallint,text,text,text,text,text) FROM PUBLIC,r1_runtime;
+
+CREATE OR REPLACE FUNCTION a_site_http_route_refusal(site smallint, mode text, target text,
+    method text, path text, origin text) RETURNS a_site_http_refusal LANGUAGE sql STABLE AS $refusal$
+    SELECT ROW(NULL::integer,NULL::text)::a_site_http_refusal;
+$refusal$;
+REVOKE ALL ON FUNCTION a_site_http_route_refusal(smallint,text,text,text,text,text) FROM PUBLIC,r1_runtime;
 
 CREATE OR REPLACE PROCEDURE a_call_site_api(IN site smallint, IN mode text, IN target text, IN request jsonb,
     IN hook_id uuid, IN transport jsonb, IN claim_only boolean, OUT output jsonb)
@@ -18,6 +24,7 @@ DECLARE
     clean_request jsonb;
     data jsonb;
     policy a_site_http_policy;
+    refusal a_site_http_refusal;
 BEGIN
     IF mode IS NULL OR mode NOT IN ('www','corp','dev','auth') OR site IS NULL OR site NOT BETWEEN 1 AND 7 THEN
         RAISE EXCEPTION 'Invalid site API authority';
@@ -46,6 +53,27 @@ BEGIN
     policy := a_site_http_route_policy(site,mode,target,request ->> 'method',request ->> 'path',request ->> 'origin');
     IF policy IS NULL OR policy.credential IS NULL OR policy.protected IS NULL OR policy.target IS NULL
         OR policy.resource IS NULL THEN RAISE EXCEPTION 'Incomplete typed HTTP route policy'; END IF;
+    refusal := a_site_http_route_refusal(site,mode,target,request ->> 'method',request ->> 'path',request ->> 'origin');
+    IF refusal IS NOT NULL AND (refusal.status IS NOT NULL OR refusal.reason IS NOT NULL) THEN
+        IF refusal.status IS NULL OR refusal.status NOT BETWEEN 400 AND 599
+            OR refusal.reason IS NULL OR refusal.reason = '' THEN
+            RAISE EXCEPTION 'Incomplete typed HTTP route refusal';
+        END IF;
+        IF hook_id IS NOT NULL OR transport IS NOT NULL OR claim_only THEN
+            RAISE EXCEPTION 'Refused HTTP route cannot use a hook continuation';
+        END IF;
+        ctx.site := a_runtime_site_ref(site);
+        IF a_site_api_trigger_name(ctx,policy.target) IS NULL THEN
+            output:=jsonb_build_object('status',404,'headers','{}'::jsonb,'body','','cookies','[]'::jsonb); RETURN;
+        END IF;
+        output := jsonb_build_object(
+            'status',refusal.status,
+            'headers',jsonb_build_object('Cache-Control','no-store','Content-Type','application/json'),
+            'body',jsonb_build_object('error',refusal.reason)::text,
+            'cookies','[]'::jsonb
+        );
+        RETURN;
+    END IF;
     IF policy.protected THEN
         IF policy.credential <> 'none' OR hook_id IS NOT NULL OR transport IS NOT NULL OR claim_only THEN
             RAISE EXCEPTION 'Protected local HTTP exchange cannot use a hook continuation';

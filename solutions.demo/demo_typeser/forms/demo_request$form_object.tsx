@@ -1,20 +1,13 @@
-// auto imports here:
-/*<<MD*/
 import {md_form, sys_include_in_interface} from "src/platform/metadata/metadata";
 import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "src/platform/types/types";
 import type {FForm, Sys_ui_event} from "src/platform/ui/contracts/types-ui";
 import type {Sys_ui_form_parameters} from "src/platform/ui/model/ui-forms";
 import {app_site, demo_request, demo_request_state} from "../md";
-import {show_ui_playback_status} from "../playback/form-playback";
+import {show_ui_playback_status} from "../shared-ui/playback/form-playback";
 import {sys_ui_f_button, sys_ui_f_field_input, sys_ui_f_group_command_bar, sys_ui_form_command} from "src/platform/ui/model/ui-items";
 import {Decoration} from "src/platform/ui/field/decoration/Decoration";
 import type {Ref} from "src/platform/runtime/impl-ref";
-/*MD>>*/
-// custom imports here:
-
-
-
-import {createRequestDraftPlayback$} from "../playback/request-draft-playback";
+import {createRequestDraftPlayback$} from "../shared-ui/playback/request-draft-playback";
 
 // auto code here:
 /*<<MD*/

@@ -95,9 +95,9 @@ import {effectiveNumberQualifiers$} from "src/platform/metadata/impl-metadata";
 import {parseNumberFormat$, temporalFormat$} from "src/platform/core/format";
 import {effectivePresentationTemplate$, isRepresentationField$} from "src/platform/runtime/reference-presentation-policy";
 import {isRef$, persistentGuid$, refTarget$} from "src/platform/runtime/impl-ref";
-import {characteristicTypeChoices$, isCharacteristicTypeField$, rowCollectionToJSON$} from "src/platform/metadata/impl-attr";
+import {characteristicNumberBounds$, characteristicTypeChoices$, isCharacteristicTypeField$, rowCollectionToJSON$} from "src/platform/metadata/impl-attr";
 import {console_log, fetchPost} from "src/platform/auth/pre-helpers";
-import {assertMetadataGuidType$, compactPredefinedRef$, metadataTypeHex$, predefinedGuid$} from "src/platform/configurator/guid";
+import {assertMetadataGuidType$, compactPredefinedRef$, metadataTypeHex$, predefinedGuid$} from "src/platform/core/guid";
 import {metadataClassSourceName$} from "src/platform/configurator/class-source";
 import {assertDynamicViewSettings$, qFieldPathIds$} from "src/platform/query/dynamic-view-settings-context";
 import {validateConfigurationSave$, validateRepresentationFields$, validateRequiredStandardFields$, validateSystemFieldCodes$} from "src/platform/configurator/save-validation";
@@ -132,6 +132,7 @@ type PostgresAttributePayload$ = {
     readonly included_in_representation?: boolean | null
     readonly included_in_search_representation?: boolean | null
     readonly use_for?: "for_item" | "for_folder" | "for_folder_and_item"
+    readonly is_master?: boolean
     readonly indexing?: ReturnType<typeof fieldIndexingMode$>
 }
 
@@ -329,6 +330,7 @@ type PostgresPayloadContext$ = {
     readonly rawTypeByToken$: ReadonlyMap<Md_root, MutablePostgresTypePayload$>
     readonly typeById$: ReadonlyMap<PostgresTypeId$, MutablePostgresTypePayload$>
     readonly treeRowTypes$: ReadonlySet<Md_root>
+    readonly characteristicMasterFields$?: ReadonlySet<attr_field>
 }
 
 type PostgresConfigurationBuild$ = {
@@ -772,6 +774,15 @@ function postgresMetadataTypes$(root$: Md_root) {
                 }
                 assertTypeDependency$(type$, "types$", member$, included$, queue$)
             }
+            if (Object.getPrototypeOf(type$) === md_scalar_ref_union) {
+                const scalarUnion$ = type$ as typeof md_scalar_ref_union
+                for (const {value$: variant$} of scalarUnion$.characteristic_string_types$ ?? []) {
+                    assertTypeDependency$(type$, "characteristic_string_types$", variant$, included$, queue$)
+                }
+                for (const {value$: variant$} of scalarUnion$.characteristic_number_types$ ?? []) {
+                    assertTypeDependency$(type$, "characteristic_number_types$", variant$, included$, queue$)
+                }
+            }
         }
     }
     return [...included$]
@@ -933,6 +944,11 @@ function postgresFieldPayload$(owner$: Md_root, field$: attr_field, context$: Po
             use_for: field$ instanceof attr_standard ? "for_item" : field$.use_for$ === sys_attribute_use.for_folder$ ? "for_folder" :
                 field$.use_for$ === sys_attribute_use.for_folder_and_item$ ? "for_folder_and_item" : "for_item",
         } as const : {},
+        ...owner$.prototype instanceof md_independent_info_register &&
+            field$.info_register_kind$ === sys_info_register_field_kind.dimension$ &&
+            (field$.master$ === true || context$.characteristicMasterFields$?.has(field$)) ? {
+            is_master: true as const,
+        } : {},
         included_in_search_representation: typeof field$.included_in_search_representation$ === "boolean" ? field$.included_in_search_representation$ : null,
     }
 }
@@ -2467,7 +2483,15 @@ export function buildPostgresConfigurationPayload$(
         sites: [], reference_type_ids: [journalTable$.id],
     }, sys_event_log_entry, false)
 
-    const context$: PostgresPayloadContext$ = {mainTypeByToken$, rawTypeByToken$, typeById$, treeRowTypes$}
+    const characteristicMasterFields$ = new Set<attr_field>()
+    for (const metadataType$ of metadataTypes$) {
+        if (!(metadataType$.prototype instanceof md_catalog || metadataType$.prototype instanceof md_document)) continue
+        const binding$ = (metadataType$ as typeof md_catalog | typeof md_document).characteristics_binding_$?.()
+        if (!binding$) continue
+        if (binding$.register_object$) characteristicMasterFields$.add(binding$.register_object$)
+        if (binding$.register_property$) characteristicMasterFields$.add(binding$.register_property$)
+    }
+    const context$: PostgresPayloadContext$ = {mainTypeByToken$, rawTypeByToken$, typeById$, treeRowTypes$, characteristicMasterFields$}
     for (const metadataType$ of metadataTypes$) {
         if (
             Object.getPrototypeOf(metadataType$) === md_ref_union ||
@@ -2972,11 +2996,20 @@ REVOKE ALL ON FUNCTION ${schemaName$}.a_view_group_format(text) FROM PUBLIC,r1_r
 
 function postgresCharacteristicBindingsSql$(schemaName$: string, context$: PostgresPayloadContext$): string {
     const objects$: Record<string, unknown> = {}
-    const definitions$: Record<string, unknown> = {}
-    const registers$: Record<string, unknown> = {}
+    const definitions$: Record<string, unknown[]> = {}
+    const registers$: Record<string, unknown[]> = {}
+    const seenPlanIds$ = new Map<string, Set<number>>()
+    const seenRegisterIds$ = new Map<string, Set<number>>()
+    const registerContracts$ = new Map<string, {
+        readonly shared$: boolean
+        readonly planId$: string
+        readonly objectField$: string
+        readonly propertyField$: string
+        readonly valueField$: string
+    }>()
     for (const [owner$, table$] of context$.mainTypeByToken$) {
-        if (!(owner$.prototype instanceof md_catalog)) continue
-        const binding$ = (owner$ as typeof md_catalog).characteristics_binding_$?.()
+        if (!(owner$.prototype instanceof md_catalog || owner$.prototype instanceof md_document)) continue
+        const binding$ = (owner$ as typeof md_catalog | typeof md_document).characteristics_binding_$?.()
         if (!binding$) continue
         const label$ = `${metadataTypeName$(owner$)} characteristic binding`
         if (!Number.isSafeInteger(binding$.id$) || binding$.id$ <= 0) throw new Error(`${label$} requires a stable positive id`)
@@ -2987,11 +3020,30 @@ function postgresCharacteristicBindingsSql$(schemaName$: string, context$: Postg
         if (definitionsTable$?.typ !== "md_characteristic_type_plan" || registerTable$?.typ !== "md_independent_info_register") {
             throw new Error(`${label$} requires a published characteristic type plan and independent register`)
         }
-        if (definitionsTable$.id in definitions$ || registerTable$.id in registers$) {
-            throw new Error(`${label$} requires an independent plan and register for this catalog`)
+        if (registerTable$.register_periodicity) {
+            throw new Error(`${label$} requires a nonperiodic independent information register`)
         }
+        const planIds$ = seenPlanIds$.get(definitionsTable$.id) ?? new Set<number>()
+        const registerIds$ = seenRegisterIds$.get(registerTable$.id) ?? new Set<number>()
+        if (planIds$.has(binding$.id$) || registerIds$.has(binding$.id$)) {
+            throw new Error(`${label$} duplicates characteristic binding id ${binding$.id$}`)
+        }
+        planIds$.add(binding$.id$)
+        registerIds$.add(binding$.id$)
+        seenPlanIds$.set(definitionsTable$.id, planIds$)
+        seenRegisterIds$.set(registerTable$.id, registerIds$)
         const {definition_key$: key$, register_object$: object$, register_property$: property$, register_value$: value$} = binding$
-        if (key$ !== plan$.fields_$.ref$ || object$ === property$ || object$.value_type$ !== owner$ || property$.value_type$ !== plan$) {
+        const objectIsUnion$ = object$ instanceof attr_ref_union && !!object$.value_type$?.prototype && object$.value_type$.prototype instanceof md_ref_union
+        let objectMatchesOwner$ = false
+        if (objectIsUnion$) {
+            const unionMembers$ = ((object$.value_type$ as typeof md_ref_union).types_$ ?? []) as readonly Md_root[]
+            objectMatchesOwner$ = unionMembers$.length > 0 &&
+                unionMembers$.every(member$ => member$.prototype instanceof md_catalog || member$.prototype instanceof md_document) &&
+                unionMembers$.includes(owner$)
+        } else {
+            objectMatchesOwner$ = object$.value_type$ === owner$
+        }
+        if (key$ !== plan$.fields_$.ref$ || object$ === property$ || !objectMatchesOwner$ || property$.value_type$ !== plan$) {
             throw new Error(`${label$} does not connect the object and property references to their declared types`)
         }
         const typeField$ = plan$.fields_$.type$
@@ -3010,6 +3062,24 @@ function postgresCharacteristicBindingsSql$(schemaName$: string, context$: Postg
         if (objectAttribute$.typ !== "d" || propertyAttribute$.typ !== "d" || valueAttribute$.typ !== "i" ||
             registerTable$.attributes.filter(attribute$ => attribute$.typ === "d").length !== 2) {
             throw new Error(`${label$} requires exactly the object and property as dimensions and a value resource`)
+        }
+        const existingRegister$ = registerContracts$.get(registerTable$.id)
+        if (existingRegister$) {
+            if (!existingRegister$.shared$ || !objectIsUnion$ ||
+                existingRegister$.planId$ !== definitionsTable$.id ||
+                existingRegister$.objectField$ !== objectAttribute$.new_name ||
+                existingRegister$.propertyField$ !== propertyAttribute$.new_name ||
+                existingRegister$.valueField$ !== valueAttribute$.new_name) {
+                throw new Error(`${label$} cannot share register ${registerTable$.new_name} with an incompatible binding`)
+            }
+        } else {
+            registerContracts$.set(registerTable$.id, {
+                shared$: objectIsUnion$,
+                planId$: definitionsTable$.id,
+                objectField$: objectAttribute$.new_name,
+                propertyField$: propertyAttribute$.new_name,
+                valueField$: valueAttribute$.new_name,
+            })
         }
         const union$ = context$.typeById$.get(valueAttribute$.new_type)
         if (!union$) throw new Error(`${label$} has no published value union`)
@@ -3033,6 +3103,16 @@ function postgresCharacteristicBindingsSql$(schemaName$: string, context$: Postg
                 }
                 return [source$.id, {branch: "s", type: source$.id, string_domain: source$.new_name,
                     length: Math.abs(stringType$.length$), fixed: Boolean(stringType$.fixed_char$)}]
+            }
+            if (type$.prototype instanceof md_number && type$ !== (value$.value_type$ as typeof md_scalar_ref_union).type_number_$) {
+                const numberType$ = type$ as typeof md_number
+                if (source$.typ !== "md_number" || !union$.attributes.some(attribute$ => attribute$.new_name === "n")) {
+                    throw new Error(`${label$} has no number storage for ${source$.new_name}`)
+                }
+                const bounds$ = characteristicNumberBounds$(numberType$)
+                return [source$.id, {branch: "n", type: source$.id, number_domain: source$.new_name,
+                    digit_count: bounds$.digit_count$, precision: bounds$.precision$,
+                    min_value: bounds$.min_value$, max_value: bounds$.max_value$}]
             }
             const branch$ = union$.attributes.find(attribute$ => attribute$.new_type === source$.id)
             if (!branch$ || source$.t_typ !== "d") throw new Error(`${label$} has no applicable value branch for ${source$.new_name}`)
@@ -3096,11 +3176,16 @@ function postgresCharacteristicBindingsSql$(schemaName$: string, context$: Postg
             plan_title: plan$.fields_$.description$.name$, register_type: registerTable$.id, register_table: registerTable$.new_name,
             register_object: objectAttribute$.new_name, register_property: propertyAttribute$.new_name,
             register_value: valueAttribute$.new_name, members: members$, applicability: applicability$}
-        objects$[table$.id] = definitions$[definitionsTable$.id] = registers$[registerTable$.id] = descriptor$
+        objects$[table$.id] = descriptor$
+        ;(definitions$[definitionsTable$.id] ??= []).push(descriptor$)
+        ;(registers$[registerTable$.id] ??= []).push(descriptor$)
     }
+    const compactMap$ = (entries$: Record<string, unknown[]>) => Object.fromEntries(
+        Object.entries(entries$).map(([key$, list$]) => [key$, list$.length === 1 ? list$[0] : list$]),
+    )
     return `CREATE OR REPLACE FUNCTION a_characteristic_binding(in_kind text, in_type text)
 RETURNS jsonb LANGUAGE sql IMMUTABLE AS $body$
-SELECT ${sqlStringLiteral$(JSON.stringify({object: objects$, definition: definitions$, register: registers$}))}::jsonb #> ARRAY[in_kind,in_type];
+SELECT ${sqlStringLiteral$(JSON.stringify({object: objects$, definition: compactMap$(definitions$), register: compactMap$(registers$)}))}::jsonb #> ARRAY[in_kind,in_type];
 $body$;
 REVOKE ALL ON FUNCTION ${schemaName$}.a_characteristic_binding(text,text) FROM PUBLIC,r1_runtime;`
 }

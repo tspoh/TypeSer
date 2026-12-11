@@ -489,6 +489,29 @@ class ConfigRootRoutingTests {
         }
     }
 
+    @Test
+    void disabledMcpEntryPointReturns503BeforeStaticLandingOrPublishedFiles() throws Exception {
+        var point = point(15330, null);
+        point.setSiteId((byte) 3);
+        point.getSchema().setId("demo_typeser");
+        var filter = filter("", List.of(point));
+        var env = new org.springframework.mock.env.MockEnvironment()
+                .withProperty("r1.apps.file", java.nio.file.Path.of("common-resources/typeser-demo-apps.json").toAbsolutePath().toString())
+                .withProperty("typeser.mcp.enabled", "false");
+        env.setActiveProfiles("dev");
+        filter.environment = env;
+
+        for (var path : List.of("/", "/landing.html", "/requests")) {
+            var request = new MockHttpServletRequest("GET", path);
+            request.setLocalPort(15332);
+            var response = new MockHttpServletResponse();
+            filter.doFilter(request, response, new MockFilterChain());
+            assertThat(response.getStatus()).isEqualTo(503);
+            assertThat(response.getHeader("Cache-Control")).isEqualTo("no-store");
+            assertThat(response.getContentAsString()).contains("MCP is disabled for this project.");
+        }
+    }
+
     private static ConfigRoot filter(String secret, List<EntityRootEntryPoint> points) {
         var repo = mock(EntityRootEntryPointRepo.class);
         when(repo.findAllByDeletedFalseOrderById()).thenReturn(points);

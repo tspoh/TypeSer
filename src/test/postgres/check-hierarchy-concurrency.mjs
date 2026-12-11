@@ -38,11 +38,14 @@ try {
         await first.query("BEGIN ISOLATION LEVEL "+isolation+";")
         const leaf=JSON.parse(await first.query("SELECT pg_temp.hch_save("+wire({"-2":"Concurrent leaf","-6":folder["-1"]})+");"))
         created.unshift(leaf["-1"])
-        await second.query("BEGIN ISOLATION LEVEL "+isolation+"; UPDATE a_type_map SET before_delete=ARRAY['must_not_run'] WHERE id='1396c';")
+        await second.query("BEGIN ISOLATION LEVEL "+isolation+"; UPDATE a_type_map SET before_delete=ARRAY['refuse_concurrent_leaf'] WHERE id='1396c'; "+
+            "CREATE OR REPLACE FUNCTION a_before_delete_trigger_dispatch(in_trigger_name text, in_ctx a_ctx, in_result a_result, in_write_ctx a_delete_ctx) RETURNS a_result LANGUAGE plpgsql AS $$ "+
+            "DECLARE is_g boolean; BEGIN EXECUTE format('SELECT \"is_group$\" FROM %s', in_write_ctx.old_data_rel) INTO is_g; "+
+            "IF NOT coalesce(is_g, false) THEN CALL a_log_error(in_result.msg, in_result.failed, 'Refused concurrent leaf'); END IF; RETURN in_result; END $$;")
         const deletePid=await second.query("SELECT pg_backend_pid();")
         const deletion=second.query("DO $$ DECLARE ctx a_ctx:=pg_temp.hch_actor(); r a_result; removed boolean; obj hch_catalog; BEGIN "+
             "SELECT * INTO STRICT obj FROM hch_catalog WHERE ref$='"+folder["-1"]+"'; r.failed:=false; "+
-            "CALL a_call_delete_obj(ctx,r,obj,removed); ASSERT r.failed AND NOT removed AND r.msg::text LIKE '%children%'; EXCEPTION WHEN serialization_failure THEN "+
+            "CALL a_call_delete_obj(ctx,r,obj,removed); ASSERT r.failed AND NOT removed AND r.msg::text LIKE '%Refused concurrent leaf%'; EXCEPTION WHEN serialization_failure THEN "+
             "IF current_setting('transaction_isolation') <> 'repeatable read' THEN RAISE; END IF; END $$;")
         let waiting=false
         for(let attempt=0; attempt<100 && !waiting; attempt++) {

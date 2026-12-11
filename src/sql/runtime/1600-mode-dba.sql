@@ -573,7 +573,7 @@ BEGIN
         FROM jsonb_array_elements(in_types) t WHERE t->>'typ' = 'md_number' AND t->>'t_typ' = 'd'
     LOOP
         IF number_type.base = 'integer' THEN CONTINUE; END IF;
-        qualifiers := regexp_match(number_type.base, '^numeric\(([0-9]{1,2}),([0-9]{1,2})\)$');
+        qualifiers := regexp_match(number_type.base, '^numeric\(([0-9]{1,2}), *([0-9]{1,2})\)$');
         IF qualifiers IS NULL OR qualifiers[1]::integer NOT BETWEEN 1 AND 15
            OR qualifiers[2]::integer NOT BETWEEN 0 AND qualifiers[1]::integer THEN
             RAISE EXCEPTION 'Invalid md_number domain % for %; expected integer or numeric(D,P) with 1 <= D <= 15 and 0 <= P <= D',
@@ -1231,12 +1231,13 @@ END LOOP;
 
 FOR r IN
     SELECT x.new_name AS obj_name,a.typ AS attr_typ,a.id AS attr_id,a.new_name AS attr_name,a.new_type,
-           p.included_in_representation, p.included_in_search_representation, p.indexing, p.use_for
+           p.included_in_representation, p.included_in_search_representation, p.indexing, p.use_for, p.is_master
     FROM tmp_types x, unnest(x.attributes) a
     LEFT JOIN LATERAL (
         SELECT attribute ->> 'included_in_representation' AS included_in_representation,
                attribute ->> 'included_in_search_representation' AS included_in_search_representation,
-               attribute ->> 'indexing' AS indexing, attribute ->> 'use_for' AS use_for
+               attribute ->> 'indexing' AS indexing, attribute ->> 'use_for' AS use_for,
+               attribute ->> 'is_master' AS is_master
         FROM jsonb_array_elements(in_json -> 'types') type_json
         CROSS JOIN LATERAL jsonb_array_elements(type_json -> 'attributes') attribute
         WHERE type_json ->> 'id' = x.id
@@ -1248,7 +1249,8 @@ FOR r IN
       AND a.new_name IS NOT NULL
 LOOP
     sql_cmd := format('COMMENT ON COLUMN %I.%I IS %L', r.obj_name, r.attr_name,
-        '$:'||r.attr_typ||':'||r.attr_id||':'||r.new_type||':'||coalesce(r.included_in_representation, '')||':'||coalesce(r.included_in_search_representation, '')||':'||coalesce(r.indexing, 'Auto')||coalesce(':'||r.use_for, ''));
+        '$:'||r.attr_typ||':'||r.attr_id||':'||r.new_type||':'||coalesce(r.included_in_representation, '')||':'||coalesce(r.included_in_search_representation, '')||':'||coalesce(r.indexing, 'Auto')||
+        CASE WHEN r.is_master = 'true' THEN ':'||coalesce(r.use_for, '')||':true' ELSE coalesce(':'||r.use_for, '') END);
     call a_log_debug(result.msg, ctx.is_debug, '                           '||sql_cmd);
     EXECUTE sql_cmd;
 END LOOP;

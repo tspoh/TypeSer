@@ -9,6 +9,7 @@ import {persistentReferenceGetObject$} from "src/platform/runtime/persistent-run
 import {initMetadata} from "src/platform/metadata/metadata-init"
 import {expandUnionMemberTypes$} from "src/platform/metadata/reference-family"
 import {isValidRecorderType$} from "src/platform/metadata/recorder-register"
+import {md_dynamic_view} from "src/platform/query/dynamic-view"
 
 export async function checkFamilyReferenceUnions$(): Promise<string[]> {
     class doc extends md_document {static spec_$ = {staticFieldValues$: () => ({code$: 501})}}
@@ -71,6 +72,17 @@ export async function checkFamilyReferenceUnions$(): Promise<string[]> {
         !isValidRecorderType$(mixed) && isValidRecorderType$(doc), "A register requires an explicitly finite document list")
     const objectRef$ = catalog.getRef$("019afe10-0000-7000-8000-0000000001f6")
     const docRef$ = doc.getRef$("019afe10-0000-7000-8000-0000000001f5")
+    const listValues$: unknown[] = []
+    const view$ = {
+        metadata_$: catalog,
+        data_parameters$: [{name$: "docs", value_type$: doc, value_list_allowed$: true}],
+        parameters$: {items$: [{parameter$: {name$: "docs"}, value_list$: {
+            clear: () => { listValues$.length = 0 },
+            addLast: (entry$: {value$: unknown}) => listValues$.push(entry$.value$),
+        }}]},
+    }
+    Reflect.apply(md_dynamic_view.prototype.set_parameter$, view$, ["docs", [[0, docRef$.ref_guid_$]]])
+    check$(listValues$.length === 1 && listValues$[0] === docRef$, "A list parameter decodes references in the owning configuration")
     const presentations$ = new Map<string, ReturnType<typeof md_persistent.getRef$>>([[docRef$.ref_guid_$, docRef$], [objectRef$.ref_guid_$, objectRef$]] as const)
     for (const type$ of [sys_any_document_ref, sys_any_ref, mixed]) {
         const cell$ = materializeServerRoleValue$(attr_ref_union, type$, docRef$.ref_guid_$, presentations$, "list cell", config)

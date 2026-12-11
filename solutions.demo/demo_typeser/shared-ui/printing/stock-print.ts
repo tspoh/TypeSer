@@ -4,7 +4,7 @@ import type {RuntimeForm} from "src/platform/ui/form/runtime-form"
 import {referenceWindow$} from "src/platform/ui/form/reference-tools"
 import {sys_spreadsheet_document} from "src/platform/spreadsheet/document"
 import {resolveTemplate$} from "src/platform/spreadsheet/templates"
-import type {demo_stock_balance_row} from "./md"
+import type {demo_stock_balance_row} from "../../md"
 
 export async function printStock$(form:RuntimeForm<any>,rows:Iterable<demo_stock_balance_row>,warehouse:string,metadata:Md_template){
     const roots: demo_stock_balance_row[] = []

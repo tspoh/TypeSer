@@ -165,7 +165,8 @@ class EventJournalTests {
         assertThat(producer).contains("'protocol', 'typeser.event-log'", "ERRCODE = 'T2L01'", "SET client_min_messages = NOTICE", "a_uuid_v7('f830'")
                 .doesNotContain("pg_logical_emit_message", "a_event_log_finish", "in_transactional", "transaction_status", "pg_replication_slots");
         var core=Files.readString(Path.of("src/sql/runtime/2000-core-f.sql"));
-        assertThat(core).contains("EXCEPTION WHEN SQLSTATE 'R1001'", "in_actual_ref, '', audit_presentation, 3::smallint, audit_presentation_before")
+        assertThat(core).containsPattern("(?s)\\bEXCEPTION\\s+WHEN\\s+SQLSTATE\\s+'R1001'")
+                .contains("in_actual_ref, '', audit_presentation, 3::smallint, audit_presentation_before")
                 .doesNotContain("audit_event_id", "a_event_log_finish");
         assertThat(core.indexOf("in_actual_ref := data_ref;")).isLessThan(core.lastIndexOf("PERFORM a_event_log_emit"));
         var entry=Files.readString(Path.of("src/sql/runtime/0800-entry-point.sql"));

@@ -26,12 +26,12 @@ async function main$() {
         cancelAnimationFrame: id$ => pending$.delete(id$), performance: {now: () => time$},
     };
     const advance$ = async delay$ => { time$ += delay$; for (const [id$, entry$] of [...pending$]) if (entry$.at$ <= time$) { pending$.delete(id$); entry$.action$(); } await settle$(); };
-    const runtime$ = compile$("solutions.demo/demo_typeser/playback/playback.ts", host$, true);
+    const runtime$ = compile$("solutions.demo/demo_typeser/shared-ui/playback/playback.ts", host$, true);
     const window$ = new EventTarget(); window$.innerWidth = 1000; window$.innerHeight = 800;
     window$.location = {href: "http://localhost/test"};
     class FixtureTree$ {} class FixtureCommandBar$ {}
     const {awaitUiInteraction$} = compile$('src/platform/ui/common/scalar-input-interaction.ts', {});
-    const {pressShowButton$, revealShowTarget$, editShowScalar$, typeShowSearch$, pressShowRegistered$, selectShowRow$, selectShowMemoryRow$, readShowDecoration$, pointShowDecoration$, clearShowInput$, readShowFigureNode$, chooseShowValueType$, chooseShowReference$, typeShowReferenceSearch$, selectShowPage$, settleShowView$, resetShowListSettings$, pressShowQueryCommand$, showOwnedChild$, pressShowChildCommand$, pressShowChildChoice$} = compile$("solutions.demo/demo_typeser/playback/form-playback.tsx", {...host$, ...runtime$, awaitUiInteraction$, sys_ui_f_tree: FixtureTree$, sys_ui_f_group_command_bar: FixtureCommandBar$, window: window$, styles$: {playbackFocus: 'fixture-focus'}});
+    const {pressShowButton$, revealShowTarget$, editShowScalar$, typeShowSearch$, pressShowRegistered$, selectShowRow$, selectShowMemoryRow$, readShowDecoration$, pointShowDecoration$, clearShowInput$, readShowFigureNode$, chooseShowValueType$, chooseShowReference$, typeShowReferenceSearch$, selectShowPage$, settleShowView$, resetShowListSettings$, pressShowQueryCommand$, showOwnedChild$, pressShowChildCommand$, pressShowChildChoice$} = compile$("solutions.demo/demo_typeser/shared-ui/playback/form-playback.tsx", {...host$, ...runtime$, awaitUiInteraction$, sys_ui_f_tree: FixtureTree$, sys_ui_f_group_command_bar: FixtureCommandBar$, window: window$, styles$: {playbackFocus: 'fixture-focus'}});
     // Header-only playback hints must not create an invisible bottom exclusion zone.
     // Revealing a fully visible low-screen target must leave the outer form still.
     await revealShowTarget$({parentElement: null,
@@ -773,7 +773,7 @@ async function main$() {
     {
         class FixtureEnum$ {}
         const registrations$ = [];
-        const {show_playback_signal} = compile$('solutions.demo/demo_typeser/playback/tour-runtime.tsx', {
+        const {show_playback_signal} = compile$('solutions.demo/demo_typeser/shared-ui/playback/tour-runtime.tsx', {
             sys_enum: FixtureEnum$, registerType: (type$, spec$) => {registrations$.push({type$, spec$}); return spec$;},
         }, true, ['show_playback_signal']);
         assert.equal(registrations$.length, 1); assert.equal(registrations$[0].type$, show_playback_signal);
@@ -800,7 +800,7 @@ async function main$() {
             count$() {return [...this.listeners$.values()].reduce((sum$, values$) => sum$ + values$.size, 0);}
         }
         const window$ = new AutostartWindow$();
-        const {installShowAutostart$} = compile$('solutions.demo/demo_typeser/playback/form-playback.tsx', {...host$, window: window$});
+        const {installShowAutostart$} = compile$('solutions.demo/demo_typeser/shared-ui/playback/form-playback.tsx', {...host$, window: window$});
     // Actual Home scheduling yields to input even while its data initialization
     // is pending, including accessibility/semantic events without isTrusted.
     for (const scenario$ of ['idle', 'pointerdown', 'keydown', 'input', 'wheel', 'before-ready', 'disposed', 'manual-replay', 'already-started', 'programmatic']) {
@@ -878,7 +878,7 @@ async function main$() {
     {
         class FixtureEnum$ {}
         const registrations$ = [];
-        const {show_tour_play_state, show_playback_signal} = compile$('solutions.demo/demo_typeser/playback/tour-runtime.tsx', {
+        const {show_tour_play_state, show_playback_signal} = compile$('solutions.demo/demo_typeser/shared-ui/playback/tour-runtime.tsx', {
             sys_enum: FixtureEnum$, registerType: (type$, spec$) => {registrations$.push({type$, spec$}); return spec$;},
         }, true, ['show_tour_play_state', 'show_playback_signal']);
         assert.deepEqual(registrations$.map(value$ => value$.type$), [show_tour_play_state, show_playback_signal]);
@@ -937,8 +937,8 @@ async function main$() {
     {
         const registrations$ = [], baseContent$ = createElement('em', {title: 'base'}, 'status text'); let baseRenders$ = 0;
         class FixtureDecoration$ {render$() {baseRenders$++; return baseContent$;}}
-        const actualCover$ = compileJsxDeclaration$('solutions.demo/demo_typeser/playback/playback-cover.tsx', 'ShowPlaybackCover$');
-        const Status$ = compileJsxDeclaration$('solutions.demo/demo_typeser/playback/form-playback.tsx', 'show_ui_playback_status', {
+        const actualCover$ = compileJsxDeclaration$('solutions.demo/demo_typeser/shared-ui/playback/playback-cover.tsx', 'ShowPlaybackCover$');
+        const Status$ = compileJsxDeclaration$('solutions.demo/demo_typeser/shared-ui/playback/form-playback.tsx', 'show_ui_playback_status', {
             Decoration: FixtureDecoration$, ShowPlaybackCover$: actualCover$,
             registerType: (type$, spec$) => {registrations$.push({type$, spec$}); return spec$;},
         });
@@ -972,7 +972,7 @@ async function main$() {
     {
         class FixtureEnum$ {}
         const registrations$ = [];
-        const {show_tour_track, show_tour_play_state, show_playback_signal} = compile$('solutions.demo/demo_typeser/playback/tour-runtime.tsx', {
+        const {show_tour_track, show_tour_play_state, show_playback_signal} = compile$('solutions.demo/demo_typeser/shared-ui/playback/tour-runtime.tsx', {
             sys_enum: FixtureEnum$, registerType: (type$, spec$) => {registrations$.push({type$, spec$}); return spec$;},
         }, true, ['show_tour_track', 'show_tour_play_state', 'show_playback_signal']);
         assert.deepEqual(registrations$.map(value$ => value$.type$), [show_tour_track, show_tour_play_state, show_playback_signal]);
@@ -990,7 +990,7 @@ async function main$() {
         assert.equal(values$.quick$.id$, 1, 'The retired Quick tour identity remains readable');
         assert.equal(Object.entries(values$).filter(([name$, value$]) => name$ !== 'quick$' && value$.id$ === 1).length, 0);
         assert.equal(new Set(Object.values(values$).map(value$ => value$.id$)).size, 7);
-        const source$ = readFileSync('solutions.demo/demo_typeser/playback/tour-runtime.tsx', 'utf8');
+        const source$ = readFileSync('solutions.demo/demo_typeser/shared-ui/playback/tour-runtime.tsx', 'utf8');
         const declaration$ = parse(source$, {sourceType: 'module', plugins: ['typescript', 'jsx']}).program.body
             .find(node$ => node$.type === 'ExportNamedDeclaration' && node$.declaration?.id?.name === 'show_tour_track');
         assert.ok(source$.slice(declaration$.start, declaration$.end).includes('/** Retired ID 1 remains readable; route boundaries map it to solutions$. Never reuse it. */'));

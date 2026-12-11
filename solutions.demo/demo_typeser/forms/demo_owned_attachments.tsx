@@ -1,5 +1,3 @@
-// auto imports here:
-/*<<MD*/
 import {md_form, sys_include_in_interface} from "src/platform/metadata/metadata";
 import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "src/platform/types/types";
 import type {FForm, Sys_ui_event} from "src/platform/ui/contracts/types-ui";
@@ -9,10 +7,7 @@ import type {Ref} from "src/platform/runtime/impl-ref";
 import {sys_ui_f_dynamic_view} from "src/platform/query/dynamic-view-ui";
 import {sys_ui_f_group_command_bar} from "src/platform/ui/model/ui-items";
 import {ui_enum_row_actions_show_type} from "src/platform/ui/model/ui-enums";
-/*MD>>*/
-// custom imports here:
-
-import {attachmentActions$, attachmentView$} from "../attachments";
+import {attachmentActions$, attachmentView$} from "../shared-ui/attachments";
 // auto code here:
 /*<<MD*/
 export type Form = typeof demo_owned_attachments

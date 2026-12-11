@@ -11,7 +11,7 @@ import {md_blob} from "src/platform/metadata/metadata"
 import {ui_enum_form_item_spacing as spacing, ui_enum_items_and_titles_align_variant as alignment} from "src/platform/ui/model/ui-enums"
 import {installUiIntentGuards$} from "src/platform/runtime/app-manager"
 import {LiveCapabilities$, TypeCapability} from "src/platform/runtime/live-capabilities"
-import {grid_metadata, grid_editor} from "../table-footer-checks"
+import {grid_metadata, grid_editor, theme_scope_editor, tree_sort_editor} from "../table-footer-checks"
 import {rootReact} from "src/platform/auth/pre-helpers"
 import {attr_ref, attr_scalar, attr_table, md_catalog, md_form, md_memory_object, md_metadata, sys_string100} from "src/platform/metadata/metadata"
 import type {Ref} from "src/platform/runtime/impl-ref"
@@ -177,6 +177,23 @@ class shell extends md_form {
         if (snapshot) form$.capabilities$ = new LiveCapabilities$(snapshot, () => "user", async () => {throw Error("Unexpected capability refresh in layout fixture")})
         return null
     }
+    open_form$(md: typeof md_form, parameters: object) {
+        const opened$ = new RuntimeForm(md, parameters as never, this as unknown as RuntimeForm<any>)
+        const children$ = (window as unknown as {fixtureChildForms$?: RuntimeForm<any>[]}).fixtureChildForms$
+        const rerender$ = (window as unknown as {fixtureRerender$?: () => void}).fixtureRerender$
+        Object.assign(window, {customRowForm: opened$})
+        if (children$) {
+            children$.push(opened$)
+            rerender$?.()
+        }
+        return opened$.close_promise_$.finally(() => {
+            if (children$) {
+                const index$ = children$.indexOf(opened$)
+                if (index$ >= 0) children$.splice(index$, 1)
+                rerender$?.()
+            }
+        })
+    }
     activate_form$() {}
     forms_removed$(forms: ReadonlySet<RuntimeForm<any>>) { Object.assign(window, {fixtureClosedForms: forms.size}) }
     async copy_system_link_$() { Object.assign(window, {fixtureLinkCopied: true}) }
@@ -208,20 +225,62 @@ function mountFixture() {
         rootReact.render(<FormPortal form$={form$} manager$={manager$ as FForm<typeof shell>} visible$ zIndex$={2} boundary$={boundary$}/>)
         return
     }
+    if (scenario === "theme-scope") {
+        const themeForm$ = new RuntimeForm(theme_scope_editor, {trace: []}, manager$) as FForm<typeof theme_scope_editor>
+        const boundary$ = document.getElementById("boundary")!
+        const rect$ = boundary$.getBoundingClientRect()
+        themeForm$.layout_states_$.rect$ = {left$: rect$.width / 2, top$: rect$.height / 2, width$: 480, height$: 300}
+        Object.assign(window, {themeForm: themeForm$})
+        rootReact.render(<FormPortal form$={themeForm$} manager$={manager$ as FForm<typeof shell>} visible$ zIndex$={2} boundary$={boundary$}/>)
+        return
+    }
+    if (scenario === "tree-sort") {
+        const sortForm$ = new RuntimeForm(tree_sort_editor, {trace: []}, manager$) as FForm<typeof tree_sort_editor>
+        const bravo$ = sortForm$.tree$.addLast({label$: "Bravo", quantity$: 20, checked$: true})
+        bravo$.addChild({label$: "Bravo-Z", quantity$: 2, checked$: true})
+        bravo$.addChild({label$: "Bravo-A", quantity$: 1, checked$: false})
+        const alpha$ = sortForm$.tree$.addLast({label$: "alpha", quantity$: 5, checked$: false})
+        alpha$.addChild({label$: "alpha-2", quantity$: 9, checked$: true})
+        alpha$.addChild({label$: "alpha-1", quantity$: 3, checked$: false})
+        sortForm$.tree$.addLast({label$: "Charlie", quantity$: 10, checked$: true})
+        sortForm$.display_tree$.addLast({label$: "Zeta", quantity$: 30})
+        sortForm$.display_tree$.addLast({label$: "Alpha", quantity$: 10})
+        const boundary$ = document.getElementById("boundary")!
+        const rect$ = boundary$.getBoundingClientRect()
+        sortForm$.layout_states_$.rect$ = {left$: rect$.width / 2, top$: rect$.height / 2, width$: 760, height$: 620}
+        Object.assign(window, {treeSortForm: sortForm$})
+        rootReact.render(<FormPortal form$={sortForm$} manager$={manager$ as FForm<typeof shell>} visible$ zIndex$={2} boundary$={boundary$}/>)
+        return
+    }
     if (scenario !== null) {
         const nested = scenario === "nested"
-        const gridForm$ = new RuntimeForm(grid_editor, {trace: [], nested,
+        const customRow = scenario === "custom-row"
+        const staticSettings = scenario === "static-settings"
+        const fillCheck = scenario === "fill-check"
+        let acceptedCount$ = 0
+        const gridForm$ = new RuntimeForm(grid_editor, {trace: [], nested, customRow, staticSettings, fillCheck,
+            main$: fillCheck ? grid_editor.adjust_value$({}) : undefined,
+            embedded_object_$: fillCheck ? true : undefined,
+            before_accept$: fillCheck ? () => { acceptedCount$++; Object.assign(window, {fillCheckAcceptedCount: acceptedCount$}); return true } : undefined,
             write_capability_$: viewOnly ? {type$: grid_editor.code$, mask$: TypeCapability.edit} : undefined,
             window_opening_mode$: new URLSearchParams(location.search).has("whole") ? ui_enum_form_window_open_lock_mode.lock_whole_interface$ : undefined,
             mainTable: new URLSearchParams(location.search).has("main"), defaultButton: scenario === "default", checkbox: scenario === "checkbox", check_mode$: scenario === "reuse", choice_mode$: scenario === "choice",
             actionScenario: scenario && ["actions", "legacy", "hidden", "single", "choice", "reuse", "shortcuts"].includes(scenario) ? scenario : undefined}, manager$) as FForm<typeof grid_editor>
-        const rows$ = nested ? gridForm$.nested_rows$ : gridForm$.rows$
-        for (let i$ = 1; i$ <= 60; i$++) rows$.addLast({label$: "L" + i$, typed$: "T" + i$, quantity$: i$, checked$: scenario === "reuse" && i$ === 3})
+        const rows$ = customRow ? gridForm$.custom_rows$ : nested ? gridForm$.nested_rows$ : gridForm$.rows$
+        for (let i$ = 1; i$ <= (customRow ? 3 : 60); i$++) rows$.addLast({label$: "L" + i$, typed$: "T" + i$, skip$: "S" + i$, quantity$: i$, checked$: scenario === "reuse" && i$ === 3, tag$: "Tag" + i$})
         const boundary$ = document.getElementById("boundary")!
         const rect$ = boundary$.getBoundingClientRect()
-        gridForm$.layout_states_$.rect$ = {left$: rect$.width / 2, top$: rect$.height / 2, width$: 640, height$: 430}
-        Object.assign(window, {gridForm: gridForm$})
-        rootReact.render(<FormPortal form$={gridForm$} manager$={manager$ as FForm<typeof shell>} visible$ zIndex$={2} boundary$={boundary$}/>)
+        gridForm$.layout_states_$.rect$ = {left$: rect$.width / 2, top$: rect$.height / 2, width$: 640, height$: fillCheck ? 660 : 430}
+        const childForms$: RuntimeForm<any>[] = []
+        const renderTree$ = () => rootReact.render(<>
+            <FormPortal form$={gridForm$} manager$={manager$ as FForm<typeof shell>} visible$ zIndex$={2} boundary$={boundary$}/>
+            {childForms$.map((child$, index$) => {
+                child$.layout_states_$.rect$ ??= {left$: rect$.width / 2 + 20, top$: rect$.height / 2 + 20, width$: 420, height$: 280}
+                return <FormPortal key={child$.form_instance_id_$} form$={child$} manager$={manager$ as FForm<typeof shell>} visible$ zIndex$={10 + index$} boundary$={boundary$}/>
+            })}
+        </>)
+        Object.assign(window, {gridForm: gridForm$, fixtureChildForms$: childForms$, fixtureRerender$: renderTree$})
+        renderTree$()
         return
     }
     const modal = new URLSearchParams(window.location.search).has("modal")

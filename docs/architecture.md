@@ -56,15 +56,27 @@ Separate short bounded presentation strings from full unbounded text:
   - `length$ = 180` → `16 + (180 × 12 + 32) = 2208 bytes ≤ 2400` → passes validation (a single string representation field fits up to `196` characters under the 2400-byte budget, and less when combined with additional representation fields).
 - **Recommended pattern:** Keep `description$` short and bounded (for example `100`–`180` characters) for lists, pickers and reference presentation, and store long text such as a full legal name or notes in a separate unbounded string field (`length$ = 0`, `indexing$: sys_field_indexing.no$`, excluded from representation).
 
+### Numeric precision limit (15 digits)
+
+Every `md_number` scalar is capped at **`MAX_SAFE_NUMBER_DIGITS$ = 15`** total digits (`1 <= digit_count$ <= 15`, `0 <= precision$ <= digit_count$`). TypeSer enforces this ceiling so that every published PostgreSQL `numeric(digit_count$, precision$)` value round-trips identically through JSON and IEEE-754 double-precision JavaScript `number` (whose exact decimal integer range is 15 digits, below `Number.MAX_SAFE_INTEGER = 9,007,199,254,740,991`).
+
+Unlike Oracle `NUMBER` or unconstrained PostgreSQL `numeric`, TypeSer rejects `digit_count$ > 15` during model initialization rather than allowing 18–38 digit numbers that would silently lose low-order digits in browser forms:
+
+- **Typical numeric qualifiers:** Use `15,2` for monetary amounts, `15,0` for exact counters and integer quantities, and `10,6` or `12,6` for exchange rates or unit conversion ratios.
+- **Wide legacy identifiers:** Never store 18–38 digit legacy surrogate IDs, external document numbers or account numbers in `md_number`. Model them as bounded `md_string` values (or map them to `sys_uuid` / typed `Ref<T>` references).
+- **Tightening qualifiers during upgrades:** Narrowing an existing `md_number` to `<= 15` digits (or reducing `precision$`) does not round stored rows automatically; see [Narrowing numeric qualifiers safely](source-authoring.md#narrowing-numeric-qualifiers-safely).
+
 ## Reading and writing periodic information registers
 
 A periodic independent register identifies a record by its dimensions and the period rounded to its configured calendar unit. `slice_last_$(at, filter)` and `slice_first_$(at, filter)` return sets. `get_last_$(at, dimensions)` and `get_first_$(at, dimensions)` retrieve a single record for a complete dimension key. Omit the time boundary to request the latest or earliest available value. The server can read the maintained slice when its visibility policy covers the caller and the filter uses dimensions. A condition on a resource inside `SliceLast(...)` filters history before selecting a record. Save to PG reports this distinction. Put the condition in the outer `WHERE` when it applies to the selected result.
+
+Recorder-owned periodic `md_info_register` tables also support `SliceLast` and `SliceFirst`, including `recorder_position$` ordering by `(period$, recorder$, rn$)`. An absent slice returns zero rows rather than `0`, and `active$` is a technical posting flag rather than a business tombstone. [Periodic register slices and `active$`](registers-and-queries.md#periodic-register-slices-and-active)
 
 Use `create_record_manager_$()` for a single record. On a filtered `create_record_set_$(filter)`, call `read_$()`, change rows with `add_$` or `delete_$`, then call `write_$()` to replace the matching set atomically. `write_$(false)` adds records and rejects duplicate keys. Changing the filter requires a new read. Following a concurrent modification, read again before retrying.
 
 ## Object characteristics
 
-A warehouse operator can add a product property without adding a column. Each `demo_sku_property` definition selects a value type. A `demo_sku_kind_property` record assigns it to an item kind. The independent register `demo_sku_value` stores its value for a SKU. The SKU catalog's `characteristics_binding_$` connects the three.
+A warehouse operator can add a product property without adding a column. Each `demo_sku_property` definition selects a value type. A `demo_sku_kind_property` record assigns it to an item kind. The independent register `demo_sku_value` stores its value for a SKU. The SKU catalog's `characteristics_binding_$` connects the three. Both `md_catalog` and `md_document` can bind characteristics, either with a dedicated value register per owner or by sharing a characteristic type plan and an `md_ref_union`-keyed value register across multiple owners.
 
 Select Rolled oats to read its shelf life in days. Select Black tea to read its country of origin and organic certification. On the Items list, selecting an item kind makes its properties available as columns and filters. Pantry is a folder. Its item-only fields have SQL NULL in storage. [Characteristic exercise source](../solutions.demo/demo_typeser/forms/demo_feat_characteristics.tsx) · [Warehouse walkthrough](demo.md)
 
@@ -76,11 +88,12 @@ Check these model invariants before declaring unions or binding characteristics:
 | --- | --- |
 | Primitive slots in `md_union` / `md_scalar_ref_union` | At most **one** member per primitive family (`md_boolean`, `md_number`, `md_string`, `md_temporal`). Adding a second member from the same primitive family fails initialization with `duplicate union type`. Reference types (`md_persistent`) and `md_memory_object` allow multiple branches. |
 | Qualified string types (`characteristic_string_types$`) | Declare multiple qualified `md_string` choices in `characteristic_string_types$` on an `md_scalar_ref_union` on top of one unrestricted `sys_string` (`length$ = 0`) string branch in `types$`. |
-| Automatic binding (`characteristics_binding_$`) | Supported only on `md_catalog` and requires a stable positive integer `id$`. |
-| Plan and register isolation | Each catalog with `characteristics_binding_$` must own a dedicated `md_characteristic_type_plan` and a dedicated `md_independent_info_register`. Reusing a plan or register across two catalogs is rejected during Save to PG. |
-| Value register layout | Exactly **two dimensions** (`register_object$` referencing the owning catalog and `register_property$` referencing the plan) and **one resource** (`register_value$`, role `attr_scalar_ref_union` using the exact same union as `plan.fields_$.type$`). |
+| Qualified number types (`characteristic_number_types$`) | Declare strictly nested `md_number` choices in `characteristic_number_types$` on an `md_scalar_ref_union` on top of one base `md_number` branch in `types$`. Every variant must satisfy `variant.precision$ <= base.precision$`, `(variant.digit_count$ - variant.precision$) <= (base.digit_count$ - base.precision$)`, and `[variant.min_value$, variant.max_value$]` inside `[base.min_value$, base.max_value$]` (all `<= 15` digits, no duplicates). Values are stored in the existing numeric slot and validated strictly against the chosen property's qualifiers without silent rounding. |
+| Automatic binding (`characteristics_binding_$`) | Supported on `md_catalog` and `md_document` (at most one binding per owner) and requires a stable positive integer `id$` (unique across bindings sharing a plan or value register). Tabular-section storage is not used for automatic bindings. |
+| Shared plans and value registers | One `md_characteristic_type_plan` may be shared across multiple `md_catalog` and `md_document` owners with either (a) a dedicated `md_independent_info_register` per owner (`register_object$` referencing that owner) or (b) a shared `md_independent_info_register` whose `register_object$` is an `md_ref_union` containing only `md_catalog` and `md_document` types (at most one binding per owner in a shared register). |
+| Value register layout | Exactly **two dimensions** (`register_object$` referencing the owning type or a shared `md_ref_union` covering the owner, and `register_property$` referencing the plan) and **one resource** (`register_value$`, role `attr_scalar_ref_union` using the exact same union as `plan.fields_$.type$`). |
 | `applicability_$` selectors and `choices_type$` | `object_kind$` must reference an `md_catalog`. The membership source must be a separate `md_catalog` or `md_independent_info_register`. Every `matches$` entry must reference the same `md_catalog` or `md_enum`, and in a membership register all selectors plus `membership_property$` must be its exact dimensions. `choices_type$` must be an `md_catalog` whose `owner$` is the plan and that belongs to the value union. |
-| Stored assignment protection | Changing the value type on a characteristic definition is rejected while stored assignments exist (`Cannot change a characteristic type while assignments exist`). |
+| Stored assignment protection | Changing the value type on a characteristic definition is checked across all value registers bound to that plan and rejected while stored assignments exist (`Cannot change a characteristic type while assignments exist`). |
 
 ## Runtime boundaries
 

@@ -1,5 +1,3 @@
-// auto imports here:
-/*<<MD*/
 import {attr_scalar, md_form, sys_include_in_interface, sys_string100, sys_timestamp} from "src/platform/metadata/metadata";
 import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "src/platform/types/types";
 import type {FForm, Sys_ui_event} from "src/platform/ui/contracts/types-ui";
@@ -8,10 +6,8 @@ import {app_site, demo_feat_ui_date, demo_feat_ui_hours, demo_feat_ui_month, dem
 import {Decoration} from "src/platform/ui/field/decoration/Decoration";
 import {sys_ui_f_button, sys_ui_f_field_input, sys_ui_f_field_label, sys_ui_f_group_page, sys_ui_f_group_pages, sys_ui_f_group_usual, sys_ui_form_command} from "src/platform/ui/model/ui-items";
 import {ui_enum_child_form_items_group, ui_enum_form_item_title_location, ui_enum_item_horizontal_location} from "src/platform/ui/model/ui-enums";
-/*MD>>*/
-// custom imports here:
-import {featureGuide$} from "../feature-guide";
-import styles from "../feature-list.module.css";
+import {featureGuide$} from "../shared-ui/feature-guide";
+import styles from "../shared-ui/feature-list.module.css";
 
 // auto code here:
 /*<<MD*/

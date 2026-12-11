@@ -1,4 +1,5 @@
 export {sys_spreadsheet_document as Sheet} from "src/platform/spreadsheet/document"
+export {warehouseNote} from "../../../../solutions.demo/demo_typeser/shared-ui/printing/warehouse-note"
 export {readSpreadsheet} from "src/platform/spreadsheet/compiler"
 export {spreadsheetXlsx} from "src/platform/spreadsheet/xlsx"
 export {standaloneHtml} from "src/platform/spreadsheet/output"

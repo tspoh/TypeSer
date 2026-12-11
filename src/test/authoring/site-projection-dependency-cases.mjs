@@ -3,6 +3,7 @@ import {spawnSync} from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {sourceModulePaths$} from '../../platform/configurator/source-authoring.ts';
 
 export async function checkSiteProjectionDependencies({
     directory,
@@ -527,6 +528,77 @@ export function run$() {
 `);
     await execute('site-projection-deps-local-enum-portal.tsx');
 
+    // T-01: cross-form import projection (same-site rewrite + type-only excluded form + excluded value import preflight refusal).
+    await update('md.tsx', validModel);
+    const baseHomeApp = await read('forms/home_app.tsx');
+    const baseHomePortal = await read('forms/home_portal.tsx');
+    const baseOwnedCard = await read('forms/excluded_owner$card.tsx');
+    await update('forms/home_portal.tsx', baseHomePortal + '\nexport type PortalOnlyNote$ = {readonly label$: string};\n');
+    await update('forms/excluded_owner$card.tsx', baseOwnedCard + '\nexport type CardOpenHint$ = {readonly tag$: string};\n');
+    await writeNew(directory + '/effect-order.ts', 'export const order: string[] = [];\n');
+    await writeNew(directory + '/effect-before.ts', 'import {order} from "./effect-order"; order.push("before");\n');
+    await writeNew(directory + '/effect-bound.ts', 'import {order} from "./effect-order"; export const stamp = order.push("bound");\n');
+    await writeNew(directory + '/effect-after.ts', 'import {order} from "./effect-order"; order.push("after");\n');
+    await writeNew(directory + '/guide.css', '.guide { color: blue; }\n');
+    const effects = ['../effect-before', '../guide.css', '../effect-bound', '../effect-after', '../guide.css'];
+    await update('forms/home_app.tsx', [
+        'import "../effect-before";',
+        'import "../guide.css";',
+        'import {stamp} from "../effect-bound";',
+        'import "../effect-after";',
+        'import "../guide.css";',
+        'import {order} from "../effect-order";',
+        'import {excluded_owner$card as ProjectedCard$, type CardOpenHint$} from "./excluded_owner$card";',
+        'import type {PortalOnlyNote$} from "./home_portal";',
+        baseHomeApp,
+        'export function cross_form_check$(hint$: CardOpenHint$, note$?: PortalOnlyNote$) {',
+        '    return {card$: ProjectedCard$, hasOpen$: typeof ProjectedCard$.open_$ === "function", hasRender$: typeof ProjectedCard$.render_form_$ === "function", hint$, note$, order, stamp};',
+        '}',
+        '',
+    ].join('\n'));
+    await execute(entry, 'canonical', io);
+    const orderedEffects = source => sourceModulePaths$(source).filter(module => /\/(effect-before|guide\.css|effect-bound|effect-after)$/.test(module));
+    assert.deepEqual(orderedEffects(await read('forms/home_app.tsx')), effects);
+    const savedCrossForm = await execute(entry, 'sites', io);
+    assert.equal(savedCrossForm.saved_sites, 2);
+    const projectedHomeApp = await read('sites/app$/forms/home_app.tsx');
+    assert.deepEqual(orderedEffects(projectedHomeApp), effects.map(module => '../../' + module));
+    assert.ok(projectedHomeApp.includes('from "./excluded_owner$card"'),
+        'Cross-form import of same-site form must rewrite to ./excluded_owner$card');
+    assert.ok(!projectedHomeApp.includes('../../../forms/excluded_owner$card'),
+        'Projected form must not import canonical ../../../forms/excluded_owner$card');
+    assert.ok(projectedHomeApp.includes('import type {PortalOnlyNote$} from "../../../forms/home_portal"'),
+        'Type-only import from an excluded form must be allowed and point to canonical form');
+    await typecheck(directory, 'site-projection-deps-cross-form');
+    await writeNew('site-projection-deps-cross-form-run.tsx', `
+import {initMetadata} from 'src/platform/metadata/metadata-init';
+import * as md$ from '${directory}/sites/app$/md';
+import {forms} from '${directory}/sites/app$/md-forms';
+import {cross_form_check$} from '${directory}/sites/app$/forms/home_app';
+export function run$() {
+    initMetadata(md$.configuration, false, forms);
+    const card$ = forms.find(form$ => form$.name === 'excluded_owner$card');
+    const result$ = cross_form_check$({tag$: 'ok'});
+    if (!card$ || result$.card$ !== card$ || !result$.hasOpen$ || !result$.hasRender$) {
+        throw new Error('Cross-form import did not resolve to initialized site-projected form class');
+    }
+    return {order: result$.order, stamp: result$.stamp};
+}
+`);
+    assert.deepEqual(await execute('site-projection-deps-cross-form-run.tsx'), {order: ['before', 'bound', 'after'], stamp: 2});
+
+    // Negative T-01: value import of a form excluded from app$ must fail preflight before any write.
+    const crossFormHashes = await hashes(directory);
+    await update('forms/home_app.tsx', 'import {home_portal} from "./home_portal";\n' + baseHomeApp + '\nexport function bad_cross_form$() { return home_portal; }\n');
+    await assert.rejects(
+        () => execute(entry, 'sites', readOnlyIo),
+        /Site app\$: home_app imports form home_portal - missing/,
+    );
+    assert.deepEqual(await hashes(directory), crossFormHashes, 'Missing cross-form value import must leave previous site projections untouched');
+    await update('forms/home_app.tsx', baseHomeApp);
+    await update('forms/home_portal.tsx', baseHomePortal);
+    await update('forms/excluded_owner$card.tsx', baseOwnedCard);
+
     return {
         refusedDependencies: expectedErrors.length,
         positiveSites: 2,
@@ -537,5 +609,6 @@ export function run$() {
         importedAndDeclaredAlias: true,
         localEnumMember: true,
         secondSiteNoPartialWrite: true,
+        crossFormSiteProjection: true,
     };
 }

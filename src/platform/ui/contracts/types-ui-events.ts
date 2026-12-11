@@ -1,7 +1,8 @@
 import type {Sys_ui_event, Sys_ui_standard_processing_event} from "src/platform/ui/contracts/types-ui";
 import type {sys_ui_f_field, sys_ui_f_field_input, sys_ui_f_group_page, sys_ui_f_group_pages, sys_ui_f_tree, sys_ui_f_tree_view} from "src/platform/ui/model/ui-items";
 import type {sys_ui_form} from "src/platform/ui/model/ui-forms";
-import type {TreeDataPathRuntimeRow} from "src/platform/metadata/impl-tree";
+import type {attr_field} from "src/platform/metadata/metadata";
+import type {Row, TreeDataPathRuntimeRow} from "src/platform/metadata/impl-tree";
 
 export type Sys_ui_form_on_before_close_event<Item extends sys_ui_form = sys_ui_form> = Sys_ui_standard_processing_event<Item, {
     cancel$: boolean
@@ -25,11 +26,29 @@ export type Sys_ui_checked_attributes = Iterable<Sys_ui_fill_check_path> & {
     has(path$: Sys_ui_fill_check_path): boolean
 }
 
+export type Sys_ui_fill_check_table_target = Pick<sys_ui_f_tree<any>, "name$" | "title$" | "data_path$">
+export type Sys_ui_fill_check_field_target =
+    | Pick<sys_ui_f_field, "name$" | "title$" | "data_path$">
+    | attr_field
+    | Sys_ui_fill_check_path
+
+export type Sys_ui_fill_check_table_cell<R extends object = any> = {
+    readonly table$: Sys_ui_fill_check_table_target
+    readonly row$: Row<R>
+    readonly field$: Sys_ui_fill_check_field_target
+}
+
 export type Sys_ui_form_on_fill_check_processing_event<Item extends sys_ui_form = sys_ui_form> = (event$: {
     readonly item$: Item
     cancel$: boolean
     readonly checked_attributes$: Sys_ui_checked_attributes
-    readonly report_error_$: (path$: Sys_ui_fill_check_path, text$: string) => void
+    readonly report_error_$: (path$: Sys_ui_fill_check_path | Sys_ui_fill_check_table_cell, text$: string) => void
+    readonly report_table_error_$: <R extends object = any>(
+        table$: Sys_ui_fill_check_table_target,
+        row$: Row<R>,
+        field$: Sys_ui_fill_check_field_target,
+        text$: string,
+    ) => void
 }) => void | Promise<void>
 
 export type Sys_ui_operation_message_level = "error" | "warning" | "info" | "message" | "debug"

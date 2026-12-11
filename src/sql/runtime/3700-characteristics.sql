@@ -3,6 +3,17 @@ CREATE OR REPLACE FUNCTION a_characteristic_binding(in_kind text, in_type text) 
 LANGUAGE sql IMMUTABLE AS $$ SELECT NULL::jsonb $$;
 REVOKE ALL ON FUNCTION a_characteristic_binding(text,text) FROM PUBLIC,r1_runtime;
 
+CREATE OR REPLACE FUNCTION a_characteristic_bindings(in_kind text, in_type text) RETURNS jsonb
+LANGUAGE sql IMMUTABLE AS $$
+    SELECT CASE jsonb_typeof(b)
+        WHEN 'array' THEN b
+        WHEN 'object' THEN jsonb_build_array(b)
+        ELSE '[]'::jsonb
+    END
+    FROM a_characteristic_binding(in_kind, in_type) AS b
+$$;
+REVOKE ALL ON FUNCTION a_characteristic_bindings(text,text) FROM PUBLIC,r1_runtime;
+
 CREATE OR REPLACE FUNCTION a_characteristic_type_at_site(in_type text, in_site uuid) RETURNS boolean
 LANGUAGE sql STABLE AS $$
     SELECT EXISTS (SELECT 1 FROM a_type_map WHERE id = in_type AND in_site = ANY(sites))
@@ -218,8 +229,8 @@ BEGIN
     type_ref := (request ->> '1')::uuid;
     type_id := a_www_persistent_type_id(type_ref);
     IF replace(type_ref::text, '-', '') <> repeat('0', 28) || right(type_id, 4)
-       OR NOT EXISTS (SELECT 1 FROM a_type_map t WHERE t.id = type_id AND t.typ = 'md_catalog') THEN
-        PERFORM a_raise_error('Object characteristics require a catalog type');
+       OR NOT EXISTS (SELECT 1 FROM a_type_map t WHERE t.id = type_id AND t.typ IN ('md_catalog', 'md_document')) THEN
+        PERFORM a_raise_error('Object characteristics require a catalog or document type');
     END IF;
     CALL a_www_require_type_site(ctx, result, type_id);
     IF result.failed THEN RETURN; END IF;
@@ -274,12 +285,15 @@ CREATE OR REPLACE PROCEDURE a_validate_characteristic_definition(IN in_type text
     IN in_candidate regclass, IN in_previous regclass)
 LANGUAGE plpgsql AS $$
 DECLARE
-    binding jsonb := a_characteristic_binding('definition', in_type);
+    bindings jsonb := a_characteristic_bindings('definition', in_type);
+    binding jsonb;
+    reg record;
     candidate_type text;
     previous_type text;
     assignments boolean;
 BEGIN
-    IF binding IS NULL THEN RETURN; END IF;
+    IF jsonb_array_length(bindings) = 0 THEN RETURN; END IF;
+    binding := bindings -> 0;
     IF EXISTS (SELECT FROM a_type_field_map WHERE owner_id = in_type AND field_id = '-7') THEN
         EXECUTE format('SELECT "is_group$" FROM %s', in_candidate) INTO assignments;
         IF assignments THEN RETURN; END IF;
@@ -291,26 +305,84 @@ BEGIN
     PERFORM pg_advisory_xact_lock(hashtextextended(current_schema() || ':' || in_ref::text, 0));
     EXECUTE format('SELECT %I::text FROM %s', binding ->> 'plan_type_field', in_previous) INTO previous_type;
     IF previous_type IS DISTINCT FROM candidate_type THEN
-        EXECUTE format('SELECT EXISTS (SELECT 1 FROM %I.%I WHERE %I = $1)',
-            current_schema(), binding ->> 'register_table', binding ->> 'register_property') INTO assignments USING in_ref;
-        IF assignments THEN RAISE EXCEPTION 'Cannot change a characteristic type while assignments exist'; END IF;
+        FOR reg IN
+            SELECT DISTINCT b ->> 'register_table' AS register_table, b ->> 'register_property' AS register_property
+            FROM jsonb_array_elements(bindings) b
+            ORDER BY 1, 2
+        LOOP
+            EXECUTE format('SELECT EXISTS (SELECT 1 FROM %I.%I WHERE %I = $1)',
+                current_schema(), reg.register_table, reg.register_property) INTO assignments USING in_ref;
+            IF assignments THEN RAISE EXCEPTION 'Cannot change a characteristic type while assignments exist'; END IF;
+        END LOOP;
     END IF;
+END;
+$$;
+
+-- Check raw numeric inputs before casting into candidate_rel so values with more
+-- fractional digits than the base numeric branch (for example 12.34001 -> numeric(10,4)
+-- -> 12.3400) cannot silently lose precision before narrowed-variant validation.
+CREATE OR REPLACE PROCEDURE a_validate_characteristic_raw_rows(IN in_type text, IN in_site uuid, IN in_rows jsonb)
+LANGUAGE plpgsql AS $$
+DECLARE
+    bindings jsonb := a_characteristic_bindings('register', in_type);
+    value_field_id text;
+    value_union_type_id text;
+    base_scale integer;
+    raw_row jsonb;
+    raw_val jsonb;
+    raw_num numeric;
+BEGIN
+    IF jsonb_array_length(bindings) = 0 OR in_rows IS NULL OR jsonb_typeof(in_rows) <> 'array' THEN RETURN; END IF;
+    SELECT field_id, field_type_id
+      INTO value_field_id, value_union_type_id
+      FROM a_type_field_map
+     WHERE owner_id = in_type AND field_name = bindings -> 0 ->> 'register_value';
+    IF value_field_id IS NULL OR value_union_type_id IS NULL THEN RETURN; END IF;
+    SELECT CASE
+        WHEN (CASE WHEN pt.typtype = 'd' THEN pt.typbasetype ELSE pt.oid END) = 'numeric'::regtype
+             AND (CASE WHEN pt.typtype = 'd' THEN pt.typtypmod ELSE a.atttypmod END) > 0
+        THEN ((CASE WHEN pt.typtype = 'd' THEN pt.typtypmod ELSE a.atttypmod END) - 4) & 65535
+        ELSE NULL
+    END
+      INTO base_scale
+      FROM a_type_map ut
+      JOIN pg_attribute a ON a.attrelid = ut.class_oid AND a.attname = 'n' AND NOT a.attisdropped
+      JOIN pg_type pt ON pt.oid = a.atttypid
+     WHERE ut.id = value_union_type_id;
+    IF base_scale IS NULL THEN RETURN; END IF;
+    FOR raw_row IN SELECT value FROM jsonb_array_elements(in_rows) LOOP
+        IF jsonb_typeof(raw_row) <> 'object' THEN CONTINUE; END IF;
+        raw_val := raw_row -> value_field_id;
+        IF jsonb_typeof(raw_val) = 'array' AND jsonb_array_length(raw_val) = 2
+           AND jsonb_typeof(raw_val -> 0) IN ('number', 'string')
+           AND a_jsonb_scalar_to_text(raw_val -> 0) = '2'
+           AND jsonb_typeof(raw_val -> 1) IN ('number', 'string') THEN
+            raw_num := a_jsonb_scalar_to_text(raw_val -> 1)::numeric;
+            IF scale(trim_scale(raw_num)) > base_scale THEN
+                RAISE EXCEPTION 'Number exceeds allowed fractional digits for characteristic value';
+            END IF;
+        END IF;
+    END LOOP;
 END;
 $$;
 
 CREATE OR REPLACE PROCEDURE a_validate_characteristic_assignments(IN in_type text, IN in_site uuid, IN in_candidate regclass)
 LANGUAGE plpgsql AS $$
 DECLARE
-    binding jsonb := a_characteristic_binding('register', in_type);
+    bindings jsonb := a_characteristic_bindings('register', in_type);
+    first_binding jsonb;
+    binding jsonb;
+    definitions_by_owner jsonb := '{}'::jsonb;
     visible_definitions jsonb;
     definition jsonb;
     assignment jsonb;
     member jsonb;
     property uuid;
     object_ref uuid;
+    object_type_id text;
     object_table text;
     applicability jsonb;
-    applicability_condition text := '';
+    applicability_condition text;
     value jsonb;
     reference_value uuid;
     accessible integer;
@@ -318,33 +390,51 @@ DECLARE
     string_value text;
     string_length integer;
     length_limit integer;
+    num_value numeric;
+    num_precision integer;
+    num_int_digits integer;
 BEGIN
-    IF binding IS NULL THEN RETURN; END IF;
-    IF NOT a_characteristic_type_at_site(binding ->> 'object_type', in_site) THEN
-        RAISE EXCEPTION 'Characteristic object type is unavailable';
-    END IF;
-    SELECT type_name INTO STRICT object_table FROM a_type_map WHERE id = binding ->> 'object_type';
-    IF binding ? 'applicability' THEN
-        applicability := a_characteristic_scope_at_site(binding, in_site);
-        IF applicability IS NULL THEN RAISE EXCEPTION 'Characteristic applicability is unavailable'; END IF;
-        -- A standalone register writer and a concurrent catalog scope change must agree on the final set.
-        FOR object_ref IN EXECUTE format('SELECT DISTINCT %I::uuid FROM %s ORDER BY 1',
-            binding ->> 'register_object', in_candidate)
-        LOOP
+    IF jsonb_array_length(bindings) = 0 THEN RETURN; END IF;
+    first_binding := bindings -> 0;
+    FOR object_ref IN EXECUTE format('SELECT DISTINCT %I::uuid FROM %s ORDER BY 1',
+        first_binding ->> 'register_object', in_candidate)
+    LOOP
+        IF object_ref IS NULL OR object_ref <= '00000000-0000-0000-0000-00000000ffff'::uuid THEN
+            RAISE EXCEPTION 'Characteristic object is unavailable';
+        END IF;
+        object_type_id := a_www_persistent_type_id(object_ref);
+        SELECT b INTO binding FROM jsonb_array_elements(bindings) AS item(b)
+        WHERE b ->> 'object_type' = object_type_id LIMIT 1;
+        IF binding IS NULL THEN
+            RAISE EXCEPTION 'Characteristic object type is not bound to this register';
+        END IF;
+        IF NOT a_characteristic_type_at_site(binding ->> 'object_type', in_site) THEN
+            RAISE EXCEPTION 'Characteristic object type is unavailable';
+        END IF;
+        IF binding ? 'applicability' THEN
+            IF a_characteristic_scope_at_site(binding, in_site) IS NULL THEN
+                RAISE EXCEPTION 'Characteristic applicability is unavailable';
+            END IF;
+            -- A standalone register writer and a concurrent owner scope change must agree on the final set.
             PERFORM pg_advisory_xact_lock(hashtextextended(current_schema() || ':characteristics:' || object_ref::text, 0));
-        END LOOP;
-        applicability_condition := ' AND ' || a_characteristic_membership_predicate(
-            applicability, format('o.%I', applicability ->> 'object_kind'), '($2 ->> ''property'')::uuid', 'to_jsonb(o)');
-    END IF;
-    FOR property IN EXECUTE format('SELECT DISTINCT %I::uuid FROM %s ORDER BY 1', binding ->> 'register_property', in_candidate)
+        END IF;
+    END LOOP;
+    FOR property IN EXECUTE format('SELECT DISTINCT %I::uuid FROM %s ORDER BY 1', first_binding ->> 'register_property', in_candidate)
     LOOP
         PERFORM pg_advisory_xact_lock(hashtextextended(current_schema() || ':' || property::text, 0));
     END LOOP;
-    visible_definitions := a_characteristic_definitions(binding, in_site);
     FOR assignment IN EXECUTE format('SELECT to_jsonb(candidate) FROM %s AS candidate', in_candidate)
     LOOP
-        property := (assignment ->> (binding ->> 'register_property'))::uuid;
-        object_ref := (assignment ->> (binding ->> 'register_object'))::uuid;
+        property := (assignment ->> (first_binding ->> 'register_property'))::uuid;
+        object_ref := (assignment ->> (first_binding ->> 'register_object'))::uuid;
+        object_type_id := a_www_persistent_type_id(object_ref);
+        SELECT b INTO STRICT binding FROM jsonb_array_elements(bindings) AS item(b)
+        WHERE b ->> 'object_type' = object_type_id LIMIT 1;
+        IF NOT (definitions_by_owner ? object_type_id) THEN
+            definitions_by_owner := definitions_by_owner || jsonb_build_object(object_type_id,
+                a_characteristic_definitions(binding, in_site));
+        END IF;
+        visible_definitions := definitions_by_owner -> object_type_id;
         SELECT item.value INTO definition FROM jsonb_array_elements(visible_definitions) AS item(value)
         WHERE item.value ->> 'reference' = property::text;
         IF NOT FOUND THEN RAISE EXCEPTION 'Characteristic definition is unavailable'; END IF;
@@ -366,9 +456,34 @@ BEGIN
             -- Apply the selected declaration's domain checks to the shared string branch.
             EXECUTE format('SELECT $1::%I.%I', current_schema(), member ->> 'string_domain') USING string_value;
         END IF;
+        IF member ? 'number_domain' THEN
+            num_value := (value ->> 'n')::numeric;
+            num_precision := (member ->> 'precision')::integer;
+            num_int_digits := (member ->> 'digit_count')::integer - num_precision;
+            IF scale(trim_scale(num_value)) > num_precision THEN
+                RAISE EXCEPTION 'Number exceeds allowed fractional digits for characteristic "%"', definition ->> 'title';
+            END IF;
+            IF (num_int_digits <= 0 AND trunc(abs(num_value)) <> 0)
+               OR (num_int_digits > 0 AND trunc(abs(num_value)) >= power(10::numeric, num_int_digits)) THEN
+                RAISE EXCEPTION 'Number exceeds allowed digit count for characteristic "%"', definition ->> 'title';
+            END IF;
+            IF (member ? 'min_value' AND num_value < (member ->> 'min_value')::numeric)
+               OR (member ? 'max_value' AND num_value > (member ->> 'max_value')::numeric) THEN
+                RAISE EXCEPTION 'Number is out of allowed range for characteristic "%"', definition ->> 'title';
+            END IF;
+            -- Apply the selected declaration's domain checks to the shared numeric branch without rounding.
+            EXECUTE format('SELECT $1::%I.%I', current_schema(), member ->> 'number_domain') USING num_value;
+        END IF;
+        SELECT type_name INTO STRICT object_table FROM a_type_map WHERE id = object_type_id;
+        applicability_condition := '';
+        IF binding ? 'applicability' THEN
+            applicability := a_characteristic_scope_at_site(binding, in_site);
+            applicability_condition := ' AND ' || a_characteristic_membership_predicate(
+                applicability, format('o.%I', applicability ->> 'object_kind'), '($2 ->> ''property'')::uuid', 'to_jsonb(o)');
+        END IF;
         SELECT q.row_count INTO accessible FROM a_execute_rls_list_query(format(
             'SELECT count(*)::integer, NULL::jsonb FROM %I.%I o WHERE o.%I = $1%s',
-            current_schema(), object_table, a_www_field_name(binding ->> 'object_type', '-1'), applicability_condition),
+            current_schema(), object_table, a_www_field_name(object_type_id, '-1'), applicability_condition),
             object_ref, current_schema(), jsonb_build_object('property', property)) q;
         IF accessible <> 1 THEN RAISE EXCEPTION 'Characteristic object or applicable property is unavailable'; END IF;
 
@@ -506,6 +621,7 @@ REVOKE ALL ON FUNCTION a_characteristic_type_at_site(text,uuid), a_characteristi
     a_characteristic_definitions(jsonb,uuid), a_characteristic_definitions(jsonb,uuid,uuid),
     a_characteristic_definitions(jsonb,uuid,uuid,jsonb) FROM PUBLIC,r1_runtime;
 REVOKE ALL ON PROCEDURE a_validate_characteristic_definition(text,uuid,regclass,regclass),
+    a_validate_characteristic_raw_rows(text,uuid,jsonb),
     a_validate_characteristic_assignments(text,uuid,regclass) FROM PUBLIC,r1_runtime;
 REVOKE ALL ON FUNCTION a_characteristic_form_binding(text,uuid), a_characteristic_require_visible_object(jsonb,uuid),
     a_characteristic_form_rows(jsonb,uuid,jsonb), a_characteristic_form_token(jsonb),

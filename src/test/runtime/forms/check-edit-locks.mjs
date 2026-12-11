@@ -22,7 +22,7 @@ let pending, reply = {ok:1,locked:true}
 class Persistent {}
 const host = {Persistent, md_persistent:Persistent, savedObject$: obj=>!!obj.ref$?.ref_guid_$, crypto:{randomUUID},
     configurationRequestContext$:type=>({root:type}),
-    operationResponseError$:r=>new Error(r.msg), Error,
+    operationResponseError$:r=>Object.assign(new Error(r.msg), {operation_messages_$:[{text$:r.msg}]}), Error,
     fetchPost:async (url,body,context)=>{
         assert.equal(url,'runtime/edit_lock')
         assert.equal(context.root.code$,2539)
@@ -62,7 +62,14 @@ reply={ok:0,msg:'Locked by Alex since 10:15'}
 assert.equal(await b.f.lock_data_for_edit_$(),false)
 assert.match(b.f.messages[0].text$,/Alex since 10:15/)
 assert.equal(b.f.lifetime_$.disposers$.size,0)
+reply={ok:0,msg:'Edit lock expired; acquire it again'}
+Array.from(timers.values())[0](); await tick()
+assert.equal(timers.size,0)
+assert.match(a.f.messages.at(-1).text$,/Edit lock expired/)
 reply={ok:1,locked:true}
+assert.equal(await a.f.lock_data_for_edit_$(),true)
+assert.equal(timers.size,1)
+assert.equal(a.f.lifetime_$.disposers$.size,1)
 await a.f.unlock_data_for_edit_$()
 assert.equal(a.f.lifetime_$.disposers$.size,0)
 assert.equal(timers.size,0)

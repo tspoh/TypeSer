@@ -4,7 +4,7 @@ import {identifierCaption$} from "src/platform/metadata/metadata-representations
 import {md_enum, md_independent_info_register} from "src/platform/metadata/metadata"
 import {chooseFieldReference$, findReferencesForm$, openReferenceObject$, type ReferenceFieldRequest$} from "src/platform/ui/form/reference-tools"
 import type {Ref} from "src/platform/runtime/impl-ref"
-import {attr_standard} from "src/platform/metadata/metadata"
+import {attr_field, attr_standard} from "src/platform/metadata/metadata"
 import {lockDataForEdit_$, renewEditLocks_$, unlockDataForEdit_$} from "src/platform/runtime/persistent-runtime-api"
 import {changeObjectStatus$, copyPersistentDraft$, objectMarked$, objectPosted$, postingField$, readPersistentObject$, replacePersistentDraft$, savedObject$, standardObjectType$, type ObjectStatusAction$} from "src/platform/runtime/persistent-standard-commands"
 import {confirmObjectAction$, persistentEditorParameters$, standardObjectCommand$, withObjectCommandErrors$} from "src/platform/ui/form/standard-object-actions"
@@ -14,13 +14,14 @@ import type {ChoicePathInput$} from "src/platform/types/choice-parameters";
 import type {UiIntentState$} from "src/platform/runtime/ui-intent";
 import type {GoogleMapsSession$} from "src/platform/ui/map/google-maps-session";
 import {attr_dynamic_view, md_form, type Md_form, type Md_object, md_object, md_persistent, md_info_register, md_root, md_memory_union, type PersistentWriteOptions$} from "src/platform/metadata/metadata";
-import {assign, entriesIncludingInherited, freeze, freezeAll, getProxyPrototype, hasOwn, isString, setPrototypeOf, valuesIncludingInherited} from "src/platform/core/helpers";
+import {assign, entriesIncludingInherited, freeze, freezeAll, getProxyPrototype, hasOwn, isString, proxyPath$, setPrototypeOf, valuesIncludingInherited} from "src/platform/core/helpers";
+import {Tree, type Row} from "src/platform/metadata/impl-tree";
 import {Children, cloneElement, Component, ComponentClass, ComponentType, createContext, createElement, createRef, FC, isValidElement, type JSX, type ReactElement, type ReactNode, useLayoutEffect, useState} from "react";
 import {allowsAction$, capabilitiesFor$, permittedCommands$, TypeCapability, type LiveCapabilities$} from "src/platform/runtime/live-capabilities"
 import {gAllOpenForms, invalidateUI} from "src/platform/runtime/globals";
 import {Sys_ui_form, sys_ui_form, type Sys_ui_form_parameters} from "src/platform/ui/model/ui-forms";
 import {ui_enum_dialog_return_code, ui_enum_enter_key_behavior_type, ui_enum_form_view_mode, ui_enum_form_window_open_lock_mode, ui_enum_question_dialog_mode} from "src/platform/ui/model/ui-enums";
-import {skipOnDataEntry$, sys_ui_f_button, sys_ui_f_field, sys_ui_f_field_input, sys_ui_f_group_command_bar, sys_ui_f_group_page, type sys_ui_f_group_pages, sys_ui_f_item, sys_ui_f_tree, sys_ui_form_command} from "src/platform/ui/model/ui-items";
+import {skipOnDataEntry$, sys_ui_addon, sys_ui_f_button, sys_ui_f_field, sys_ui_f_field_input, sys_ui_f_group_command_bar, sys_ui_f_group_page, type sys_ui_f_group_pages, sys_ui_f_item, sys_ui_f_tree, sys_ui_form_command} from "src/platform/ui/model/ui-items";
 import {objectCommandGroups$} from "src/platform/runtime/configuration-commands"
 import {choiceSourceType$, characteristicOwnerChoice$, choicePathNames$, choiceParametersToWire$, choiceRuntimeSourcePath$, choiceValueIsFilled$, clearLinkedChoices$, effectiveChoicePolicy$, resolveChoiceParameters$, type ChoicePolicy$} from "src/platform/runtime/choice-parameters";
 import {DEV_JSX_MODULE_LOCATION_$, PROXY_PATH, STORE_PATH} from "src/platform/core/constants";
@@ -38,7 +39,10 @@ import {encodeFormRow$, type FormRowController$} from "src/platform/ui/form/form
 import {awaitUiInteraction$} from "src/platform/ui/common/scalar-input-interaction";
 import type {
     Sys_ui_checked_attributes,
+    Sys_ui_fill_check_field_target,
     Sys_ui_fill_check_path,
+    Sys_ui_fill_check_table_cell,
+    Sys_ui_fill_check_table_target,
     Sys_ui_operation_error,
     Sys_ui_operation_message,
     Sys_ui_operation_message_level,
@@ -129,17 +133,131 @@ type RuntimeFormRoot$ = ComponentClass<Partial<InstanceType<Sys_ui_form>> & {chi
         readonly item$: RuntimeFormRoot$
         cancel$: boolean
         readonly checked_attributes$: Sys_ui_checked_attributes
-        readonly report_error_$: (path$: Sys_ui_fill_check_path, text$: string) => void
+        readonly report_error_$: (path$: Sys_ui_fill_check_path | Sys_ui_fill_check_table_cell, text$: string) => void
+        readonly report_table_error_$: <R extends object = any>(
+            table$: Sys_ui_fill_check_table_target,
+            row$: Row<R>,
+            field$: Sys_ui_fill_check_field_target,
+            text$: string,
+        ) => void
     }) => void | Promise<void>
+}
+
+export type RuntimeFormFillCheckTableCell$ = {
+    readonly table$: sys_ui_f_tree<any> & RuntimeItem<any>
+    readonly row$: Row<any>
+    readonly column$?: sys_ui_f_field & RuntimeItem<any>
+    readonly field_name$: string
+    readonly column_title$: string
+    readonly table_title$: string
 }
 
 export type RuntimeFormFillCheckMessage = {
     readonly text$: string
     readonly path$?: readonly string[]
     readonly item$?: sys_ui_f_field_input & RuntimeItem<any>
+    readonly table_cell_$?: RuntimeFormFillCheckTableCell$
+    readonly table_item_$?: sys_ui_f_tree<any> & RuntimeItem<any>
     readonly source$: "handler" | "system" | "server"
     readonly level$: Sys_ui_operation_message_level
     mark_active$: boolean
+}
+
+function fillCheckTableTree$(table$: sys_ui_f_tree<any> & RuntimeItem<any>): Tree<any> | undefined {
+    const valueType$ = table$.attributes$?.data_path$?.value_type$
+    if ((table$ as {window_controller_$?: unknown}).window_controller_$ ||
+        valueType$ === md_dynamic_view || valueType$?.prototype instanceof md_dynamic_view) return
+    const data$ = (table$ as {source_$?: unknown}).source_$ ?? table$.data_path$
+    return data$ instanceof Tree ? data$ : undefined
+}
+
+function fillCheckTableTitle$(table$: sys_ui_f_tree<any> & RuntimeItem<any>) {
+    return table$.title$ || table$.attributes$?.data_path$?.description$ || identifierCaption$(table$.attributes$?.data_path$?.name$ || table$.name$)
+}
+
+function fillCheckTableColumns$(table$: sys_ui_f_tree<any> & RuntimeItem<any>) {
+    const result$: {readonly column$: sys_ui_f_field & RuntimeItem<any>; readonly field_name$: string; readonly title$: string; readonly row_attr$?: attr_field}[] = []
+    const rowType$ = table$.attributes$?.data_path$?.value_type$ ?? (fillCheckTableTree$(table$)?.firstRow as (Row<any> & md_object) | undefined)?.metadata_$
+    const visit$ = (parent$: {readonly child_items_$?: readonly sys_ui_f_item[]}) => {
+        for (const child$ of parent$.child_items_$ ?? []) {
+            const metadata$ = child$.metadata_$
+            if (isSubtype$(metadata$, sys_ui_f_group_command_bar) || isSubtype$(metadata$, sys_ui_addon)) continue
+            if (isSubtype$(metadata$, sys_ui_f_field)) {
+                const column$ = child$ as sys_ui_f_field & RuntimeItem<any>
+                const path$ = proxyPath$(column$.data_path$)
+                if (path$?.length === 2 && path$[0] in {row$: 1}) {
+                    const fieldName$ = path$[1]
+                    const rowAttr$ = rowType$?.fields_$?.[fieldName$]
+                    result$.push({column$, field_name$: fieldName$, title$: column$.title$ || rowAttr$?.description$ || identifierCaption$(rowAttr$?.name$ || fieldName$ || column$.name$), row_attr$: rowAttr$})
+                }
+                continue
+            }
+            visit$(child$)
+        }
+    }
+    visit$(table$)
+    return result$
+}
+
+function resolveFillCheckTableCell$(
+    tableInput$: Sys_ui_fill_check_table_target,
+    row$: Row<any>,
+    field$: Sys_ui_fill_check_field_target,
+): RuntimeFormFillCheckTableCell$ {
+    const table$ = tableInput$ as sys_ui_f_tree<any> & RuntimeItem<any>
+    const tree$ = fillCheckTableTree$(table$)
+    if (!tree$) throw new Error("Fill-check table address requires a local editable table in this form")
+    if (!row$ || tree$.getById(row$) !== row$) throw new Error("Fill-check row does not belong to the target table")
+    const columns$ = fillCheckTableColumns$(table$)
+    const proxyParts$ = proxyPath$(field$)
+    let fieldName$: string | undefined
+    let explicitAttr$: attr_field | undefined
+    let matched$ = !proxyParts$ && !(field$ instanceof attr_field) ? columns$.find(entry$ => entry$.column$ === field$) : undefined
+    let column$: (sys_ui_f_field & RuntimeItem<any>) | undefined = matched$?.column$
+    if (proxyParts$?.length) {
+        fieldName$ = proxyParts$.length === 2 && proxyParts$[0] in {row$: 1} ? proxyParts$[1] : proxyParts$.length === 1 ? proxyParts$[0] : undefined
+        if (!fieldName$) throw new Error("Fill-check table field path must address a field of the table row")
+        matched$ = columns$.find(entry$ => entry$.field_name$ === fieldName$)
+    } else if (field$ instanceof attr_field) {
+        explicitAttr$ = field$
+        fieldName$ = field$.name$
+        matched$ = columns$.find(entry$ => entry$.row_attr$ === field$ || entry$.field_name$ === fieldName$)
+    } else if (matched$) {
+        fieldName$ = matched$.field_name$
+    } else if (field$ && typeof field$ === "object" && isSubtype$((field$ as {metadata_$?: unknown}).metadata_$ as typeof sys_ui_f_field, sys_ui_f_field)) {
+        column$ = field$ as sys_ui_f_field & RuntimeItem<any>
+        const path$ = proxyPath$(column$.data_path$)
+        fieldName$ = path$?.length === 2 && path$[0] in {row$: 1} ? path$[1] : column$.name$
+    } else {
+        throw new Error("Fill-check table field address must be a table column item, metadata field descriptor, or typed row path")
+    }
+    column$ ??= matched$?.column$
+    const rowAttr$ = explicitAttr$ ?? matched$?.row_attr$ ?? (row$ as Row<any> & md_object).metadata_$?.fields_$?.[fieldName$] ?? table$.attributes$?.data_path$?.value_type$?.fields_$?.[fieldName$]
+    const columnTitle$ = matched$?.title$ ?? (column$?.title$ || rowAttr$?.description$ || identifierCaption$(rowAttr$?.name$ || fieldName$))
+    return {table$, row$, column$, field_name$: fieldName$, column_title$: columnTitle$, table_title$: fillCheckTableTitle$(table$)}
+}
+
+function isFillCheckTableReady$(table$: sys_ui_f_tree<any> & RuntimeItem<any>) {
+    const el$ = table$.elementRef$?.current
+    return !!table$.focus_fill_check_cell_$ && !!el$?.isConnected && !!el$.getClientRects().length && uiElementExposed$(el$)
+}
+
+function scheduleFillCheckTableFocus$(form$: RuntimeForm<any>, cell$: RuntimeFormFillCheckTableCell$, retries$ = 2) {
+    if (typeof requestAnimationFrame !== "function") {
+        if (form$.fill_check_state_$.pending_table_focus_$ === cell$) form$.fill_check_state_$.pending_table_focus_$ = undefined
+        return
+    }
+    requestAnimationFrame(() => {
+        if (form$.lifetime_signal_$.aborted || !gAllOpenForms.has(form$)) return
+        if (form$.fill_check_state_$.pending_table_focus_$ !== cell$) return
+        if (!isFillCheckTableReady$(cell$.table$)) {
+            if (retries$ > 0) scheduleFillCheckTableFocus$(form$, cell$, retries$ - 1)
+            else form$.fill_check_state_$.pending_table_focus_$ = undefined
+            return
+        }
+        form$.fill_check_state_$.pending_table_focus_$ = undefined
+        cell$.table$.focus_fill_check_cell_$?.(cell$.row$, cell$.column$, cell$.field_name$)
+    })
 }
 
 class RuntimeCheckedAttributes implements Sys_ui_checked_attributes {
@@ -262,11 +380,19 @@ export class RuntimeForm<T extends RuntimeFormMetadata> {
             .then(async () => {
                 if (this.lifetime_signal_$.aborted) { await unlockDataForEdit_$(type$,this.form_instance_id_$); return false }
                 if (this.edit_lock_timer_$ === undefined) {
-                    this.edit_lock_timer_$ = setInterval(() => {
-                        void renewEditLocks_$(type$,this.form_instance_id_$).catch(report$)
+                    const timer$ = setInterval(() => {
+                        void renewEditLocks_$(type$,this.form_instance_id_$).catch((err$: unknown) => {
+                            if (this.edit_lock_timer_$ !== timer$) return
+                            if (err$ instanceof Error && Object.hasOwn(err$, Object.keys({operation_messages_$: 1})[0])) {
+                                clearInterval(timer$)
+                                this.edit_lock_timer_$ = undefined
+                            }
+                            report$(err$)
+                        })
                     }, 300_000)
+                    this.edit_lock_timer_$ = timer$
                     this.edit_lock_release_$ = () => unlockDataForEdit_$(type$,this.form_instance_id_$)
-                    this.edit_lock_dispose_$ = this.on_dispose_$(() => { void this.unlock_data_for_edit_$().catch(() => undefined) })
+                    this.edit_lock_dispose_$ ??= this.on_dispose_$(() => { void this.unlock_data_for_edit_$().catch(() => undefined) })
                 }
                 return true
             }).catch(err$ => { report$(err$); return false }).finally(() => { this.edit_lock_request_$ = undefined })
@@ -275,8 +401,7 @@ export class RuntimeForm<T extends RuntimeFormMetadata> {
 
     readonly unlock_data_for_edit_$ = async () => {
         if (this.edit_lock_request_$) await this.edit_lock_request_$
-        if (this.edit_lock_timer_$ === undefined) return
-        clearInterval(this.edit_lock_timer_$)
+        if (this.edit_lock_timer_$ !== undefined) clearInterval(this.edit_lock_timer_$)
         this.edit_lock_timer_$ = undefined
         this.edit_lock_dispose_$?.()
         this.edit_lock_dispose_$ = undefined
@@ -493,6 +618,7 @@ export class RuntimeForm<T extends RuntimeFormMetadata> {
         balloon_visible$: boolean
         check_request$?: Promise<boolean>
         accept_request$?: Promise<boolean>
+        pending_table_focus_$?: RuntimeFormFillCheckTableCell$
     } = {
         messages$: [],
         selected_index$: -1,
@@ -685,9 +811,11 @@ export class RuntimeForm<T extends RuntimeFormMetadata> {
         this.Form$.auto_title$ = true
         this.Form$.show_close_button$ = true
         if ((props as Sys_ui_form_parameters).read_only$) this.Form$.read_only$ = true
+        if ((props as Sys_ui_form_parameters).auto_fill_check$ === true) this.Form$.auto_fill_check$ = true
         gAllOpenForms.add(this)
         void this.refresh_object_capabilities_$()
         try {
+            ;(props as Sys_ui_form_parameters).initialize_editor_$?.(this as unknown as Parameters<NonNullable<Sys_ui_form_parameters["initialize_editor_$"]>>[0])
             this.jsx_$ = (md as any).render_form_$(this)
             if (isValidElement(this.jsx_$) && this.jsx_$.type === this.Form$) {
                 const rootFormProps$ = this.jsx_$.props as {title$?: unknown, auto_title$?: unknown, maximizable$?: boolean, resizable$?: boolean, show_close_button$?: boolean, enter_key_behavior$?: ui_enum_enter_key_behavior_type}
@@ -743,14 +871,178 @@ export class RuntimeForm<T extends RuntimeFormMetadata> {
         const attribute$ = getAttributeByPath(this, [...parts$])
         return item$.title$ || attribute$?.description$ || identifierCaption$(attribute$?.name$ || parts$.at(-1) || "Field")
     }
+    private readonly fill_check_local_tables_$ = () => {
+        const result$: (sys_ui_f_tree<any> & RuntimeItem<any>)[] = []
+        const visit$ = (parent$: {readonly child_items_$?: readonly sys_ui_f_item[]}) => {
+            for (const child$ of parent$.child_items_$ ?? []) {
+                if (isSubtype$(child$.metadata_$, sys_ui_f_tree)) {
+                    const table$ = child$ as sys_ui_f_tree<any> & RuntimeItem<any>
+                    if (table$.visible$ !== false && table$.enabled$ !== false && table$.read_only$ !== true &&
+                        !this.item_read_only_$(table$) && this.item_applies_to_object_$(table$) && fillCheckTableTree$(table$)) {
+                        result$.push(table$)
+                    }
+                    continue
+                }
+                visit$(child$)
+            }
+        }
+        visit$(this.Form$)
+        return result$
+    }
+    readonly fill_check_table_row_number_$ = (cell$: RuntimeFormFillCheckTableCell$): number | undefined => {
+        const tree$ = fillCheckTableTree$(cell$.table$)
+        if (!tree$ || tree$.getById(cell$.row$) !== cell$.row$) return undefined
+        let index$ = 0
+        for (const candidate$ of tree$.iterate(true)) {
+            index$++
+            if (candidate$ === cell$.row$) return index$
+        }
+        return undefined
+    }
+    readonly fill_check_table_row_numbers_$ = (
+        messages$: readonly RuntimeFormFillCheckMessage[],
+    ): ReadonlyMap<Tree<any>, ReadonlyMap<Row<any>, number>> => {
+        const neededByTree$ = new Map<Tree<any>, Set<Row<any>>>()
+        for (const message$ of messages$) {
+            const cell$ = message$.table_cell_$
+            if (!cell$) continue
+            const tree$ = fillCheckTableTree$(cell$.table$)
+            if (!tree$ || tree$.getById(cell$.row$) !== cell$.row$) continue
+            let needed$ = neededByTree$.get(tree$)
+            if (!needed$) {
+                needed$ = new Set<Row<any>>()
+                neededByTree$.set(tree$, needed$)
+            }
+            needed$.add(cell$.row$)
+        }
+        const numbersByTree$ = new Map<Tree<any>, Map<Row<any>, number>>()
+        for (const [tree$, needed$] of neededByTree$) {
+            const rowNumbers$ = new Map<Row<any>, number>()
+            let index$ = 0
+            let remaining$ = needed$.size
+            for (const candidate$ of tree$.iterate(true)) {
+                index$++
+                if (needed$.has(candidate$)) {
+                    rowNumbers$.set(candidate$, index$)
+                    if (--remaining$ === 0) break
+                }
+            }
+            numbersByTree$.set(tree$, rowNumbers$)
+        }
+        return numbersByTree$
+    }
+    readonly is_fill_check_message_valid_$ = (message$: RuntimeFormFillCheckMessage): boolean => {
+        const cell$ = message$.table_cell_$
+        if (!cell$) return true
+        const tree$ = fillCheckTableTree$(cell$.table$)
+        return !!tree$ && tree$.getById(cell$.row$) === cell$.row$
+    }
+    readonly fill_check_message_display_text_$ = (
+        message$: RuntimeFormFillCheckMessage,
+        rowNumbersByTree$?: ReadonlyMap<Tree<any>, ReadonlyMap<Row<any>, number>>,
+    ): string => {
+        const cell$ = message$.table_cell_$
+        if (!cell$) return message$.text$
+        let rowNum$: number | undefined
+        if (rowNumbersByTree$) {
+            const tree$ = fillCheckTableTree$(cell$.table$)
+            rowNum$ = tree$ ? rowNumbersByTree$.get(tree$)?.get(cell$.row$) : undefined
+        } else {
+            rowNum$ = this.fill_check_table_row_number_$(cell$)
+        }
+        const location$ = rowNum$ !== undefined
+            ? `${cell$.table_title$}, row ${rowNum$}, ${cell$.column_title$}`
+            : `${cell$.table_title$}, ${cell$.column_title$}`
+        return `${location$}: ${message$.text$}`
+    }
+    readonly has_active_table_cell_error_$ = (
+        table$: sys_ui_f_tree<any>,
+        row$: Row<any>,
+        column$?: sys_ui_f_field,
+        fieldName$?: string,
+    ): boolean => {
+        const messages$ = this.fill_check_state_$.messages$
+        if (!messages$.length) return false
+        const matched$ = messages$.some(message$ => {
+            const cell$ = message$.table_cell_$
+            if (!message$.mark_active$ || !cell$ || cell$.table$ !== table$ || cell$.row$ !== row$) return false
+            if (column$ && cell$.column$ === column$) return true
+            return !!fieldName$ && cell$.field_name$ === fieldName$
+        })
+        if (!matched$) return false
+        const tree$ = fillCheckTableTree$(table$ as sys_ui_f_tree<any> & RuntimeItem<any>)
+        return !!tree$ && tree$.getById(row$) === row$
+    }
+    readonly clear_fill_check_messages_for_table_cell_$ = (
+        table$: sys_ui_f_tree<any>,
+        row$: Row<any>,
+        fieldOrColumn$: sys_ui_f_field | string,
+    ): boolean => {
+        let changed$ = false
+        for (const message$ of this.fill_check_state_$.messages$) {
+            const cell$ = message$.table_cell_$
+            if (!message$.mark_active$ || !cell$ || cell$.table$ !== table$ || cell$.row$ !== row$) continue
+            const matches$ = typeof fieldOrColumn$ === "string"
+                ? cell$.field_name$ === fieldOrColumn$
+                : cell$.column$ === fieldOrColumn$
+            if (!matches$) continue
+            message$.mark_active$ = false
+            changed$ = true
+        }
+        if (!changed$) return false
+        ;(table$ as sys_ui_f_tree<any> & RuntimeItem<any>).invalidate_fill_check_marks_$?.()
+        this.Form$.update_$()
+        return true
+    }
+    readonly prune_deleted_table_fill_check_messages_$ = (table$: sys_ui_f_tree<any>) => {
+        const tableItem$ = table$ as sys_ui_f_tree<any> & RuntimeItem<any>
+        const tree$ = fillCheckTableTree$(tableItem$)
+        if (!tree$) return false
+        const messages$ = this.fill_check_state_$.messages$
+        let changed$ = false
+        for (let index$ = messages$.length - 1; index$ >= 0; index$--) {
+            const message$ = messages$[index$]
+            const cell$ = message$.table_cell_$
+            if (!cell$ || cell$.table$ !== tableItem$) continue
+            if (tree$.getById(cell$.row$) === cell$.row$) continue
+            message$.mark_active$ = false
+            messages$.splice(index$, 1)
+            changed$ = true
+        }
+        const pending$ = this.fill_check_state_$.pending_table_focus_$
+        if (pending$ && pending$.table$ === tableItem$ && tree$.getById(pending$.row$) !== pending$.row$) {
+            this.fill_check_state_$.pending_table_focus_$ = undefined
+        }
+        if (!changed$) return false
+        if (this.fill_check_state_$.selected_index$ >= messages$.length) {
+            this.fill_check_state_$.selected_index$ = messages$.length ? 0 : -1
+        }
+        if (!messages$.length) {
+            this.fill_check_state_$.pane_visible$ = false
+            this.fill_check_state_$.balloon_visible$ = false
+        }
+        tableItem$.invalidate_fill_check_marks_$?.()
+        this.Form$.update_$()
+        return true
+    }
     private readonly replace_fill_check_messages_$ = (messages$: readonly RuntimeFormFillCheckMessage[]) => {
         const previousItems$ = new Set(this.fill_check_state_$.messages$.flatMap(message$ => message$.item$ ? [message$.item$] : []))
+        const affectedTables$ = new Set(this.fill_check_state_$.messages$.flatMap(message$ => {
+            const table$ = message$.table_cell_$?.table$ ?? message$.table_item_$
+            return table$ ? [table$] : []
+        }))
         this.fill_check_state_$.messages$.splice(0, this.fill_check_state_$.messages$.length, ...messages$)
         this.fill_check_state_$.selected_index$ = messages$.length ? 0 : -1
         this.fill_check_state_$.pane_visible$ = messages$.length > 0
         this.fill_check_state_$.balloon_visible$ = !!messages$[0]?.item$
-        for (const message$ of messages$) if (message$.item$) previousItems$.add(message$.item$)
+        this.fill_check_state_$.pending_table_focus_$ = undefined
+        for (const message$ of messages$) {
+            if (message$.item$) previousItems$.add(message$.item$)
+            const table$ = message$.table_cell_$?.table$ ?? message$.table_item_$
+            if (table$) affectedTables$.add(table$)
+        }
         previousItems$.forEach(item$ => item$.update_$?.())
+        affectedTables$.forEach(table$ => table$.invalidate_fill_check_marks_$?.())
         this.Form$.update_$()
     }
     readonly fill_check_messages_for_item_$ = (item$: sys_ui_f_field_input & RuntimeItem<any>) => {
@@ -787,6 +1079,11 @@ export class RuntimeForm<T extends RuntimeFormMetadata> {
         const message$ = this.fill_check_state_$.messages$[this.fill_check_state_$.selected_index$]
         return message$?.item$ === item$ ? message$ : undefined
     }
+    readonly consume_pending_fill_check_table_focus_$ = (table$: sys_ui_f_tree<any>) => {
+        const pending$ = this.fill_check_state_$.pending_table_focus_$
+        if (!pending$ || pending$.table$ !== table$) return
+        scheduleFillCheckTableFocus$(this, pending$)
+    }
     readonly select_fill_check_message_$ = (index$: number, focus$ = true) => {
         if (!Number.isInteger(index$) || index$ < 0 || index$ >= this.fill_check_state_$.messages$.length) return false
         const previous$ = this.fill_check_state_$.messages$[this.fill_check_state_$.selected_index$]
@@ -794,10 +1091,26 @@ export class RuntimeForm<T extends RuntimeFormMetadata> {
         this.fill_check_state_$.selected_index$ = index$
         this.fill_check_state_$.pane_visible$ = true
         this.fill_check_state_$.balloon_visible$ = !!next$.item$
+        this.fill_check_state_$.pending_table_focus_$ = undefined
         previous$?.item$?.update_$?.()
         if (previous$?.item$ !== next$.item$) next$.item$?.update_$?.()
         this.Form$.update_$()
-        if (focus$ && next$.item$) this.init_focus_$(next$.item$)
+        if (focus$) {
+            if (next$.table_cell_$) {
+                const cell$ = next$.table_cell_$
+                this.reveal_item_pages_$(cell$.table$)
+                if (isFillCheckTableReady$(cell$.table$)) {
+                    cell$.table$.focus_fill_check_cell_$!(cell$.row$, cell$.column$, cell$.field_name$)
+                } else {
+                    this.fill_check_state_$.pending_table_focus_$ = cell$
+                    scheduleFillCheckTableFocus$(this, cell$)
+                }
+            } else if (next$.table_item_$) {
+                this.init_focus_$(next$.table_item_$)
+            } else if (next$.item$) {
+                this.init_focus_$(next$.item$)
+            }
+        }
         return true
     }
     readonly show_fill_check_message_for_item_$ = (item$: sys_ui_f_field_input & RuntimeItem<any>) => {
@@ -829,6 +1142,7 @@ export class RuntimeForm<T extends RuntimeFormMetadata> {
         const selected$ = this.fill_check_state_$.messages$[this.fill_check_state_$.selected_index$]
         this.fill_check_state_$.pane_visible$ = false
         this.fill_check_state_$.balloon_visible$ = false
+        this.fill_check_state_$.pending_table_focus_$ = undefined
         selected$?.item$?.update_$?.()
         this.Form$.update_$()
     }
@@ -875,18 +1189,37 @@ export class RuntimeForm<T extends RuntimeFormMetadata> {
             checkedAttributes$.add(proxy$)
         }
 
+        const localTables$ = this.fill_check_local_tables_$()
         const messages$: RuntimeFormFillCheckMessage[] = []
+        const reportTableError$ = <R extends object = any>(
+            table$: Sys_ui_fill_check_table_target,
+            row$: Row<R>,
+            field$: Sys_ui_fill_check_field_target,
+            text$: string,
+        ) => {
+            const cell$ = resolveFillCheckTableCell$(table$, row$, field$)
+            messages$.push({text$: String(text$), table_cell_$: cell$, source$: "handler", level$: "error", mark_active$: true})
+            event$.cancel$ = true
+        }
         const event$ = {
             item$: this.Form$,
             cancel$: false,
             checked_attributes$: checkedAttributes$ as Sys_ui_checked_attributes,
-            report_error_$: (pathInput$: Sys_ui_fill_check_path, text$: string) => {
-                const path$ = this.normalize_fill_check_path_$(pathInput$)
+            report_error_$: (pathInput$: Sys_ui_fill_check_path | Sys_ui_fill_check_table_cell, text$: string) => {
+                const candidate$ = pathInput$ && typeof pathInput$ === "object" && !proxyPath$(pathInput$)
+                    ? pathInput$ as Partial<Sys_ui_fill_check_table_cell>
+                    : undefined
+                if (candidate$?.table$ !== undefined && candidate$.row$ !== undefined && candidate$.field$ !== undefined) {
+                    reportTableError$(candidate$.table$, candidate$.row$, candidate$.field$, text$)
+                    return
+                }
+                const path$ = this.normalize_fill_check_path_$(pathInput$ as Sys_ui_fill_check_path)
                 const item$ = itemsByPath$.get(this.fill_check_path_key_$(path$))?.[0]
                 if (!item$) throw new Error("Fill-check address is not bound to a sys_ui_f_field_input in this form")
                 messages$.push({text$: String(text$), path$, item$, source$: "handler", level$: "error", mark_active$: true})
                 event$.cancel$ = true
             },
+            report_table_error_$: reportTableError$,
         }
         await this.Form$.on_fill_check_processing$?.(event$)
 
@@ -904,6 +1237,59 @@ export class RuntimeForm<T extends RuntimeFormMetadata> {
                 mark_active$: true,
             })
             event$.cancel$ = true
+        }
+
+        for (const table$ of localTables$) {
+            const tree$ = fillCheckTableTree$(table$)
+            if (!tree$) continue
+            const tableTitle$ = fillCheckTableTitle$(table$)
+            const requiredColumns$ = fillCheckTableColumns$(table$).filter(({column$}) =>
+                isSubtype$(column$.metadata_$, sys_ui_f_field_input) &&
+                (column$ as sys_ui_f_field_input & RuntimeItem<any>).auto_mark_incomplete$ === true &&
+                column$.read_only$ !== true &&
+                column$.enabled$ !== false &&
+                !this.item_read_only_$(column$),
+            )
+            if (table$.auto_mark_incomplete$ === true && !tree$.firstRow) {
+                messages$.push({
+                    text$: `Table "${tableTitle$}" is not filled.`,
+                    table_item_$: table$,
+                    source$: "system",
+                    level$: "error",
+                    mark_active$: true,
+                })
+                event$.cancel$ = true
+                continue
+            }
+            if (!requiredColumns$.length) continue
+            for (const row$ of tree$.iterate(true)) {
+                const rowObj$ = row$ as Row<any> & md_object
+                const rowMetadata$ = rowObj$.metadata_$
+                const rowIsFolder$ = rowMetadata$ ? objectIsFolder$(rowObj$) : false
+                for (const col$ of requiredColumns$) {
+                    const rowAttr$ = rowMetadata$?.fields_$?.[col$.field_name$] ?? col$.row_attr$
+                    if (rowAttr$ && rowMetadata$ && !fieldAppliesToObject$(rowAttr$, rowMetadata$, rowIsFolder$)) continue
+                    const value$ = Reflect.get(row$, col$.field_name$)
+                    if (typeof value$ === "boolean") continue
+                    const valueType$ = col$.column$.type_restriction$?.code$ ? col$.column$.type_restriction$ : rowAttr$?.value_type$
+                    if (choiceValueIsFilled$(value$, valueType$)) continue
+                    messages$.push({
+                        text$: `Field "${col$.title$}" is not filled.`,
+                        table_cell_$: {
+                            table$,
+                            row$,
+                            column$: col$.column$,
+                            field_name$: col$.field_name$,
+                            column_title$: col$.title$,
+                            table_title$: tableTitle$,
+                        },
+                        source$: "system",
+                        level$: "error",
+                        mark_active$: true,
+                    })
+                    event$.cancel$ = true
+                }
+            }
         }
 
         this.replace_fill_check_messages_$(messages$)
@@ -1881,7 +2267,22 @@ export class RuntimeForm<T extends RuntimeFormMetadata> {
         }
         return this.focus_adjacent_item_$(source$, 1, true)
     }
+    readonly reveal_item_pages_$ = (item$: sys_ui_f_item | undefined) => {
+        let ancestor$ = item$ as {readonly metadata_$?: typeof sys_ui_f_item, readonly parent$?: unknown} | undefined
+        while (ancestor$) {
+            if (ancestor$.metadata_$ === sys_ui_f_group_page || ancestor$.metadata_$?.prototype instanceof sys_ui_f_group_page) {
+                ;(ancestor$ as unknown as sys_ui_f_group_page).active$ = true
+            }
+            ancestor$ = ancestor$.parent$ as typeof ancestor$
+        }
+    }
     readonly init_focus_$ = (parent$?: sys_ui_f_item) => {
+        const pendingTable$ = this.fill_check_state_$.pending_table_focus_$?.table$
+        if (pendingTable$) {
+            for (let ancestor$: unknown = pendingTable$; ancestor$; ancestor$ = (ancestor$ as {readonly parent$?: unknown}).parent$) {
+                if (!parent$ || ancestor$ === parent$) return
+            }
+        }
         type FocusItem$ = sys_ui_f_item & RuntimeItem<any> & {
             readonly child_items_$: readonly FocusItem$[]
             readonly default_item$?: unknown
@@ -1927,13 +2328,7 @@ export class RuntimeForm<T extends RuntimeFormMetadata> {
 
         // Page activation must restore the requested field, not the page's first input.
         if (target$) this.layout_states_$.last_active_item$ = target$
-        let ancestor$ = target$
-        while (ancestor$) {
-            if (ancestor$.metadata_$ === sys_ui_f_group_page || ancestor$.metadata_$?.prototype instanceof sys_ui_f_group_page) {
-                ;(ancestor$ as unknown as sys_ui_f_group_page).active$ = true
-            }
-            ancestor$ = ancestor$.parent$ as FocusItem$ | undefined
-        }
+        this.reveal_item_pages_$(target$)
 
         requestAnimationFrame(() => {
             if (this.lifetime_signal_$.aborted || !gAllOpenForms.has(this)) return

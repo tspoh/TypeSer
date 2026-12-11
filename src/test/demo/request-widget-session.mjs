@@ -6,7 +6,7 @@ import {build} from 'vite';
 
 // Exercise the actual frame adapter with an in-process host; no network requests leave this test.
 export async function checkRequestWidgetSession() {
-    const entry = fileURLToPath(new URL('../../../solutions.demo/demo_typeser/integration/request-widget.tsx', import.meta.url));
+    const entry = fileURLToPath(new URL('../../../solutions.demo/demo_typeser/shared-ui/integration/request-widget.tsx', import.meta.url));
     const compiled = await build({configFile:false, envFile:false, logLevel:'error',
         build:{write:false,minify:false,target:'esnext',lib:{entry,formats:['cjs']},
             rolldownOptions:{external:id => id.startsWith('src/') || id.startsWith('@modelcontextprotocol/') || id.startsWith('react/')}}});

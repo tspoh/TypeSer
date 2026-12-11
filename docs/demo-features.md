@@ -8,8 +8,8 @@ Follow a posted document into balances, turnovers, dated rates and a printable w
 
 | ERP need | Platform primitive | Live demo | Source |
 | --- | --- | --- | --- |
-| Inspect a posted warehouse document and reconcile its lines with an inventory workbook. | SpreadsheetDocument, print templates, QR and XLSX | [Print, spreadsheets & XLSX](https://typeser.com/feature-print) | [Form](../solutions.demo/demo_typeser/forms/demo_feat_print.tsx) · [Implementation](../solutions.demo/demo_typeser/warehouse-print.ts) |
-| Record work against warehouse capacity, or price storage by effective day independently of a document. | Document posting, register OnWrite balance guard, turnover register, independent daily register and first/last slices | [Turnovers, slices & locks](https://typeser.com/features-work-turnovers) | [Form](../solutions.demo/demo_typeser/forms/demo_feat_work_turnovers.tsx) · [Implementation](../solutions.demo/demo_typeser/work-features.tsx) |
+| Inspect a posted warehouse document and reconcile its lines with an inventory workbook. | SpreadsheetDocument, print templates, QR and XLSX | [Print, spreadsheets & XLSX](https://typeser.com/feature-print) | [Form](../solutions.demo/demo_typeser/forms/demo_feat_print.tsx) · [Implementation](../solutions.demo/demo_typeser/shared-ui/printing/warehouse-print.ts) |
+| Record work against warehouse capacity, or price storage by effective day independently of a document. | Document posting, register OnWrite balance guard, turnover register, independent daily register and first/last slices | [Turnovers, slices & locks](https://typeser.com/features-work-turnovers) | [Form](../solutions.demo/demo_typeser/forms/demo_feat_work_turnovers.tsx) · [Implementation](../solutions.demo/demo_typeser/shared-ui/work-features.tsx) |
 | Query opening balance, receipts, expenses, net turnover and closing balance with a standard reporting period and list filter. | Compiled `BalanceAndTurnovers`, `IN (&list)`, dynamic periodicity and standard period picker | [Balance, turnovers & periods](https://typeser.com/feature-turnovers) | [Form](../solutions.demo/demo_typeser/forms/demo_feat_stock_turnovers.tsx) |
 
 ## Lists, queries & AI views
@@ -19,7 +19,7 @@ Page through large lists, group records and turn an instruction into checked vie
 | ERP need | Platform primitive | Live demo | Source |
 | --- | --- | --- | --- |
 | Keep a document journal in sync with the selected warehouse while large result sets are fetched in windows. | Paged dynamic views, composite keys and master-detail filtering | [Dynamic lists & 10k paging](https://typeser.com/feature-dashboard) | [Form](../solutions.demo/demo_typeser/forms/demo_feat_dashboard.tsx) |
-| Answer an inventory question by grouping, filtering and formatting the same live SKU list. | Dynamic list settings, grouping and conditional appearance | [Grouping, filters & appearance](https://typeser.com/feature-grouping) | [Form](../solutions.demo/demo_typeser/forms/demo_feat_grouping.tsx) · [Implementation](../solutions.demo/demo_typeser/feature-list.tsx) |
+| Answer an inventory question by grouping, filtering and formatting the same live SKU list. | Dynamic list settings, grouping and conditional appearance | [Grouping, filters & appearance](https://typeser.com/feature-grouping) | [Form](../solutions.demo/demo_typeser/forms/demo_feat_grouping.tsx) · [Implementation](../solutions.demo/demo_typeser/shared-ui/feature-list.tsx) |
 | Turn a warehouse question into bounded settings on the SKU list and inspect what changed. | BeforeView, typed proposals and clarification state | [Text-to-View AI](https://typeser.com/feature-text-view) | [Form](../solutions.demo/demo_typeser/forms/demo_feat_link_text_view.tsx) · [Implementation](../solutions.demo/demo_typeser/triggers/feature_text-before_view.sql) |
 
 ## Multi-site, MCP & real-time

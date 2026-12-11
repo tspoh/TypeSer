@@ -1,5 +1,3 @@
-// auto imports here:
-/*<<MD*/
 import {md_form, sys_include_in_interface} from "src/platform/metadata/metadata";
 import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "src/platform/types/types";
 import type {FForm, Sys_ui_event} from "src/platform/ui/contracts/types-ui";
@@ -7,10 +5,8 @@ import type {Sys_ui_form_parameters} from "src/platform/ui/model/ui-forms";
 import type {Ref} from "src/platform/runtime/impl-ref";
 import {sys_ui_f_field_input, sys_ui_f_group_command_bar, sys_ui_f_table_view} from "src/platform/ui/model/ui-items";
 import {app_site, demo_feat_entry_kind, demo_feat_work_entry} from "../md";
-/*MD>>*/
-// custom imports here:
 import {numberFixedText$} from "src/platform/core/format";
-import styles from "../work-features.module.css";
+import styles from "../shared-ui/work-features.module.css";
 
 // auto code here:
 /*<<MD*/

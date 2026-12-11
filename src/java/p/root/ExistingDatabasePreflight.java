@@ -98,14 +98,17 @@ public final class ExistingDatabasePreflight {
         private final SelectedRuntimeScope selected;
         private final String host,database,user,password,settingsSha;
         private final int port;
-        private CapturedTransport(SelectedRuntimeScope selected,LocalDevSettings.Snapshot snapshot,PGSimpleDataSource source){
+        private final boolean mcpEnabled;
+        private CapturedTransport(SelectedRuntimeScope selected,LocalDevSettings.Snapshot snapshot,PGSimpleDataSource source,boolean mcpEnabled){
             this.selected=selected;host=source.getServerNames()[0];port=source.getPortNumbers()[0];
             database=source.getDatabaseName();user=source.getUser();password=source.getPassword();settingsSha=snapshot.sha256();
+            this.mcpEnabled=mcpEnabled;
         }
         PGSimpleDataSource diagnosticSource(){return configuredSource(host,port,database,user,password,false);}
         PGSimpleDataSource runtimeSource(){
             var source = configuredSource(host,port,database,user,password,true);
-            source.setOptions("-c typeser.environment=" + selected.request().run().scope().environment());
+            source.setOptions("-c typeser.environment=" + selected.request().run().scope().environment()
+                    + " -c typeser.mcp_enabled=" + mcpEnabled);
             return source;
         }
         String settingsSha(){return settingsSha;}
@@ -113,7 +116,11 @@ public final class ExistingDatabasePreflight {
     }
 
     static CapturedTransport capture(SelectedRuntimeScope selected,LocalDevSettings.Snapshot snapshot){
-        return new CapturedTransport(selected,snapshot,connectionSource(selected,snapshot.values()));
+        return capture(selected,snapshot,ApplicationRegistry.mcpEnabled(Path.of(selected.request().run().scope().root())));
+    }
+
+    static CapturedTransport capture(SelectedRuntimeScope selected,LocalDevSettings.Snapshot snapshot,boolean mcpEnabled){
+        return new CapturedTransport(selected,snapshot,connectionSource(selected,snapshot.values()),mcpEnabled);
     }
 
     static Result observeCompatibleContext(SelectedRuntimeScope selected,CapturedTransport captured,Connector connector){

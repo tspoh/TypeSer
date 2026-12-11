@@ -4,9 +4,50 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.0.9] · 2026-12-11
+
+For a binary upgrade from 2.0.8, install the matching packages with `npm install --save-exact typeser@2.0.9 @typeser/java-host@2.0.2`. Run **Save to PG** for each affected configuration to apply the runtime SQL changes. New projects can use `create-typeser@2.0.9`.
+
+### Forms, tables and navigation
+
+- Editing a table cell clears its linked choices in the current row and respects `DontChange`. Dynamic View list parameters decode serialized references in the configuration that owns the parameter.
+- Acquiring and renewing an edit lock checks the user's edit capability for the type and object. Independent registers also check the row's PostgreSQL update policy. A refused renewal stops the form's heartbeat and leaves the form available for reacquiring the lock.
+
+- In-memory row types can declare a default editor with `main_object_form$` and scope it with `main_form_sites$`. Add, Edit and Copy open that form on a detached draft. Accept applies the edits and Cancel discards them.
+- Parent forms can validate required cells across an entire editable table, including offscreen rows. Application code can report a cell or cross-row error with `report_table_error_$`. Selecting a message opens the enclosing tab, scrolls to the row and focuses the visible field.
+- Static tables expose **Columns** and **Column order** even when their command bar appears first. Resetting personal settings preserves columns hidden by application code. Editable in-memory trees support ascending and descending sorts on the current column, either among siblings or recursively within branches. Failed sorts preserve the previous order. Tables support column reordering and drag-and-drop. The nullable `change_row_order$` setting lets a form explicitly disable row reordering.
+- Text inputs, textareas and editable content retain their native Enter and Space handling. Object-form routes use the owner type only for persistent objects, so in-memory row editors do not acquire an object URL.
+- Form themes now reach floating windows, dropdown lists, reference pickers, menus and validation balloons through `theme_class_name$` and `OverlayThemeScope$`. The forms guide also documents route parameters, keyed form instances and which styling options retain automatic layout.
+- The Configurator previews a site's Home, subsystems, forms, lists and commands and flags missing permissive read policies. The preview is read-only and runtime access still follows the user's permissions.
+
+### Metadata, PostgreSQL and deletion
+
+- `BalanceAndTurnovers` returns no rows for reversed boundaries. Opening balances can use a forward scan or subtract later movements from totals, and the planner distinguishes non-ASCII text prefixes when estimating scan costs.
+
+- Catalogs, documents and characteristic type plans can share a characteristic value register through a reference union, or use dedicated registers. Numeric characteristic types can narrow precision, scale and bounds within their base type through `characteristic_number_types$`. Entry and persistence validate the original value before rounding.
+- Reference dimensions of independent information registers can be declared `master$`. Ordinary direct deletion runs the object's deletion checks, cascades through descendants and subordinate catalogs, and removes matching master-register rows through register write handlers. A refusal rolls back the cascade. Load-mode deletion affects only the selected object.
+- Subordinate catalog records require an owner, including during load. An existing hierarchy record keeps its item or folder kind (`is_group$`) even in load mode. Concurrent creation or reassignment of children, master-register writes and recorder movements are coordinated with deletion. Marked-object batches and nested deletion handlers recheck changed records, preserve rollback and avoid repeatedly scanning deep descendant chains.
+- The guides document how to check existing data before narrowing a 15-digit numeric field and how inactive records and missing rows affect `SliceFirst` and `SliceLast` queries.
+
+### Authoring, installation and publication
+
+- The MCP resolver uses the registered environment's Java modules and the matching binary host. The explicit environment flag accepts Windows environment-variable casing. Restarting a renamed Vite site updates its displayed name and restart selector.
+
+- **Save to TS** and **Save Sites** reconcile form imports by module, exported name, local alias and type or value use, preserving the order of side-effect imports such as stylesheets. **Save Sites** resolves imports between forms in their site-specific output and reports missing dependencies before writing. The Java 2.0.2 host supports whole-file form projection, including templates containing marker text in a string literal.
+- In `typeser dev`, enter `r` to restart all Vite sites or `r <site>` to restart one while retaining the Java process.
+- `create-typeser` offers the MCP SDK independently of the Warehouse demo. Pass `--with-mcp` to enable it in a noninteractive installation. The default is off. `typeser host dev --dry-run` reports the resolved `mcpEnabled` value. The Java host passes it to PostgreSQL as `typeser.mcp_enabled`. The MCP SQL integration reads it with `a_mcp_enabled()`, and `a_site_http_route_refusal()` can return HTTP 503 before application handlers run. Ordinary sites work without the SDK. Enabled projects can open the request widget.
+- Site publication tracks ownership of files and directories and preserves third-party assets and registered JARs. Sites built by 2.0.7 or 2.0.8 can upgrade their original Warehouse assets even when the new bundle uses different filenames. Modified files remain protected. Failed publication restores the previous bundle or retains the backup with recovery diagnostics.
+
+### Warehouse demo
+
+- The ERP workspace, portal and integration site now use shared UI modules. The package retains the old integration entry points and assets for projects with a saved site registry.
+- Stock document previews and XLSX output retain each line's unit and distinguish different catalog units with the same printed name. The demo landing page and guide now trace a receipt through stock balances, the warehouse portal and printing with links to the live examples.
+
 ## [2.0.8] · 2026-12-06
 
 Major ERP platform update expanding metadata modeling, PostgreSQL ledger and virtual register queries, reactive ERP form controls, site-projection validation, and documentation.
+
+The binary installation reuses `@typeser/java-host@2.0.1`. The snapshot generator change below applies to hosts built from the 2.0.8 Java sources.
 
 ### Added
 
@@ -27,6 +68,8 @@ Major ERP platform update expanding metadata modeling, PostgreSQL ledger and vir
 
 ### Changed
 
+- Spreadsheet templates accept 0–15 decimal places in a number format (previously 0–28). Metadata validation rejects `sys_uuid` for the standard `code$` and `description$` fields.
+- Tab groups honor `current_pages_state$` and update the visible pages and their titles as a page's visibility changes.
 - **JS-safe number qualifiers:** Enforce the 15-digit JavaScript safe-integer bound (`MAX_SAFE_NUMBER_DIGITS$`) on `md_number` `digit_count$` and `precision$` across metadata, PostgreSQL domains, and runtime materialization, and widen accumulation register total aggregation casts (`::numeric`) to avoid intermediate domain overflow.
 - **Register query planner & virtual join optimization:** Inline physical-column projections aligned to `pg_attribute.attnum` for compiled `balance` and `turnovers` functions (`a_conf_rewrite_register_function_sql`), choose dated balance execution (`$balance - active tail` vs forward scan) using bounded `SECURITY INVOKER` index-only probes (`a_register_balance_prefer_tail`), leakproof CTE join predicates, InitPlan-lifted `= ANY(...)` list filters, empty positive `IN` short-circuiting, and verified balance-policy projections refreshed on restore (`a_refresh_balance_policy_projection`). Optimize `a_register_virtual_join_plan` to emit plain `=` for proven `NOT NULL` dimensions (or `ARRAY[l] = ARRAY[r]` for nullable dimensions), preserve leading right-key order, and propagate selective join-key filters across `INNER` and `LEFT` joins. Mark `a_current_user_ref()` and `a_real_user_ref()` `PARALLEL SAFE` and `a_register_recorder_value()` `PARALLEL RESTRICTED`.
 - **Lazy Dynamic View loading:** Defer Dynamic View data and characteristic-capability loading while hidden inside an inactive tab page or closed pop-up group, resume automatically when revealed, propagate `AbortSignal` through `fetchPost`, and suppress console noise for aborted requests.
@@ -35,6 +78,8 @@ Major ERP platform update expanding metadata modeling, PostgreSQL ledger and vir
 
 ### Fixed
 
+- An npm-managed dev session waits for parent-process detection before starting services. It stays running when standard input closes while the npm parent is alive, and detects parent exit on a 250 ms timer, including zombie processes on Linux.
+- Reference pickers resolve negative metadata type codes in the active configuration. Creating a reference from a choice filter converts each initial field value through its declared type.
 - **Concurrent recorder, numbering & register writes:** Prevent races between concurrent document deletion and first register movement insertion via `a_register_recorder_guard`, `a_lock_register_recorder`, and `FOR KEY SHARE` recorder checks (and refuse `BeforeWrite` handlers that leave movements for a deleted recorder), serialize numbering series via `a_lock_number_series_for_handlers` when `BeforeWrite` handlers can mutate numbering scopes, and derive independent info register editor keys through storage codecs so deleted rows keep valid keys.
 - **Auto turnover periodicity with hidden paths:** Resolve `Auto` turnover periodicity in `a_call_www_view_query` after compiling filters, search, ordering, and ordinary grouping paths so hidden period columns are accounted for.
 - **Windows non-admin CI launcher:** Grant the current user access in `TokenDefaultDacl` and `TokenOwner` in `src/test/launcher/run-without-admin.ps1`.

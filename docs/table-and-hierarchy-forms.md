@@ -45,6 +45,25 @@ Enable `auto_insert_new_row$` for continuous entry. Leaving an untouched new lin
 
 At 100% form scale, an editable row reserves at least 29 CSS pixels. The editor fills the cell up to its border, including the buttons, even after a column resize. Numeric values stay right-aligned and vertically centered. The text has 8 pixels of padding on either side and the editor has no outer margin.
 
+### Custom row-editor forms for memory objects
+
+An `md_memory_object` used as a tabular-section or in-memory table row can declare its own default row-editor form by setting `owner$: my_row_type` and `main_object_form$: true` (with optional `main_form_sites$`) on an `md_form` class. Persistent-only form roles (`main_list_form$`, `main_choice_form$`, `main_folder_form$`, `main_folder_choice_form$`) are rejected for `md_memory_object` owners. **Save Sites** projects the effective `main_object_form$` flag per site just like persistent default forms. [Default forms by site](source-authoring.md#default-forms-by-site)
+
+When **Add row**, **Edit row** or **Copy** (`F9`) opens a modal row form, the table selects `(row$.metadata_$ as Md_memory_object).main_object_form$` when present and falls back to the standard `sys_ui_memory_object_properties` form otherwise. Both the custom form and the standard fallback share the same native lifecycle and parameter contract:
+
+- **Detached draft and acceptance:** The editor receives a detached copy in `parameters$.main$` alongside `accept_$`, `before_accept$`, `before_discard_$`, `choice_context_$`, `choice_fields_$` and `auto_fill_check$`. Accepting validates the draft, runs `on_before_edit_end$` and commits the changes back into the row before firing `on_edit_end$`. Cancelling discards the detached copy without mutating the source row (and deletes an unsaved new row).
+- **Copying rows (`F9`):** Copying allocates a new `Row` identity in the `Tree` and fires `on_start_edit$` with `clone$: true` before building the detached copy for the row editor. The platform never resets application business fields automatically — clear application-specific identifiers, timestamps or statuses inside `on_start_edit$` when `event$.clone$` is `true`, and those cleared values propagate directly into the opened editor.
+- **`main_object_form$` vs `on_row_editor_open$`:** Declare `main_object_form$` to replace the row-editor form for a row type across the application or specific sites. Use `on_row_editor_open$` on a specific parent table when that form needs to customize or inspect the opened editor instance.
+
+### Validating local table cells from the parent form
+
+Parent-form fill checking (`form$.check_filling_$()` and standard **Save** / **Accept**) natively validates local editable tables bound to `RuntimeAttrTree` (excluding `read_only$` tables and `md_dynamic_view`):
+
+- **Automatic required-cell checks:** Set `auto_mark_incomplete$` on the table or on individual columns. After finishing any active inline cell edit, fill check scans **every** row in the collection — including offscreen virtualized rows — using `choiceValueIsFilled$` and `fieldAppliesToObject$`.
+- **Custom cell and cross-row errors:** Inside `on_fill_check_processing$`, call `event$.report_table_error_$(tableItem$, row$, fieldTarget$, message$)` (or `event$.report_error_$({table$: tableItem$, row$, field$: fieldTarget$}, message$)`) to attach an error to a specific `(table, Row<R>, field)` cell, where `fieldTarget$` is a typed column item (`Label$`), a metadata field descriptor (`RowType.fields_$.label$`), or a typed row path proxy (`tableItem$.rowPath_$.label$`). Plain string property names are rejected so minification remains safe. Because addressing anchors to the `Row<R>` object rather than a visual index, messages survive sorting and reordering, display live row numbers in the **Messages** pane, and prune automatically if the row is deleted.
+- **Navigation and visual marks:** Visible invalid cells receive `data-invalid-cell="1"`, and offscreen cells pick up their invalid mark when scrolled into view. Clicking a message in the **Messages** pane reveals any enclosing inactive `sys_ui_f_group_page` tab, scrolls the table to `row$`, activates the row and focuses the cell; editing that cell clears its invalid mark.
+- **Hidden columns:** Columns with programmatic `visible$ = false` are never force-unhidden when a user clicks a validation message — the table activates `row$` and keeps the message with row and column context in **Messages**.
+
 ## Hierarchical catalogs and characteristic plans
 
 For the structural constraints on `md_scalar_ref_union`, `characteristic_string_types$` and `characteristics_binding_$`, see [Union and characteristic constraints](architecture.md#union-and-characteristic-constraints).

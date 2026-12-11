@@ -6,30 +6,30 @@
   <meta name="color-scheme" content="light dark">
   <meta id="theme-color-dark" name="theme-color" content="#101a2b" media="(prefers-color-scheme: dark)">
   <meta name="theme-color" content="#f6f8fc">
-  <title>TypeSer · Transactional ERP on TypeScript and PostgreSQL</title>
+  <title>TypeSer · ERP and business apps with TypeScript and PostgreSQL</title>
   <script src="./typeser-theme.js"></script>
-  <link rel="stylesheet" href="./typeser-v2.css">
+  <link rel="stylesheet" href="./typeser-v2-209.css">
 
-  <meta name="description" content="Build documents, stock registers and multi-site applications with typed references and PostgreSQL row-level security.">
+  <meta name="description" content="TypeSer is an open-source platform for ERP and business applications. One TypeScript model defines the PostgreSQL schema and generates types for each React site.">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="TypeSer">
-  <meta property="og:title" content="TypeSer · Transactional ERP on TypeScript and PostgreSQL">
-  <meta property="og:description" content="Build documents, stock registers and multi-site applications with typed references and PostgreSQL row-level security.">
+  <meta property="og:title" content="TypeSer · ERP and business apps with TypeScript and PostgreSQL">
+  <meta property="og:description" content="TypeSer is an open-source platform for ERP and business applications. One TypeScript model defines the PostgreSQL schema and generates types for each React site.">
   <meta property="og:url" content="https://typeser.com/">
   <meta property="og:image" content="https://typeser.com/og-typeser.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="TypeSer connects the TypeScript model, PostgreSQL ledger and reactive UI.">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="TypeSer · Transactional ERP on TypeScript and PostgreSQL">
-  <meta name="twitter:description" content="Build documents, stock registers and multi-site applications with typed references and PostgreSQL row-level security.">
+  <meta name="twitter:title" content="TypeSer · ERP and business apps with TypeScript and PostgreSQL">
+  <meta name="twitter:description" content="TypeSer is an open-source platform for ERP and business applications. One TypeScript model defines the PostgreSQL schema and generates types for each React site.">
   <meta name="twitter:image" content="https://typeser.com/og-typeser.png">
   <link rel="canonical" href="https://typeser.com/">
   <link rel="icon" href="/favicon.ico" sizes="any">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="manifest" href="/site.webmanifest">
-  <script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "WebSite", "@id": "https://typeser.com/#website", "name": "TypeSer", "alternateName": ["typeser.com", "TypeSer 2.0", "TypeSer V2"], "url": "https://typeser.com/"}, {"@type": "SoftwareSourceCode", "name": "TypeSer", "alternateName": ["typeser"], "url": "https://typeser.com/", "description": "Build documents, stock registers and multi-site applications with typed references and PostgreSQL row-level security.", "author": {"@type": "Person", "name": "Mikhail Okhin", "url": "https://www.linkedin.com/in/mikhail-okhin-109129148/"}, "programmingLanguage": ["TypeScript", "PL/pgSQL", "Java"], "codeRepository": "https://github.com/tspoh/TypeSer", "license": "https://www.apache.org/licenses/LICENSE-2.0", "sameAs": ["https://github.com/tspoh/TypeSer", "https://www.npmjs.com/package/typeser"]}]}</script>
+  <script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "WebSite", "@id": "https://typeser.com/#website", "name": "TypeSer", "alternateName": ["typeser.com", "TypeSer 2.0", "TypeSer V2"], "url": "https://typeser.com/"}, {"@type": "SoftwareSourceCode", "name": "TypeSer", "alternateName": ["typeser"], "url": "https://typeser.com/", "description": "TypeSer is an open-source platform for ERP and business applications. One TypeScript model defines the PostgreSQL schema and generates types for each React site.", "author": {"@type": "Person", "name": "Mikhail Okhin", "url": "https://www.linkedin.com/in/mikhail-okhin-109129148/"}, "programmingLanguage": ["TypeScript", "PL/pgSQL", "Java"], "codeRepository": "https://github.com/tspoh/TypeSer", "license": "https://www.apache.org/licenses/LICENSE-2.0", "sameAs": ["https://github.com/tspoh/TypeSer", "https://www.npmjs.com/package/typeser"]}]}</script>
 </head>
 <body>
   <a class="skip" href="#content">Skip to content</a>
@@ -38,9 +38,9 @@
       <a class="brand" href="#content" aria-label="TypeSer home"><picture><source type="image/webp" srcset="./assets/typeser-mark.webp"><img class="mark" src="./typeser-mark.png" width="32" height="32" alt=""></picture>TypeSer</a>
       <div class="nav-links">
         <a href="https://github.com/tspoh/TypeSer">GitHub</a> <a href="https://www.npmjs.com/package/typeser">npm</a>
-        <a href="https://www.linkedin.com/in/mikhail-okhin-109129148/" target="_blank" rel="noopener">LinkedIn</a>
         <a href="https://github.com/tspoh/TypeSer/blob/main/docs/faq.md">FAQ</a>
-        <a href="#philosophy">Philosophy</a>
+        <a href="./#example">Examples</a>
+        <a href="./philosophy.html">Philosophy</a>
         <a href="/home">Live demo</a>
         <button type="button" class="theme-toggle" id="theme-toggle" hidden>
           <span id="theme-symbol" aria-hidden="true">☾</span><span id="theme-label">Dark theme</span>
@@ -51,13 +51,16 @@
   <main id="content">
     <section class="hero wrap" aria-labelledby="intro">
       <div>
-        <p class="eyebrow">TypeScript + PostgreSQL ERP platform</p>
-        <h1 id="intro">TypeSer: ERP apps on a<br><em>transactional ledger.</em></h1>
-        <p class="lead">Type a document in TypeScript. Posting it updates PostgreSQL registers in one transaction. The back office, warehouse portal and MCP tools share the same UUID domains and row-level permissions. Developers and coding agents work on the same source.</p>
-        <a class="button" href="/home">Open the live demo</a>
-        <p class="section-intro"><strong>16,300</strong> documents in the large pack · <strong>298 kB</strong> initial gzip for the blank app · <strong>3,918</strong> client assertions · <strong>1,534</strong> Java test cases. <a href="https://github.com/tspoh/TypeSer/blob/main/docs/release-acceptance.md">Release checks</a></p>
+        <p class="eyebrow">TypeSer · Open source · Apache 2.0</p>
+        <h1 id="intro">Build ERP and business applications with <em>TypeScript and PostgreSQL.</em></h1>
+        <p class="lead">TypeSer uses one TypeScript model to build the PostgreSQL schema and generate types for each React site. A reference field tells the form picker which catalog to use and gives the PostgreSQL column a matching UUID domain.</p>
+        <div class="hero-actions">
+          <a class="button" href="/home">Open the live demo</a>
+          <a class="button button-secondary" href="#local-setup">Run locally</a>
+          <a href="#open-source-configurations">Open-source configurations</a>
+        </div>
       </div>
-      <aside class="model" aria-label="An SKU kind reference across the stack">
+      <aside class="model" aria-label="An item kind reference across the stack">
         <div class="model-input"><span class="file-mark" aria-hidden="true">TS</span><div><strong>Item kind reference</strong><code>Ref&lt;demo_sku_kind&gt;</code></div></div>
         <ul class="branches">
           <li><strong><a href="#configurator">Configurator</a></strong><span>Item kind · Ingredient</span></li>
@@ -66,11 +69,71 @@
         </ul>
       </aside>
     </section>
-    <section class="example" id="example" aria-labelledby="example-title">
+    <section class="example" id="sites" aria-labelledby="sites-title">
+      <div class="wrap">
+        <h2 id="sites-title">One inventory, two interfaces</h2>
+        <p class="section-intro">Find <strong>Rolled oats</strong> in <strong>North warehouse</strong> in either view. Both show 71 kg on hand against an 80 kg minimum. Each site has its own React interface and browser bundle. They share one TypeSer configuration and the same PostgreSQL access policies.</p>
+        <div class="metadata-examples" id="warehouse-perspectives">
+          <figure class="panel inspector">
+            <figcaption><a class="file-label" id="erp-stock-link" href="/sku-stock" target="_blank" rel="noopener">ERP stock report</a></figcaption>
+            <a class="image-link" href="./assets/erp-stock-north.webp" aria-label="View the full-size ERP stock report screenshot"><img src="./assets/erp-stock-north.webp" loading="lazy" width="1440" height="900" alt="Rolled oats selected in the North warehouse stock report. Stock is 71 kilograms and minimum stock is 80."></a>
+          </figure>
+          <figure class="panel inspector">
+            <figcaption><a class="file-label" id="warehouse-portal-link" href="/api/sites/public/4/home" target="_blank" rel="noopener">Warehouse Portal</a></figcaption>
+            <a class="image-link" href="./assets/warehouse-portal-north.webp" aria-label="View the full-size Warehouse Portal screenshot"><img src="./assets/warehouse-portal-north.webp" loading="lazy" width="1440" height="900" alt="The guest portal shows Rolled oats at North warehouse, with 71 kilograms on hand and a minimum of 80."></a>
+          </figure>
+        </div>
+        <script defer src="./warehouse-links-209.js"></script>
+        <h3>Showroom</h3>
+        <p>Showroom manages orders using its own TypeSer configuration. <a href="https://showroom.click/">Explore orders in Showroom</a> or <a href="https://showroom.click/show-ai-workspace?reading_pause_ms=0&amp;tour=ai&amp;play=playing">watch the AI tour with one million demo orders</a>.</p>
+        <details class="technical-details">
+          <summary>How TypeSer builds the three sites in the Warehouse demo</summary>
+          <p class="section-intro">Assign objects, forms, and triggers to sites in <code>sites$</code>. <strong>Save Sites</strong> generates each site’s TypeScript projection. Each site builds its own browser bundle and can run on its own domain. The sites share a backend and a PostgreSQL schema.</p>
+          <div class="sites-grid">
+            <div class="sites-note">
+              <div class="sql-example">
+                <p>The Requests declaration in <code>md.tsx</code></p>
+                <pre><code><span class="key">sites$</span>: [app_site.<span class="member">app$</span>, app_site.<span class="member">integration$</span>]</code></pre>
+              </div>
+              <p><code>demo_request</code> is assigned to both sites, so the internal workspace and the integration site read and update the same PostgreSQL table under the same access policies. Warehouse documents appear on the workspace and warehouse sites. The integration site exposes the request workflow through MCP tools.</p>
+              <p>The Warehouse Portal shows the same stock through a compact dashboard. PostgreSQL checks access to each warehouse, including both ends of a transfer.</p>
+            </div>
+            <table class="type-map sites-table">
+              <caption>Three sites built from this demo configuration</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Site</th>
+                  <th scope="col">Mode &amp; style</th>
+                  <th scope="col">Projection</th>
+                  <th scope="col">Included in bundle</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row"><code>app$</code></th>
+                  <td data-label="Mode &amp; style"><code>corp</code> · ERP workspace</td>
+                  <td data-label="Projection">74 types · 32 forms</td>
+                  <td data-label="Included in bundle">Warehouse, attachments, requests and developer examples</td>
+                </tr>
+                <tr>
+                  <th scope="row"><code>integration$</code></th>
+                  <td data-label="Mode &amp; style"><code>www</code> · custom portal / MCP</td>
+                  <td data-label="Projection">12 types · 1 form</td>
+                  <td data-label="Included in bundle">Requests, statuses, application users and MCP contracts. The integration site has its own styles.</td>
+                </tr>
+                <tr><th scope="row"><code>warehouse$</code></th><td data-label="Mode &amp; style"><code>www</code> · Warehouse Portal</td>
+                  <td data-label="Projection">30 types · 1 form</td><td data-label="Included in bundle">Inventory, documents, movements and stock printing</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </details>
+      </div>
+    </section>
+    <section class="setup" id="example" aria-labelledby="example-title">
       <div class="wrap">
         <p class="eyebrow">Inside the warehouse demo</p>
-        <h2 id="example-title">Follow a field from TypeScript to PostgreSQL.</h2>
-        <p class="section-intro">Rolled oats is an ingredient measured in kilograms. Open its SKU card to see the same three references declared in the configuration and stored in PostgreSQL.</p>
+        <h2 id="example-title">Follow one field from TypeScript to PostgreSQL</h2>
+        <p class="section-intro">Open the Rolled oats SKU and look at <strong>Item kind</strong>. Its value is Ingredient. The TypeScript field <code>kind$</code> tells the picker to use the item kind catalog and gives the database column the UUID domain <code>demo_sku_kind$_ref</code>.</p>
         <div class="pair">
           <figure class="panel source">
             <figcaption><span class="file-label">TypeScript · demo_sku</span></figcaption>
@@ -88,7 +151,7 @@
           <a class="image-link" href="./configurator-sku.png"><picture><source type="image/webp" srcset="./assets/configurator-sku.webp"><img loading="lazy" src="./configurator-sku.png" width="970" height="934" alt="Configuration tree with the Rolled oats SKU selected. Its item folder is Pantry, its kind is Ingredient and its unit is Kilogram."></picture></a>
         </figure>
         </div>
-        <section class="database" aria-label="PostgreSQL storage"><h3>Inspect the stored reference types</h3>
+        <details class="database technical-details"><summary>Inspect the stored reference types in PostgreSQL</summary>
           <figure class="panel inspector">
             <figcaption><span class="file-label">IntelliJ IDEA · PostgreSQL table and column type</span><a href="./postgres-sku.png">Full size</a></figcaption>
             <a class="image-link" href="./postgres-sku.png"><picture><source type="image/webp" srcset="./assets/postgres-sku.webp"><img loading="lazy" src="./postgres-sku.png" width="1835" height="912" alt="Rolled oats in demo_sku, with the parent, kind and unit reference domains in the database tree. IntelliJ shows demo_sku_kind$_ref as the data type of kind$."></picture></a>
@@ -107,9 +170,22 @@
                 <tr><th scope="row">kind$</th><td data-label="Value">Ingredient</td><td data-label="PostgreSQL domain"><code>demo_sku_kind$_ref</code></td></tr>
                 <tr><th scope="row">uom$</th><td data-label="Value">Kilogram</td><td data-label="PostgreSQL domain"><code>demo_uom$_ref</code></td></tr></tbody>
             </table>
-        </section>
+        </details>
         <div class="walkthrough"><div><h3>See it in the running app</h3><p>Expand Pantry and open Rolled oats. Its item kind makes Shelf life available. Black tea has a different set of characteristics.</p><a class="text-link" href="/items">Open Items (SKUs)</a></div>
           <div><h3>Use it in your project</h3><p>Declare the target catalog on a reference field. The picker uses that target, and Save to PG gives the column its matching UUID domain. Keep the field’s numeric code when you rename it to preserve the stored references.</p><a class="text-link" href="/demo-features">Explore platform features</a></div></div>
+      </div>
+    </section>
+    <section class="example" id="how-changes-ship" aria-labelledby="ship-title">
+      <div class="wrap">
+        <h2 id="ship-title">How changes ship</h2>
+        <p class="section-intro">Suppose you rename <code>kind$</code> to <code>item_kind$</code> and keep its numeric field code. Update references in your application code, including any SQL that uses the old column name.</p>
+        <div class="capability-grid">
+          <article><h3>Save to TS</h3><p>If you rename the field in the Configurator, save the change to the TypeScript source. Review the model and the code that uses the field together in Git.</p></article>
+          <article><h3>Save Sites</h3><p>Regenerate the types, forms, and commands assigned to each site. Type-check the affected sites to find typed references that still use <code>kind$</code>.</p></article>
+          <article><h3>Save to PG</h3><p>TypeSer matches the field to its existing column by numeric code and renames the column in place. The stored item kind references keep their UUID values.</p></article>
+        </div>
+        <p class="section-intro">Some structural changes require a table rebuild. TypeSer copies rows into a shadow table, converts the values, checks constraints, and switches to the new structure in one PostgreSQL transaction. If a conversion or a constraint check fails, PostgreSQL rolls back the change.</p>
+        <p><a href="https://github.com/tspoh/TypeSer/blob/main/docs/source-authoring.md#publish-a-model-change">Source and publication workflow</a> · <a href="https://github.com/tspoh/TypeSer/blob/main/docs/architecture.md">Explore the application model</a></p>
       </div>
     </section>
     <section class="warehouse wrap" id="configurator" aria-labelledby="configurator-title">
@@ -132,24 +208,13 @@
         </figure>
       </div>
     </section>
-    <section class="example" id="how-changes-ship" aria-labelledby="ship-title">
-      <div class="wrap">
-      <h2 id="ship-title">How changes ship</h2>
-      <p class="section-intro">Rename <code>kind$</code> to <code>item_kind$</code>, keep its field code and update its uses. The stored SKU references survive the rename without a handwritten SQL migration.</p>
-      <div class="capability-grid">
-        <article><h3>Save to TS</h3><p>Write Configurator edits to <code>md.tsx</code> and the forms. Review the diff in Git and check the updated names with <code>tsc</code>.</p></article>
-        <article><h3>Save Sites</h3><p>Generate the assigned types, forms and commands in <code>sites/&lt;site&gt;/</code>. Importing an ERP-only type from the portal model fails type checking. Each site builds its own bundle. Server SQL stays on the host.</p></article>
-        <article><h3>Save to PG</h3><p>Match stable codes and rename tables or columns in place. Structural edits copy and convert rows in a shadow table. UUID domains, indexes, triggers, RLS and affected register totals and slices change in one transaction. A data conflict rolls it back.</p></article>
-      </div>
-      </div>
-    </section>
     <section class="warehouse wrap" id="warehouse" aria-labelledby="warehouse-title">
       <p class="eyebrow">Inside the warehouse demo</p>
-      <h2 id="warehouse-title">Trace two stock balances back to four documents.</h2>
+      <h2 id="warehouse-title">Transactional documents and registers</h2>
       <div class="walkthrough">
         <div>
           <p>The North warehouse receives 100 kg of rolled oats, issues 8 kg and transfers 20 kg to South. The stock count finds 71 kg at North against an expected 72. Posting the count records the 1 kg difference.</p>
-          <p>Each document posts movements to one accumulation register, grouped by warehouse and SKU. Reposting replaces the document’s earlier movements. Open <strong>SKU stock</strong>, expand <strong>Pantry</strong> and switch warehouses to compare the balances.</p>
+          <p>Each document posts movements to one accumulation register, grouped by warehouse and SKU. Open <strong>SKU stock</strong>, expand <strong>Pantry</strong> and switch warehouses to compare the balances.</p>
           <a class="text-link" href="/sku-stock">Open SKU stock</a> · <a href="https://github.com/tspoh/TypeSer/blob/main/solutions.demo/demo_typeser/forms/demo_stock_report.tsx">Read the report source</a>
         </div>
         <table class="stock-ledger">
@@ -164,52 +229,8 @@
           <tfoot><tr><th scope="row">Stock balance</th><td>71 kg</td><td>20 kg</td></tr></tfoot>
         </table>
       </div>
-    </section>
-    <section class="example" id="sites" aria-labelledby="sites-title">
-      <div class="wrap">
-        <p class="eyebrow">One backend · isolated sites &amp; styles</p>
-        <h2 id="sites-title">One configuration—separate sites, styles, and bundles.</h2>
-        <p class="section-intro">Assign each metadata object, form, and trigger to its target sites in <code>sites$</code>. <strong>Save Sites</strong> generates each site’s TypeScript projection. The site build turns it into a separate browser bundle. Each site can run on its own domain with a completely different visual style—from a corporate ERP workspace with grids and tabs to a lightweight customer portal or integration site—while sharing one backend, one PostgreSQL schema, and one set of RLS policies.</p>
-        <p id="warehouse-perspectives"><a href="/api/sites/public/4/home" target="_blank" rel="noopener">Open Warehouse Portal</a></p>
-        <script defer src="./warehouse-links.js"></script>
-        <div class="sites-grid">
-          <div class="sites-note">
-            <div class="sql-example">
-              <p>Shared entity declaration in <code>md.tsx</code>:</p>
-              <pre><code><span class="key">sites$</span>: [app_site.<span class="member">app$</span>, app_site.<span class="member">integration$</span>]</code></pre>
-            </div>
-            <p><code>demo_request</code> is assigned to both sites, so the internal workspace and the integration site read and update the same PostgreSQL table under the same access policies. Warehouse documents appear on the workspace and warehouse sites. The integration bundle contains the request workflow.</p>
-            <p>The Warehouse Portal shows the same stock through a compact dashboard. PostgreSQL checks access to each warehouse, including both ends of a transfer.</p>
-          </div>
-          <table class="type-map sites-table">
-            <caption>Three sites built from this demo configuration</caption>
-            <thead>
-              <tr>
-                <th scope="col">Site</th>
-                <th scope="col">Mode &amp; style</th>
-                <th scope="col">Projection</th>
-                <th scope="col">Included in bundle</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <th scope="row"><code>app$</code></th>
-                <td data-label="Mode &amp; style"><code>corp</code> · ERP workspace</td>
-                <td data-label="Projection">74 types · 32 forms</td>
-                <td data-label="Included in bundle">Warehouse, attachments, requests and developer examples</td>
-              </tr>
-              <tr>
-                <th scope="row"><code>integration$</code></th>
-                <td data-label="Mode &amp; style"><code>www</code> · custom portal / MCP</td>
-                <td data-label="Projection">12 types · 1 form</td>
-                <td data-label="Included in bundle">Requests, statuses, application users and MCP contracts. This site has no warehouse stylesheet.</td>
-              </tr>
-              <tr><th scope="row"><code>warehouse$</code></th><td data-label="Mode &amp; style"><code>www</code> · Warehouse Portal</td>
-                <td data-label="Projection">30 types · 1 form</td><td data-label="Included in bundle">Inventory, documents, movements and stock printing</td></tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
+      <h3>What happens when you repost a corrected receipt?</h3>
+      <p>TypeSer replaces the receipt’s previous stock movements and updates the balances in the same PostgreSQL transaction. The corrected receipt counts only once.</p>
     </section>
     <section class="warehouse" id="capabilities" aria-labelledby="capabilities-title">
       <div class="wrap">
@@ -219,60 +240,51 @@
           <article><h3>Dynamic lists &amp; spreadsheets</h3><p>Page through 10,000 rows, then print a stock workbook with links back to its SKUs.</p><a href="/feature-print">Print and export XLSX</a></article>
           <article><h3>Multi-site portals</h3><p>Open the ERP, a branded warehouse dashboard and the integration site built from one configuration.</p><a href="/feature-sites">Compare the three sites</a></article>
           <article><h3>PostgreSQL RLS &amp; audit</h3><p>Compare the West and East managers’ stock and follow a document back to its warehouse.</p><a href="/feature-grant-paths">Compare access</a></article>
-          <article><h3>Text-to-View AI &amp; MCP widgets</h3><p>Apply a list instruction, inspect its effect and open the request tools exposed to an MCP client.</p><a href="/feature-text-view">Try Text-to-View</a></article>
-          <article><h3>Git-first configurator &amp; shadow restructure</h3><p>Keep the numeric codes when renaming a table or column. Save to PG preserves the data and uses a checked shadow copy for structural changes, all in one transaction.</p><a href="#how-changes-ship">Follow a schema change</a></article>
+          <article>
+            <h3>Text-to-View AI &amp; MCP widgets</h3>
+            <p>Apply a list instruction, inspect its effect and open the request tools exposed to an MCP client.</p>
+            <a href="/feature-text-view">Try Text-to-View</a>
+            <a href="https://showroom.click/show-ai-workspace?reading_pause_ms=0&amp;tour=ai&amp;play=playing">Watch the Showroom AI tour with 1,000,000 order records</a>
+          </article>
+          <article><h3>Schema changes and shadow tables</h3><p>Keep a field’s numeric code to rename its column in place. For changes that require a table rebuild, Save to PG checks the data in a shadow table before switching.</p><a href="#how-changes-ship">Follow a schema change</a></article>
         </div>
         <p><a href="/demo-features">Browse the developer guide</a> · <a href="/feature-mcp">Inspect MCP tools and widgets</a> · <a href="/feature-notifications">Explore event diagnostics</a></p>
       </div>
     </section>
     <section class="example" id="philosophy" aria-labelledby="philosophy-title">
       <div class="wrap">
-        <p class="eyebrow">Why TypeSer</p>
         <h2 id="philosophy-title">Why a platform when agents write code?</h2>
-        <p class="section-intro">ChatGPT Sites, Lovable and Bolt can turn a prompt into a hosted prototype. When users start posting real stock, developers and coding agents need a way to change the schema on live data, reconcile balances and apply the same access rules across sites.</p>
-        <table class="type-map comparison comparison-card">
-          <thead>
-            <tr>
-              <th scope="col">Application requirement</th>
-              <th scope="col">What TypeSer enforces</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td data-label="Requirement">Rename a field while retaining existing data</td>
-              <td data-label="TypeSer"><strong>One <code>md.tsx</code> declaration</strong> drives the form control, stable numeric API code, PostgreSQL UUID domain, and shadow table rebuild</td>
-            </tr>
-            <tr>
-              <td data-label="Requirement">Apply the same warehouse permissions to a form and an API call</td>
-              <td data-label="TypeSer"><strong>PostgreSQL RLS</strong> applies the exact same row-level policies and SQL triggers to browser forms, HTTP requests, and MCP tools</td>
-            </tr>
-            <tr>
-              <td data-label="Requirement">Correct a posted receipt and reconcile the balance</td>
-              <td data-label="TypeSer"><strong>Transactional registers</strong> replace prior movements, check closed periods, and update balances in one PostgreSQL transaction</td>
-            </tr>
-            <tr>
-              <td data-label="Requirement">Browse a large list and add item-specific properties</td>
-              <td data-label="TypeSer"><strong>Built-in ERP primitives:</strong> virtualized dynamic lists with paged reads and runtime object characteristics without DDL</td>
-            </tr>
-          </tbody>
-        </table>
-        <p><a class="text-link" href="./philosophy.html">Read the full TypeSer philosophy</a> · <a class="text-link" href="https://github.com/tspoh/TypeSer/blob/main/docs/faq.md#how-does-it-compare-with-other-platforms">Compare AI site builders, CRUD stacks and ERP frameworks</a></p>
+        <p class="section-intro">When a team adds an API to an existing form, which business rules can it reuse? In the Requests demo, both entry points use the same code to check permissions and assign the requester.</p>
+        <a class="text-link" href="./philosophy.html#why-a-platform">Read the TypeSer philosophy</a>
       </div>
     </section>
     <section class="warehouse" id="local-setup" aria-labelledby="setup-title">
       <div class="wrap">
         <h2 id="setup-title">Run TypeSer locally</h2>
-        <div class="walkthrough">
-          <div><h3>Create a workspace</h3><p>The initializer asks for a configuration name, Java and PostgreSQL paths and a database password. Choose <strong>Include the TypeSer demo (demo_typeser)?</strong> to run the warehouse alongside your own application.</p>
+        <div class="section-intro">
+          <p>With Node.js 24 or later, run these commands to start your application alongside the Warehouse demo.</p>
           <pre><code>npm create typeser my-app -- --with-demo
 cd my-app
-npm run dev</code></pre><p>On Windows PowerShell use <code>npm.cmd</code> to forward arguments after <code>--</code>. <a href="https://github.com/tspoh/TypeSer/tree/main/packages/create-typeser">Initializer options and local archives</a>.</p></div>
-          <div><h3>Run from a contributor checkout</h3><pre><code>npm ci
-npm run build:host
-java -jar dist/typeser-host.jar --spring.profiles.active=dev</code></pre><p>Prepare a development database first. In a second terminal run <code>node scripts/typeser.mjs start dev --group demo_typeser</code>. <a href="https://github.com/tspoh/TypeSer/blob/main/docs/operations.md">Database setup and first publication</a>.</p></div>
+npm run dev</code></pre>
+          <p>The Java host serves the application and handles calls to PostgreSQL. The initializer can reuse an installed JDK (21–26) and PostgreSQL (18 or later). On Windows x64 and Linux x64 or arm64, choose <code>install</code> for project-local tools. On macOS, you can install missing tools with Homebrew.</p>
+          <p>Open the application URL printed by <code>npm run dev</code>. In Windows PowerShell, use <code>npm.cmd</code> for the first command.</p>
+          <p><a class="text-link" href="https://github.com/tspoh/TypeSer/tree/main/packages/create-typeser">Initializer options</a> · <a class="text-link" href="https://github.com/tspoh/TypeSer/blob/main/docs/operations.md#start-the-java-host-from-a-checkout">Run from a contributor checkout (GitHub)</a></p>
         </div>
-        <h3>Live applications</h3><p><a href="/home">TypeSer Warehouse</a> · <a href="https://showroom.click/">Showroom</a></p>
       </div>
+    </section>
+    <section class="example" id="open-source-configurations" aria-labelledby="configurations-title">
+      <div class="wrap">
+        <h2 id="configurations-title">Build and share TypeSer applications</h2>
+        <p class="section-intro">A TypeSer configuration contains an application’s data model, forms, and business rules. You can keep it in your own Git repository and use TypeSer as an npm dependency.</p>
+        <p class="section-intro">Start with the <a href="https://github.com/tspoh/TypeSer/tree/main/solutions.demo/empty_template">blank template</a> or explore the <a href="https://github.com/tspoh/TypeSer/tree/main/solutions.demo/demo_typeser">Warehouse demo</a>, which includes an ERP workspace, a warehouse portal, and an integration site.</p>
+        <p class="section-intro">I’d like to work with developers who know an industry firsthand to publish open-source applications that other teams can run, fork, and adapt. If you’ve built the same workflow for more than one business, what stayed the same and what changed?</p>
+        <a class="text-link" href="https://github.com/tspoh/TypeSer/issues">Suggest a workflow or share your repository in GitHub Issues</a>
+      </div>
+    </section>
+    <section class="setup wrap" id="project-history" aria-labelledby="history-title">
+      <h2 id="history-title">Project history</h2>
+      <p class="section-intro">TypeSer is the second generation of an application platform first demonstrated in 2022. The original version included a browser-based form designer and editors for TypeScript and MySQL. The current generation was rewritten from scratch around TypeScript, React, and PostgreSQL.</p>
+      <a href="https://www.youtube.com/watch?v=gchmk6z5qsQ">Watch the original 2022 demonstration</a>
     </section>
   </main>
   <footer><div class="wrap"><span>TypeSer · <a href="./philosophy.html">Philosophy</a></span><span>Apache 2.0 · <a href="https://github.com/tspoh/TypeSer">GitHub</a> <a href="https://www.npmjs.com/package/typeser">npm</a> <a href="https://github.com/tspoh/TypeSer/blob/main/docs/faq.md">FAQ</a> <a href="https://www.linkedin.com/in/mikhail-okhin-109129148/" target="_blank" rel="noopener">LinkedIn</a></span></div></footer>

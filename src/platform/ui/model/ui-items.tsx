@@ -61,9 +61,11 @@ import {
     value_list_item_any
 } from "src/platform/metadata/metadata";
 import type {attr_table_wrapper as RuntimeAttrTable, attr_tree_wrapper as RuntimeAttrTree, attr_type_list_wrapper} from "src/platform/metadata/tree-wrappers";
-import type {TreeDataPathRow, TreeDataPathRuntimeRow} from "src/platform/metadata/impl-tree";
+import type {Row, TreeDataPathRow, TreeDataPathRuntimeRow} from "src/platform/metadata/impl-tree";
 import {effectiveShortcut$, type Shortcut$} from "src/platform/ui/common/shortcut"
-import {addTreeRow$, copyTreeRow$, addTreeSubRow$, deleteTreeRow$, editTreeRow$} from "src/platform/metadata/metadata-commands";
+import {addTreeRow$, copyTreeRow$, addTreeSubRow$, deleteTreeRow$, editTreeRow$, sortTreeAscending$, sortTreeDescending$, sortTreeRecursiveAscending$, sortTreeRecursiveDescending$} from "src/platform/metadata/metadata-commands";
+import sortAlphabeticalAscending from "@iconify-icons/mdi/sort-alphabetical-ascending";
+import sortAlphabeticalDescending from "@iconify-icons/mdi/sort-alphabetical-descending";
 import {entriesIncludingInherited} from "src/platform/core/helpers";
 import {createButtonInteraction$} from "src/platform/ui/common/button-interaction";
 import {runUiIntent$} from "src/platform/runtime/ui-intent";
@@ -376,6 +378,13 @@ export class sys_ui_f_tree<DataPath$ = RuntimeAttrTree<any>> extends sys_ui_f_it
     declare add_row_$: (parameter$?: unknown, clone$?: boolean) => unknown
     declare delete_row_$?: () => unknown
     declare edit_row_$?: () => unknown
+    declare sort_ascending_$?: () => unknown
+    declare sort_descending_$?: () => unknown
+    declare sort_recursive_ascending_$?: () => unknown
+    declare sort_recursive_descending_$?: () => unknown
+    declare has_sortable_columns_$?: () => boolean
+    declare can_sort_current_column_$?: () => boolean
+    declare sort_column_title_$?: () => string | undefined
     declare auto_add_incomplete$: U<Sys_bool_null>
     declare auto_insert_new_row$: boolean
 
@@ -399,7 +408,7 @@ export class sys_ui_f_tree<DataPath$ = RuntimeAttrTree<any>> extends sys_ui_f_it
     declare horizontal_scroll_bar$: ui_enum_scroll_bar_use
     declare horizontal_lines$: U<Sys_bool_null>
     declare refresh_request$: string //todo
-    declare change_row_order$: boolean
+    declare change_row_order$: U<Sys_bool_null>
     declare change_row_set$: U<Sys_bool_null>
     declare current_row_use$: ui_enum_current_row_use
     declare rows_picture$: sys_ui_picture
@@ -450,6 +459,8 @@ export class sys_ui_f_tree<DataPath$ = RuntimeAttrTree<any>> extends sys_ui_f_it
     declare current_item$: sys_ui_f_field | undefined
     declare editing_$?: () => boolean
     declare end_edit_row_$?: (cancel_edit$: boolean) => Promise<boolean>
+    declare invalidate_fill_check_marks_$?: () => void
+    declare focus_fill_check_cell_$?: (row$: Row<any>, column$?: sys_ui_f_field, fieldName$?: string) => boolean
     declare on_start_edit$?: Sys_ui_f_tree_on_start_edit_event<this>
     declare on_edit_end$?: Sys_ui_f_tree_on_edit_end_event<this>
     declare on_activate_cell$?: Sys_ui_event<this>
@@ -485,6 +496,7 @@ export class sys_ui_f_tree<DataPath$ = RuntimeAttrTree<any>> extends sys_ui_f_it
     }
 
     get_auto_command_groups_$(): readonly Sys_ui_auto_command_group[] {
+        if (this.choice_mode$ || this.form$.parameters$.choice_mode$ || this.form$.parameters$.check_mode$) return []
         return this.get_list_settings_auto_command_groups_$?.() ?? []
     }
 
@@ -503,6 +515,16 @@ export class sys_ui_f_tree<DataPath$ = RuntimeAttrTree<any>> extends sys_ui_f_it
     allows_standard_row_command_$(command$: sys_ui_form_command) {
         const standard$ = this.metadata_$.commands_$
         if (command$ === standard$?.edit_row$ && (this.form$.parameters$.check_mode$ || this.row_editor_available_$?.() === false)) return false
+        const isRecursiveSort$ = command$ === standard$?.sort_recursive_ascending$ || command$ === standard$?.sort_recursive_descending$
+        const changesRowOrder$ = command$ === standard$?.sort_ascending$ || command$ === standard$?.sort_descending$ || isRecursiveSort$
+        if (changesRowOrder$) {
+            if (isRecursiveSort$ && !isSubtype$(this.metadata_$, sys_ui_f_tree_view)) return false
+            if (this.choice_mode$ || this.form$.parameters$.choice_mode$ || this.form$.parameters$.check_mode$ ||
+                this.change_row_order$ === false || this.has_sortable_columns_$?.() === false ||
+                (this as this & {attributes$?: {data_path$?: {frozen$?: boolean}}}).attributes$?.data_path$?.frozen$ === true) return false
+            if (this.form$.item_stored_data_$(this) && this.rows_read_only_$) return false
+            return true
+        }
         const changesRowSet$ = command$ === standard$?.add_row$ || command$ === standard$?.add_sub_row$ || command$ === standard$?.copy_row$ || command$ === standard$?.delete_row$
         if (!changesRowSet$ && command$ !== standard$?.edit_row$) return true
         return !(this.choice_mode$ || this.form$.parameters$.choice_mode$ || changesRowSet$ && this.change_row_set$ === false || this.rows_read_only_$)
@@ -559,8 +581,12 @@ export class sys_ui_f_tree<DataPath$ = RuntimeAttrTree<any>> extends sys_ui_f_it
             copy_row$: {title$: "Copy row", action$: copyTreeRow$, shortcut$: {key$: "F9"}, current_row_use$: ui_enum_current_row_use.use$, only_in_all_actions$: true},
             delete_row$: {title$: "Delete row", action$: deleteTreeRow$, shortcut$: {key$: "Delete"}, current_row_use$: ui_enum_current_row_use.use$},
             edit_row$: {title$: "Edit row", action$: editTreeRow$, shortcut$: {key$: "F2"}, current_row_use$: ui_enum_current_row_use.use$},
+            sort_ascending$: {title$: "Sort ascending", action$: sortTreeAscending$, picture$: {icon$: sortAlphabeticalAscending}, only_in_all_actions$: true},
+            sort_descending$: {title$: "Sort descending", action$: sortTreeDescending$, picture$: {icon$: sortAlphabeticalDescending}, only_in_all_actions$: true},
+            sort_recursive_ascending$: {title$: "Sort ascending (recursively)", action$: sortTreeRecursiveAscending$, picture$: {icon$: sortAlphabeticalAscending}, only_in_all_actions$: true},
+            sort_recursive_descending$: {title$: "Sort descending (recursively)", action$: sortTreeRecursiveDescending$, picture$: {icon$: sortAlphabeticalDescending}, only_in_all_actions$: true},
         } as const satisfies SpecCommands),
-        instanceFields$: () => ({fixed_row_height$: {role: attr_scalar, type: sys_integer}, auto_add_incomplete$: {role: attr_scalar_ref_union, type: sys_bool_null}, auto_insert_new_row$: {role: attr_scalar, type: sys_bool}, auto_max_height_in_table_rows$: {role: attr_scalar_ref_union, type: sys_bool_null}, auto_max_card_height$: {role: attr_scalar_ref_union, type: sys_bool_null}, auto_mark_incomplete$: {role: attr_scalar, type: sys_bool}, default_item$: {role: attr_scalar, type: sys_bool}, height_control_variant$: {role: attr_memory, type: ui_enum_item_height_control_variant}, vertical_scroll_bar$: {role: attr_memory, type: ui_enum_scroll_bar_use}, vertical_lines$: {role: attr_scalar_ref_union, type: sys_bool_null}, mobile_device_table_type$: {role: attr_memory, type: ui_enum_form_table_type}, output$: {role: attr_memory, type: ui_enum_use_output}, selected_rows$: {role: attr_unknown, type: null}, height_in_table_rows$: {role: attr_scalar, type: sys_integer}, footer_height$: {role: attr_scalar, type: sys_integer}, header_height$: {role: attr_scalar, type: sys_integer}, horizontal_scroll_bar$: {role: attr_memory, type: ui_enum_scroll_bar_use}, horizontal_lines$: {role: attr_scalar_ref_union, type: sys_bool_null}, refresh_request$: {role: attr_scalar, type: sys_todo}, change_row_order$: {role: attr_scalar, type: sys_bool}, change_row_set$: {role: attr_scalar_ref_union, type: sys_bool_null}, current_row_use$: {role: attr_memory, type: ui_enum_current_row_use}, rows_picture$: {role: attr_memory, type: sys_ui_picture}, icon_colors_save_key$: {role: attr_scalar, type: sys_string}, shape_colors_save_key$: {role: attr_scalar, type: sys_string}, max_height_in_table_rows$: {role: attr_scalar, type: sys_integer}, max_card_height$: {role: attr_scalar, type: sys_integer}, multiple_choice$: {role: attr_scalar, type: sys_bool}, initial_row_activation$: {role: attr_memory, type: ui_enum_initial_row_activation}, initial_tree_view$: {role: attr_memory, type: ui_enum_initial_tree_view}, initial_list_view$: {role: attr_memory, type: ui_enum_initial_list_view}, icon_color_palette_description$: {role: attr_scalar, type: sys_todo}, shape_color_palette_description$: {role: attr_scalar, type: sys_todo}, mark_incomplete$: {role: attr_scalar, type: sys_bool}, mark_required_complete$: {role: attr_scalar, type: sys_bool}, show_command_bar$: {role: attr_scalar_ref_union, type: sys_bool_null}, representation$: {role: attr_memory, type: ui_enum_table_representation}, cell_hyperlinks_representation$: {role: attr_memory, type: ui_enum_cell_hyperlinks_representation}, view_status_representation$: {role: attr_memory, type: sys_ui_addon}, search_string_representation$: {role: attr_memory, type: sys_ui_addon}, card_behavior_on_vertical_compression$: {role: attr_memory, type: ui_enum_card_behavior_on_vertical_compression}, on_main_server_unavalable_behavior$: {role: attr_memory, type: ui_enum_on_main_server_unavalable_behavior}, behavior_on_horizontal_compression$: {role: attr_memory, type: ui_enum_table_behavior_on_horizontal_compression}, footer$: {role: attr_scalar, type: sys_bool}, child_items$: {role: attr_scalar, type: sys_todo}, search_on_input$: {role: attr_memory, type: ui_enum_search_on_input}, command_bar_location$: {role: attr_memory, type: ui_enum_form_command_bar_location}, hierarchy_panel_location$: {role: attr_memory, type: ui_enum_hierarchy_panel_location}, view_status_location$: {role: attr_memory, type: ui_enum_view_status_location}, search_string_location$: {role: attr_memory, type: ui_enum_search_string_location}, search_control_location$: {role: attr_memory, type: ui_enum_search_control_location}, data_path$: {role: attr_unknown, type: null}, row_picture_data_path$: {role: attr_data_path, type: sys_string}, enable_start_drag$: {role: attr_scalar, type: sys_bool}, enable_drag$: {role: attr_scalar, type: sys_bool}, row_input_mode$: {role: attr_memory, type: ui_enum_table_row_input_mode}, choice_mode$: {role: attr_scalar, type: sys_bool}, selection_mode$: {role: attr_memory, type: ui_enum_table_selection_mode}, row_selection_mode$: {role: attr_memory, type: ui_enum_table_row_selection_mode}, save_colors$: {role: attr_scalar, type: sys_bool}, shortcut$: {role: attr_memory, type: sys_ui_shortcut}, current_parent$: {role: attr_scalar, type: sys_todo}, current_item$: {role: attr_unknown, type: null}, on_start_edit$: {role: attr_event, type: null}, on_edit_end$: {role: attr_event, type: null}, on_activate_cell$: {role: attr_event, type: null}, on_activate_row$: {role: attr_event, type: null}, on_change$: {role: attr_event, type: null}, skip_on_input$: {role: attr_scalar_ref_union, type: sys_bool_null}, on_activate_field$: {role: attr_event, type: null}, current_row$: {role: attr_unknown, type: null}, on_after_delete_row$: {role: attr_event, type: null}, on_before_add_row$: {role: attr_event, type: null}, on_before_delete_row$: {role: attr_event, type: null}, on_before_edit_end$: {role: attr_event, type: null}, on_before_row_change$: {role: attr_event, type: null}, on_selection$: {role: attr_event, type: null}, on_choice_processing$: {role: attr_event, type: null}, row_actions_show_type$: {role: attr_memory, type: ui_enum_row_actions_show_type}, read_only$: {role: attr_scalar, type: sys_bool}, search_control$: {role: attr_memory, type: sys_ui_addon}, border_color$: {role: attr_memory, type: sys_ui_color}, text_color$: {role: attr_memory, type: sys_ui_color}, title_text_color$: {role: attr_memory, type: sys_ui_color}, back_color$: {role: attr_memory, type: sys_ui_color}, use_alternation_row_color$: {role: attr_scalar_ref_union, type: sys_bool_null}, header$: {role: attr_scalar_ref_union, type: sys_bool_null}, title_font$: {role: attr_memory, type: sys_ui_font}} as const satisfies SpecFields<Sys_ui_f_tree>),
+        instanceFields$: () => ({fixed_row_height$: {role: attr_scalar, type: sys_integer}, auto_add_incomplete$: {role: attr_scalar_ref_union, type: sys_bool_null}, auto_insert_new_row$: {role: attr_scalar, type: sys_bool}, auto_max_height_in_table_rows$: {role: attr_scalar_ref_union, type: sys_bool_null}, auto_max_card_height$: {role: attr_scalar_ref_union, type: sys_bool_null}, auto_mark_incomplete$: {role: attr_scalar, type: sys_bool}, default_item$: {role: attr_scalar, type: sys_bool}, height_control_variant$: {role: attr_memory, type: ui_enum_item_height_control_variant}, vertical_scroll_bar$: {role: attr_memory, type: ui_enum_scroll_bar_use}, vertical_lines$: {role: attr_scalar_ref_union, type: sys_bool_null}, mobile_device_table_type$: {role: attr_memory, type: ui_enum_form_table_type}, output$: {role: attr_memory, type: ui_enum_use_output}, selected_rows$: {role: attr_unknown, type: null}, height_in_table_rows$: {role: attr_scalar, type: sys_integer}, footer_height$: {role: attr_scalar, type: sys_integer}, header_height$: {role: attr_scalar, type: sys_integer}, horizontal_scroll_bar$: {role: attr_memory, type: ui_enum_scroll_bar_use}, horizontal_lines$: {role: attr_scalar_ref_union, type: sys_bool_null}, refresh_request$: {role: attr_scalar, type: sys_todo}, change_row_order$: {role: attr_scalar_ref_union, type: sys_bool_null}, change_row_set$: {role: attr_scalar_ref_union, type: sys_bool_null}, current_row_use$: {role: attr_memory, type: ui_enum_current_row_use}, rows_picture$: {role: attr_memory, type: sys_ui_picture}, icon_colors_save_key$: {role: attr_scalar, type: sys_string}, shape_colors_save_key$: {role: attr_scalar, type: sys_string}, max_height_in_table_rows$: {role: attr_scalar, type: sys_integer}, max_card_height$: {role: attr_scalar, type: sys_integer}, multiple_choice$: {role: attr_scalar, type: sys_bool}, initial_row_activation$: {role: attr_memory, type: ui_enum_initial_row_activation}, initial_tree_view$: {role: attr_memory, type: ui_enum_initial_tree_view}, initial_list_view$: {role: attr_memory, type: ui_enum_initial_list_view}, icon_color_palette_description$: {role: attr_scalar, type: sys_todo}, shape_color_palette_description$: {role: attr_scalar, type: sys_todo}, mark_incomplete$: {role: attr_scalar, type: sys_bool}, mark_required_complete$: {role: attr_scalar, type: sys_bool}, show_command_bar$: {role: attr_scalar_ref_union, type: sys_bool_null}, representation$: {role: attr_memory, type: ui_enum_table_representation}, cell_hyperlinks_representation$: {role: attr_memory, type: ui_enum_cell_hyperlinks_representation}, view_status_representation$: {role: attr_memory, type: sys_ui_addon}, search_string_representation$: {role: attr_memory, type: sys_ui_addon}, card_behavior_on_vertical_compression$: {role: attr_memory, type: ui_enum_card_behavior_on_vertical_compression}, on_main_server_unavalable_behavior$: {role: attr_memory, type: ui_enum_on_main_server_unavalable_behavior}, behavior_on_horizontal_compression$: {role: attr_memory, type: ui_enum_table_behavior_on_horizontal_compression}, footer$: {role: attr_scalar, type: sys_bool}, child_items$: {role: attr_scalar, type: sys_todo}, search_on_input$: {role: attr_memory, type: ui_enum_search_on_input}, command_bar_location$: {role: attr_memory, type: ui_enum_form_command_bar_location}, hierarchy_panel_location$: {role: attr_memory, type: ui_enum_hierarchy_panel_location}, view_status_location$: {role: attr_memory, type: ui_enum_view_status_location}, search_string_location$: {role: attr_memory, type: ui_enum_search_string_location}, search_control_location$: {role: attr_memory, type: ui_enum_search_control_location}, data_path$: {role: attr_unknown, type: null}, row_picture_data_path$: {role: attr_data_path, type: sys_string}, enable_start_drag$: {role: attr_scalar, type: sys_bool}, enable_drag$: {role: attr_scalar, type: sys_bool}, row_input_mode$: {role: attr_memory, type: ui_enum_table_row_input_mode}, choice_mode$: {role: attr_scalar, type: sys_bool}, selection_mode$: {role: attr_memory, type: ui_enum_table_selection_mode}, row_selection_mode$: {role: attr_memory, type: ui_enum_table_row_selection_mode}, save_colors$: {role: attr_scalar, type: sys_bool}, shortcut$: {role: attr_memory, type: sys_ui_shortcut}, current_parent$: {role: attr_scalar, type: sys_todo}, current_item$: {role: attr_unknown, type: null}, on_start_edit$: {role: attr_event, type: null}, on_edit_end$: {role: attr_event, type: null}, on_activate_cell$: {role: attr_event, type: null}, on_activate_row$: {role: attr_event, type: null}, on_change$: {role: attr_event, type: null}, skip_on_input$: {role: attr_scalar_ref_union, type: sys_bool_null}, on_activate_field$: {role: attr_event, type: null}, current_row$: {role: attr_unknown, type: null}, on_after_delete_row$: {role: attr_event, type: null}, on_before_add_row$: {role: attr_event, type: null}, on_before_delete_row$: {role: attr_event, type: null}, on_before_edit_end$: {role: attr_event, type: null}, on_before_row_change$: {role: attr_event, type: null}, on_selection$: {role: attr_event, type: null}, on_choice_processing$: {role: attr_event, type: null}, row_actions_show_type$: {role: attr_memory, type: ui_enum_row_actions_show_type}, read_only$: {role: attr_scalar, type: sys_bool}, search_control$: {role: attr_memory, type: sys_ui_addon}, border_color$: {role: attr_memory, type: sys_ui_color}, text_color$: {role: attr_memory, type: sys_ui_color}, title_text_color$: {role: attr_memory, type: sys_ui_color}, back_color$: {role: attr_memory, type: sys_ui_color}, use_alternation_row_color$: {role: attr_scalar_ref_union, type: sys_bool_null}, header$: {role: attr_scalar_ref_union, type: sys_bool_null}, title_font$: {role: attr_memory, type: sys_ui_font}} as const satisfies SpecFields<Sys_ui_f_tree>),
     } as const satisfies MdModelClassSpec<Sys_ui_f_tree>)
 }
 
@@ -1357,22 +1383,35 @@ export class sys_ui_f_group_popup extends sys_ui_f_group {
           const currentSource$ = this.current_source$ ?? (isSubtype$(commandSource$?.metadata_$, sys_ui_f_tree)
               ? (commandSource$ as sys_ui_f_tree_view).current_data$ : undefined)
           const rowCommands$ = commandSource$?.metadata_$.commands_$
-          const changesRow$ = rowCommands$ && [rowCommands$.add_row$, rowCommands$.copy_row$, rowCommands$.add_sub_row$, rowCommands$.edit_row$, rowCommands$.delete_row$]
+          const isSortCommand$ = !!rowCommands$ && [rowCommands$.sort_ascending$, rowCommands$.sort_descending$,
+              rowCommands$.sort_recursive_ascending$, rowCommands$.sort_recursive_descending$].includes(command$)
+          const changesRow$ = rowCommands$ && [rowCommands$.add_row$, rowCommands$.copy_row$, rowCommands$.add_sub_row$, rowCommands$.edit_row$, rowCommands$.delete_row$,
+              rowCommands$.sort_ascending$, rowCommands$.sort_descending$, rowCommands$.sort_recursive_ascending$, rowCommands$.sort_recursive_descending$]
               .includes(command$) && this.form$?.item_stored_data_$(commandSource$ as sys_ui_f_item)
-          const tree$ = commandSource$ as sys_ui_f_tree | undefined
+          const tree$ = commandSource$ as (sys_ui_f_tree & {attributes$?: {data_path$?: {frozen$?: boolean}}}) | undefined
           const rowSetLocked$ = !!tree$ && tree$.change_row_set$ === false && !!rowCommands$ &&
               [rowCommands$.add_row$, rowCommands$.copy_row$, rowCommands$.add_sub_row$, rowCommands$.delete_row$].includes(command$)
           const rowLocked$ = tree$?.read_only$ && !!rowCommands$ &&
               [rowCommands$.add_row$, rowCommands$.copy_row$, rowCommands$.add_sub_row$, rowCommands$.edit_row$, rowCommands$.delete_row$].includes(command$)
+          const treeSortAllowed$ = isSortCommand$ && !!tree$ && tree$.change_row_order$ !== false &&
+              tree$.attributes$?.data_path$?.frozen$ !== true &&
+              !(tree$.read_only$ && this.form$?.item_stored_data_$(tree$)) &&
+              !(this.form$?.Form$.read_only$ === true && changesRow$) &&
+              this.visible$ !== false && this.enabled$ !== false && !!command$.action$
+          const sortLocked$ = isSortCommand$ && (!treeSortAllowed$ || tree$?.can_sort_current_column_$?.() === false)
           const changesData$ = command$.modifies_stored_data$ || changesRow$
           const write$ = changesData$ ? this.form$?.write_capability_$() : undefined
           if (write$ && !typeAllows$(this.form$,write$)) return
           const locked$ = !!write$ && !allowsAction$(this.form$,write$)
+          const sortColumnTitle$ = isSortCommand$ && !sortLocked$ ? tree$?.sort_column_title_$?.() : undefined
           const disabled = this.visible$ === false || this.enabled$ === false || !command$.action$ ||
               !currentSource$ && command$.current_row_use$ === ui_enum_current_row_use.use$ ||
               !!command$.required_capability$ && !allowsAction$(this.form$,command$.required_capability$) ||
-              this.form$?.Form$.read_only$ === true && changesData$ || locked$ || !!rowLocked$ || rowSetLocked$
-          return {command$, commandSource$, currentSource$, disabled, reason$: locked$ ? write$?.object$?.object_capabilities_$?.reason : undefined}
+              this.form$?.Form$.read_only$ === true && changesData$ || locked$ || !!rowLocked$ || rowSetLocked$ || sortLocked$
+          return {command$, commandSource$, currentSource$, disabled,
+              keep_all_actions_$: treeSortAllowed$ && !locked$ && tree$?.has_sortable_columns_$?.() === true,
+              reason$: locked$ ? write$?.object$?.object_capabilities_$?.reason : undefined,
+              hint$: sortColumnTitle$ ? `${command$.title$} by ${sortColumnTitle$}` : undefined}
       }
 
       async activate_button_$(signal$?: AbortSignal, occurrence_current$: () => boolean = () => true) {
@@ -1403,7 +1442,7 @@ export class sys_ui_f_group_popup extends sys_ui_f_group {
           const title$ = store$.title$ ?? command$.title$
           const picture$ = store$.picture$ ?? command$.picture$
           const representation$ = store$.representation$ ?? command$.representation$
-          const tooltip$ = context$.reason$ ?? store$.tooltip$ ?? command$.tooltip$
+          const tooltip$ = context$.reason$ || store$.tooltip$ || command$.tooltip$ || context$.hint$
           const onlyInAllActions$ = store$.only_in_all_actions$ ?? command$.only_in_all_actions$
           const inBar$ = this.parent$ instanceof sys_ui_f_group_command_bar || this.on_table_action_panel_$()
           const geometry$ = this.class_name$ || inBar$ || showInAllActionsOnly$ ? undefined : formItemLayout$(this, "button")

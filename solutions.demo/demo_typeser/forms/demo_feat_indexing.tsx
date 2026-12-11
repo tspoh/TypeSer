@@ -1,5 +1,3 @@
-// auto imports here:
-/*<<MD*/
 import {md_form, sys_include_in_interface} from "typeser";
 import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "typeser/types";
 import type {FForm, Sys_ui_event} from "typeser/ui";
@@ -7,14 +5,12 @@ import {app_site, demo_feature_ticket, demo_link_input, demo_practice_settings, 
 import type {Ref} from "typeser/ref";
 import {Decoration} from "typeser/ui/decoration";
 import {sys_ui_f_button, sys_ui_form_command} from "src/platform/ui/model/ui-items";
-/*MD>>*/
-// custom imports here:
 import {predefinedGuid$} from "src/platform/configurator/guid"
 import {findReferencesForm$, referenceWindow$, openSettingsRecord$} from "src/platform/ui/form/reference-tools";
 import {SystemCapability, TypeCapability} from "src/platform/runtime/live-capabilities";
 import {formCommand$, withObjectCommandErrors$} from "typeser/commands"
-import styles from "../feature-list.module.css"
-import {featureGuide$} from "../feature-guide";
+import styles from "../shared-ui/feature-list.module.css"
+import {featureGuide$} from "../shared-ui/feature-guide";
 
 import {formApplicationContext$} from "src/platform/runtime/application-context";
 

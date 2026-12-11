@@ -528,20 +528,21 @@ public class ControllerDevFileReplacement {
             if (req.replacementContent != null && (req.expectedContent == null || !req.expectedContent.equals(sourceContent))) {
                 return new Recreated(Map.of("ok", 0, "msg", List.of("Source changed since projection planning")), List.copyOf(planned));
             }
-            int blockCount = countMDBlocks(sourceContent, blockStart, blockEnd);
-            if (blockCount != req.replacements.size()) {
-                throw new ResponseStatusException(
-                        HttpStatus.BAD_REQUEST,
-                        "Found " + blockCount + " MD blocks but received " + req.replacements.size() + " replacements"
-                );
-            }
-            String targetContent = sourceContent;
-            for (int i = req.replacements.size() - 1; i >= 0; i--) {
-                String replacement = req.replacements.get(i);
-                if (replacement == null) {
-                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Replacement " + i + " is null");
+            String targetContent = req.replacementContent;
+            if (targetContent == null) {
+                int blockCount = countMDBlocks(sourceContent, blockStart, blockEnd);
+                if (blockCount != req.replacements.size()) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                            "Found " + blockCount + " MD blocks but received " + req.replacements.size() + " replacements");
                 }
-                targetContent = replaceMDBlock(targetContent, replacement, i, blockStart, blockEnd);
+                targetContent = sourceContent;
+                for (int i = req.replacements.size() - 1; i >= 0; i--) {
+                    String replacement = req.replacements.get(i);
+                    if (replacement == null) {
+                        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Replacement " + i + " is null");
+                    }
+                    targetContent = replaceMDBlock(targetContent, replacement, i, blockStart, blockEnd);
+                }
             }
             Path targetDirectory = targetFilePath.getParent();
             if (targetDirectory == null || !targetDirectory.startsWith(projectDir)) {
@@ -551,14 +552,13 @@ public class ControllerDevFileReplacement {
             if (!sourceContent.equals(readProjectFile(sourceDir, sourceFilePath))) {
                 return new Recreated(Map.of("ok", 0, "msg", List.of("Source changed during projection")), List.copyOf(planned));
             }
-            if (req.replacementContent != null) targetContent = req.replacementContent;
             if(apply)writeProjectFile(projectDir, targetFilePath, targetContent, false);
             planned.add(new Recreation(sourceFilePath,targetFilePath,sourceContent,targetContent));
             return new Recreated(Map.of(
                     "ok", 1,
                     "msg", List.of("Target recreated from source MD template."),
                     "targetFilePath", req.targetFilePath,
-                    "blocks", blockCount
+                    "blocks", req.replacements.size()
             ), List.copyOf(planned));
         } catch (IOException e) {
             return new Recreated(Map.of("ok", 0, "msg", List.of("Error recreating target file: " + exceptionMessage(e))), List.copyOf(planned));

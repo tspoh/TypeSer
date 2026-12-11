@@ -1,18 +1,14 @@
-// auto imports here:
-/*<<MD*/
 import {md_form, sys_include_in_interface} from "src/platform/metadata/metadata";
 import {app_site, demo_subsystems} from "../md";
 import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "src/platform/types/types";
 import type {FForm, Sys_ui_event} from "src/platform/ui/contracts/types-ui";
 import {Decoration} from "src/platform/ui/field/decoration/Decoration";
 import type {Ref} from "src/platform/runtime/impl-ref";
-/*MD>>*/
-// custom imports here:
 import {applicationSiteUrl$, formApplicationContext$} from "src/platform/runtime/application-context"
 
-import {FormWarehousePerspectives} from "../warehouse-perspectives"
-import styles from "../feature-list.module.css"
-import {featureGuide$} from "../feature-guide";
+import {FormWarehousePerspectives} from "../shared-ui/warehouse-perspectives"
+import styles from "../shared-ui/feature-list.module.css"
+import {featureGuide$} from "../shared-ui/feature-guide";
 
 // auto code here:
 /*<<MD*/

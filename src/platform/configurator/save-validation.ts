@@ -49,7 +49,7 @@ import {
     MAX_CONFIGURATION_TYPE_CODE$,
     metadataGuidWithType$,
     metadataTypeHex$,
-} from "src/platform/configurator/guid";
+} from "src/platform/core/guid";
 import {isRef$, persistentGuid$, type Ref} from "src/platform/runtime/impl-ref";
 
 function metadataTypeName(type: Md_root) {

@@ -5,6 +5,7 @@ import {ui_enum_form_window_open_lock_mode} from "src/platform/ui/model/ui-enums
 import type {Sys_ui_form_parameters} from "src/platform/ui/model/ui-forms";
 import type {FormWindowRect, RuntimeForm} from "src/platform/ui/form/runtime-form";
 import {useFormTitle$} from "src/platform/ui/form/form-title-runtime";
+import {mergeThemeClassNames$, useOverlayThemeScope$} from "src/platform/ui/common/overlay-theme-scope";
 import styles from "src/platform/styles/runtime-form.module.css";
 
 type PortalManager = RuntimeForm<any> & {
@@ -64,6 +65,7 @@ export function FormPortal({form$, manager$, visible$, zIndex$, boundary$}: Form
     const center$ = (start$: number, size$: number, anchor$: number) =>
         `clamp(${start$ - anchor$}px, -50%, calc(${start$ + size$ - anchor$}px - 100%))`
     const formClassName = form$.Form$.class_name$
+    const formThemeClassName$ = useOverlayThemeScope$(form$.Form$.theme_class_name$)
     const [rectVersion$, setRectVersion$] = useState(0)
     useLayoutEffect(() => {
         if (visible$) form$.refresh_fill_check_balloon_$()
@@ -172,7 +174,7 @@ export function FormPortal({form$, manager$, visible$, zIndex$, boundary$}: Form
             width: ownerRect?.width ?? boundaryRect.width,
             height: ownerRect?.height ?? boundaryRect.height,
         }}/>}
-        <section inert={layout.blocked$} tabIndex={-1} ref={form$.set_layout_element_$} className={`${styles.formWindow} ${formClassName ?? ''} ${fullscreen ? styles.fullWindow : ''} ${fillsArea$ ? styles.maximizedWindow : ''}`} onMouseDownCapture={() => manager$.activate_form$(form$)} style={{
+        <section inert={layout.blocked$} tabIndex={-1} ref={form$.set_layout_element_$} className={mergeThemeClassNames$(styles.formWindow, formThemeClassName$, formClassName, fullscreen ? styles.fullWindow : "", fillsArea$ ? styles.maximizedWindow : "")} onMouseDownCapture={() => manager$.activate_form$(form$)} style={{
             zIndex: zIndex + 1,
             left: autoSize ? anchorX$ : rect.left$,
             top: autoSize ? anchorY$ : rect.top$,

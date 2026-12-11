@@ -43,6 +43,10 @@ export type UiTreeCommandActions = {
     add_sub_row_$?(parameter$?: unknown): unknown
     delete_row_$?(): unknown
     edit_row_$?(): unknown
+    sort_ascending_$?(): unknown
+    sort_descending_$?(): unknown
+    sort_recursive_ascending_$?(): unknown
+    sort_recursive_descending_$?(): unknown
 }
 export type UiCommandRuntimeItem = UiCommandItem & UiTreeCommandActions & {readonly form$?: RuntimeForm<any>}
 
@@ -95,3 +99,4 @@ export type CreateRuntimeFormItems = <T extends ComponentType<any> | RuntimeUiCl
 }
 
 export type FForm<T extends Md_form | Md_object> = InstanceType<T> & RuntimeForm<T>;
+export {OverlayThemeScope$, useOverlayThemeScope$} from "src/platform/ui/common/overlay-theme-scope";

@@ -186,5 +186,185 @@
       }
     ],
     "view_name": "demo_feat_link_text_view$sku_rows$"
+  },
+  {
+    "ref": "00000000-0000-0000-0000-00040dabffec",
+    "fields": [
+      {
+        "name": "period$",
+        "ordinal": 1,
+        "type_id": "1ffd1",
+        "is_array": false
+      },
+      {
+        "name": "warehouse$",
+        "ordinal": 2,
+        "type_id": "0d76",
+        "is_array": false
+      },
+      {
+        "name": "sku$",
+        "ordinal": 3,
+        "type_id": "0d7b",
+        "is_array": false
+      },
+      {
+        "name": "quantity_opening_balance$",
+        "ordinal": 4,
+        "type_id": "10d74",
+        "is_array": false
+      },
+      {
+        "name": "quantity_receipt$",
+        "ordinal": 5,
+        "type_id": "10d74",
+        "is_array": false
+      },
+      {
+        "name": "quantity_expense$",
+        "ordinal": 6,
+        "type_id": "10d74",
+        "is_array": false
+      },
+      {
+        "name": "quantity_turnover$",
+        "ordinal": 7,
+        "type_id": "10d74",
+        "is_array": false
+      },
+      {
+        "name": "quantity_closing_balance$",
+        "ordinal": 8,
+        "type_id": "10d74",
+        "is_array": false
+      }
+    ],
+    "view_name": "demo_feat_stock_turnovers$statement$"
+  },
+  {
+    "ref": "00000000-0000-0000-0000-00050dabffec",
+    "fields": [
+      {
+        "name": "period$",
+        "ordinal": 1,
+        "type_id": "1ffd1",
+        "is_array": false
+      },
+      {
+        "name": "warehouse$",
+        "ordinal": 2,
+        "type_id": "0d76",
+        "is_array": false
+      },
+      {
+        "name": "sku$",
+        "ordinal": 3,
+        "type_id": "0d7b",
+        "is_array": false
+      },
+      {
+        "name": "quantity_opening_balance$",
+        "ordinal": 4,
+        "type_id": "10d74",
+        "is_array": false
+      },
+      {
+        "name": "quantity_receipt$",
+        "ordinal": 5,
+        "type_id": "10d74",
+        "is_array": false
+      },
+      {
+        "name": "quantity_expense$",
+        "ordinal": 6,
+        "type_id": "10d74",
+        "is_array": false
+      },
+      {
+        "name": "quantity_turnover$",
+        "ordinal": 7,
+        "type_id": "10d74",
+        "is_array": false
+      },
+      {
+        "name": "quantity_closing_balance$",
+        "ordinal": 8,
+        "type_id": "10d74",
+        "is_array": false
+      },
+      {
+        "name": "recorder$",
+        "ordinal": 9,
+        "type_id": "0d80",
+        "is_array": false
+      },
+      {
+        "name": "rn$",
+        "ordinal": 10,
+        "type_id": "1ffd8",
+        "is_array": false
+      },
+      {
+        "name": "second_period$",
+        "ordinal": 11,
+        "type_id": "1ffd1",
+        "is_array": false
+      },
+      {
+        "name": "minute_period$",
+        "ordinal": 12,
+        "type_id": "1ffd1",
+        "is_array": false
+      },
+      {
+        "name": "hour_period$",
+        "ordinal": 13,
+        "type_id": "1ffd1",
+        "is_array": false
+      },
+      {
+        "name": "day_period$",
+        "ordinal": 14,
+        "type_id": "1ffd1",
+        "is_array": false
+      },
+      {
+        "name": "week_period$",
+        "ordinal": 15,
+        "type_id": "1ffd1",
+        "is_array": false
+      },
+      {
+        "name": "ten_days_period$",
+        "ordinal": 16,
+        "type_id": "1ffd1",
+        "is_array": false
+      },
+      {
+        "name": "month_period$",
+        "ordinal": 17,
+        "type_id": "1ffd1",
+        "is_array": false
+      },
+      {
+        "name": "quarter_period$",
+        "ordinal": 18,
+        "type_id": "1ffd1",
+        "is_array": false
+      },
+      {
+        "name": "half_year_period$",
+        "ordinal": 19,
+        "type_id": "1ffd1",
+        "is_array": false
+      },
+      {
+        "name": "year_period$",
+        "ordinal": 20,
+        "type_id": "1ffd1",
+        "is_array": false
+      }
+    ],
+    "view_name": "demo_feat_stock_turnovers$periodic$"
   }
 ]

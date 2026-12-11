@@ -31,7 +31,7 @@ async function main$() {
         for (const [id$, timer$] of [...timers$]) if (timer$.at$ <= tick$) { timers$.delete(id$); timer$.action$(); }
         await Promise.resolve(); await Promise.resolve();
     };
-    const runtime$ = compile$("solutions.demo/demo_typeser/playback/playback.ts", {}, {
+    const runtime$ = compile$("solutions.demo/demo_typeser/shared-ui/playback/playback.ts", {}, {
         setTimeout: (action$, milliseconds$) => { const id$ = ++nextTimer$; timers$.set(id$, {action$, at$: tick$ + milliseconds$}); return id$; },
         clearTimeout: id$ => timers$.delete(id$),
         requestAnimationFrame: action$ => { const id$ = ++nextTimer$; timers$.set(id$, {action$, at$: tick$ + 16}); return id$; },
@@ -102,7 +102,7 @@ async function main$() {
     let visualHeight$ = 80;
     const visual$ = {isConnected: true, getBoundingClientRect: () => ({top: 121 + visualOffset$ - viewport$.scrollTop, bottom: 121 + visualOffset$ + visualHeight$ - viewport$.scrollTop, height: visualHeight$})};
     const readingWindow$ = {innerHeight: 900};
-    const reading$ = compile$("solutions.demo/demo_typeser/playback/playback.ts", {}, {
+    const reading$ = compile$("solutions.demo/demo_typeser/shared-ui/playback/playback.ts", {}, {
         getComputedStyle: () => ({overflowY: "auto"}), window: readingWindow$,
         requestAnimationFrame: action$ => { const id$ = ++nextTimer$; timers$.set(id$, {action$, at$: tick$ + 16}); return id$; },
         cancelAnimationFrame: id$ => timers$.delete(id$), performance: {now: () => tick$},
@@ -177,7 +177,7 @@ async function main$() {
     }
     Object.setPrototypeOf(window$, Element$.prototype);
     window$.tagName = "BUTTON";
-    const cover$ = compile$("solutions.demo/demo_typeser/playback/playback-cover.tsx", {
+    const cover$ = compile$("solutions.demo/demo_typeser/shared-ui/playback/playback-cover.tsx", {
         react: {useEffect: effect$ => {
             effects$.push(effect$());
             cleanup$ = () => { for (const effectCleanup$ of effects$.splice(0)) effectCleanup$?.(); };
@@ -267,7 +267,7 @@ async function main$() {
         removeItem(key$) { storageCalls$.push(["remove", key$]); if (storageRemoveError$) throw storageRemoveError$; stored$.delete(key$); },
     };
     const preferenceWindow$ = {get localStorage() { if (storageAccessError$) throw storageAccessError$; return storage$; }};
-    const preference$ = compile$("solutions.demo/demo_typeser/playback/guide-preference.ts", {}, {window: preferenceWindow$});
+    const preference$ = compile$("solutions.demo/demo_typeser/shared-ui/playback/guide-preference.ts", {}, {window: preferenceWindow$});
     assert.equal(preference$.readGuideSkipped$(), false);
     assert.deepEqual(storageCalls$.at(-1), ["get", preferenceKey$]);
     preference$.writeGuideSkipped$(true);
@@ -306,7 +306,7 @@ async function main$() {
 
     // URL parsing is bound explicitly; changing href must affect the next default read.
     const readingLocation$ = {href: "https://playback.invalid/"};
-    const pause$ = compile$("solutions.demo/demo_typeser/playback/reading-pause.ts", {}, {window: {location: readingLocation$}, URL});
+    const pause$ = compile$("solutions.demo/demo_typeser/shared-ui/playback/reading-pause.ts", {}, {window: {location: readingLocation$}, URL});
     assert.equal(pause$.readShowReadingPauseOverride$(), undefined);
     const pauseCases$ = [
         ["0", 0], ["-0", -0], ["0012", 12], ["-5", -5], ["1e3", 1000], ["1e+3", 1000],
@@ -353,7 +353,7 @@ async function main$() {
         signal$.removeEventListener = (type$, listener$, options$) => { if (type$ === "abort") listeners$.delete(listener$); remove$(type$, listener$, options$); };
         return {controller$, signal$, listeners$};
     };
-    const images$ = compile$("solutions.demo/demo_typeser/playback/reading-playback.ts", {playback: {scrollShowReading$: reading$.scrollShowReading$}}, {window: {innerHeight: 800}});
+    const images$ = compile$("solutions.demo/demo_typeser/shared-ui/playback/reading-playback.ts", {playback: {scrollShowReading$: reading$.scrollShowReading$}}, {window: {innerHeight: 800}});
     const completeSignal$ = imageSignal$();
     await images$.waitShowImages$([], completeSignal$.signal$);
     assert.equal(completeSignal$.listeners$.size, 0);
@@ -408,12 +408,12 @@ async function main$() {
         if (options$.sections$ !== undefined) refs$.sections$ = Array.from({length: options$.sections$}, (_, index$) => node$("section" + (index$ + 1), 480 + index$ * 280, 50));
         if (options$.disposedSummary$) refs$.summary$.isConnected = false;
         const record$ = value$ => { trace$.push(value$); if (value$[0] === options$.failAt$) throw options$.error$; };
-        const primitives$ = compile$("solutions.demo/demo_typeser/playback/playback.ts", {}, {
+        const primitives$ = compile$("solutions.demo/demo_typeser/shared-ui/playback/playback.ts", {}, {
             getComputedStyle: () => ({overflowY: "auto"}), window: window$,
             requestAnimationFrame: action$ => { const id$ = ++nextTimer$; timers$.set(id$, {action$, at$: tick$ + 16}); return id$; },
             cancelAnimationFrame: id$ => timers$.delete(id$), performance: {now: () => tick$},
         });
-        const functions$ = compile$("solutions.demo/demo_typeser/playback/reading-playback.ts", {playback: {
+        const functions$ = compile$("solutions.demo/demo_typeser/shared-ui/playback/reading-playback.ts", {playback: {
             scrollShowReading$: (article$, target$, tail$, signal$, tallTop$ = false, clearance$ = 0) => {
                 record$(["scroll", target$().name$, tallTop$, clearance$]);
                 return primitives$.scrollShowReading$(article$, target$, tail$, signal$, tallTop$, clearance$);

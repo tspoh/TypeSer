@@ -10,7 +10,7 @@ process.env.TYPESER_ENVIRONMENT = "dev"
 process.env.TYPESER_PUBLISH = "0"
 for (const [key,directory] of [
     ["empty_template.app","solutions.demo/empty_template/app"],
-    ["demo_typeser.integration","solutions.demo/demo_typeser/integration"],
+    ["demo_typeser.integration","solutions.demo/demo_typeser/shared-ui/integration"],
 ]) {
     process.env.TYPESER_APPLICATION = key
     process.chdir(path.join(root,directory))

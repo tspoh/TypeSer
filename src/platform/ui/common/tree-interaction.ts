@@ -127,6 +127,9 @@ export function createTreeInteraction$<Row$ extends object>(source$: {
                 if (!rowCells$.size && cells$.get(row$) === rowCells$) cells$.delete(row$)
             }
         },
+        cell_element_$(row$: Row$, column$: UiTreeColumn$) {
+            return cells$.get(row$)?.get(column$)?.element$
+        },
         dispose_$() { live$ = false; rows$.clear(); cells$.clear() },
     }
 }

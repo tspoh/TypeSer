@@ -447,7 +447,6 @@ export class sys_ui_memory_object_properties extends md_form {
 
     static render_form_$(form$: FForm<SysUiMemoryObjectProperties>) {
         const {Form$, path_$, createMaterializedItems_$, parameters$} = form$
-        parameters$.initialize_editor_$?.(form$)
         const fieldInputProperties$ = parameters$.field_input_properties$
         const autoFillCheck$ = Reflect.get(parameters$, Reflect.ownKeys({auto_fill_check$: 1})[0]) as boolean | undefined
         const onFillCheckProcessing$ = Reflect.get(parameters$, Reflect.ownKeys({on_fill_check_processing$: 1})[0]) as

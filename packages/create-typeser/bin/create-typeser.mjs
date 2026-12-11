@@ -7,7 +7,7 @@ import {createRequire} from 'node:module';
 import {userInfo} from 'node:os';
 import path from 'node:path';
 import {parseArgs} from 'node:util';
-import {assignedOffsets, registryPlatform, assertAvailable, freePort, inspectArchive, physicalPath, portBase, readJson, scaffold, writeJson} from '../lib/project.mjs';
+import {assertOptionalMcpSupport, assignedOffsets, registryPlatform, assertAvailable, freePort, inspectArchive, physicalPath, portBase, readJson, scaffold, writeJson} from '../lib/project.mjs';
 import {chooseArtifact} from '../lib/install-versions.mjs';
 import {questions} from '../lib/questions.mjs';
 import {detectedBin, resolveTool, selectedBin} from '../lib/tools.mjs';
@@ -52,9 +52,9 @@ async function newProject(ui, root, archive, options) {
     plan.javaHost = options['java-host'] ? hostMode(options['java-host']) : archive.typeserHost && process.stdin.isTTY
         ? await ui.ask('Java host (binary = prebuilt / source = compile with Maven Wrapper)', 'binary', {check: hostMode}) : 'binary';
     if (plan.javaHost === 'source' && !archive.typeserHost) throw new Error('Source mode requires a platform release with typeserHost.');
-    for (const [flag, label] of [['with-qr', 'QR codes in printed documents'], ['with-mcp', 'Model Context Protocol integrations']]) {
-        plan[flag] = withDemo || (options[flag] ?? (process.stdin.isTTY ? await ui.confirm(label) : false));
-    }
+    plan['with-qr'] = withDemo || (options['with-qr'] ?? (process.stdin.isTTY ? await ui.confirm('QR codes in printed documents') : false));
+    plan['with-mcp'] = options['with-mcp'] ?? (process.stdin.isTTY ? await ui.yesNo('Add MCP dependencies (@modelcontextprotocol)? (y/N)') : false);
+    assertOptionalMcpSupport(archive, withDemo, plan['with-mcp']);
     for (const [tool, label] of [['java', 'JDK 21–26 directory'], ['postgresql', 'PostgreSQL 18+ bin directory']]) {
         const mac = process.platform === 'darwin';
         plan[tool] = await ui.ask(label + (mac ? ' (Homebrew or existing installation)' : ' (or install)'), detectedBin(tool) || (mac ? '' : 'install'), {check: value => selectedBin(tool, value, tool === 'postgresql')});

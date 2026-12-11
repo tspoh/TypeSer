@@ -1,5 +1,5 @@
 import {standardAttributeIds} from "src/platform/core/constants";
-import {compactPredefinedRef$} from "src/platform/configurator/guid";
+import {compactPredefinedRef$} from "src/platform/core/guid";
 import {valuesIncludingInherited} from "src/platform/core/helpers";
 import {isSubtype$} from "src/platform/core/utils";
 import {

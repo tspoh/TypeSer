@@ -1,15 +1,11 @@
-// auto imports here:
-/*<<MD*/
 import {md_form, sys_include_in_interface} from "src/platform/metadata/metadata";
 import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "src/platform/types/types";
 import type {FForm, Sys_ui_event} from "src/platform/ui/contracts/types-ui";
 import {app_site, demo_sku, demo_subsystems} from "../md";
 import type {Ref} from "src/platform/runtime/impl-ref";
-/*MD>>*/
-// custom imports here:
-import {featureGuide$} from "../feature-guide";
-import {recordView$} from "../record-view";
-import {featureList$} from "../feature-list";
+import {featureGuide$} from "../shared-ui/feature-guide";
+import {recordView$} from "../shared-ui/record-view";
+import {featureList$} from "../shared-ui/feature-list";
 
 // auto code here:
 /*<<MD*/
@@ -28,7 +24,7 @@ function FormJSX(form$: FForm<Form>) {
     const {Form$} = form$
     const view$ = recordView$(demo_sku)
     return <Form$>{featureGuide$(form$, {
-            source$: "feature-list.tsx",
+            source$: "shared-ui/feature-list.tsx",
             proves$: "Answer an inventory question by grouping, filtering and formatting the same live SKU list.",
             steps$: [
                 "Choose **Group by → Item kind** and expand a group.",

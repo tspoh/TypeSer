@@ -37,6 +37,14 @@ export async function checkTableEntryBrowser({send, url, evaluate, key, frames, 
     }
     const cell = (index, column) => `${table}.tBodies[0].querySelector('tr[aria-rowindex="${index + 2}"]').cells[${column}].firstElementChild.lastElementChild`
     const trace = () => evaluate(form + ".parameters$.trace")
+    await evaluate(`(() => {
+        const [first, second] = gridForm.rows$
+        const choice = first.metadata_$.fields_$.cleared_choice$.value_type$.getRef$(1)
+        for (const row of [first, second]) {
+            row.set("cleared_choice$", choice)
+            row.set("kept_choice$", choice)
+        }
+    })()`)
     await click(cell(0,1))
     await assertState({editing:false,field:"Typed"}, "single click selects EnterOnInput")
     await key("x",88)
@@ -45,7 +53,15 @@ export async function checkTableEntryBrowser({send, url, evaluate, key, frames, 
     await assertState({editing:true,field:"Skipped"}, "Tab visits SkipOnInput")
     assert.equal(await evaluate("getComputedStyle(document.activeElement).textAlign"), "right", "the inline editor inherits the column override")
     assert.equal(await evaluate(form+".rows$.firstRow.typed$"),"x")
+    assert.deepEqual(await evaluate(`(() => {
+        const [first, second] = gridForm.rows$
+        const choice = first.metadata_$.fields_$.cleared_choice$.value_type$
+        return [first.cleared_choice$ === choice.empty_value_$, first.kept_choice$ === choice.getRef$(1),
+            second.cleared_choice$ === choice.getRef$(1), second.kept_choice$ === choice.getRef$(1)]
+    })()`), [true,true,true,true])
     const cellChangeEvents = await trace()
+    assert.equal(cellChangeEvents.filter(event => event === "changed Typed").length, 1)
+    assert.equal(cellChangeEvents.filter(event => event === "table changed").length, 1)
     assert.ok(cellChangeEvents.indexOf("changed Typed") >= 0 && cellChangeEvents[cellChangeEvents.indexOf("changed Typed")+1]==="table changed")
     assert.equal(await evaluate(form+".modified$"),true,"committing a stored cell marks the form modified")
     await key("Escape",27)
@@ -292,6 +308,291 @@ export async function checkTableEntryBrowser({send, url, evaluate, key, frames, 
     await until(() => evaluate("(" + clipped + ").title === 'A long custom table cell that needs an overflow tooltip'"))
     assert.ok(await evaluate(`(() => {const text=(${clipped}).querySelector('span').parentElement;
         return getComputedStyle(text).textOverflow === 'ellipsis' && text.scrollWidth > text.clientWidth})()`))
+
+    // T-07: custom md_memory_object.main_object_form$ routing, detached copy, fill-check, Copy (F9) + on_start_edit$, Cancel.
+    await send("Page.navigate", {url: url + "/?grid=custom-row"})
+    await until(() => evaluate("!!window.gridForm?.items$.Grid$?.current_data$"))
+    await evaluate("window.customRowForm=undefined; window.rowDialog=undefined; void gridForm.items$.Grid$.edit_row_$()")
+    await until(() => evaluate("!!window.customRowForm?.items$?.Label$?.elementRef$?.current"))
+    const openInfo = await evaluate(`({
+        formName: customRowForm.form_class_$.name,
+        embedded: customRowForm.embedded_object_$,
+        autoFillCheck: customRowForm.Form$.auto_fill_check$,
+        detached: customRowForm.parameters$.main$ !== gridForm.custom_rows$.firstRow,
+        label: customRowForm.parameters$.main$.label$,
+        fallbackUsed: !!window.rowDialog,
+        trace: gridForm.parameters$.trace.slice(-3),
+    })`)
+    assert.equal(openInfo.formName, "custom_row_line$editor", "openRowEditor$ must route md_memory_object to main_object_form$")
+    assert.equal(openInfo.embedded, true)
+    assert.equal(openInfo.autoFillCheck, true)
+    assert.equal(openInfo.detached, true)
+    assert.equal(openInfo.label, "L1")
+    assert.equal(openInfo.fallbackUsed, false)
+    assert.ok(openInfo.trace.includes("editor open L1|T1"), "on_row_editor_open$ must run for custom main_object_form$")
+    // Validation failure blocks accept when auto_mark_incomplete$ field is empty, then valid accept updates row.
+    await evaluate("customRowForm.parameters$.main$.label$ = ''")
+    assert.equal(await evaluate("customRowForm.accept_$()"), false, "auto_fill_check$ blocks empty required field in custom row form")
+    await evaluate("customRowForm.parameters$.main$.label$ = 'L1-edited'; customRowForm.modified$ = true")
+    assert.equal(await evaluate("customRowForm.accept_$()"), true)
+    await frames()
+    assert.equal(await evaluate("gridForm.custom_rows$.firstRow.label$"), "L1-edited")
+    assert.equal(await evaluate("gridForm.modified$"), true)
+    // Copy (F9): new Row identity, on_start_edit$(clone$: true) clears typed$ BEFORE detached copy is opened, Cancel leaves source intact.
+    const firstRowId = await evaluate("gridForm.custom_rows$.firstRow.id")
+    await evaluate("window.customRowForm=undefined; void gridForm.items$.Grid$.add_row_$(undefined, true)")
+    await until(() => evaluate("!!window.customRowForm?.items$?.Label$?.elementRef$?.current"))
+    const copyInfo = await evaluate(`({
+        size: [...gridForm.custom_rows$].length,
+        currentId: gridForm.items$.Grid$.current_data$.id,
+        copyLabel: customRowForm.parameters$.main$.label$,
+        copyTyped: customRowForm.parameters$.main$.typed$,
+        sourceTyped: gridForm.custom_rows$.firstRow.typed$,
+    })`)
+    assert.equal(copyInfo.size, 4)
+    assert.notEqual(copyInfo.currentId, firstRowId, "Copy must create a fresh Row identity")
+    assert.equal(copyInfo.copyLabel, "L1-edited", "Platform preserves copied fields not cleared by app")
+    assert.equal(copyInfo.copyTyped, "", "Custom main_object_form$ must see fields cleared in on_start_edit$ (clone$: true)")
+    assert.equal(copyInfo.sourceTyped, "T1", "Source row remains untouched during copy")
+    await evaluate("customRowForm.request_close_$(undefined, {discard_changes$: true})")
+    await frames()
+    assert.equal(await evaluate("[...gridForm.custom_rows$].length"), 3, "Cancelling copied row removes draft")
+    assert.equal(await evaluate("gridForm.custom_rows$.firstRow.typed$"), "T1", "Cancelling copied row leaves original unchanged")
+
+    // T-02: static row$ table with command bar rendered BEFORE table gets Columns/Column order, and Reset settings preserves programmatic visible$=false.
+    await send("Page.navigate", {url: url + "/?grid=static-settings"})
+    await until(() => evaluate("!!window.gridForm?.items$.Grid$?.get_list_settings_auto_command_groups_$"))
+    await frames()
+    const staticGroups = await evaluate(`gridForm.items$.Grid$.get_list_settings_auto_command_groups_$().map(g => ({title: g.title$, options: g.options$.map(o => o.command$.title$)}))`)
+    assert.deepEqual(staticGroups.map(g => g.title), ["Columns", "Column order"], "Static row$ table must expose Columns and Column order")
+    assert.ok(staticGroups[0].options.includes("Typed") && staticGroups[0].options.includes("Skipped"), "All static columns must appear in Columns group: " + JSON.stringify(staticGroups))
+    await until(() => evaluate(`[...document.querySelectorAll('button')].some(b => b.textContent.trim() === 'All actions' && b.offsetWidth > 0)`))
+    // Open All actions menu on the command bar rendered BEFORE <Grid$> and verify Columns/Column order are present.
+    await evaluate(`[...document.querySelectorAll('button')].find(b => b.textContent.trim() === 'All actions' && b.offsetWidth > 0).click()`)
+    await frames()
+    assert.ok(await evaluate(`[...document.querySelectorAll('[role=menuitem]')].some(m => m.textContent.includes('Columns'))`),
+        "Command bar rendered before <Grid$> must sync and show Columns submenu")
+    assert.ok(await evaluate(`[...document.querySelectorAll('[role=menuitem]')].some(m => m.textContent.includes('Column order'))`),
+        "Command bar rendered before <Grid$> must sync and show Column order submenu")
+    assert.ok(await evaluate(`[...document.querySelectorAll('[role=menuitem]')].some(m => m.textContent.trim() === 'Sort ascending')`),
+        "Flat table All actions must include Sort ascending")
+    assert.ok(await evaluate(`[...document.querySelectorAll('[role=menuitem]')].some(m => m.textContent.trim() === 'Sort descending')`),
+        "Flat table All actions must include Sort descending")
+    assert.ok(!await evaluate(`[...document.querySelectorAll('[role=menuitem]')].some(m => m.textContent.includes('recursively'))`),
+        "Flat table All actions must not show recursive tree sort commands")
+    await key("Escape", 27)
+    // User hides Typed via Columns group, moves Quantity left, while app programmatically sets Skip$.visible$ = false.
+    await evaluate(`(async () => {
+        const groups = gridForm.items$.Grid$.get_list_settings_auto_command_groups_$()
+        await groups[0].options$.find(o => o.command$.title$ === 'Typed').command$.action$()
+        await groups[1].options$.find(o => o.command$.title$ === 'Move Quantity left').command$.action$()
+    })()`)
+    await frames()
+    assert.equal(await evaluate("gridForm.items$.Typed$.visible$"), false, "User-hidden column becomes invisible")
+    await evaluate("gridForm.items$.Skip$.visible$ = false")
+    await frames()
+    assert.equal(await evaluate("gridForm.items$.Skip$.visible$"), false)
+    // Now click Reset settings -> user-hidden Typed returns, column order resets, programmatic Skip$.visible$ === false is PRESERVED!
+    await evaluate(`(async () => {
+        const cmds = gridForm.items$.Grid$.get_list_settings_auto_commands_$()
+        await cmds.reset_settings$.action$()
+    })()`)
+    await frames()
+    assert.notEqual(await evaluate("gridForm.items$.Typed$.visible$"), false, "Reset settings must restore user-hidden column")
+    assert.equal(await evaluate("gridForm.items$.Skip$.visible$"), false, "Reset settings must preserve programmatic visible$ = false")
+    assert.deepEqual(await evaluate(`[...${table}.tHead.rows[0].cells].map(c => c.innerText.trim()).filter(Boolean)`), ["Label", "Typed", "Quantity", "Date"],
+        "Visible headers after Reset settings must restore Typed/order while keeping programmatic Skip hidden")
+
+    // In-memory hierarchical tree: sorting ONLY in All actions + mouse drag-and-drop & All actions column reordering.
+    await send("Page.navigate", {url: url + "/?grid=tree-sort"})
+    const treeItem = "treeSortForm.items$.TreeView$"
+    const treeTable = treeItem + ".elementRef$.current"
+    const displayItem = "treeSortForm.items$.DisplayTree$"
+    const displayTable = displayItem + ".elementRef$.current"
+    await until(async () => {
+        if (errors.length) throw Error("Browser errors on tree-sort: " + errors.join("\n"))
+        return evaluate(`!!window.treeSortForm?.items$.TreeView$?.elementRef$?.current?.tHead && !!window.treeSortForm?.items$.DisplayTree$?.elementRef$?.current?.tHead`)
+    })
+    await frames()
+    assert.equal(await evaluate(`${treeTable}.tHead.querySelectorAll('button').length`), 0, "In-memory tree must not render sort buttons in column headers")
+    assert.equal(await evaluate(`${displayTable}.tHead.querySelectorAll('button').length`), 0, "Read-only in-memory tree must not render sort buttons in column headers")
+    assert.ok(!await evaluate(`[...document.querySelectorAll('button')].some(b => b.offsetWidth > 0 && /Sort (ascending|descending)/.test(b.textContent.trim()))`),
+        "Sort ascending/descending must not appear outside All actions")
+    const treeHeaders = () => evaluate(`[...${treeTable}.tHead.rows[0].cells].map(c => c.innerText.trim()).filter(Boolean)`)
+    const treeSnapshot = () => evaluate(`treeSortForm.tree$.toArray().map(r => [r.label$, r.quantity$, r.checked$, r.children.toArray().map(c => c.label$)])`)
+    const allActions = index => `treeSortForm.items$.${index === 0 ? "TreeBar$" : "DisplayBar$"}.interaction_$.get_all_actions_$()?.element$`
+    const openAllActions = async index => {
+        await until(() => evaluate(`!!(${allActions(index)})`))
+        await evaluate(`(${allActions(index)}).click()`)
+        await frames()
+    }
+    const menuItem = title => `[...document.querySelectorAll('[role=menuitem]')].find(m => m.offsetWidth > 0 && m.textContent.trim() === ${JSON.stringify(title)})`
+
+    // Clicking column header sets context column without sorting rows.
+    assert.deepEqual(await treeHeaders(), ["Done", "Title", "Priority", "Custom"])
+    await click(`${treeTable}.tHead.rows[0].cells[1]`)
+    assert.deepEqual(await treeSnapshot(), [
+        ["Bravo", 20, true, ["Bravo-Z", "Bravo-A"]],
+        ["alpha", 5, false, ["alpha-2", "alpha-1"]],
+        ["Charlie", 10, true, []],
+    ], "Clicking a column header must not sort an in-memory tree")
+
+    // Select a cell in Title column on top-level row -> non-recursive Sort ascending / descending sorts only root level.
+    const activeIdBeforeSort = await evaluate(`treeSortForm.tree$.firstRow.id`)
+    await click(`${treeTable}.tBodies[0].rows[0].cells[1]`)
+    assert.equal(await evaluate(`${treeItem}.current_data$.id`), activeIdBeforeSort)
+    await openAllActions(0)
+    assert.equal(await evaluate(`(${menuItem("Sort ascending")})?.title`), "Sort ascending by Title")
+    assert.equal(await evaluate(`(${menuItem("Sort descending")})?.title`), "Sort descending by Title")
+    assert.equal(await evaluate(`(${menuItem("Sort ascending (recursively)")})?.title`), "Sort ascending (recursively) by Title")
+    assert.equal(await evaluate(`(${menuItem("Sort descending (recursively)")})?.title`), "Sort descending (recursively) by Title")
+    assert.equal(await evaluate(`(${menuItem("Sort ascending")})?.disabled`), false)
+    await evaluate(`(${menuItem("Sort ascending")}).click()`)
+    await frames()
+    assert.deepEqual(await treeSnapshot(), [
+        ["alpha", 5, false, ["alpha-2", "alpha-1"]],
+        ["Bravo", 20, true, ["Bravo-Z", "Bravo-A"]],
+        ["Charlie", 10, true, []],
+    ], "Non-recursive Sort ascending sorts only root level and leaves children intact")
+    assert.equal(await evaluate(`${treeItem}.current_data$.id`), activeIdBeforeSort, "Sorting preserves current row identity")
+    assert.equal(await evaluate(`treeSortForm.modified$`), true, "Sorting a stored-data tree marks the form modified")
+
+    // Non-recursive Sort descending at root level.
+    await openAllActions(0)
+    await evaluate(`(${menuItem("Sort descending")}).click()`)
+    await frames()
+    assert.deepEqual(await treeSnapshot(), [
+        ["Charlie", 10, true, []],
+        ["Bravo", 20, true, ["Bravo-Z", "Bravo-A"]],
+        ["alpha", 5, false, ["alpha-2", "alpha-1"]],
+    ], "Non-recursive Sort descending reverses only root level")
+
+    // Non-recursive Sort ascending / descending on a nested child row sorts only that parent's children.
+    await click(`${treeTable}.tBodies[0].rows[2].cells[1]`) // Bravo-Z (child of Bravo)
+    await openAllActions(0)
+    await evaluate(`(${menuItem("Sort ascending")}).click()`)
+    await frames()
+    assert.deepEqual(await treeSnapshot(), [
+        ["Charlie", 10, true, []],
+        ["Bravo", 20, true, ["Bravo-A", "Bravo-Z"]],
+        ["alpha", 5, false, ["alpha-2", "alpha-1"]],
+    ], "Non-recursive Sort ascending on a child row sorts only its sibling level")
+    await openAllActions(0)
+    await evaluate(`(${menuItem("Sort descending")}).click()`)
+    await frames()
+    assert.deepEqual(await treeSnapshot(), [
+        ["Charlie", 10, true, []],
+        ["Bravo", 20, true, ["Bravo-Z", "Bravo-A"]],
+        ["alpha", 5, false, ["alpha-2", "alpha-1"]],
+    ], "Non-recursive Sort descending on a child row reverses only its sibling level")
+
+    // Recursive Sort ascending and Sort descending sort both top-level and all nested levels.
+    await openAllActions(0)
+    await evaluate(`(${menuItem("Sort ascending (recursively)")}).click()`)
+    await frames()
+    assert.deepEqual(await treeSnapshot(), [
+        ["alpha", 5, false, ["alpha-1", "alpha-2"]],
+        ["Bravo", 20, true, ["Bravo-A", "Bravo-Z"]],
+        ["Charlie", 10, true, []],
+    ], "Recursive Sort ascending sorts case-insensitively at every tree level")
+
+    await openAllActions(0)
+    await evaluate(`(${menuItem("Sort descending (recursively)")}).click()`)
+    await frames()
+    assert.deepEqual(await treeSnapshot(), [
+        ["Charlie", 10, true, []],
+        ["Bravo", 20, true, ["Bravo-Z", "Bravo-A"]],
+        ["alpha", 5, false, ["alpha-2", "alpha-1"]],
+    ], "Recursive Sort descending reverses both top-level and nested children")
+
+    // Sort numerically by Priority column (recursively).
+    await click(`${treeTable}.tBodies[0].rows[0].cells[2]`)
+    await openAllActions(0)
+    assert.equal(await evaluate(`(${menuItem("Sort ascending (recursively)")})?.title`), "Sort ascending (recursively) by Priority")
+    await evaluate(`(${menuItem("Sort ascending (recursively)")}).click()`)
+    await frames()
+    assert.deepEqual(await treeSnapshot(), [
+        ["alpha", 5, false, ["alpha-1", "alpha-2"]],
+        ["Charlie", 10, true, []],
+        ["Bravo", 20, true, ["Bravo-A", "Bravo-Z"]],
+    ], "Priority sorts numerically (5 < 10 < 20) and recursively")
+
+    // Sort by boolean Done checkbox column (select column via header click so checkbox value is not toggled).
+    await click(`${treeTable}.tHead.rows[0].cells[0]`)
+    await openAllActions(0)
+    assert.equal(await evaluate(`(${menuItem("Sort descending (recursively)")})?.title`), "Sort descending (recursively) by Done")
+    await evaluate(`(${menuItem("Sort descending (recursively)")}).click()`)
+    await frames()
+    assert.equal(await evaluate(`treeSortForm.tree$.firstRow.checked$`), true, "Boolean descending places true before false")
+    assert.equal(await evaluate(`treeSortForm.tree$.lastRow.checked$`), false, "Boolean descending places false last")
+    assert.equal(await evaluate(`treeSortForm.tree$.lastRow.children.firstRow.checked$`), true, "Boolean descending sorts nested checkboxes too")
+    await openAllActions(0)
+    assert.equal(await evaluate(`(${menuItem("Sort ascending (recursively)")})?.title`), "Sort ascending (recursively) by Done")
+    await evaluate(`(${menuItem("Sort ascending (recursively)")}).click()`)
+    await frames()
+    assert.equal(await evaluate(`treeSortForm.tree$.firstRow.checked$`), false, "Boolean ascending places false before true")
+    assert.equal(await evaluate(`treeSortForm.tree$.lastRow.children.firstRow.checked$`), false, "Boolean ascending sorts nested checkboxes too")
+
+    // Unbound custom_table_cell$ column disables all four sort commands.
+    await click(`${treeTable}.tBodies[0].rows[0].cells[3]`)
+    await openAllActions(0)
+    assert.equal(await evaluate(`(${menuItem("Sort ascending")})?.disabled`), true, "Unbound custom column disables Sort ascending")
+    assert.equal(await evaluate(`(${menuItem("Sort descending")})?.disabled`), true, "Unbound custom column disables Sort descending")
+    assert.equal(await evaluate(`(${menuItem("Sort ascending (recursively)")})?.disabled`), true, "Unbound custom column disables recursive Sort ascending")
+    assert.equal(await evaluate(`(${menuItem("Sort descending (recursively)")})?.disabled`), true, "Unbound custom column disables recursive Sort descending")
+    await key("Escape", 27)
+
+    // Non-stored read_only$ tree can still be sorted via All actions without marking form modified.
+    await evaluate(`treeSortForm.modified$ = false`)
+    await click(`${displayTable}.tBodies[0].rows[0].cells[0]`)
+    await openAllActions(1)
+    assert.equal(await evaluate(`(${menuItem("Sort ascending")})?.disabled`), false, "Non-stored read_only$ tree permits sorting")
+    await evaluate(`(${menuItem("Sort ascending")}).click()`)
+    await frames()
+    assert.deepEqual(await evaluate(`treeSortForm.display_tree$.toArray().map(r => r.label$)`), ["Alpha", "Zeta"])
+    assert.equal(await evaluate(`treeSortForm.modified$`), false, "Sorting a non-stored display tree does not mark form modified")
+
+    // change_row_order$ = false and stored-data read_only$ = true remove sort commands.
+    await click(`${treeTable}.tBodies[0].rows[0].cells[1]`)
+    await evaluate(`${treeItem}.change_row_order$ = false`)
+    await frames()
+    assert.equal(await evaluate(`!!${treeItem}.get_auto_commands_$().sort_ascending$`), false, "change_row_order$=false removes sort_ascending$")
+    await evaluate(`${treeItem}.change_row_order$ = null; ${treeItem}.read_only$ = true`)
+    await frames()
+    assert.equal(await evaluate(`!!${treeItem}.get_auto_commands_$().sort_ascending$`), false, "Stored-data read_only$=true removes sort_ascending$")
+    await evaluate(`${treeItem}.read_only$ = false`)
+    await frames()
+
+    // Mouse drag-and-drop column reordering (including titled checkbox column Done!) + All actions Column order + Reset settings.
+    assert.deepEqual(await evaluate(`[...${treeTable}.tHead.rows[0].cells].slice(0, 4).map(th => th.draggable)`), [true, true, true, true],
+        "All ordinary columns including titled checkbox column must be draggable")
+    await evaluate(`(() => {
+        const cells = [...${treeTable}.tHead.rows[0].cells]
+        const source = cells[0], target = cells[2]
+        const rect = target.getBoundingClientRect()
+        const dt = new DataTransfer()
+        source.dispatchEvent(new DragEvent("dragstart", {bubbles: true, cancelable: true, dataTransfer: dt}))
+        target.dispatchEvent(new DragEvent("dragover", {bubbles: true, cancelable: true, clientX: rect.left + rect.width * 0.8, dataTransfer: dt}))
+        target.dispatchEvent(new DragEvent("drop", {bubbles: true, cancelable: true, clientX: rect.left + rect.width * 0.8, dataTransfer: dt}))
+        source.dispatchEvent(new DragEvent("dragend", {bubbles: true, dataTransfer: dt}))
+    })()`)
+    await frames()
+    assert.deepEqual(await treeHeaders(), ["Title", "Priority", "Done", "Custom"], "Mouse drag-and-drop reorders checkbox column after Priority")
+    assert.equal(await evaluate(`${treeTable}.tBodies[0].rows[0].cells[0].innerText.trim()`), "alpha", "Body cells follow mouse-reordered headers")
+
+    await openAllActions(0)
+    assert.ok(await evaluate(`!!(${menuItem("Column order")})`), "In-memory tree All actions contains Column order")
+    await evaluate(`(${menuItem("Column order")}).click()`)
+    await frames()
+    await evaluate(`(${menuItem("Move Title right")}).click()`)
+    await frames()
+    assert.deepEqual(await treeHeaders(), ["Priority", "Title", "Done", "Custom"], "Column order submenu moves Title right")
+
+    await openAllActions(0)
+    await evaluate(`(${menuItem("Reset settings")}).click()`)
+    await frames()
+    assert.deepEqual(await treeHeaders(), ["Done", "Title", "Priority", "Custom"], "Reset settings restores initial in-memory tree column order")
+
     assert.deepEqual(errors,[])
-    console.log("PASS table editing, selection checkbox alignment, custom JSX clipping and overflow tooltip in Chromium")
+    console.log("PASS table editing, custom md_memory_object main_object_form$, static table settings/reset, in-memory tree sorting and column reordering, selection checkbox alignment, custom JSX clipping and overflow tooltip in Chromium")
 }

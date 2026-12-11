@@ -1,30 +1,11 @@
 #!/usr/bin/env node
 import {spawn, spawnSync} from 'node:child_process';
-import {readFileSync, realpathSync, statSync, writeFileSync, renameSync, rmSync} from 'node:fs';
-import {createHash, randomUUID} from 'node:crypto';
+import {readFileSync, realpathSync} from 'node:fs';
 import {binaryHost} from '../src/tooling/application/binary-host.mjs';
-import {sourceClasspath} from '../src/tooling/application/source-host.mjs';
+import {isProjectMcpEnabled} from '../src/tooling/application/mcp.mjs';
+import {binaryHostArgs, javaModules, sourceHostArgs} from '../src/tooling/application/java-launch.mjs';
 import path from 'node:path';
-import {fileURLToPath, pathToFileURL} from 'node:url';
-
-function javaModules(project, manifest, environment) {
-    const groups = manifest.typeser?.javaModules ?? {};
-    if (!groups || typeof groups !== 'object' || Array.isArray(groups)) throw new Error('Expected package.json typeser.javaModules keyed by environment');
-    const modules = Object.hasOwn(groups, environment) ? groups[environment] : [];
-    if (!Array.isArray(modules)) throw new Error('Expected a list of Java module JARs for ' + environment);
-    return modules.map(name => {
-        if (typeof name !== 'string' || !/\.jar$/i.test(name) || path.isAbsolute(name) || name.includes(':') ||
-                name.split(/[/\\]/).some(part => !part || part === '..')) {
-            throw new Error('Expected an application-relative Java module JAR');
-        }
-        const requested = path.resolve(project, name);
-        const file = realpathSync(requested);
-        const relative = path.relative(project, file);
-        if (path.relative(requested, file) || !relative || relative.startsWith('..' + path.sep) || path.isAbsolute(relative) || !statSync(file).isFile())
-            throw new Error('Java module must be a JAR in the application: ' + name);
-        return file;
-    });
-}
+import {fileURLToPath} from 'node:url';
 
 function watchParentStdin() {
     let closed = process.stdin.readableEnded || process.stdin.destroyed;
@@ -72,37 +53,18 @@ async function host(platform, profile, dryRun) {
         const mode = app.typeser?.javaHost ?? 'binary';
         if (!['binary', 'source'].includes(mode)) throw new Error('Unknown typeser.javaHost: ' + mode);
         if (mode === 'source' && profile !== 'dev') throw new Error('Java source mode requires the dev profile.');
+        const mcpEnabled = isProjectMcpEnabled(project, process.env, {profile});
         let jar;
         if (mode === 'binary') jar = binaryHost(project, platform, typeserHost, checkout);
         if (dryRun) {
-            console.log(JSON.stringify({environment, profile, project, platform, mode, typeserHost, jar, sql: path.join(platform, 'src/sql'), modules}, null, 2));
+            console.log(JSON.stringify({environment, profile, project, platform, mode, typeserHost, jar, sql: path.join(platform, 'src/sql'), modules, mcpEnabled}, null, 2));
             return;
         }
         if (parentWatch?.isClosed()) return;
         const args = ['-Dtypeser.project-root=' + project, '-Dtypeser.platform-root=' + platform,
             '-Dspring.profiles.active=' + profile];
-        if (mode === 'source') {
-            const entries = await sourceClasspath(project, platform, typeserHost);
-            const classpath = [...entries, ...modules].join(path.delimiter);
-            // A Java argfile handles long Windows classpaths and survives termination of the process tree.
-            const key = createHash('sha256').update(classpath).digest('hex');
-            const classpathFile = path.join(path.dirname(entries[0]), key + '.args');
-            if (!statSync(classpathFile, {throwIfNoEntry: false})) {
-                const temporary = classpathFile + randomUUID();
-                try {
-                    writeFileSync(temporary, '-cp "' + classpath.replaceAll('\\', '\\\\').replaceAll('"', '\\"') + '"\n', {flag: 'wx', mode: 0o600});
-                    renameSync(temporary, classpathFile);
-                } finally { rmSync(temporary, {force: true}); }
-            }
-            if (realpathSync(classpathFile) !== classpathFile || !statSync(classpathFile).isFile())
-                throw new Error('Expected a physical Java classpath argument file');
-            args.push('-Dspring.devtools.restart.enabled=false', '@' + classpathFile, 'p.App');
-        } else if (modules.length) {
-            const urls = modules.map(file => pathToFileURL(file).href.replaceAll(',', '%2C'));
-            args.push('-Dloader.path=' + urls.join(','), '-cp', jar, 'org.springframework.boot.loader.launch.PropertiesLauncher');
-        } else {
-            args.push('-jar', jar);
-        }
+        const launch = mode === 'source' ? await sourceHostArgs(project, platform, typeserHost, modules) : binaryHostArgs(jar, modules);
+        args.push(...launch);
         if (parentWatch?.isClosed()) return;
         const java = process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, 'bin', process.platform === 'win32' ? 'java.exe' : 'java') : 'java';
         await runChild(java, args, project, {parentWatch});

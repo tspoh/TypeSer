@@ -5,7 +5,7 @@ import {attr_scalar, attr_tree, attr_unknown, md_accumulation_register, md_catal
     md_settings, md_turnover_register, registerType, sys_string, type Md_form, type Md_root} from "src/platform/metadata/metadata"
 import type {attr_tree_wrapper} from "src/platform/metadata/tree-wrappers"
 import {listPresentation$, metadataPresentation$} from "src/platform/metadata/metadata-representations"
-import {predefinedGuid$} from "src/platform/configurator/guid"
+import {predefinedGuid$} from "src/platform/core/guid"
 import {persistentGuid$} from "src/platform/runtime/impl-ref"
 import type {FForm} from "src/platform/ui/contracts/types-ui"
 import styles from "src/platform/styles/ui-forms.module.css"

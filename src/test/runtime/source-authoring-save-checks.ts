@@ -53,7 +53,7 @@ export async function checkSourceAuthoringSave$() {
         if (endpoint$ === "get-md") {
             if (!files$.has(request$.filePath)) {
                 if (request$.filePath.endsWith("source_authoring_form.tsx")) files$.set(request$.filePath,
-                    `/*<<MD*//*MD>>*/\n/*<<MD*/export class source_authoring_form extends md_form { ownForm$() { return "form-kept" } static spec_$ = {static$: () => ({custom$: "hook-kept"}), staticFieldValues$: () => ({code$: 63622})} }/*MD>>*/\nfunction FormJSX() { return null }`)
+                    `/*<<MD*/export class source_authoring_form extends md_form { ownForm$() { return "form-kept" } static spec_$ = {static$: () => ({custom$: "hook-kept"}), staticFieldValues$: () => ({code$: 63622})} }/*MD>>*/\nfunction FormJSX() { return null }`)
                 else if (request$.filePath.endsWith("md-forms.tsx")) files$.set(request$.filePath, '/*<<MD*//*MD>>*/\n// retained forms index comment')
                 else {
                     mainPath$ = request$.filePath

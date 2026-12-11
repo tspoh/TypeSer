@@ -26,7 +26,7 @@ Here `processLines` is the application's handler. In a local table, each selecte
 | `selection_mode$` | A table with an available bulk command enables checkboxes automatically. Use `multi_row$` to request checkboxes explicitly or `single_row$` to use only the current row. |
 | `selected_rows$` | The current selection of keys. Use it in a form command, or subscribe to the table item's property path. |
 
-Right-click a filterable Dynamic View cell to filter by its typed value. On a phone, tap the cell and open its row menu. An empty cell offers an *is empty* condition. Removing a chip clears its condition and preserves the other list filters. The Warehouse journals keep their document-kind restriction throughout. [Warehouse journal source](../solutions.demo/demo_typeser/warehouse-journal.tsx)
+Right-click a filterable Dynamic View cell to filter by its typed value. On a phone, tap the cell and open its row menu. An empty cell offers an *is empty* condition. Removing a chip clears its condition and preserves the other list filters. The Warehouse journals keep their document-kind restriction throughout. [Warehouse journal source](../solutions.demo/demo_typeser/shared-ui/warehouse-journal.tsx)
 
 A `Ref<T>` returned inside a record carries its identity and published presentation fields. For other attributes, load `await ref.get_object_$()` under the current user's permissions before rendering the value. A table-cell data path alone does not load a referenced object. The Warehouse document shares one SKU read across the unit and code cells and reacts when a line changes SKU.
 
@@ -92,6 +92,6 @@ const journal$ = md_dynamic_view.adjust_value$({
 
 An omitted or `null` flag uses the normal rules for the source and field type. Set a flag to `false` to allow that operation when the field supports it. The example keeps automatic field discovery. Set `auto_fill_available_fields$: false` and declare every field the list needs to use an explicit set. A field used only by a fixed filter can be declared with all four flags set to `true`. For declared string-length and B-tree index size limits that govern sortable and searchable fields, see [String lengths and index budgets](architecture.md#string-lengths-and-index-budgets).
 
-For a custom query, put the same flags on the result field and keep its `logical_id$` stable across revisions. When saved settings are reopened, TypeSer keeps the grouping levels, sort keys and filter conditions that still apply. [Complete Warehouse example](../solutions.demo/demo_typeser/warehouse-journal.tsx)
+For a custom query, put the same flags on the result field and keep its `logical_id$` stable across revisions. When saved settings are reopened, TypeSer keeps the grouping levels, sort keys and filter conditions that still apply. [Complete Warehouse example](../solutions.demo/demo_typeser/shared-ui/warehouse-journal.tsx)
 
 Use `const fields$ = dynamicViewFieldPaths$(rows$())` to refer to projected fields in a form. For example, `fields$.quantity$` supplies the logical path for sorting or conditional appearance and keeps working when the production build shortens property names. [SKU stock form](../solutions.demo/demo_typeser/forms/demo_stock_report.tsx)

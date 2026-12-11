@@ -1,5 +1,3 @@
-// auto imports here:
-/*<<MD*/
 import {attr_dynamic_view, attr_ref, attr_scalar, attr_unknown, md_form, sys_include_in_interface, sys_integer, sys_register_boundary, sys_string, sys_timestamp, value_list_item_any} from "src/platform/metadata/metadata";
 import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "src/platform/types/types";
 import type {FForm, Sys_ui_event} from "src/platform/ui/contracts/types-ui";
@@ -8,19 +6,17 @@ import {demo_sku, demo_sku_stock, demo_stock_document, demo_stock_quantity, demo
 import {keyNames$} from "src/platform/core/key-names";
 import type {DynamicViewResultRow} from "src/platform/query/dynamic-view";
 import {md_dynamic_view, q_dynamic_list_key_type, q_dynamic_query_language, q_register_virtual_operation} from "src/platform/query/dynamic-view";
-import {q_filter, q_parameter_use, q_register_turnover_periodicity, q_parameter} from "src/platform/query/query-metadata";
+import {q_filter, q_parameter, q_parameter_use, q_register_turnover_periodicity} from "src/platform/query/query-metadata";
 import {sys_ui_f_dynamic_view} from "src/platform/query/dynamic-view-ui";
 import {Decoration} from "src/platform/ui/field/decoration/Decoration";
 import {sys_ui_f_field, sys_ui_f_field_period, sys_ui_f_field_radio, sys_ui_f_group_command_bar, sys_ui_f_group_page, sys_ui_f_group_pages, sys_ui_f_group_usual} from "src/platform/ui/model/ui-items";
 import {ui_enum_child_form_items_group, ui_enum_fixing_in_table, ui_enum_radio_button_variant, ui_enum_row_actions_show_type, ui_enum_tooltip_representation} from "src/platform/ui/model/ui-enums";
 import {attr_table_wrapper} from "src/platform/metadata/tree-wrappers";
 import {sys_standard_period, sys_standard_period_variant} from "src/platform/ui/field/field-period/standard-period";
-/*MD>>*/
-// custom imports here:
 import {formattedString$} from "src/platform/ui/field/decoration/Decoration";
 import {formatStandardPeriod$, resolveStandardPeriod$} from "src/platform/ui/field/field-period/standard-period";
-import {featureGuide$} from "../../../feature-guide";
-import styles from "../../../feature-list.module.css";
+import {featureGuide$} from "../../../shared-ui/feature-guide";
+import styles from "../../../shared-ui/feature-list.module.css";
 
 // auto code here:
 /*<<MD*/

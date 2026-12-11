@@ -1,5 +1,3 @@
-// auto imports here:
-/*<<MD*/
 import {attr_scalar, md_form, sys_include_in_interface, sys_string} from "src/platform/metadata/metadata";
 import {app_site, demo_subsystems} from "../md";
 import {Decoration} from "src/platform/ui/field/decoration/Decoration";
@@ -8,10 +6,8 @@ import type {FForm, Sys_ui_event} from "src/platform/ui/contracts/types-ui";
 import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "src/platform/types/types";
 import {sys_ui_f_map} from "src/platform/ui/map/Map";
 import type {Ref} from "src/platform/runtime/impl-ref";
-/*MD>>*/
-// custom imports here:
-import {featureGuide$} from "../feature-guide";
-import {gridProvider$} from "../link-map";
+import {featureGuide$} from "../shared-ui/feature-guide";
+import {gridProvider$} from "../shared-ui/link-map";
 import {GoogleMapsSession$} from "src/platform/ui/map/google-maps-session";
 import type {MapSource$} from "src/platform/ui/map/map-provider";
 

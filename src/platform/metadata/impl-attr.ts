@@ -24,6 +24,7 @@ import {
     attr_unknown,
     attr_scalar_ref_union,
     attr_scalar_ref_union_list,
+    type Md_number,
     type Md_root,
     md_memory_object,
     md_boolean,
@@ -36,11 +37,14 @@ import {
     md_ref_union,
     md_root,
     md_scalar_ref_union,
+    sys_integer,
+    sys_number_mode,
     sys_string,
     md_union,
     sys_enum,
     value_list_item_any,
 } from "src/platform/metadata/metadata";
+import {effectiveNumberQualifiers$} from "src/platform/metadata/impl-metadata";
 import {Ref} from "src/platform/runtime/impl-ref";
 import {copyRefOwnedValue$, isRef$, isReadonlyPersistentReceiver$, persistentGuid$, refTarget$} from "src/platform/runtime/impl-ref";
 import {canonicalValueGuard$} from "src/platform/core/helpers";
@@ -133,6 +137,18 @@ export function isReferenceUnionField$(field$: attr_field | undefined): field$ i
         field$ instanceof attr_standard && field$.value_type$?.prototype instanceof md_ref_union
 }
 
+export function characteristicNumberBounds$(type$: Md_number) {
+    if (type$ === sys_integer) return {digit_count$: 10, precision$: 0, int_digits$: 10, min_value$: -2147483648, max_value$: 2147483647}
+    const {digit_count$, precision$} = effectiveNumberQualifiers$(type$)
+    const int_digits$ = digit_count$ - precision$
+    const computedMax$ = Number(("9".repeat(int_digits$) || "0") + (precision$ ? "." + "9".repeat(precision$) : ""))
+    const floor$ = type$.mode$ === sys_number_mode.unsigned$ ? 0 : -computedMax$
+    const min_value$ = type$.min_value$ == null ? floor$ : Math.max(floor$, type$.min_value$)
+    const max_value$ = type$.max_value$ == null ? computedMax$ : Math.min(computedMax$, type$.max_value$)
+    if (min_value$ > max_value$) throw new Error(`${type$.name}: min_value$ exceeds max_value$`)
+    return {digit_count$, precision$, int_digits$, min_value$, max_value$}
+}
+
 export function characteristicTypeChoices$(field$: attr_field): readonly Md_root[] {
     const union$ = field$.value_type$
     if (!union$ || !(union$.prototype instanceof md_scalar_ref_union)) {
@@ -140,17 +156,40 @@ export function characteristicTypeChoices$(field$: attr_field): readonly Md_root
     }
     const storage$ = union$ as typeof md_scalar_ref_union
     const choices$ = storage$.types_$
-    const variants$ = storage$.characteristic_string_types$
-    if (!variants$?.length) return choices$
-    if (storage$.type_string_$ !== sys_string) {
-        throw new Error(`${storage$.name} requires unrestricted string storage for qualified characteristic types`)
-    }
+    const stringVariants$ = storage$.characteristic_string_types$
+    const numberVariants$ = storage$.characteristic_number_types$
+    if (!stringVariants$?.length && !numberVariants$?.length) return choices$
     const result$ = [...choices$]
-    for (const {value$: type$} of variants$) {
-        if (!(type$.prototype instanceof md_string) || result$.includes(type$)) {
-            throw new Error(`${storage$.name} has an invalid or repeated characteristic string type`)
+    if (stringVariants$?.length) {
+        if (storage$.type_string_$ !== sys_string) {
+            throw new Error(`${storage$.name} requires unrestricted string storage for qualified characteristic types`)
         }
-        result$.push(type$)
+        for (const {value$: type$} of stringVariants$) {
+            if (!(type$.prototype instanceof md_string) || result$.includes(type$)) {
+                throw new Error(`${storage$.name} has an invalid or repeated characteristic string type`)
+            }
+            result$.push(type$)
+        }
+    }
+    if (numberVariants$?.length) {
+        const baseNumber$ = storage$.type_number_$
+        if (!baseNumber$ || !(baseNumber$.prototype instanceof md_number)) {
+            throw new Error(`${storage$.name} requires a base md_number member for qualified characteristic number types`)
+        }
+        const baseBounds$ = characteristicNumberBounds$(baseNumber$)
+        for (const {value$: type$} of numberVariants$) {
+            if (!(type$.prototype instanceof md_number) || result$.includes(type$)) {
+                throw new Error(`${storage$.name} has an invalid or repeated characteristic number type`)
+            }
+            const variantBounds$ = characteristicNumberBounds$(type$ as Md_number)
+            if (variantBounds$.precision$ > baseBounds$.precision$ ||
+                variantBounds$.int_digits$ > baseBounds$.int_digits$ ||
+                variantBounds$.min_value$ < baseBounds$.min_value$ ||
+                variantBounds$.max_value$ > baseBounds$.max_value$) {
+                throw new Error(`${storage$.name} characteristic number type ${type$.name} does not fit inside ${baseNumber$.name}`)
+            }
+            result$.push(type$)
+        }
     }
     return result$
 }

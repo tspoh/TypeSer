@@ -1,5 +1,3 @@
-// auto imports here:
-/*<<MD*/
 import {md_form, sys_any_scalar_ref_union, sys_include_in_interface} from "typeser";
 import {app_site, demo_sku, demo_subsystems} from "../md";
 import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "typeser/types";
@@ -8,15 +6,13 @@ import {sys_ui_f_dynamic_view} from "src/platform/query/dynamic-view-ui";
 import {Decoration} from "typeser/ui/decoration";
 import {sys_ui_f_button, sys_ui_f_group_command_bar} from "src/platform/ui/model/ui-items";
 import type {Ref} from "typeser/ref";
-/*MD>>*/
-// custom imports here:
-import styles from "../feature-list.module.css"
+import styles from "../shared-ui/feature-list.module.css"
 import {ObjectCharacteristicValuesDraft$} from "src/platform/runtime/characteristic-object-runtime"
 
 import {openReferenceObject$} from "src/platform/ui/form/reference-tools"
-import {recordView$, type RecordView$} from "../record-view"
+import {recordView$, type RecordView$} from "../shared-ui/record-view"
 import {formCommand$, withObjectCommandErrors$} from "typeser/commands"
-import {featureGuide$} from "../feature-guide";
+import {featureGuide$} from "../shared-ui/feature-guide";
 
 // auto code here:
 /*<<MD*/

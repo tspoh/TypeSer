@@ -92,15 +92,18 @@
     "    view_ctx.cache_hit := true;"
   ],
   "print": [
-    "header.parameters$.fill$({",
-    "    document_number: data.number$,",
-    "    date: data.date$,",
-    "    warehouse: data.warehouse_name$,",
-    "    destination: data.destination_name$,",
-    "    status: data.posted$ ? \"Posted\" : \"Draft\",",
-    "    qr_payload: shareableFormUrl$(\"/warehouse-documents\", data.document_ref$.ref_guid_$, true, false),",
-    "})",
-    "note.put$(header)"
+    "for (const data of result.data.documents$) {",
+    "    const metadata = templateForKind(data.kind_name$)",
+    "    if (!metadata) throw Error(\"Unknown warehouse document type \" + data.kind_name$)",
+    "    let template = resolved.get(metadata)",
+    "    if (!template) {",
+    "        template = await resolveTemplate$(metadata, form)",
+    "        resolved.set(metadata, template)",
+    "    }",
+    "    const documentUrl = shareableFormUrl$(\"/warehouse-documents\", data.document_ref$.ref_guid_$, true, false)",
+    "    const rebuild = (source: unknown) => warehouseNote(data, source, documentUrl)",
+    "    sheets.push({document: rebuild(template.source), template: {...template, rebuild}})",
+    "}"
   ],
   "sites": [
     "const sites = [",

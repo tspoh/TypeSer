@@ -5,7 +5,7 @@ import transferTemplateSource from "../../templates/demo_stock_document$transfer
 import auditTemplateSource from "../../templates/demo_stock_document$audit.tsdoc.json?raw";
 import sku_stockTemplateSource from "../../templates/sku_stock.tsdoc.json?raw";
 
-import {warehousePrint$} from "../../warehouse-print";
+import {warehousePrint$} from "../../shared-ui/printing/warehouse-print";
 
 
 /*<<MD*/

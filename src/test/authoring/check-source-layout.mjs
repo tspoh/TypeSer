@@ -11,7 +11,7 @@ function check() {
     assert.deepEqual(Object.keys(registry.schemas).sort(), ['demo_typeser', 'empty_template']);
     const entryPaths = {
         'demo_typeser.app': 'solutions.demo/demo_typeser/app', 'demo_typeser.auth': 'src/auth', 'demo_typeser.dba': 'solutions.demo/demo_typeser/dba',
-        'demo_typeser.integration': 'solutions.demo/demo_typeser/integration',
+        'demo_typeser.integration': 'solutions.demo/demo_typeser/shared-ui/integration',
         'demo_typeser.public': 'solutions.demo/demo_typeser/app', 'demo_typeser.warehouse': 'solutions.demo/demo_typeser/warehouse',
         'empty_template.app': 'solutions.demo/empty_template/app', 'empty_template.auth': 'src/auth', 'empty_template.dba': 'solutions.demo/empty_template/dba',
     };

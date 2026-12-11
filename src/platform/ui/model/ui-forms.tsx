@@ -21,7 +21,7 @@ import {
     ui_enum_vertical_form_scroll
 } from "src/platform/ui/model/ui-enums";
 import type {Sys_ui_form_on_before_close_event, Sys_ui_form_on_close_event, Sys_ui_form_on_fill_check_processing_event, Sys_ui_operation_result} from "src/platform/ui/contracts/types-ui-events";
-import type {UiFormItemComponent} from "src/platform/ui/contracts/types-ui";
+import type {FForm, UiFormItemComponent} from "src/platform/ui/contracts/types-ui";
 import {sys_ui_picture, type sys_ui_f_field, type sys_ui_f_item} from "src/platform/ui/model/ui-items";
 import {closeForm$} from "src/platform/metadata/metadata-commands";
 import type {FormRowInput$} from "src/platform/ui/form/form-row-runtime";
@@ -52,6 +52,8 @@ export type Sys_ui_form_parameters = {
     close_on_save_$?: boolean
     /** Edits a copy owned by another object, including an embedded persistent value. */
     embedded_object_$?: boolean
+    auto_fill_check$?: boolean
+    initialize_editor_$?: (form$: Pick<FForm<typeof md_form>, "use$" | "accept_$" | "request_close_$"> & {readonly path_$: md_object}) => void
     /** Called on the discard path after any unsaved-changes question. Returning false keeps the draft open. */
     before_discard_$?: () => boolean
     before_accept$?: (
@@ -74,6 +76,7 @@ export class sys_ui_form extends md_object {
     declare unlock_data_for_edit_$: () => Promise<void>
     declare readonly child_items_$: readonly UiFormItemComponent[]
     declare class_name$?: string
+    declare theme_class_name$?: string
     declare on_before_close$?: Sys_ui_form_on_before_close_event<this>
     declare on_close$?: Sys_ui_form_on_close_event<this>
     declare on_fill_check_processing$?: Sys_ui_form_on_fill_check_processing_event<this>
@@ -117,6 +120,7 @@ export class sys_ui_form extends md_object {
         commands$: () => ({close_form$: {title$: "Close form", shortcut$: {key$: "Escape"}, action$: closeForm$, only_in_all_actions$: true}} as const satisfies SpecCommands),
         instanceFields$: () => ({
             class_name$: {role: attr_scalar, type: sys_string},
+            theme_class_name$: {role: attr_scalar, type: sys_string},
             auto_title$: {role: attr_scalar, type: sys_bool},
             on_fill_check_processing$: {role: attr_event, type: null},
             auto_save_data_in_settings$: {role: attr_memory, type: ui_enum_auto_save_form_data_in_settings},

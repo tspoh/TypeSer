@@ -1,5 +1,3 @@
-// auto imports here:
-/*<<MD*/
 import {attr_memory, attr_memory_union, attr_ref, attr_ref_union, attr_ref_union_list, attr_scalar_list, attr_scalar_ref_union, attr_table, attr_tree, md_form, sys_include_in_interface, sys_string100} from "src/platform/metadata/metadata";
 import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "src/platform/types/types";
 import type {FForm, Sys_ui_event} from "src/platform/ui/contracts/types-ui";
@@ -11,13 +9,9 @@ import {attr_list_wrapper, attr_table_wrapper, attr_tree_wrapper} from "src/plat
 import {sys_ui_memory_object_properties} from "src/platform/ui/form/system-forms";
 import {ui_enum_column_edit_mode, ui_enum_columns_group, ui_enum_form_view_mode, ui_enum_form_window_open_lock_mode, ui_enum_row_actions_show_type} from "src/platform/ui/model/ui-enums";
 import {path} from "src/platform/metadata/metadata-path";
-/*MD>>*/
-// custom imports here:
-
-
-import {featureGuide$} from "../feature-guide";
-import {observeChecklist$} from "../checklist-progress";
-import styles from "../demo-feat-ui.module.css";
+import {featureGuide$} from "../shared-ui/feature-guide";
+import {observeChecklist$} from "../shared-ui/checklist-progress";
+import styles from "../shared-ui/demo-feat-ui.module.css";
 
 // auto code here:
 /*<<MD*/
