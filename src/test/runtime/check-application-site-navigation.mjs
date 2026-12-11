@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
+import {createServer} from 'vite';
 import {applicationSiteUrl$} from '../../platform/runtime/application-context.ts';
 
 async function main() {
@@ -138,6 +139,128 @@ void url$; void uniqueSiteUrl$; void site$; void invalid$;
         const typed = spawnSync(process.execPath, args, {cwd: fixture, encoding: 'utf8', windowsHide: true});
         await writeNew('typecheck.log', (typed.stdout ?? '') + (typed.stderr ?? ''));
         report.typecheck = {command: [process.execPath, ...args], exitCode: typed.status}; assert.equal(typed.status, 0, typed.stdout + typed.stderr);
+
+        // T-13: authoring-only static site navigation preview (site filtering, Home form, subsystems, commands, missing SELECT RLS badge).
+        const viteServer = await createServer({
+            root,
+            configFile: false,
+            envFile: false,
+            logLevel: 'silent',
+            server: {middlewareMode: true, ws: false, watch: null},
+            optimizeDeps: {noDiscovery: true},
+            define: {__IS_DEV__: '1'},
+            resolve: {alias: {'src/platform': path.join(root, 'src/platform')}},
+        });
+        try {
+            const {initMetadata} = await viteServer.ssrLoadModule('src/platform/metadata/metadata-init.ts');
+            const md = await viteServer.ssrLoadModule('src/platform/metadata/metadata.ts');
+            const {buildSiteNavigationPreview$} = await viteServer.ssrLoadModule('src/platform/configurator/site-navigation-preview.ts');
+            class preview_site extends md.md_site {
+                static spec_$ = {
+                    staticFieldValues$: () => ({code$: 64101}),
+                    values$: () => ({admin$: {ref$: 1, description$: 'Admin'}, app$: {ref$: 2, description$: 'App'}, portal$: {ref$: 3, description$: 'Portal'}}),
+                };
+            }
+            class preview_subsystem extends md.md_subsystem {
+                static spec_$ = {
+                    staticFieldValues$: () => ({code$: 64102}),
+                    values$: () => ({
+                        ops$: {description$: 'Operations'},
+                        warehouse$: {description$: 'Warehouse', parent$: preview_subsystem.ops$},
+                    }),
+                };
+            }
+            class app_home extends md.md_form {
+                static spec_$ = {staticFieldValues$: () => ({code$: 64103, description$: 'App Home', sites$: [preview_site.app$], main_home_form$: true})};
+            }
+            class portal_home extends md.md_form {
+                static spec_$ = {staticFieldValues$: () => ({code$: 64104, description$: 'Portal Home', sites$: [preview_site.portal$], main_home_form$: true})};
+            }
+            class secured_catalog extends md.md_catalog {
+                static spec_$ = {staticFieldValues$: () => ({code$: 64105, description$: 'Secured Catalog', sites$: [preview_site.app$], sub_system$: preview_subsystem.warehouse$})};
+            }
+            class exposed_catalog extends md.md_catalog {
+                static spec_$ = {staticFieldValues$: () => ({code$: 64106, description$: 'Exposed Catalog', sites$: [preview_site.app$], sub_system$: preview_subsystem.ops$})};
+            }
+            class hidden_catalog extends md.md_catalog {
+                static spec_$ = {staticFieldValues$: () => ({code$: 64107, description$: 'Route Only Catalog', sites$: [preview_site.app$], sub_system$: preview_subsystem.ops$, include_in_interface$: md.sys_include_in_interface.route_only$})};
+            }
+            class portal_doc extends md.md_document {
+                static spec_$ = {staticFieldValues$: () => ({code$: 64108, description$: 'Portal Doc', sites$: [preview_site.portal$], include_in_interface$: md.sys_include_in_interface.yes$})};
+            }
+            class nav_command extends md.md_command {
+                static spec_$ = {staticFieldValues$: () => ({
+                    code$: 64109, description$: 'Open Exposed', sites$: [preview_site.app$],
+                    sub_system$: preview_subsystem.ops$, group$: md.sys_command_group.navigation_panel_ordinary$,
+                    list_target$: exposed_catalog,
+                })};
+            }
+            class preview_trigger extends md.md_trigger {
+                static spec_$ = {
+                    staticFieldValues$: () => ({code$: 64110}),
+                    values$: () => ({
+                        secured_catalog$read$: {
+                            code$: 1,
+                            trigger_type$: md.sys_trigger_type.rls_select_permissive$,
+                            event_source$: [secured_catalog],
+                            handler$: 'true',
+                        },
+                        // REV-09: prefix-matching name with empty event_source$ must NOT suppress No SELECT RLS.
+                        exposed_catalog$stale_read$: {
+                            code$: 2,
+                            trigger_type$: md.sys_trigger_type.rls_select_permissive$,
+                            event_source$: [],
+                            handler$: 'true',
+                        },
+                    }),
+                };
+            }
+            class preview_config extends md.md_metadata {
+                static spec_$ = {
+                    staticFieldValues$: () => ({code$: 64100}),
+                    children$: () => [preview_site, preview_subsystem, app_home, portal_home, secured_catalog, exposed_catalog, hidden_catalog, portal_doc, nav_command, preview_trigger],
+                };
+            }
+            initMetadata(preview_config, true);
+            const appPreview = buildSiteNavigationPreview$(preview_config, preview_site.app$);
+            const portalPreview = buildSiteNavigationPreview$(preview_config, preview_site.portal$);
+            const flatten = list => list.flatMap(node => [node, ...flatten(node.children$)]);
+            const appFlat = flatten(appPreview.nodes$);
+            const portalFlat = flatten(portalPreview.nodes$);
+            check('Static preview resolves site Home form and excludes other sites', () => {
+                assert.equal(appPreview.home_form$, app_home);
+                assert.equal(portalPreview.home_form$, portal_home);
+                assert.ok(appFlat.some(n => n.kind$ === 'home' && n.target$ === app_home));
+                assert.ok(!appFlat.some(n => n.target$ === portal_doc));
+                assert.ok(portalFlat.some(n => n.target$ === portal_doc));
+            });
+            check('Static preview preserves subsystem hierarchy and include_in_interface$ rules', () => {
+                const opsNode = appPreview.nodes$.find(n => n.kind$ === 'subsystem' && n.target$ === preview_subsystem.ops$);
+                assert.ok(opsNode, 'Top-level subsystem Operations must appear');
+                assert.ok(opsNode.children$.some(n => n.kind$ === 'subsystem' && n.target$ === preview_subsystem.warehouse$), 'Nested subsystem Warehouse must appear under Operations');
+                assert.ok(!appFlat.some(n => n.target$ === hidden_catalog), 'route_only$ objects must stay out of navigation preview');
+            });
+            check('Static preview flags missing permissive SELECT RLS without bypassing runtime', () => {
+                const securedNode = appFlat.find(n => n.target$ === secured_catalog);
+                const exposedNode = appFlat.find(n => n.target$ === exposed_catalog);
+                const cmdNode = appFlat.find(n => n.target$ === nav_command);
+                const portalDocNode = portalFlat.find(n => n.target$ === portal_doc);
+                assert.ok(securedNode && !securedNode.missing_select_rls$, 'Catalog with rls_select_permissive$ must not be flagged');
+                assert.ok(exposedNode && exposedNode.missing_select_rls$, 'Catalog without rls_select_permissive$ must be flagged');
+                assert.ok(cmdNode && cmdNode.missing_select_rls$, 'Navigation command targeting list without SELECT RLS must be flagged');
+                assert.ok(portalDocNode && portalDocNode.missing_select_rls$, 'Document without SELECT RLS must be flagged');
+                assert.equal(appPreview.missing_select_rls_count$, 2);
+                assert.equal(portalPreview.missing_select_rls_count$, 1);
+            });
+            const appManagerSource = await fs.readFile(path.join(root, 'src/platform/runtime/app-manager.tsx'), 'utf8');
+            check('Runtime app-manager preserves capability/RLS filtering with no bypass flag', () => {
+                assert.ok(appManagerSource.includes('typeAllows$(form$,{type$: type$.code$,mask$: TypeCapability.view})'));
+                assert.ok(!appManagerSource.includes('buildSiteNavigationPreview$'));
+            });
+        } finally {
+            await viteServer.close();
+        }
+
         report.status = 'PASS'; report.sideEffects = sideEffects;
         report.boundary = 'Actual stateless lookup and required DTO types; synthetic immutable bootstrap only. No HTTP, browser, Java, SQL, services, navigation or authentication performed.';
         await writeNew('result.json', JSON.stringify(report, null, 2) + '\n');

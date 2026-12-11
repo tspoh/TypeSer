@@ -17,6 +17,7 @@ import {
     type Md_form,
     md_form,
     type Md_object,
+    md_memory_object,
     md_object_with_empty,
     md_persistent,
     md_catalog,
@@ -138,13 +139,18 @@ export function init4(md: Md_root, confMode: boolean) {
         else (md as AnyStringRecord)[key] = staticFieldValues$[key]
         if (staticFieldValues$[key] === true && key in {main_folder_form$: 1, main_folder_choice_form$: 1} && !folderCatalog$(owner$))
             throw new Error(`Folder form requires a catalog with folders: ${md.name}`)
-        if (owner$ && staticFieldValues$[key] === true && md_form.isOwnerFormRole_$(key) && key in owner$) {
-            const existing$ = (owner$ as AnyStringRecord)[key] as Md_form | undefined
-            if (existing$ && existing$ !== md && !confMode) {
-                const role$ = md_form.main_form_roles_$[key as keyof typeof md_form.main_form_roles_$]
-                throw new Error(`${owner$.name}.${role$}: conflicting default forms ${existing$.name} and ${md.name}`)
+        if (owner$ && staticFieldValues$[key] === true && md_form.isOwnerFormRole_$(key)) {
+            if (owner$.prototype instanceof md_memory_object && !(key in {main_object_form$: 1})) {
+                throw new Error(`Memory object owners support only main_object_form$: ${md.name}`)
             }
-            if (!existing$) owner$[STORE_PATH][key] = md
+            if (key in owner$) {
+                const existing$ = (owner$ as AnyStringRecord)[key] as Md_form | undefined
+                if (existing$ && existing$ !== md && !confMode) {
+                    const role$ = md_form.main_form_roles_$[key as keyof typeof md_form.main_form_roles_$]
+                    throw new Error(`${owner$.name}.${role$}: conflicting default forms ${existing$.name} and ${md.name}`)
+                }
+                if (!existing$) owner$[STORE_PATH][key] = md
+            }
         }
 
     }
@@ -259,6 +265,11 @@ export function init6(md: Md_root, confMode: boolean) {
     }
     // A newly created configurator type has code 0 and no fields yet; save validation remains strict.
     validateIndependentInfoRegister$(md, undefined, confMode)
+    if (!(md.prototype instanceof md_independent_info_register)) {
+        for (const field$ of Object.values(md.fields_$ ?? {})) {
+            if (field$.master$ === true) throw new Error(`${md.name}.${field$.name$}: master$ is allowed only on md_independent_info_register dimensions`)
+        }
+    }
     if (!confMode || md.code$ !== 0) validateRecorderRegister$(md)
     for (const field$ of Object.values(md.fields_$ ?? {})) validateChoicePolicy$(field$, md)
     const {[STORE_PATH]: storage} = (md as any)

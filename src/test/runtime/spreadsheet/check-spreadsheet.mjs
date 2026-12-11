@@ -8,7 +8,7 @@ import {build} from "vite"
 const root=fileURLToPath(new URL("../../../../",import.meta.url))
 const bundle=await build({root,configFile:false,logLevel:"silent",resolve:{alias:{src:path.join(root,"src")}},build:{rolldownOptions:{output:{codeSplitting:false}},minify:false,write:false,target:"esnext",lib:{entry:fileURLToPath(new URL("./fixture.ts",import.meta.url)),formats:["es"],fileName:"sheet"}}})
 const code=[bundle].flat().flatMap(v=>v.output).find(c=>c.isEntry).code
-const {Sheet,readSpreadsheet,spreadsheetXlsx,standaloneHtml,drawingSource,loadQR,sys_spreadsheet_orientation,sys_spreadsheet_paper_size}=await import("data:text/javascript;base64,"+Buffer.from(code).toString("base64"))
+const {Sheet,warehouseNote,readSpreadsheet,spreadsheetXlsx,standaloneHtml,drawingSource,loadQR,sys_spreadsheet_orientation,sys_spreadsheet_paper_size}=await import("data:text/javascript;base64,"+Buffer.from(code).toString("base64"))
 // Keep the caller in the build: both sides must use the production property mangler.
 const paperBundle = await build({root, configFile:false, logLevel:"silent", resolve:{alias:{src:path.join(root,"src")}},
     define:{__IS_DEV__:"0", __DEV_TOKEN__:'""'}, build:{minify:"terser",write:false,target:"esnext",
@@ -115,6 +115,52 @@ function readWorkbook(bytes){
     return entries
 }
 const scalarBook=readWorkbook(Buffer.from(await spreadsheetXlsx(scalars.model))).get('xl/worksheets/sheet1.xml').toString()
+// Exercise the Warehouse document builder with its shipped templates and both print exporters.
+const oats = {sku$: {ref_guid_$: 'sku-1'}, sku_code$: 1, sku_name$: 'Rolled oats', unit$: 'Kilogram', quantity$: 100, plan$: 10, actual$: 12}
+const tea = {sku$: {ref_guid_$: 'sku-2'}, sku_code$: 2, sku_name$: 'Black tea', unit$: 'Box', quantity$: 24, plan$: 10, actual$: 7}
+const printData = {number$: 'NTH000001', date$: new Date('2025-01-06T09:00:00Z'), posted$: true, warehouse_name$: 'North warehouse', destination_name$: ''}
+const documentUrl = 'https://warehouse.example.test/warehouse-documents?row=receipt'
+for (const kind of ['receipt', 'expense', 'transfer', 'minimum', 'audit']) {
+    const template = JSON.parse(await readFile(path.join(samples, `demo_stock_document$${kind}.tsdoc.json`), 'utf8'))
+    template.sections.Header.drawings.find(d => d.kind === 'picture').source = logo.source
+    const buildNote = lines => warehouseNote({...printData, kind_name$: kind + '$', lines$: lines}, template, documentUrl)
+    const footerCells = note => note.rows.at(-template.sections.Footer.rows.length).cells
+    const contents = cells => cells.map(cell => cell.text?.trim() || '').filter(Boolean)
+    const mixed = buildNote([oats, tea])
+    assert.deepEqual(contents(footerCells(mixed)), ['2 line items'], kind + ': mixed units')
+    const sameNameDistinct = buildNote([{...oats, unit$: 'Carton'}, {...tea, unit$: 'Carton (unit 2)'}])
+    assert.deepEqual(contents(footerCells(sameNameDistinct)), ['2 line items'], kind + ': same-name distinct catalog units must not sum')
+    assert.deepEqual(contents(footerCells(buildNote([]))), ['0 line items'], kind + ': empty document')
+    const same = buildNote([{...oats, quantity$: 1.25}, {...tea, quantity$: 2.5, unit$: 'Kilogram'}])
+    const label = kind === 'minimum' ? 'Total minimum quantity (Kilogram)' : 'Total quantity (Kilogram)'
+    if (kind === 'audit') {
+        assert.deepEqual(contents(footerCells(same)), ['Surplus (Kilogram) 2.000', 'Shortage (Kilogram) 3.000'])
+    } else {
+        assert.deepEqual(contents(footerCells(same)), [label, '3.750'])
+        assert.equal(footerCells(same).at(-1).value.raw, 3.75)
+    }
+    if (kind === 'receipt') {
+        const html = await standaloneHtml([mixed])
+        for (const value of ['Rolled oats', '100.000', 'Black tea', '24.000', '2 line items', 'Received by']) assert.ok(html.includes(value), value)
+        assert.ok(!html.includes('124.000'))
+        assert.match(await standaloneHtml([same]), /Total quantity \(Kilogram\)/)
+        for (const [note, expectedLabel] of [[mixed, '2 line items'], [same, label]]) {
+            const archive = readWorkbook(Buffer.from(await spreadsheetXlsx(note)))
+            const strings = archive.get('xl/sharedStrings.xml').toString()
+            const sheet = archive.get('xl/worksheets/sheet1.xml').toString()
+            assert.ok(strings.includes(expectedLabel))
+            assert.ok(archive.has('xl/media/image2.png'), 'QR code exported')
+            const footer = sheet.match(/<row r="8"[^>]*>(.*?)<\/row>/s)[1]
+            const numericValues = [...footer.matchAll(/t="n"><v>([^<]+)<\/v>/g)].map(match => Number(match[1]))
+            assert.deepEqual(numericValues, note === mixed ? [] : [3.75])
+            if (note === mixed) {
+                for (const qty of [100, 24]) assert.ok(sheet.includes('t="n"><v>' + qty + '</v>'))
+                assert.ok(!sheet.includes('<v>124</v>'))
+            }
+        }
+    }
+}
+console.log('PASS warehouse print totals for five templates, mixed and matching units, empty notes, HTML and XLSX')
 horizontal.model.vertical_breaks=[2,1,2]
 const breakSheet=readWorkbook(Buffer.from(await spreadsheetXlsx(horizontal.model))).get('xl/worksheets/sheet1.xml').toString()
 const columnBreaks=[...breakSheet.match(/<colBreaks[^>]*>(.*?)<\/colBreaks>/s)[1].matchAll(/<brk id="(\d+)"/g)].map(m=>Number(m[1]))

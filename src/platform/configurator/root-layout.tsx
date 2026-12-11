@@ -28,6 +28,7 @@ import type {FForm, MaterializedRuntimeFormItem, RuntimeFormItem, RuntimeTreeCel
 import {identifierCaption$, nameRepresentation$} from "src/platform/metadata/metadata-representations";
 import {isCommandListTarget$, commandTrigger$, commandFieldAccepts$} from "src/platform/metadata/configuration-commands";
 import {isValidRecorderType$} from "src/platform/metadata/recorder-register";
+import {isMasterDimensionEligible$} from "src/platform/metadata/independent-info-register";
 import {attr_list_wrapper as RuntimeAttrList, attr_table_wrapper as RuntimeAttrTable, type attr_tree_wrapper as RuntimeAttrTree, type attr_type_list_wrapper} from "src/platform/metadata/tree-wrappers";
 import {
     attr_collection_list,
@@ -147,7 +148,7 @@ import {ConfigurationSaveError$} from "src/platform/configurator/save-to-pg";
 import {firstStartNavigation$,firstStartPublication$} from "src/platform/configurator/quick-start-publication";
 import {triggerHandlerSourcePath$, triggerKind$, triggerSqlFileName$} from "src/platform/configurator/trigger-source";
 import {md_api_service, md_api_operation, md_api_resource} from "src/platform/metadata/api-service";
-import {compactPredefinedRef$} from "src/platform/configurator/guid";
+import {compactPredefinedRef$} from "src/platform/core/guid";
 import {fetchPost} from "src/platform/auth/pre-helpers";
 import {Div} from "src/platform/ui/common/DIv";
 import {openDynamicViewProperties$} from "src/platform/query/dynamic-view-form";
@@ -165,6 +166,7 @@ type SourceLinkProps = {
 }
 
 import {StylePreview} from "./style-preview"
+import {SiteNavigationPreviewPanel} from "./site-navigation-preview-panel"
 import {TemplateDebug} from "src/platform/spreadsheet/template-debug"
 
 type MetadataData = Md_root | md_root
@@ -290,13 +292,24 @@ function MetadataProperties(this: RuntimeItem<any>, {
             if (!isMetadataClassToken(owner$ as MetadataData) ||
                 !((owner$ as Md_root).prototype instanceof md_independent_info_register)) return true
         }
+        if (field$.name$ in {master$: true}) {
+            if (!(dataPath$ instanceof attr_field) || dataPath$ instanceof attr_standard) return true
+            const owner$ = dataRow$.parentRow?.parentRow?.md$
+            if (!isMetadataClassToken(owner$ as MetadataData) ||
+                !((owner$ as Md_root).prototype instanceof md_independent_info_register) ||
+                dataPath$.info_register_kind$ !== sys_info_register_field_kind.dimension$ ||
+                !isMasterDimensionEligible$(dataPath$)) return true
+        }
         if (field$.name$ in {use_for$: 1} && (!(dataPath$ instanceof attr_field) || dataPath$ instanceof attr_standard ||
             !fieldOwnerCandidate$ || !isMetadataClassToken(fieldOwnerCandidate$) || !folderCatalog$(fieldOwnerCandidate$))) return true
         if (field$.name$ in {choice_folders_and_items$: 1} && dataPath$ instanceof attr_field && !referenceChoiceAttribute$(dataPath$)) return true
         if (field$.name$ in {main_folder_form$: 1, main_folder_choice_form$: 1} &&
             (!isFormClass || !folderCatalog$((classToken as typeof md_form).owner$))) return true
-        if (isClassToken && (!isFormClass || !((classToken as typeof md_form).owner$?.prototype instanceof md_persistent)) &&
-            field$.name$ in {main_list_form$: true, main_object_form$: true, main_choice_form$: true}) return true
+        const formOwner$ = isFormClass ? (classToken as typeof md_form).owner$ : undefined
+        if (isClassToken && (!isFormClass || !(formOwner$?.prototype instanceof md_persistent)) &&
+            field$.name$ in {main_list_form$: true, main_choice_form$: true}) return true
+        if (isClassToken && (!isFormClass || !(formOwner$?.prototype instanceof md_persistent || formOwner$?.prototype instanceof md_memory_object)) &&
+            field$.name$ in {main_object_form$: true}) return true
         if (isValueRow && field$.name$ in {ref$: true}) return true
         if (isCommandRow && field$.name$ in {associated_table$: true}) return true
         if (isStandardFieldRow && field$.name$ in {code$: true}) return true
@@ -367,6 +380,14 @@ function MetadataProperties(this: RuntimeItem<any>, {
         {sourceLink}
         {isClassToken && dataPath$.prototype instanceof md_template && <TemplateDebug template={dataPath$ as typeof md_template}/>}
         {fields}
+        {dataPath$ instanceof md_site && <SiteNavigationPreviewPanel
+            configuration$={form$.parameters$.configuration}
+            site$={dataPath$}
+            onSelectTarget$={target$ => {
+                const row$ = findMetadataRow(form$.metadata_tree$, candidate$ => candidate$.md$ === target$)
+                if (row$) onMetadataRowOpening$(row$)
+            }}
+        />}
     </>
 }
 

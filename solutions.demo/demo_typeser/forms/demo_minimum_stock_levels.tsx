@@ -1,14 +1,10 @@
-// auto imports here:
-/*<<MD*/
 import {md_form, sys_include_in_interface} from "typeser";
 import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "typeser/types";
 import type {FForm, Sys_ui_event} from "typeser/ui";
 import {app_site, demo_stock_document, demo_stock_kind, demo_subsystems} from "../md";
 import type {Ref} from "typeser/ref";
-/*MD>>*/
-// custom imports here:
 import {refGuid$} from "typeser/ref";
-import {warehouseJournal$} from "../warehouse-journal";
+import {warehouseJournal$} from "../shared-ui/warehouse-journal";
 
 // auto code here:
 /*<<MD*/

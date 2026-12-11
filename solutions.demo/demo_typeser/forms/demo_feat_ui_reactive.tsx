@@ -1,5 +1,3 @@
-// auto imports here:
-/*<<MD*/
 import {attr_scalar, attr_table, md_form, sys_bool, sys_include_in_interface, sys_string100} from "src/platform/metadata/metadata";
 import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "src/platform/types/types";
 import type {FForm, Sys_ui_event} from "src/platform/ui/contracts/types-ui";
@@ -10,19 +8,17 @@ import {sys_ui_f_button, sys_ui_f_field_check_box, sys_ui_f_field_input, sys_ui_
 import {sys_ui_f_dynamic_view} from "src/platform/query/dynamic-view-ui";
 import {ui_enum_button_representation, ui_enum_column_edit_mode} from "src/platform/ui/model/ui-enums";
 import {attr_table_wrapper} from "src/platform/metadata/tree-wrappers";
-/*MD>>*/
-// custom imports here:
-import {recordView$, type RecordView$} from "../record-view"
+import {recordView$, type RecordView$} from "../shared-ui/record-view"
 
 import {openReferenceObject$} from "src/platform/ui/form/reference-tools"
 
 
-import {featureGuide$} from "../feature-guide";
+import {featureGuide$} from "../shared-ui/feature-guide";
 import flag from "@iconify-icons/mdi/flag-outline"
 import alert from "@iconify-icons/mdi/alert-octagon-outline"
 import checklist from "@iconify-icons/mdi/clipboard-check-outline"
 import restore from "@iconify-icons/mdi/restore"
-import styles from "../feature-list.module.css"
+import styles from "../shared-ui/feature-list.module.css"
 
 // auto code here:
 /*<<MD*/

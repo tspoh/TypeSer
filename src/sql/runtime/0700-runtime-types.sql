@@ -45,11 +45,15 @@ CREATE TYPE a_http_cookie_command AS (
 CREATE TYPE a_auth_http_response AS (status integer, headers jsonb, body text, cookies a_http_cookie_command[]);
 
 -- Transient PG route policy; no persistent column uses these types.
+DROP TYPE IF EXISTS a_site_http_refusal CASCADE;
 DROP TYPE IF EXISTS a_site_http_policy CASCADE;
 DROP TYPE IF EXISTS a_http_credential_source CASCADE;
 CREATE TYPE a_http_credential_source AS ENUM ('none','bearer');
 CREATE TYPE a_site_http_policy AS (
     credential a_http_credential_source, protected boolean, target text, resource text
+);
+CREATE TYPE a_site_http_refusal AS (
+    status integer, reason text
 );
 
 -- Durable create receipts survive runtime SQL reinstall. Keep them while the

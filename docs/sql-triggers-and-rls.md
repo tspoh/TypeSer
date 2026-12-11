@@ -23,6 +23,8 @@ Use the platform object writers whenever server-side SQL or an integration must 
 | `a_call_save_obj(ctx, result, data, in_params, in_load_mode)` | Accepts an `INOUT` materialized PostgreSQL table composite row (`data anyelement`). The caller is responsible for initializing required columns on the composite (for example in [demo_stock_pack_load-custom_trigger.sql](../solutions.demo/demo_typeser/triggers/demo_stock_pack_load-custom_trigger.sql)). On success, `data` contains the saved row with its assigned `ref$` and incremented `version$`. |
 | `a_call_json_save_obj(ctx, result, in_table_id, in_data, out_data, in_characteristic_changes, in_params, in_load_mode)` | Accepts an ID-mode `jsonb` object (`in_data`) keyed by stringified metadata `field_id` (`'-1'` for `ref$`, `'-2'` for `description$`, `'-3'` for `code$`, `'-4'` for `date$`, `'-16'` for `version$`, and positive string codes for application fields). Omitted and JSON `null` fields receive their published descriptor defaults automatically (inapplicable folder/item fields receive SQL `NULL`). `out_data` returns the saved record in the same ID-mode wire format produced by `a_conf_full_json_expr`. |
 
+> **Composite column order warning:** A published PostgreSQL table or row composite's physical column order (`pg_attribute.attnum`) is **not** guaranteed to match the TypeScript field declaration order (especially after adding, dropping or renaming fields across publications). Always populate composite variables by named field assignment (`row_rec.field$ := ...`) or `jsonb_populate_record(...)` — never rely on positional `ROW(v1, v2, ...)` literals.
+
 Pass operation-specific JSON with `object$.write_$({params$: {action: "approve"}})` or `form$.save_$(undefined, {params$: {action: "approve"}})`. Both `BeforeWrite` and `OnWrite` receive the value in `write_ctx.params`, including on saves with attachments. An omitted parameter yields SQL `NULL` and an explicit `null` yields JSON `null`.
 
 An authorized server-side import can pass `in_load_mode => true` to `a_call_save_obj` or `a_call_json_save_obj`. The import may supply a typed reference before its target exists. The first delivery inserts version zero. A repeated delivery with an omitted version updates the same reference. An explicit update version still has to match. Write and delete hooks can inspect `write_ctx.load_mode` and refuse the operation. Normal browser saves always set this flag to false. A custom trigger that starts an import must authorize the acting user before requesting load mode.
@@ -81,6 +83,13 @@ $$;
 ```
 
 In a standalone transaction block or script, roll back (`ROLLBACK`) instead of committing whenever `result.failed` is true. Pass `in_characteristic_changes` when updating catalog characteristics together with the object, `in_params` to forward operation metadata to `write_ctx.params`, and `in_load_mode => true` only for authorized imports.
+
+## Direct object deletion (`a_call_delete_obj`)
+
+Direct physical deletion through `a_call_delete_obj(ctx, result, data, removed, in_load_mode)` requires at least one `BeforeDelete` handler on every deleted persistent object type (`md_catalog`, `md_document`, `md_characteristic_type_plan`):
+
+- **Ordinary mode (`in_load_mode = false`):** Executes the target object's own `BeforeDelete` chain first, then atomically cascades in one subtransaction: clears matching rows in `md_independent_info_register` tables where a `master$` dimension (including characteristic value registers) references the object via `a_call_json_info_register(..., 'delete', ...)`, recursively deletes hierarchical children (`parent$`, cycle-safe) and subordinate catalog items (`owner$`, single-reference and `md_ref_union`) top-down, deletes the object row, synchronizes numbering, clears blobs and recorder movements, and runs `OnDelete`. Any refusal (including a descendant's `BeforeDelete`, a predefined descendant, or a master register's `BeforeWrite`) rolls back the entire deletion with zero `_$Data$_.Delete` audit entries. Non-master independent registers remain untouched.
+- **Load mode (`in_load_mode = true`):** Deletes only the single target object without cascading to hierarchical children, subordinate catalogs, or master independent registers.
 
 ## Static metadata references in SQL
 

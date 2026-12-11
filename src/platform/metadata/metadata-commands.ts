@@ -22,6 +22,22 @@ export function addTreeSubRow$({command_source$, parameter$}: TreeCommandEvent$)
     return (command_source$ as UiCommandRuntimeItem).add_sub_row_$?.(parameter$)
 }
 
+export function sortTreeAscending$({command_source$}: TreeCommandEvent$) {
+    return (command_source$ as UiCommandRuntimeItem).sort_ascending_$?.()
+}
+
+export function sortTreeDescending$({command_source$}: TreeCommandEvent$) {
+    return (command_source$ as UiCommandRuntimeItem).sort_descending_$?.()
+}
+
+export function sortTreeRecursiveAscending$({command_source$}: TreeCommandEvent$) {
+    return (command_source$ as UiCommandRuntimeItem).sort_recursive_ascending_$?.()
+}
+
+export function sortTreeRecursiveDescending$({command_source$}: TreeCommandEvent$) {
+    return (command_source$ as UiCommandRuntimeItem).sort_recursive_descending_$?.()
+}
+
 export function closeForm$({command_source$}: {command_source$: unknown}) {
     return (command_source$ as UiCommandRuntimeItem).form$?.request_close_$()
 }

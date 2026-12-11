@@ -8,9 +8,10 @@ import * as path from 'path'
 import * as zlib from 'zlib'
 import {Readable} from 'node:stream'
 import {localHttpFetch, openHttpRequest} from "./application/local-http.mjs"
+import {isMcpApplication, isProjectMcpEnabled} from "./application/mcp.mjs"
 import {devClassSourcePlugin} from "./vite-dev-class-source.ts"
 import {configurationSqlBoundary} from "./configuration-sql-boundary.mjs"
-import {runtimeBuild, staticFrontPage} from "./package-sources.mjs"
+import {optionalMcp, runtimeBuild, staticFrontPage} from "./package-sources.mjs"
 import {assertDeploymentTarget} from "./app-registry.ts"
 import {AppCatalog} from "./app-catalog.ts"
 import {LauncherPaths} from "./launcher-paths.ts"
@@ -322,6 +323,12 @@ const deployJS = (options = {} as any): Plugin => {
             },
         }
         const __IS_DEV__ = (isDev ? application.app.authoring.start : application.app.authoring.publish) ? 1 : 0
+        const mcpProfile = isDev ? application.env.authoringProfile : (application.env.runtimeProfile ?? application.env.authoringProfile)
+        const mcpEnabled = isProjectMcpEnabled(projectRoot, process.env, {profile: mcpProfile})
+        const installedPlatform = path.resolve(projectRoot, 'node_modules/typeser')
+        const mcpPlatformRoot = fs.existsSync(path.join(installedPlatform, 'common-resources/typeser-demo-apps.json'))
+            ? installedPlatform : path.resolve(projectRoot)
+        const mcpSite = isMcpApplication(application.key, application.app, mcpPlatformRoot)
         console.log({mode, moduleId, __IS_DEV__, assetsOrigin: application.assetsOrigin})
         const withLauncher = fs.existsSync('launcher.tsx')
         const protectedMain = deploymentState?.public_main === false && application.app.requestMode !== 'auth'
@@ -348,6 +355,7 @@ const deployJS = (options = {} as any): Plugin => {
                 'import.meta.env.TYPESER_ENVIRONMENT': JSON.stringify(application.environment),
                 'import.meta.env.TYPESER_PROTECTED_MAIN': protectedMain,
                 'import.meta.env.TYPESER_ASSETS_ORIGIN': JSON.stringify(application.assetsOrigin),
+                'import.meta.env.TYPESER_MCP_ENABLED': JSON.stringify(mcpEnabled),
                 __DEV_TOKEN__: JSON.stringify(isDev ? local_deploy_token : ''),
             },
             server: {host: "127.0.0.1", port: moduleId, strictPort: true},
@@ -369,6 +377,7 @@ const deployJS = (options = {} as any): Plugin => {
             },
             plugins: [
                 configurationSqlBoundary(isConfigurator),
+                optionalMcp({projectRoot, mcpEnabled, mcpSite, profile: mcpProfile}),
                 staticFrontPage(application.app.requestMode),
                 {
                     name: 'extensionless-spa-fallback',

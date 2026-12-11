@@ -96,7 +96,7 @@ BEGIN
         WHERE visible_at IS NULL OR visible_at = ANY(t.sites)
     LOOP
         parts := '{}';
-        binding := CASE WHEN rel.kind = 'md_independent_info_register' THEN a_characteristic_binding('register',rel.id) END;
+        binding := CASE WHEN rel.kind = 'md_independent_info_register' THEN a_characteristic_bindings('register',rel.id) -> 0 END;
         recorder_sql := 'NULL::uuid';
         IF rel.kind IN ('md_catalog','md_document','md_characteristic_type_plan','md_settings') THEN
             ref_sql := 't."ref$"::uuid';

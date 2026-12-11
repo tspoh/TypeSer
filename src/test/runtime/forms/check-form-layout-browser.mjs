@@ -8,6 +8,7 @@ import {checkSpreadsheetBrowser} from "./check-spreadsheet-browser.mjs"
 import {checkDemoReferenceFields} from "./check-reference-field-browser.mjs"
 import {checkShortcutsBrowser, checkDemoShortcutsBrowser} from "./check-shortcuts-browser.mjs"
 import {checkTableEntryBrowser} from "./check-table-entry-browser.mjs"
+import {checkTableFillCheckBrowser, checkThemeScopePortalBrowser} from "./check-table-fill-check-browser.mjs"
 import {checkDemoTablesBrowser, checkTableActionsBrowser} from "./check-table-actions-browser.mjs"
 import {spawn} from "node:child_process"
 import {existsSync} from "node:fs"
@@ -27,17 +28,20 @@ const result = await build({
     resolve: {alias: {src: path.join(root, "src"), "typeser-apps.json": path.join(root, "common-resources/typeser-demo-apps.json")}},
     define: {__IS_DEV__: "1", __DEV_TOKEN__: '"fixture"', "process.env.NODE_ENV": '"production"'},
     build: {write: false, minify: false, target: "esnext", lib: {
-        entry: fileURLToPath(new URL(process.argv.includes("--spreadsheet-viewer")?"../spreadsheet/viewer-fixture.tsx":"./layout-browser-fixture.tsx", import.meta.url)), name: "LayoutFixture", formats: ["iife"],
+        entry: fileURLToPath(new URL(process.argv.includes("--spreadsheet-viewer")?"../spreadsheet/viewer-fixture.tsx":"./layout-browser-fixture.tsx", import.meta.url)), formats: ["es"],
     }},
 })
 const output = [result].flat().flatMap(chunk => chunk.output)
 const js = output.find(file => file.isEntry).code
+const chunks = new Map(output.filter(file => file.type === "chunk").map(file => ["/" + file.fileName, file.code]))
 const css = output.find(file => file.fileName.endsWith(".css")).source
-const html = '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/fixture.css"><style>body{font:16px Arial,sans-serif;--v-border:1px solid #888} .fls-window{box-sizing:border-box;width:391px;height:205px} #boundary{position:fixed;inset:16px} .authored-layout{display:grid;gap:3px} .fls-css{display:block;box-sizing:border-box;width:137px;height:41px;max-width:none;min-height:0}</style><div id="boundary"></div><div id="root"></div><script defer src="/fixture.js"></script>'
+const html = '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/fixture.css"><style>body{font:16px Arial,sans-serif;--v-border:1px solid #888} .fls-window{box-sizing:border-box;width:391px;height:205px} #boundary{position:fixed;inset:16px} .authored-layout{display:grid;gap:3px} .fls-css{display:block;box-sizing:border-box;width:137px;height:41px;max-width:none;min-height:0} .custom-portal-theme{--ts-portal-accent:rgb(98, 76, 54);--v-border-color:rgb(98, 76, 54)}</style><div id="boundary"></div><div id="root"></div><script type="module" src="/fixture.js"></script>'
 const themeCss = await readFile(path.join(root, "src/platform/styles/common-preload.css"), "utf8")
 const server = createServer((req, res) => {
-    const [type, content] = req.url === "/fixture.js" ? ["text/javascript", js] :
-        req.url === "/fixture.css" ? ["text/css", css] : req.url === "/theme.css" ? ["text/css", themeCss] :
+    const pathname = new URL(req.url, "http://127.0.0.1").pathname
+    const [type, content] = pathname === "/fixture.js" ? ["text/javascript", js] :
+        chunks.has(pathname) ? ["text/javascript", chunks.get(pathname)] :
+        pathname === "/fixture.css" ? ["text/css", css] : pathname === "/theme.css" ? ["text/css", themeCss] :
         ["text/html", (req.url.includes("grid=") || req.url.includes("?erp")) ? html.replace("<style>", '<link rel="stylesheet" href="/theme.css"><style>') : html]
     res.writeHead(200, {"Content-Type": type})
     res.end(content)
@@ -354,6 +358,11 @@ async function checkBrowser() {
         }
         if (process.argv.includes("--table-actions")) {
             await checkTableActionsBrowser({send, url, evaluate, key, frames, until, viewport, errors})
+            return
+        }
+        if (process.argv.includes("--table-fill-check")) {
+            await checkTableFillCheckBrowser({send, url, evaluate, key, frames, until, viewport, errors})
+            await checkThemeScopePortalBrowser({send, url, evaluate, key, frames, until, viewport, errors})
             return
         }
         if (process.argv.includes("--table")) {

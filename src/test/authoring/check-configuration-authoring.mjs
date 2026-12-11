@@ -6,6 +6,7 @@ import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {promisify} from 'node:util';
 import {LauncherPaths} from '../../tooling/launcher-paths.ts';
+import {formMetadataSource$} from '../../platform/configurator/source-authoring.ts';
 
 async function listenOnDecadeProxyPort(server, excludedBases = new Set()) {
     for (let attempt = 0; attempt < 60; attempt++) {
@@ -120,6 +121,12 @@ export async function startAuthoringFixtureServer({root, packaged = false, state
                     case '/api/dev/recreate-from-md': {
                         const {relative, prefix} = owned(value.targetFilePath);
                         assert.ok(relative.startsWith(prefix + 'sites/'));
+                        if (relative.includes('/forms/')) {
+                            assert.equal(value.replacements.length, 1);
+                            formMetadataSource$(value.expectedContent, value.sourceFilePath);
+                            assert.equal(formMetadataSource$(value.replacementContent, relative), value.replacements[0]);
+                        }
+                        (state.projections ??= new Map()).set(relative, value);
                         record.file = value.targetFilePath;
                         break;
                     }
@@ -228,7 +235,9 @@ async function main() {
         assert.deepEqual(calls().slice(-3), ['/api/dev/save-files', '/api/dev/complete-save-files', '/api/auth/logout']);
         const sites = await run('save-sites');
         assert.equal(sites.saved_sites, 1);
-        assert.ok(sites.files.includes('solutions.demo/empty_template/sites/app$/forms/empty_home.tsx'));
+        const home = 'solutions.demo/empty_template/sites/app$/forms/empty_home.tsx';
+        assert.ok(sites.files.includes(home));
+        assert.match(state.projections.get(home).replacementContent, /import \{Decoration\} from "typeser\/ui\/decoration"/);
         const sequence = calls();
         assert.ok(sequence.indexOf('/api/dev/clear-site-forms') < sequence.indexOf('/api/dev/recreate-from-md'));
         assert.equal(sequence.filter(route => route === '/api/dev/recreate-from-md').length, sites.files.length);

@@ -145,5 +145,22 @@ export function checkBrowserSettings$(): string[] {
     }) && scoped$.getItem("other-application") === "keep", "Scope reset preserves other users, configurations, sites and applications")
     assert$(writeBrowserListSettings$(sibling$, 0, {version$: 1, hidden_columns$: ["stale"]}, scoped$).conflict$,
         "A stale tab cannot restore settings discarded through the system menu")
+
+    const staticTableAddress$: BrowserListSettingsAddress$ = {
+        ...primary$,
+        item$: "static-rows",
+    }
+    const staticWrite$ = writeBrowserListSettings$(staticTableAddress$, 0, {
+        version$: 1,
+        column_order$: ["field:1", "row:typed$", "field:4"],
+        hidden_columns$: ["row:typed$"],
+        column_geometry$: {"field:1": 18, "row:typed$": -12},
+    }, scoped$)
+    const staticRead$ = readBrowserListSettings$(staticTableAddress$, scoped$)
+    assert$(staticWrite$.saved$ &&
+        staticRead$.snapshot$.payload$?.column_order$?.[1] === "row:typed$" &&
+        staticRead$.snapshot$.payload$?.hidden_columns$?.[0] === "row:typed$" &&
+        staticRead$.snapshot$.payload$?.column_geometry$?.["row:typed$"] === -12,
+        "Static row$ table identities (field:code and row:name) round-trip through mangled browser settings")
     return checks$
 }

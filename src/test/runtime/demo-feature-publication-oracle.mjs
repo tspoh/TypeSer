@@ -53,8 +53,8 @@ export function checkWarehousePublication(payload) {
     assert.ok(payload.dynamic_views.some(view => view.view_name === 'demo_feat_stock_turnovers$periodic$' && view.register_plans?.month && view.register_plans?.recorder));
     const fingerprint = createHash('sha256').update(JSON.stringify(beforeSafeNumbersAndUuid(payload)).replaceAll('\\r\\n','\\n')).digest('hex');
     const snapshots = {
-        demo_typeser: 'b8ff549cf3f2577a3024bd5ed911662ed26f29ccf2c966908d8e7dcf75657e64',
-        tasks: 'd1ab6451680f28b590c60ab257a9b5377bc8fac55e6efbd5b2af423aa16efe63',
+        demo_typeser: '966f85ad9cbddc233b557eb30339af1f636425d3a1c2f44469a4f23ba540e10e',
+        tasks: '027643630d256a4e35674264968ac47bfca391d73b337e1ffeb3715a22fcf3c4',
     };
     assert.equal(fingerprint, snapshots[payload.schema_name], 'Warehouse publication, including SQL, metadata, policies and hook order');
     return {schema:payload.schema_name, policies:payload.rls_policies.length, sha256:fingerprint};

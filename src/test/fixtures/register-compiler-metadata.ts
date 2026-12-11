@@ -16,7 +16,7 @@ import {valuesIncludingInherited} from 'src/platform/core/helpers';
 import {customQueryParameterWire$, md_dynamic_view, q_dynamic_list_key_type, q_dynamic_query_language} from 'src/platform/query/dynamic-view';
 import {q_parameter_use} from 'src/platform/query/query-metadata';
 import {qFieldPathIds$} from 'src/platform/query/dynamic-view-settings-context';
-import {predefinedGuid$} from 'src/platform/configurator/guid';
+import {predefinedGuid$} from 'src/platform/core/guid';
 import {buildPostgresConfigurationPayload$} from 'src/platform/configurator/save-to-pg';
 import {
     compileRegisterBaseFunctions$, compileRegisterQuery$,

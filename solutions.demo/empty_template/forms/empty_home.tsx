@@ -1,11 +1,7 @@
-// auto imports here:
-/*<<MD*/
 import {md_form} from "typeser";
 import type {MdModelClassSpec, SpecStatic, SpecStaticValues} from "typeser/types";
 import type {FForm} from "typeser/ui";
 import {app_site} from "../md";
-/*MD>>*/
-// custom imports here:
 import {Decoration} from "typeser/ui/decoration";
 
 // auto code here:

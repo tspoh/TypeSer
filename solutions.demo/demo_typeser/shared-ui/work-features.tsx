@@ -1,4 +1,4 @@
-import type {demo_feat_tariff} from "./md"
+import type {demo_feat_tariff} from "../md"
 import {TypeCapability} from "src/platform/runtime/live-capabilities";
 import {Decoration} from "src/platform/ui/field/decoration/Decoration";
 import {sys_ui_f_group_page, sys_ui_f_group_pages, sys_ui_f_button, sys_ui_f_field, sys_ui_f_field_input, sys_ui_f_group_command_bar, sys_ui_form_command} from "src/platform/ui/model/ui-items";
@@ -7,8 +7,8 @@ import {ui_enum_row_actions_show_type, ui_enum_current_row_use, ui_enum_form_vie
 import {callCustomTrigger$} from "src/platform/runtime/custom-trigger-runtime";
 import {operationResponseError$} from "src/platform/runtime/operation-messages";
 import type {FForm} from "src/platform/ui/contracts/types-ui";
-import type {demo_feat_work_turnovers} from "./forms/demo_feat_work_turnovers";
-import type {demo_warehouse, demo_feat_work_entry, demo_feat_entry_kind, demo_feat_ledger_input, trigger} from "./md";
+import type {demo_feat_work_turnovers} from "../forms/demo_feat_work_turnovers";
+import type {demo_warehouse, demo_feat_work_entry, demo_feat_entry_kind, demo_feat_ledger_input, trigger} from "../md";
 import {recordView$, type RecordView$} from "./record-view";
 import {featureGuide$} from "./feature-guide";
 import styles from "./work-features.module.css";
@@ -104,7 +104,7 @@ export function workFeature$(form$: WorkHost$, warehouses$: typeof demo_warehous
     }
     return <Form$>
         {featureGuide$(form$, {
-            source$: "work-features.tsx",
+            source$: "shared-ui/work-features.tsx",
             proves$: "Record work against warehouse capacity, or price storage by effective day independently of a document.",
             steps$: [
                 "Open **Independent periodic** and read the first and last rates for North on January 15.",

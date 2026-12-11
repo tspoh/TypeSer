@@ -31,11 +31,14 @@ export function questions() {
                 }
             }
         },
-        confirm(label) {
-            return this.ask('Include ' + label + '? (y/N)', 'N', {check: answer => {
+        yesNo(prompt) {
+            return this.ask(prompt, 'N', {check: answer => {
                 if (!/^(y(es)?|no?)$/i.test(answer)) throw new Error('Enter y or n.');
                 return /^y/i.test(answer);
             }});
+        },
+        confirm(label) {
+            return this.yesNo('Include ' + label + '? (y/N)');
         },
         close() { rl.close(); },
     };

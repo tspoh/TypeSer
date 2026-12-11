@@ -84,6 +84,7 @@ BEGIN
         included_in_search_representation boolean,
         indexing text,
         use_for text CHECK (use_for IN ('for_item', 'for_folder', 'for_folder_and_item')),
+        is_master boolean NOT NULL DEFAULT false,
 
         pg_object_kind    text            NOT NULL, -- type / table
 
@@ -297,7 +298,7 @@ BEGIN
         field_type_name,
         included_in_representation,
         included_in_search_representation,
-        indexing, use_for,
+        indexing, use_for, is_master,
 
         pg_object_kind,
 
@@ -441,7 +442,8 @@ BEGIN
             CASE fc[5] WHEN 'true' THEN true WHEN 'false' THEN false ELSE NULL END AS included_in_representation,
             CASE fc[6] WHEN 'true' THEN true WHEN 'false' THEN false ELSE NULL END AS included_in_search_representation,
             coalesce(nullif(fc[7], ''), 'Auto') AS indexing,
-            nullif(fc[8], '') AS use_for
+            nullif(fc[8], '') AS use_for,
+            coalesce(fc[9] = 'true', false) AS is_master
 
         FROM raw_fields
     )
@@ -462,7 +464,7 @@ BEGIN
         ft.type_name   AS field_type_name,
         f.included_in_representation,
         f.included_in_search_representation,
-        f.indexing, f.use_for,
+        f.indexing, f.use_for, f.is_master,
 
         f.pg_object_kind,
 

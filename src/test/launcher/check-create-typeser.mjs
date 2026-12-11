@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {randomBytes} from 'node:crypto';
+import {createHash, randomBytes} from 'node:crypto';
 import {existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
 import {tmpdir} from 'node:os';
 import {withDev} from './create-dev-session.mjs';
 import {withWindowsConsoleCheck} from './windows-console-check.mjs';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath, pathToFileURL} from 'node:url';
 import {freePort} from '../../../packages/create-typeser/lib/project.mjs';
 
 async function check() {
@@ -123,17 +123,26 @@ async function check() {
     if (process.env.TYPESER_TEST_CONSOLE_PROBE) assert.match(devOutput, /Verified shared PostgreSQL console/);
     for (const port of [state.port, state.base, state.base + 1, state.base + 20, state.base + 21, state.base + 32])
         assert.equal(await freePort(port), true, 'A development process still owns port ' + port);
+    const mcpPackages = ['@modelcontextprotocol/client', '@modelcontextprotocol/core', '@modelcontextprotocol/ext-apps'];
     const training = path.join(work, 'demo-typeser');
-    const withDemo = ['create', 'typeser', '../demo-typeser', '--', '--platform', archive, '--with-demo'];
-    const trainingOutput = run(client, withDemo, ['', '', '', '', '', '', '', password, ''].join('\n'));
-    assert.match(trainingOutput, /First Save to PG committed/);
+    const withDemoNoMcp = ['create', 'typeser', '../demo-typeser', '--', '--platform', archive, '--with-demo'];
+    const demoTools = [path.resolve(app, state.javaHome), path.resolve(app, state.pgBin)];
+    const trainingOutput = run(client, withDemoNoMcp, ['', ...demoTools, '', '', '', '', password, ''].join('\n'));
+    assert.match(trainingOutput, /First Save to PG committed for ts_demo_typeser\./);
+    assert.match(trainingOutput, /First Save to PG committed for demo_typeser\./);
+    const trainingState = json(path.join(training, '.local/create-typeser.json'));
+    assert.equal(trainingState['with-mcp'], false);
     const trainingRegistry = json(path.join(training, 'typeser-apps.json'));
     assert.equal(trainingRegistry.schemas.ts_demo_typeser.sourcePath, 'solutions/ts_demo_typeser');
     assert.equal(trainingRegistry.schemas.demo_typeser.sourcePath, 'node_modules/typeser/solutions.demo/demo_typeser');
     assert.ok(!existsSync(path.join(training, 'solutions/demo_typeser')));
     const trainingManifest = json(path.join(training, 'package.json'));
-    for (const name of Object.keys(json(path.join(training, 'node_modules/typeser/package.json')).peerDependencies))
-        assert.ok(trainingManifest.dependencies[name], name);
+    const peerVersions = json(path.join(training, 'node_modules/typeser/package.json')).peerDependencies;
+    assert.equal(trainingManifest.typeser.mcp, false);
+    assert.equal(trainingManifest.dependencies.qrcode, peerVersions.qrcode);
+    for (const id of mcpPackages) {
+        assert.ok(!trainingManifest.dependencies[id] && !existsSync(path.join(training, 'node_modules', id)), id + ' must stay absent when MCP is disabled');
+    }
     for (const site of ['app', 'warehouse', 'integration']) {
         const key = 'demo_typeser.' + site;
         assert.ok(trainingRegistry.applications[key], key);
@@ -149,6 +158,106 @@ async function check() {
             const response = await fetch(origin + route);
             assert.equal(response.status, 200, route);
             assert.match(await response.text(), /main\.tsx/, route);
+        }
+        const warehousePort = trainingRegistry.applications['demo_typeser.warehouse'].targets.dev.entryPointId + 1;
+        const warehouse = await fetch('http://localhost:' + warehousePort + '/');
+        assert.equal(warehouse.status, 200);
+        const integrationOrigin = 'http://localhost:' + (trainingRegistry.applications['demo_typeser.integration'].targets.dev.entryPointId + 1);
+        for (const route of ['/', '/?token=1']) {
+            const disabledPage = await fetch(integrationOrigin + route);
+            assert.equal(disabledPage.status, 503, 'Disabled MCP site ' + route);
+            assert.match(await disabledPage.text(), /MCP is disabled for this project\./, route);
+        }
+        const disabledDiscovery = await fetch(integrationOrigin + '/.well-known/oauth-protected-resource/api/runtime-mcp/open-ai');
+        assert.equal(disabledDiscovery.status, 503);
+        assert.equal((await disabledDiscovery.json()).error, 'MCP is disabled for this project.');
+        const disabledApi = await fetch(integrationOrigin + '/api/runtime-mcp/open-ai', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({jsonrpc: '2.0', id: 1, method: 'initialize', params: {}}),
+        });
+        assert.equal(disabledApi.status, 503);
+        assert.equal((await disabledApi.json()).error, 'MCP is disabled for this project.');
+    });
+
+    const trainingMcp = path.join(work, 'demo-typeser-mcp');
+    const withDemoMcp = ['create', 'typeser', '../demo-typeser-mcp', '--', '--platform', archive, '--with-demo', '--with-mcp'];
+    const trainingMcpOutput = run(client, withDemoMcp, ['', ...demoTools, '', '', '', '', password, ''].join('\n'));
+    assert.match(trainingMcpOutput, /First Save to PG committed for demo_typeser\./);
+    const trainingMcpState = json(path.join(trainingMcp, '.local/create-typeser.json'));
+    assert.equal(trainingMcpState['with-mcp'], true);
+    const trainingMcpManifest = json(path.join(trainingMcp, 'package.json'));
+    assert.equal(trainingMcpManifest.typeser.mcp, true);
+    for (const [id, version] of Object.entries(peerVersions)) {
+        assert.equal(trainingMcpManifest.dependencies[id], version, id);
+        assert.equal(json(path.join(trainingMcp, 'node_modules', id, 'package.json')).version, version, id + ' installed version');
+    }
+    const trainingMcpRegistry = json(path.join(trainingMcp, 'typeser-apps.json'));
+    for (const site of ['app', 'warehouse', 'integration']) {
+        const key = 'demo_typeser.' + site;
+        assert.ok(trainingMcpRegistry.applications[key], key);
+        run(trainingMcp, ['exec', '--', 'typeser', 'build', key]);
+    }
+    await withDev(trainingMcp, npm, async () => {
+        const integrationOrigin = 'http://localhost:' + (trainingMcpRegistry.applications['demo_typeser.integration'].targets.dev.entryPointId + 1);
+        const authOrigin = 'http://localhost:' + (trainingMcpRegistry.applications['demo_typeser.auth'].targets.dev.entryPointId + 1);
+        for (const [route, marker] of [['/', /main\.tsx/], ['/main.tsx', /openRequestWidget\$/]]) {
+            const response = await fetch(integrationOrigin + route);
+            assert.equal(response.status, 200, 'Enabled MCP site ' + route);
+            assert.match(await response.text(), marker, route);
+        }
+        const discovery = await fetch(integrationOrigin + '/.well-known/oauth-protected-resource/api/runtime-mcp/open-ai');
+        assert.equal(discovery.status, 200);
+        const resource = await discovery.json();
+        assert.equal(resource.resource, integrationOrigin + '/api/runtime-mcp/open-ai');
+        assert.deepEqual(resource.authorization_servers, [authOrigin]);
+        assert.ok(resource.scopes_supported?.includes('mcp:call'));
+
+        const token = randomBytes(32).toString('hex');
+        const tokenHash = createHash('sha256').update(token, 'utf8').digest('hex');
+        const pg = path.resolve(trainingMcp, trainingMcpState.pgBin, process.platform === 'win32' ? 'psql.exe' : 'psql');
+        const resourceUri = integrationOrigin + '/api/runtime-mcp/open-ai';
+        const seedSql = [
+            'SET search_path = demo_typeser, pg_temp;',
+            "INSERT INTO a_auth_oauth_client (client_id, redirect_uri, resource, site_id, request_mode, scope) VALUES ('mcp-acceptance-client', 'http://127.0.0.1/callback', '" + resourceUri + "', 3, 'www', 'mcp:call');",
+            "WITH actor AS (SELECT id, version FROM a_auth_user WHERE email = '1@localhost'),",
+            "sess AS (INSERT INTO a_auth_session (id, owner, site_id, token_hash, expire, version) SELECT a_uuid_v7('0002'), id, 3, decode('" + tokenHash + "', 'hex'), now() + interval '1 hour', version FROM actor RETURNING id)",
+            "INSERT INTO a_auth_oauth_request (id, client_id, redirect_uri, resource, site_id, request_mode, scope, state, code_challenge, login_hash, expires_at, session_id)",
+            "SELECT gen_random_uuid(), 'mcp-acceptance-client', 'http://127.0.0.1/callback', '" + resourceUri + "', 3, 'www', 'mcp:call', 'acceptance', repeat('A', 43), decode(repeat('0', 64), 'hex'), now() + interval '1 hour', id FROM sess;",
+        ].join(' ');
+        const seeded = spawnSync(pg, ['-X', '-qwAt', '-v', 'ON_ERROR_STOP=1', '-h', '127.0.0.1', '-p', String(trainingMcpState.port),
+            '-U', trainingMcpState.user, '-d', trainingMcpState.database, '-c', seedSql],
+            {encoding: 'utf8', windowsHide: true, env: {...process.env, PGPASSWORD: password}});
+        assert.equal(seeded.status, 0, seeded.stderr);
+
+        const mcpClientMod = await import(pathToFileURL(path.join(trainingMcp, 'node_modules/@modelcontextprotocol/client/dist/index.mjs')).href);
+        const mcpClient = new mcpClientMod.Client({name: 'typeser-acceptance', version: '1.0.0'});
+        const transport = new mcpClientMod.StreamableHTTPClientTransport(new URL(resourceUri), {
+            requestInit: {headers: {Authorization: 'Bearer ' + token}},
+        });
+        try {
+            await mcpClient.connect(transport);
+            const listed = await mcpClient.listTools();
+            const toolNames = listed.tools.map(tool => tool.name);
+            assert.ok(toolNames.includes('get_request') && toolNames.includes('open_request_widget'), toolNames.join(','));
+            const created = await mcpClient.callTool({name: 'create_request', arguments: {title: 'MCP acceptance request'}});
+            assert.ok(!created.isError && created.structuredContent?.request, JSON.stringify(created));
+            const fetched = await mcpClient.callTool({name: 'get_request', arguments: {request: created.structuredContent.request}});
+            assert.ok(!fetched.isError, JSON.stringify(fetched));
+            assert.equal(fetched.structuredContent?.request, created.structuredContent.request);
+            assert.equal(fetched.structuredContent?.title, 'MCP acceptance request');
+            const widget = await mcpClient.callTool({
+                name: 'open_request_widget',
+                arguments: {action: 'new'},
+                _meta: {'openai/session': 'acceptance-conversation'},
+            });
+            assert.ok(!widget.isError, JSON.stringify(widget));
+            assert.equal(widget.structuredContent?.action, 'new');
+            assert.match(String(widget.structuredContent?.actor ?? ''), /^[0-9a-f-]{36}$/);
+            assert.match(String(widget._meta?.['r1/widgetOpening']?.scope ?? ''), /^[0-9a-f]{64}$/);
+            assert.equal(widget._meta?.['r1/widgetOpening']?.generation, '1');
+        } finally {
+            await mcpClient.close();
         }
     });
     if (previous.length) {
@@ -197,7 +306,7 @@ async function check() {
     }
     assert.equal(realpathSync(path.dirname(work)), realpathSync(base));
     rmSync(work, {recursive: true});
-    console.log('PASS: local npm create with and without the bundled demo, first PG publication, repeat setup, existing database, Save to TS/Sites, typecheck, all three demo builds and shutdown.');
+    console.log('PASS: local npm create with and without the bundled demo (MCP disabled and enabled), first PG publication, repeat setup, existing database, Save to TS/Sites, typecheck, demo builds, MCP client tool replies (create_request, get_request, open_request_widget) and shutdown.');
 }
 
 withWindowsConsoleCheck(check).catch(error => { console.error(error.message); process.exitCode = 1; });

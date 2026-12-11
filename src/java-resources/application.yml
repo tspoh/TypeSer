@@ -23,6 +23,9 @@ auth:
   deploy-secret: ${TYPESER_DEPLOY_TOKEN:}
 pg-gateway:
   enabled: false
+# Optional MCP behavior: set TYPESER_MCP_ENABLED to override both Java host and Vite build.
+# Without TYPESER_MCP_ENABLED, package.json typeser.mcp applies; a Spring typeser.mcp.enabled
+# property is used for standalone deployments and must agree with package.json when both exist.
 logging:
   log4j2:
     config:

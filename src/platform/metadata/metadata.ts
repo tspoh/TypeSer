@@ -820,7 +820,7 @@ export class md_site extends md_persistent {
     } as const satisfies MdModelClassSpec<Md_site>)
 }
 
-export type CatalogCharacteristicsBinding$ = {
+export type ObjectCharacteristicsBinding$ = {
     readonly id$: number
     readonly definition_type$: Md_characteristic_type_plan
     readonly value_register$: Md_independent_info_register
@@ -843,6 +843,7 @@ export type CatalogCharacteristicsBinding$ = {
         | {readonly membership_register$: Md_independent_info_register; readonly membership_catalog$?: never}
     )
 }
+export type CatalogCharacteristicsBinding$ = ObjectCharacteristicsBinding$
 
 export type Md_catalog = typeof md_catalog
 export class md_catalog extends md_persistent {
@@ -858,7 +859,7 @@ export class md_catalog extends md_persistent {
     declare static readonly auto_numbering$: boolean | null
     declare static readonly check_unique$: boolean | null
     declare static readonly codes_series$: sys_codes_series
-    declare static readonly characteristics_binding_$?: () => CatalogCharacteristicsBinding$
+    declare static readonly characteristics_binding_$?: () => ObjectCharacteristicsBinding$
     declare static readonly characteristic_columns$: boolean
 
 
@@ -894,6 +895,8 @@ export class md_document extends md_persistent {
     declare static readonly auto_numbering$: boolean | null
     declare static readonly check_unique$: boolean | null
     declare static readonly codes_periodicity$: sys_codes_periodicity | md_document_numerator
+    declare static readonly characteristics_binding_$?: () => ObjectCharacteristicsBinding$
+    declare static readonly characteristic_columns$: boolean
 
 
     static spec_$ = /* @__PURE__ */ registerType(this, {
@@ -906,6 +909,7 @@ export class md_document extends md_persistent {
             include_in_interface$: {role: attr_memory, type: sys_include_in_interface},
             sub_system$: {role: attr_memory, type: md_subsystem},
             sites$: {role: attr_ref_list, type: md_site},
+            characteristic_columns$: {role: attr_scalar, type: sys_bool},
             auto_numbering$: {role: attr_scalar, type: sys_bool_null, description$: "Auto numbering"},
             check_unique$: {role: attr_scalar, type: sys_bool_null, description$: "Check unique"},
             codes_periodicity$: {role: attr_memory, type: sys_document_codes_periodicity, description$: "Codes periodicity"}
@@ -1168,10 +1172,12 @@ export type Md_scalar_ref_union = typeof md_scalar_ref_union
 export class md_scalar_ref_union extends md_union {
     declare static types$: (Md_boolean | Md_number | Md_string | Md_temporal | Md_persistent)
     declare static readonly characteristic_string_types$: attr_type_list_wrapper<Md_string>
+    declare static readonly characteristic_number_types$: attr_type_list_wrapper<Md_number>
     static spec_$ = /* @__PURE__ */ registerType(this, {
         types$: () => ([md_boolean, md_number, md_string, md_temporal, md_catalog, md_document, md_enum, md_characteristic_type_plan] as const satisfies SpecTypes<Md_scalar_ref_union>),
         staticFields$: () => ({
             characteristic_string_types$: {role: attr_type_list, type: md_string},
+            characteristic_number_types$: {role: attr_type_list, type: md_number},
         } as const satisfies SpecStaticFields<Md_scalar_ref_union>),
         staticFieldValues$: () => ({code$: -27, description$: "Scalar/Reference Union", icon$: __IS_DEV__ ? sourceMerge : undefined} as const satisfies SpecStatic<Md_scalar_ref_union>),
     } as const satisfies MdModelClassSpec<Md_scalar_ref_union>)
@@ -1905,6 +1911,7 @@ export class md_memory_object extends md_object {
     declare static readonly sites$: attr_list_wrapper<typeof md_site>
     declare static readonly single_field$: boolean
     declare static readonly presentation_template$: PresentationTemplate$ | null
+    declare static readonly main_object_form$?: Md_form
 
     toString(): string {
         const template$ = (this.metadata_$ as unknown as Md_memory_object).presentation_template$
@@ -1913,7 +1920,13 @@ export class md_memory_object extends md_object {
 
     static spec_$ = /* @__PURE__ */ registerType(this, {
         staticFieldValues$: () => ({code$: -51, description$: "Memory Object", icon$: __IS_DEV__ ? memory : undefined} as const satisfies SpecStatic<Md_memory_object>),
-        staticFields$: () => ({include_in_interface$: {role: attr_memory, type: sys_include_in_interface}, sites$: {role: attr_ref_list, type: md_site}, single_field$: {role: attr_scalar, type: sys_bool}, presentation_template$: {role: attr_unknown, type: null, description$: "Presentation Template"}} as const satisfies SpecStaticFields<Md_memory_object>),
+        staticFields$: () => ({
+            include_in_interface$: {role: attr_memory, type: sys_include_in_interface},
+            sites$: {role: attr_ref_list, type: md_site},
+            single_field$: {role: attr_scalar, type: sys_bool},
+            presentation_template$: {role: attr_unknown, type: null, description$: "Presentation Template"},
+            main_object_form$: {role: attr_type, type: md_form, frozen$: true},
+        } as const satisfies SpecStaticFields<Md_memory_object>),
     } as const satisfies MdModelClassSpec<Md_memory_object>)
 }
 
@@ -2100,6 +2113,7 @@ export class attr_field extends md_object {
     declare frozen$: U<Sys_bool_null>
     declare stored_data$: boolean
     declare info_register_kind$: sys_info_register_field_kind
+    declare master$: boolean
     declare single_field_prevent_children$: boolean
     declare default_value$?: U<Sys_any_scalar_ref_union> | Ref<md_persistent>
 
@@ -2129,6 +2143,7 @@ export class attr_field extends md_object {
             frozen$: {role: attr_scalar_ref_union, type: sys_bool_null},
             stored_data$: {role: attr_scalar, type: sys_bool, description$: "Stored data"},
             info_register_kind$: {role: attr_memory, type: sys_info_register_field_kind, description$: "Register field kind"},
+            master$: {role: attr_scalar, type: sys_bool, description$: "Master"},
             single_field_prevent_children$: {role: attr_scalar, type: sys_bool},
             default_value$: {role: attr_scalar_ref_union, type: sys_any_scalar_ref_union, description$: "Default Value"}
         } as const satisfies SpecFields<Attr_field>),

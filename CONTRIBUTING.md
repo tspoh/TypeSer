@@ -84,6 +84,14 @@ node src/test/runtime/forms/check-form-layout-browser.mjs --hierarchy --demo-ori
 node src/test/runtime/forms/check-form-layout-browser.mjs --hierarchy-configurator --demo-origin=http://localhost:<dba-port>
 ```
 
+### Isolated Warehouse PostgreSQL 18 suite
+
+Run the self-contained PostgreSQL 18 suite from the public checkout root. It initializes an ephemeral local PostgreSQL 18 cluster on an unused loopback port, publishes `demo_typeser` into the disposable database `typeser_post208_verification`, runs all seven `demo_typeser` SQL regression suites (`check-pub05-cascade-delete.sql`, `check-characteristics-shared-and-numbers.sql`, `check-marked-deletion.sql`, `check-save-obj-params.sql`, `check-standard-object-commands.sql`, `check-safe-number-range.sql`, `check-event-log.sql`) and the multi-session concurrency suite (`check-cascade-and-master-concurrency.mjs`), and stops and deletes the temporary cluster on both success and failure. Set `TYPESER_PG_BIN` if PostgreSQL 18 binaries are not on `PATH` or in a standard install location.
+
+```sh
+node src/test/postgres/run-demo-postgres-suite.mjs
+```
+
 ## Prepare the npm release
 
 A contributor works in the public checkout and submits a pull request. A clean clone includes the blank application and the Warehouse demo. Run `npm ci` once to install the workspace links. For browser or configuration TypeScript changes, Vite uses the current sources. Rebuild the Java host after changing Java and the packaged Node tools after changing their implementation. [Application and platform sources](docs/source-authoring.md#three-ways-to-work-with-typeser)

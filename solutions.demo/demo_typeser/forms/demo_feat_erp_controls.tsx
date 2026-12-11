@@ -1,5 +1,3 @@
-// auto imports here:
-/*<<MD*/
 import {attr_ref, attr_ref_union, attr_scalar, attr_table, attr_unknown, md_form, sys_any_catalog_ref, sys_any_document_ref, sys_bool, sys_include_in_interface, sys_string, sys_string100, sys_uuid, value_list_item_any} from "src/platform/metadata/metadata";
 import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "src/platform/types/types";
 import type {FForm, Sys_ui_event} from "src/platform/ui/contracts/types-ui";
@@ -10,12 +8,10 @@ import {sys_ui_f_button, sys_ui_f_field, sys_ui_f_field_check_box, sys_ui_f_fiel
 import {ui_enum_child_form_items_group, ui_enum_column_edit_mode, ui_enum_fixing_in_table, ui_enum_form_item_title_location, ui_enum_orientation, ui_enum_radio_button_variant, ui_enum_table_selection_mode, ui_enum_tooltip_representation} from "src/platform/ui/model/ui-enums";
 import {attr_table_wrapper} from "src/platform/metadata/tree-wrappers";
 import {sys_standard_period, sys_standard_period_variant} from "src/platform/ui/field/field-period/standard-period";
-/*MD>>*/
-// custom imports here:
 import {formattedString$} from "src/platform/ui/field/decoration/Decoration";
 import {formatStandardPeriod$, resolveStandardPeriod$} from "src/platform/ui/field/field-period/standard-period";
-import {featureGuide$} from "../feature-guide";
-import styles from "../feature-list.module.css";
+import {featureGuide$} from "../shared-ui/feature-guide";
+import styles from "../shared-ui/feature-list.module.css";
 
 // auto code here:
 /*<<MD*/

@@ -17,6 +17,8 @@ async function main() {
     assert.equal(process.argv.length, 2, 'Source checks accept no live target');
     const root = await fs.realpath(process.cwd());
     assert.equal(root, await fs.realpath(fileURLToPath(new URL('../../../', import.meta.url))));
+    const registry = readRegistry(path.join(root, 'common-resources/typeser-demo-apps.json'));
+    const siteEntry = site => registry.applications['demo_typeser.' + site].sourcePath + '/main.tsx';
     const base = path.join(root, '.local/verification'); await fs.mkdir(base, {recursive: true}); assert.equal(await fs.realpath(base), base);
     const fixture = await fs.mkdtemp(path.join(base, 'demo-sites spaces-'));
     const report = {status: 'RUNNING', fixtureRoot: fixture, nodeVersion: process.version, liveOperations: false};
@@ -75,8 +77,8 @@ async function main() {
     }
 
     async function browserGraph(site, sourceRoot = root) {
-        const directory = site, prefix = `solutions.demo/demo_typeser/sites/${site}$`;
-        const entry = await physical(sourceRoot, `solutions.demo/demo_typeser/${directory}/main.tsx`), source = await fs.readFile(entry, 'utf8');
+        const prefix = `solutions.demo/demo_typeser/sites/${site}$`;
+        const entry = await physical(sourceRoot, siteEntry(site)), source = await fs.readFile(entry, 'utf8');
         const imports = sourceModulePaths$(source).map(specifier => specifier.startsWith(".") ? path.posix.join(path.posix.dirname(path.relative(sourceRoot, entry).replaceAll(path.sep, "/")), specifier) : specifier);
         assert.ok(imports.includes(prefix + '/md') && imports.includes(prefix + '/md-forms'));
         assert.ok(!imports.includes('solutions.demo/demo_typeser/md') && !imports.includes('solutions.demo/demo_typeser/md-forms'));
@@ -94,7 +96,7 @@ async function main() {
             assert.ok(normalized.some(file => file.endsWith('/warehouse-dashboard.tsx')))
             assert.doesNotMatch(built.allCode, /\bclass demo_(?:project|epic|issue|request|feat_|attachment)/)
         } else if (site === 'integration') {
-            assert.ok(!normalized.some(file => file.includes('/solutions.demo/demo_typeser/playback/')));
+            assert.ok(!normalized.some(file => file.includes('/solutions.demo/demo_typeser/shared-ui/playback/')));
             assert.ok(!built.allCode.includes('demo_request$form_object'), 'Authored editor stays app-only');
             assert.ok(!taskForms.some(form => normalized.some(file => file.endsWith('/' + form))));
             assert.doesNotMatch(built.allCode, /\bdemo_(?:issue(?:_type|_property|_field|_value)?|epic|project|field_(?:notes|short_text|code|value))\b/, 'Task metadata is application-only');
@@ -263,7 +265,8 @@ import {materializedRoutePath$} from 'src/platform/metadata/metadata-routes';
 import {Tree} from 'src/platform/metadata/impl-tree';
 import {sys_ui_default_list,sys_ui_memory_object_properties} from 'src/platform/ui/form/system-forms';
 import {resolvePersistentObjectForm$} from 'src/platform/metadata/hierarchy';
-${declarations(managerSource,['isEmptySubsystem$','includeInNavigation$','fillNavigation$'])}
+import {isEmptySubsystem$, includeInNavigation$} from 'src/platform/runtime/navigation-visibility';
+${declarations(managerSource,['fillNavigation$'])}
 ${declarations(dynamicSource,['persistentObjectForm$'])}
 function actualListSelection$(isForm$,resolvedClass$,mainListForm$,app_manager) {return ${listExpression};}
 export function run$() {
@@ -461,7 +464,7 @@ export async function run$(mode$) {
         const home=site==='app'?'demo_home':'demo_integration_home';
         const prefix=canonical?'solutions.demo/demo_typeser':'solutions.demo/demo_typeser/sites/'+site+'$';
         const managerSource=await fs.readFile(await physical(root,'src/platform/runtime/app-manager.tsx'),'utf8');
-        const entrySource=await fs.readFile(await physical(root,'solutions.demo/demo_typeser/'+site+'/main.tsx'),'utf8');
+        const entrySource=await fs.readFile(await physical(root,siteEntry(site)),'utf8');
         function nodes(source,predicate){const result=[];function visit(node){if(!node||typeof node!=='object')return;if(predicate(node))result.push(node);for(const value of Object.values(node)){if(Array.isArray(value))value.forEach(visit);else if(value&&typeof value==='object')visit(value);}}visit(parse(source,{sourceType:'module',plugins:['typescript','jsx']}));return result;}
         function one(source,predicate){const found=nodes(source,predicate);assert.equal(found.length,1);return found[0];}
         assert.equal(nodes(entrySource,node=>node.type==='JSXAttribute'&&node.name.name==='route_parameters_$').length,0,'No Home-specific callback at the entry');
@@ -618,7 +621,6 @@ export async function run$(){
             cleanTree: result.clean, actualEntryBundleSha256: graph.bundleSha256, bundleContainsChangedCaption: true, operations, publicSourcesChanged: false, sqlExecuted: false};
     }
     try {
-        const registry = readRegistry(path.join(root, 'common-resources/typeser-demo-apps.json'));
         report.registry = ['demo_typeser.app', 'demo_typeser.integration','demo_typeser.warehouse'].map(key => {
             const selected = resolveApplication(registry, 'dev', key);
             assert.equal(selected.app.schema, 'demo_typeser'); assert.equal(selected.app.siteId, key === 'demo_typeser.app' ? 2 : key.endsWith('.warehouse') ? 4 : 3);

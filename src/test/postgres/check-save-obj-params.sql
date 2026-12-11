@@ -19,7 +19,7 @@ BEGIN
 END $$;
 UPDATE a_type_map SET before_write = ARRAY['event_swp_before'], on_write = ARRAY['event_swp_after'],
     before_delete = ARRAY['event_swp_before_delete'], on_delete = ARRAY['event_swp_after_delete']
-    WHERE type_name IN ('demo_warehouse', 'demo_sku', 'demo_stock_document', 'demo_sku_property');
+    WHERE type_name IN ('demo_warehouse', 'demo_sku', 'demo_stock_document', 'demo_sku_property', 'demo_feature_ticket', 'demo_attachment');
 
 CREATE OR REPLACE FUNCTION a_before_write_trigger_dispatch(in_trigger_name text, in_ctx a_ctx, in_result a_result, in_write_ctx a_before_write_ctx)
 RETURNS a_result LANGUAGE plpgsql AS $$
@@ -49,9 +49,14 @@ BEGIN
 END $$;
 CREATE OR REPLACE FUNCTION a_before_delete_trigger_dispatch(in_trigger_name text, in_ctx a_ctx, in_result a_result, in_write_ctx a_delete_ctx)
 RETURNS a_result LANGUAGE plpgsql AS $$
+DECLARE old_desc text;
 BEGIN
     ASSERT in_trigger_name = 'event_swp_before_delete';
     INSERT INTO swp_event VALUES ('before delete', in_write_ctx.ref, 'delete', in_write_ctx.expected_version, NULL, in_write_ctx.load_mode);
+    EXECUTE format('SELECT to_jsonb(r)->>''description$'' FROM %s r', in_write_ctx.old_data_rel) INTO old_desc;
+    IF old_desc = 'SWP refuse delete' THEN
+        CALL a_log_error(in_result.msg, in_result.failed, 'SWP BeforeDelete refusal');
+    END IF;
     RETURN in_result;
 END $$;
 CREATE OR REPLACE FUNCTION a_on_delete_trigger_dispatch(in_trigger_name text, in_ctx a_ctx, in_result a_result, in_write_ctx a_delete_ctx)
@@ -141,8 +146,11 @@ DECLARE
     property demo_sku_property;
     tid text := (SELECT id FROM a_type_map WHERE type_name='demo_warehouse');
     sku_id text := (SELECT id FROM a_type_map WHERE type_name='demo_sku');
+    ticket_id text := (SELECT id FROM a_type_map WHERE type_name='demo_feature_ticket');
+    attachment_id text := (SELECT id FROM a_type_map WHERE type_name='demo_attachment');
     parent uuid := a_uuid_v7(right(tid,4)::a_table_id_domain); child uuid := a_uuid_v7(right(tid,4)::a_table_id_domain);
-    other uuid := a_uuid_v7(right(tid,4)::a_table_id_domain); refusal text; removed boolean;
+    other uuid := a_uuid_v7(right(tid,4)::a_table_id_domain); folder_sku uuid := a_uuid_v7(right(sku_id,4)::a_table_id_domain);
+    refusal text; removed boolean;
     data jsonb; saved jsonb; positional jsonb; sku_ref jsonb; kind_ref text; n integer;
 BEGIN
     TRUNCATE swp_event;
@@ -174,13 +182,30 @@ BEGIN
         ASSERT NOT EXISTS (SELECT FROM swp_event WHERE ref=other) AND NOT EXISTS (SELECT FROM swp_audit WHERE object_ref=other);
         r := NULL; r.failed := false;
     END LOOP;
-    CALL a_call_delete_obj(actor,r,w,removed);
-    ASSERT r.failed AND NOT removed AND r.msg::text LIKE '%children%',r.msg::text;
-    r := NULL; r.failed := false;
+    -- Load-mode delete removes only the target object without cascading to children.
     CALL a_call_delete_obj(actor,r,w,removed,in_load_mode => true);
     ASSERT NOT r.failed AND removed AND EXISTS (SELECT FROM demo_warehouse WHERE ref$=child AND parent$=parent),r.msg::text;
     ASSERT (SELECT count(*)=2 AND bool_and(loaded IS TRUE) FROM swp_event WHERE ref=parent AND operation='delete');
     ASSERT (SELECT array_agg(event ORDER BY event)=ARRAY['_$Data$_.Delete','_$Data$_.New','_$Data$_.Update'] FROM swp_audit WHERE object_ref=parent);
+    -- Ordinary delete cascades to children and rolls back atomically if any child refuses in BeforeDelete.
+    CALL a_call_json_save_obj(actor,r,tid,'{"-2":"SWP cascade folder","-7":true}',saved);
+    ASSERT NOT r.failed,r.msg::text;
+    CALL a_call_json_save_obj(actor,r,tid,jsonb_build_object('-2','SWP refuse delete','-6',saved->'-1'),data);
+    ASSERT NOT r.failed,r.msg::text;
+    SELECT * INTO STRICT w FROM demo_warehouse WHERE ref$=(saved->>'-1')::uuid;
+    CALL a_call_delete_obj(actor,r,w,removed);
+    ASSERT r.failed AND NOT removed AND r.msg::text LIKE '%SWP BeforeDelete refusal%'
+       AND EXISTS (SELECT FROM demo_warehouse WHERE ref$=w.ref$)
+       AND EXISTS (SELECT FROM demo_warehouse WHERE ref$=(data->>'-1')::uuid)
+       AND NOT EXISTS (SELECT FROM swp_audit WHERE object_ref IN (w.ref$,(data->>'-1')::uuid) AND event='_$Data$_.Delete'),r.msg::text;
+    r := NULL; r.failed := false;
+    CALL a_call_json_save_obj(actor,r,tid,jsonb_build_object('-1',data->'-1','-2','SWP cascade child','-6',saved->'-1','-16',0),data);
+    ASSERT NOT r.failed,r.msg::text;
+    CALL a_call_delete_obj(actor,r,w,removed);
+    ASSERT NOT r.failed AND removed
+       AND NOT EXISTS (SELECT FROM demo_warehouse WHERE ref$ IN (w.ref$,(data->>'-1')::uuid))
+       AND EXISTS (SELECT FROM swp_audit WHERE object_ref=w.ref$ AND event='_$Data$_.Delete')
+       AND EXISTS (SELECT FROM swp_audit WHERE object_ref=(data->>'-1')::uuid AND event='_$Data$_.Delete'),r.msg::text;
     CALL a_call_json_save_obj(actor,r,tid,jsonb_build_object('-1',a_uuid_v7(right(sku_id,4)::a_table_id_domain)),saved,in_load_mode => true);
     ASSERT r.failed AND r.msg::text LIKE '%type does not match%',r.msg::text;
     r := NULL; r.failed := false;
@@ -204,10 +229,41 @@ BEGIN
     r := NULL; r.failed := false;
     CALL a_call_json_save_obj(actor,r,sku_id,'{}',saved);
     ASSERT NOT r.failed AND (saved->>'-3')::int=n+1,r.msg::text;
-    -- An existing item can carry its historical folder state and item-only field in a load.
+    -- An existing item cannot change between item and folder even in load mode.
     SELECT min(ref$::text) INTO kind_ref FROM demo_sku_kind;
     CALL a_call_json_save_obj(actor,r,sku_id,jsonb_build_object('-1',sku_ref,'-7',true,'1',kind_ref),saved,in_load_mode => true);
+    ASSERT r.failed AND r.msg::text LIKE '%existing item%',r.msg::text;
+    r := NULL; r.failed := false;
+    -- A newly loaded folder can retain its historical item-only field, but cannot later flip to an item.
+    CALL a_call_json_save_obj(actor,r,sku_id,jsonb_build_object('-1',folder_sku,'-7',true,'1',kind_ref),saved,in_load_mode => true);
     ASSERT NOT r.failed AND saved->>'1'=kind_ref,r.msg::text;
+    CALL a_call_json_save_obj(actor,r,sku_id,jsonb_build_object('-1',folder_sku,'-7',false),saved,in_load_mode => true);
+    ASSERT r.failed AND r.msg::text LIKE '%existing item%',r.msg::text;
+    r := NULL; r.failed := false;
+    -- Subordinate catalogs require a non-empty owner in both ordinary and load modes (single-ref and union).
+    CALL a_call_json_save_obj(actor,r,ticket_id,'{"-2":"Missing owner"}',saved);
+    ASSERT r.failed AND r.msg::text LIKE '%Owner must be filled%',r.msg::text;
+    r := NULL; r.failed := false;
+    CALL a_call_json_save_obj(actor,r,ticket_id,'{"-2":"Missing owner load"}',saved,in_load_mode => true);
+    ASSERT r.failed AND r.msg::text LIKE '%Owner must be filled%',r.msg::text;
+    r := NULL; r.failed := false;
+    CALL a_call_json_save_obj(actor,r,ticket_id,jsonb_build_object('-2','Forward owner load','-8',a_uuid_v7(right(tid,4)::a_table_id_domain)),saved,in_load_mode => true);
+    ASSERT NOT r.failed,r.msg::text;
+    -- POST208-09: ordinary save rejects nonexistent owner for both single-ref and union owner$.
+    CALL a_call_json_save_obj(actor,r,ticket_id,jsonb_build_object('-2','Missing target owner','-8',a_uuid_v7(right(tid,4)::a_table_id_domain)),saved);
+    ASSERT r.failed AND r.msg::text LIKE '%Owner object does not exist%',r.msg::text;
+    r := NULL; r.failed := false;
+    CALL a_call_json_save_obj(actor,r,attachment_id,'{"-2":"Missing union owner"}',saved);
+    ASSERT r.failed AND r.msg::text LIKE '%Owner must be filled%',r.msg::text;
+    r := NULL; r.failed := false;
+    CALL a_call_json_save_obj(actor,r,attachment_id,'{"-2":"Missing union owner load"}',saved,in_load_mode => true);
+    ASSERT r.failed AND r.msg::text LIKE '%Owner must be filled%',r.msg::text;
+    r := NULL; r.failed := false;
+    CALL a_call_json_save_obj(actor,r,attachment_id,jsonb_build_object('-2','Missing union target owner','-8',a_uuid_v7(right(sku_id,4)::a_table_id_domain)),saved);
+    ASSERT r.failed AND r.msg::text LIKE '%Owner object does not exist%',r.msg::text;
+    r := NULL; r.failed := false;
+    CALL a_call_json_save_obj(actor,r,attachment_id,jsonb_build_object('-2','Forward union owner','-8',a_uuid_v7(right(sku_id,4)::a_table_id_domain)),saved,in_load_mode => true);
+    ASSERT NOT r.failed,r.msg::text;
     SELECT * INTO STRICT d FROM demo_stock_document LIMIT 1;
     d.ref$ := NULL; d.version$ := 0; d.is_deleted$ := true; d.posted$ := true; d.code$ := '';
     CALL a_call_save_obj(actor,r,d);
@@ -229,9 +285,11 @@ BEGIN
     CALL a_call_save_obj(actor,r,property,in_load_mode => true);
     ASSERT NOT r.failed AND property.version$=0,r.msg::text;
 
-    -- Historical cycles survive a load. Ordinary writes still validate the complete parent path.
+    -- Historical cycles and item-as-parent survive a load (preserving existing item/folder kind).
+    -- Ordinary writes still validate the complete parent path.
     CALL a_call_json_save_obj(actor,r,tid,jsonb_build_object('-1',parent,'-6',child,'-7',true),saved,in_load_mode => true);
-    CALL a_call_json_save_obj(actor,r,tid,jsonb_build_object('-1',child,'-6',parent,'-7',true),saved,in_load_mode => true);
+    ASSERT NOT r.failed,r.msg::text;
+    CALL a_call_json_save_obj(actor,r,tid,jsonb_build_object('-1',child,'-6',parent,'-7',false),saved,in_load_mode => true);
     ASSERT NOT r.failed,r.msg::text;
     CALL a_call_json_save_obj(actor,r,tid,saved - '-15',data);
     ASSERT r.failed AND r.msg::text LIKE '%cycle%',r.msg::text;

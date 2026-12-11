@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import {readFile,readdir} from "node:fs/promises"
-import {join} from "node:path"
+import {join,posix} from "node:path"
+import {parse} from "@babel/parser"
 import {configurationSqlBoundary, projectClientSql$} from "../../tooling/configuration-sql-boundary.mjs"
 
 async function checkClientSqlBoundary$() {
@@ -55,10 +56,83 @@ assert.equal(runtime.transform('export const v = {query_text$: "select 1"}', "vi
 console.log("PASS the application and configurator keep their separate SQL source boundaries")
 
 // Terser renames dollar properties. A quoted operand of "in" would keep its source spelling.
+// Also guard the runtime -> configurator dependency boundary so runtime bundles never import configurator modules.
+function isConfiguratorSpecifier$(filePath$, specifier$) {
+    if (typeof specifier$ !== "string") return false
+    if (specifier$.startsWith("src/platform/configurator/")) return true
+    if (!specifier$.startsWith(".")) return false
+    const resolved$ = posix.normalize(posix.join(posix.dirname(filePath$), specifier$))
+    return resolved$.startsWith("src/platform/configurator/")
+}
+
+function findRuntimeConfiguratorImports$(filePath$, text$) {
+    const ast$ = parse(text$, {sourceType: "module", plugins: ["typescript", "jsx"]})
+    const violations$ = []
+    const visit$ = node$ => {
+        if (!node$ || typeof node$ !== "object") return
+        if (node$.type === "ImportDeclaration") {
+            const typeOnly$ = node$.importKind === "type" ||
+                (node$.specifiers.length > 0 && node$.specifiers.every(s$ => s$.importKind === "type"))
+            if (!typeOnly$ && isConfiguratorSpecifier$(filePath$, node$.source?.value)) {
+                violations$.push(`import from ${JSON.stringify(node$.source.value)}`)
+            }
+            return
+        }
+        if ((node$.type === "ExportNamedDeclaration" || node$.type === "ExportAllDeclaration") && node$.source) {
+            const typeOnly$ = node$.exportKind === "type" ||
+                (node$.type === "ExportNamedDeclaration" && node$.specifiers.length > 0 && node$.specifiers.every(s$ => s$.exportKind === "type"))
+            if (!typeOnly$ && isConfiguratorSpecifier$(filePath$, node$.source.value)) {
+                violations$.push(`export from ${JSON.stringify(node$.source.value)}`)
+            }
+            return
+        }
+        if (node$.type === "ImportExpression" && node$.source?.type === "StringLiteral") {
+            if (isConfiguratorSpecifier$(filePath$, node$.source.value)) {
+                violations$.push(`dynamic import(${JSON.stringify(node$.source.value)})`)
+            }
+        }
+        if (node$.type === "CallExpression" && node$.callee?.type === "Import" && node$.arguments[0]?.type === "StringLiteral") {
+            if (isConfiguratorSpecifier$(filePath$, node$.arguments[0].value)) {
+                violations$.push(`dynamic import(${JSON.stringify(node$.arguments[0].value)})`)
+            }
+        }
+        for (const value$ of Object.values(node$)) {
+            if (Array.isArray(value$)) value$.forEach(visit$)
+            else if (value$ && typeof value$ === "object" && "type" in value$) visit$(value$)
+        }
+    }
+    visit$(ast$.program)
+    return violations$
+}
+
+assert.deepEqual(
+    findRuntimeConfiguratorImports$("src/platform/runtime/sample.ts", 'import type {Foo} from "src/platform/configurator/root-layout"\nimport {type Bar} from "../configurator/site-policy"'),
+    [],
+    "Type-only configurator imports remain permitted",
+)
+for (const [label$, snippet$] of [
+    ["multi-line import", 'import {\n  helper$\n} from "src/platform/configurator/site-policy"'],
+    ["relative import", 'import {helper$} from "../configurator/site-policy"'],
+    ["side-effect import", 'import "../configurator/site-policy"'],
+    ["re-export", 'export {helper$} from "../configurator/site-policy"'],
+    ["dynamic import", 'const mod = () => import("../configurator/site-policy")'],
+]) {
+    assert.ok(
+        findRuntimeConfiguratorImports$("src/platform/runtime/sample.ts", snippet$).length > 0,
+        `Runtime/configurator boundary guard must catch ${label$}`,
+    )
+}
+
 const platform = "src/platform"
 for (const file of await readdir(platform, {recursive: true, withFileTypes: true})) {
     if (!file.isFile() || !/\.tsx?$/.test(file.name)) continue
     const name = join(file.parentPath, file.name)
-    assert.doesNotMatch(await readFile(name, "utf8"), /["'][\w$]+\$["']\s+in\s+/, name)
+    const normalized$ = name.replaceAll("\\", "/")
+    const text = await readFile(name, "utf8")
+    assert.doesNotMatch(text, /["'][\w$]+\$["']\s+in\s+/, name)
+    if (/^src\/platform\/(runtime|metadata|query|ui)\//.test(normalized$)) {
+        const violations$ = findRuntimeConfiguratorImports$(normalized$, text)
+        assert.deepEqual(violations$, [], `${name} must not runtime-import src/platform/configurator/: ${violations$.join(", ")}`)
+    }
 }
-console.log("PASS platform uses minifier-safe property checks")
+console.log("PASS platform uses minifier-safe property checks and preserves runtime/configurator boundary")

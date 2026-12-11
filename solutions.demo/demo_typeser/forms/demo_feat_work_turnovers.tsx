@@ -1,13 +1,9 @@
-// auto imports here:
-/*<<MD*/
 import {attr_ref, attr_scalar, md_form, sys_bool, sys_include_in_interface, sys_timestamp} from "src/platform/metadata/metadata";
 import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "src/platform/types/types";
 import type {FForm, Sys_ui_event} from "src/platform/ui/contracts/types-ui";
 import type {Ref} from "src/platform/runtime/impl-ref";
 import {app_site, demo_feat_decimal, demo_feat_entry_kind, demo_feat_ledger_input, demo_feat_tariff, demo_feat_ui_date, demo_feat_work_entry, demo_subsystems, demo_warehouse, trigger} from "../md";
-/*MD>>*/
-// custom imports here:
-import {workFeature$} from "../work-features";
+import {workFeature$} from "../shared-ui/work-features";
 
 // auto code here:
 /*<<MD*/

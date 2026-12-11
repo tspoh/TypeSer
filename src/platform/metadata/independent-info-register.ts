@@ -1,9 +1,23 @@
 import {standardAttributeIds} from "src/platform/core/constants";
 import {valuesIncludingInherited} from "src/platform/core/helpers";
 import {
-    attr_memory, attr_ref, attr_ref_union, attr_scalar, attr_scalar_ref_union, attr_standard, md_temporal, sys_info_register_periodicity,
+    attr_memory, attr_ref, attr_ref_union, attr_scalar, attr_scalar_ref_union, attr_standard, md_catalog, md_characteristic_type_plan, md_document, md_persistent, md_ref_union, md_scalar_ref_union, md_temporal, sys_info_register_periodicity,
     isSharedScalar$, md_blob, md_memory_object, md_independent_info_register, sys_info_register_field_kind, type attr_field, type Md_root,
 } from "src/platform/metadata/metadata";
+
+function isMasterReferenceTarget$(type$: Md_root | null | undefined): boolean {
+    return !!type$ && (type$ === md_persistent ||
+        [md_catalog, md_document, md_characteristic_type_plan].some(base$ => type$ === base$ || type$.prototype instanceof base$))
+}
+
+export function isMasterDimensionEligible$(field$: attr_field): boolean {
+    if (field$ instanceof attr_ref) return isMasterReferenceTarget$(field$.value_type$)
+    if ((field$ instanceof attr_ref_union && field$.value_type$?.prototype instanceof md_ref_union) ||
+        (field$ instanceof attr_scalar_ref_union && field$.value_type$?.prototype instanceof md_scalar_ref_union)) {
+        return (((field$.value_type$ as typeof md_ref_union).types_$ ?? []) as readonly Md_root[]).some(isMasterReferenceTarget$)
+    }
+    return false
+}
 
 export function independentRegisterPeriodicity$(type$: typeof md_independent_info_register) {
     const value$ = type$.periodicity$
@@ -39,6 +53,9 @@ export function independentInfoRegisterFieldError$(field$: attr_field): string |
     if (kind$ !== sys_info_register_field_kind.attribute$ &&
         kind$ !== sys_info_register_field_kind.dimension$ &&
         kind$ !== sys_info_register_field_kind.resource$) return "Invalid information register field kind"
+    if (field$.master$ === true && (kind$ !== sys_info_register_field_kind.dimension$ || !isMasterDimensionEligible$(field$))) {
+        return "Master flag is allowed only on reference dimensions of an independent information register"
+    }
 }
 
 export function validateIndependentInfoRegister$(type$: Md_root, fields$ = valuesIncludingInherited(type$.fields_$ ?? {}), allowEmptyDraft$ = false): void {

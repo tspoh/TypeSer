@@ -32,9 +32,11 @@ async function checkAssetImports() {
 
     for (const sourceFilePath of sourceFiles) {
         const sourceText = await readFile(sourceFilePath, "utf8")
+        const isDeclaration = /\.d\.[cm]?ts$/i.test(sourceFilePath)
+        const typescriptPlugin = isDeclaration ? ["typescript", {dts: true}] : "typescript"
         const sourceFile = parse(sourceText, {
             sourceType: "module",
-            plugins: sourceFilePath.endsWith("x") ? ["typescript", "jsx"] : ["typescript"],
+            plugins: sourceFilePath.endsWith("x") ? [typescriptPlugin, "jsx"] : [typescriptPlugin],
         })
 
         for (const statement of sourceFile.program.body) {

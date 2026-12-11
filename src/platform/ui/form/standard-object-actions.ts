@@ -5,7 +5,7 @@ import {parseShortcut$} from "src/platform/ui/common/shortcut"
 import {sys_ui_form_command, sys_ui_shortcut} from "src/platform/ui/model/ui-items"
 import {ui_enum_dialog_return_code, ui_enum_form_view_mode, ui_enum_form_window_open_lock_mode, ui_enum_question_dialog_mode} from "src/platform/ui/model/ui-enums"
 import {doQueryBox$} from "src/platform/ui/form/system-forms"
-import {md_catalog, type md_object_with_empty, type md_persistent, type Md_catalog} from "src/platform/metadata/metadata"
+import {md_catalog, md_document, type md_object_with_empty, type md_persistent, type Md_catalog, type Md_document} from "src/platform/metadata/metadata"
 import {ObjectCharacteristicValuesDraft$} from "src/platform/runtime/characteristic-object-runtime"
 import type {Sys_ui_form_parameters} from "src/platform/ui/model/ui-forms"
 
@@ -39,7 +39,8 @@ export async function withObjectCommandErrors$<Result>(owner$: unknown, action$:
 }
 
 export function persistentEditorParameters$(object$: md_persistent, owner$: unknown) {
-    const characteristics$ = object$ instanceof md_catalog && !objectIsFolder$(object$) && (object$.metadata_$ as Md_catalog).characteristic_columns$
+    const characteristics$ = (object$ instanceof md_catalog && !objectIsFolder$(object$) || object$ instanceof md_document) &&
+        (object$.metadata_$ as Md_catalog | Md_document).characteristic_columns$
         ? new ObjectCharacteristicValuesDraft$(object$) : undefined
     return {
         main$: object$, owner$, window_opening_mode$: ui_enum_form_window_open_lock_mode.lock_owner$, view_mode$: ui_enum_form_view_mode.floating$,

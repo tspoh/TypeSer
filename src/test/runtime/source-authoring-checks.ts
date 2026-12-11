@@ -2,6 +2,7 @@
 export function checkSourceAuthoring$(api$: {
     preserveClassExtensions$: (old$: string, generated$: string) => string,
     normalizeManagedImports$: (source$: string, imports$: string, file$: string, blockIndex$?: number, previous$?: string, preservePreviousSideEffects$?: boolean) => string,
+    normalizeFormImports$: (source$: string, imports$: string, file$: string, obsolete$?: string) => string,
     replaceSourceBlocks$: (source$: string, blocks$: readonly string[]) => string,
     completeSourceIdentities$: (sources$: ReadonlyMap<string, string>) => Map<string, string>,
     sourceReferences$: (source$: string) => ReadonlySet<string>,
@@ -13,7 +14,7 @@ export function checkSourceAuthoring$(api$: {
     replaceSourceFunction$: (source$: string, name$: string, replacement$: string) => string,
     dynamicViewFieldsSource$: (source$: string, fields$: readonly {field$: string, source_field$?: string}[]) => string,
     validateSourceSyntax$: (source$: string) => void,
-    projectSiteFormImports$: (source$: string, file$: string, mainFile$: string, siteModule$: string, siteClasses$: readonly string[], generatedImports$: string) => {source$: string, imports$: string},
+    projectSiteFormImports$: (source$: string, file$: string, mainFile$: string, siteModule$: string, siteClasses$: readonly string[], forms$: [], omitted$: ReadonlySet<string>) => {source$: string, imports$: string, obsoleteImports$: string},
 }) {
     const results$: string[] = []
     const assert$ = (value$: unknown, label$: string) => { if (!value$) throw new Error(label$); results$.push(label$) }
@@ -130,14 +131,14 @@ export function checkSourceAuthoring$(api$: {
     const fakeMarkers$ = `const message$ = "/*<<MD*/ fixture_entity /*MD>>*/";
         const query$ = \`select '/*<<MD*/', '/*MD>>*/'\`;
         function FormJSX() {return <div title="/*<<MD*/ fixture_entity /*MD>>*/">/*&lt;&lt;MD*/ fixture_entity /*MD&gt;&gt;*/</div>}`
-    const marked$ = fakeMarkers$ + '\n/*<<MD*/\r\nimport {model} from "src/test/fixtures/source/md";\r\n/*MD>>*/\n/*<<MD*/\nconst value$ = model;\n/*MD>>*/'
-    assert$(api$.sourceMdBlockContents$(marked$, 2)[0] === 'import {model} from "src/test/fixtures/source/md";', "MD regions come from AST comments with CRLF preserved outside content")
-    assert$(api$.sourceOutsideMdBlocks$(marked$) === fakeMarkers$ + '\n\n', "Message, SQL and JSX marker text never delimits managed source")
-    assert$(api$.replaceSourceBlocks$(marked$, ['', 'const value$ = 1;']).startsWith(fakeMarkers$), "Block replacement retains literal marker text verbatim")
+    const marked$ = fakeMarkers$ + '\n/*<<MD*/\r\nconst value$ = 1;\r\n/*MD>>*/'
+    assert$(api$.sourceMdBlockContents$(marked$, 1)[0] === "const value$ = 1;", "MD regions come from AST comments with CRLF preserved outside content")
+    assert$(api$.sourceOutsideMdBlocks$(marked$) === fakeMarkers$ + '\n', "Message, SQL and JSX marker text never delimits managed source")
+    assert$(api$.replaceSourceBlocks$(marked$, ['const value$ = 2;']).startsWith(fakeMarkers$), "Block replacement retains literal marker text verbatim")
     reject$(() => api$.replaceSourceBlocks$('/*<<MD*//*<<MD*//*MD>>*//*MD>>*/', ['', '']), "Nested managed comments fail before writing")
     reject$(() => api$.sourceMdBlockContents$('/*MD>>*/'), "Unmatched managed end fails before writing")
     reject$(() => api$.sourceMdBlockContents$('/*<<MD*/'), "Unmatched managed start fails before writing")
-    reject$(() => api$.sourceMdBlockContents$(fakeMarkers$, 2), "Marker-looking literals do not supply missing form blocks")
+    reject$(() => api$.sourceMdBlockContents$(fakeMarkers$, 1), "Marker-looking literals do not supply a missing form block")
     const initializer$ = 'function view$(): object { const pattern$ = /[}]/; const value$ = `value: ${(() => ({nested: "}"}))()}`; return {value$, pattern$} }'
     const surrounding$ = '// function view$() { fake }\nconst text$ = "function view$() { fake }";\n' +
         'function helper$() {function view$() {return "nested"} return view$()}\n'
@@ -153,12 +154,10 @@ export function checkSourceAuthoring$(api$: {
     assert$((rewrittenFields$.match(/keyNames\$\.name\$/g) ?? []).length === 2 && rewrittenFields$.includes('title$: "field$: first$"'), "Each source-field occurrence changes while message text remains intact")
     reject$(() => api$.dynamicViewFieldsSource$('[{field$: {title$: "field$: first$"}}]', [{field$: 'first$'}]), "Literal field text cannot satisfy a missing result-field property")
     reject$(() => api$.dynamicViewFieldsSource$('[{field$: {field$: "other$"}}]', [{field$: 'first$'}]), "Mismatched serialized field identity fails")
-    const siteSource$ = `/*<<MD*/
-        import {app_site, fixture_form_request as request$, fixture_entity} from "src/site_configuration/md";
+    const siteSource$ = `import {app_site, fixture_form_request as request$, fixture_entity} from "src/site_configuration/md";
         import {md_form} from "src/platform/metadata/metadata";
         import type {FForm} from "src/platform/ui/contracts/types-ui";
         import {sys_ui_f_button} from "src/platform/ui/model/ui-items";
-        /*MD>>*/
         import {doQueryBox$} from "src/platform/ui/form/system-forms";
         /*<<MD*/class fixture_form extends md_form {static spec_$ = {sites$: [app_site.fixture_site$]}}/*MD>>*/
         function FormJSX(form: FForm<typeof fixture_form>) {
@@ -166,9 +165,9 @@ export function checkSourceAuthoring$(api$: {
             return doQueryBox$("Return started. The fixture_entity must confirm physical receipt.", request$);
         }`
     const project$ = (source$: string, classes$: readonly string[] = ["fixture_form_request", "fixture_form_result", "site_configuration"]) => {
-        const imports$ = api$.projectSiteFormImports$(source$, "src/site_configuration/forms/fixture_form.tsx", "src/site_configuration/md.tsx", "../md", classes$, 'import {md_form} from "src/platform/metadata/metadata";')
-        return api$.normalizeManagedImports$(api$.replaceSourceBlocks$(imports$.source$, [imports$.imports$, "class fixture_form extends md_form {static spec_$ = {}}"]),
-            imports$.imports$, "src/site_configuration/sites/fixture_site$/forms/fixture_form.tsx", 0, imports$.source$, false)
+        const imports$ = api$.projectSiteFormImports$(source$, "src/site_configuration/forms/fixture_form.tsx", "src/site_configuration/md.tsx", "../md", classes$, [], new Set(["app_site", "fixture_entity"]))
+        return api$.normalizeFormImports$(api$.replaceSourceBlocks$(imports$.source$, ["class fixture_form extends md_form {static spec_$ = {}}"]),
+            imports$.imports$, "src/site_configuration/sites/fixture_site$/forms/fixture_form.tsx", imports$.obsoleteImports$)
     }
     const siteResult$ = project$(siteSource$)
     assert$(siteResult$.includes("fixture_form_request, fixture_form_result, site_configuration") && siteResult$.includes('from "../md"'), "Form imports every selected site class, including unused ones")
@@ -216,80 +215,83 @@ export function checkSourceAuthoring$(api$: {
     assert$(form$.includes("custom$: 7") && form$.includes("owner$: newOwner") && !form$.includes("oldOwner"), "Preserve form static extension with current owner/render")
     reject$(() => api$.preserveClassExtensions$(oldForm$.replace("() => ({owner$: oldOwner, render_form_$: OldJSX, custom$: 7})", "opaqueHook"), newForm$), "Opaque form hook fails before write")
     const required$ = `import {model} from "src/test/fixtures/source/md"; import type {Ref} from "src/platform/runtime/impl-ref";`
-    const source$ = `/*<<MD*/${required$}/*MD>>*/
-        import type {model} from "../md";
+    const formFile$ = "src/test/fixtures/source/forms/form.tsx"
+    const source$ = `import type {model} from "../md";
         import {Ref, untouched} from "src/platform/runtime/impl-ref";
         import "./side-effect";
-        /*<<MD*/const x: Ref<model> = model.first$;/*MD>>*/
+        import {model} from "../md";
+        /*<<MD*/class Form {x: Ref<model> = model.first$}/*MD>>*/
         function FormJSX() { return "custom" }`
-    const normalized$ = api$.normalizeManagedImports$(source$, required$, "src/test/fixtures/source/forms/form.tsx")
-    assert$((normalized$.match(/import.*\{model\}/g) ?? []).length === 1, "One owner for metadata value import")
-    assert$(normalized$.includes("import {Ref}") && !normalized$.includes("import type {Ref}"), "Manual value use promotes generated type import")
-    assert$(normalized$.includes("import {untouched}") && normalized$.includes('import "./side-effect"'), "Split mixed manual import; preserve unrelated side effect")
-    assert$(normalized$.includes('function FormJSX() { return "custom" }'), "Preserve custom source verbatim")
-    assert$(api$.normalizeManagedImports$(normalized$, required$, "src/test/fixtures/source/forms/form.tsx") === normalized$, "Import normalization is idempotent")
-    const helperSource$ = source$.replace("import {Ref, untouched}", "import {Ref, getRef$, untouched}")
-        .replace("const x: Ref<model> = model.first$", "const x: Ref<model> = getRef$(model.first$)")
-    const helperMoved$ = api$.normalizeManagedImports$(helperSource$, required$ + 'import {getRef$} from "src/platform/runtime/impl-ref";', "src/test/fixtures/source/forms/form.tsx")
-    const helperRegenerated$ = api$.replaceSourceBlocks$(helperMoved$, [required$, "const x: Ref<model> = getRef$(model.first$);"])
-    assert$(api$.normalizeManagedImports$(helperRegenerated$, required$, "src/test/fixtures/source/forms/form.tsx", 0, helperMoved$).includes("getRef$}"), "Next Save to TS retains used helper moved into auto imports")
-    const customUsed$ = source$.replace('return "custom"', 'return untouched()')
-    assert$(api$.normalizeManagedImports$(customUsed$, required$, "src/test/fixtures/source/forms/form.tsx").includes('import {untouched} from'), "Used unrelated custom binding remains in custom imports")
-    const autoEffects$ = source$.replace('/*<<MD*/' + required$, '/*<<MD*/import "./before"; ' + required$ + ' import "./after";')
-    const effectsResult$ = api$.normalizeManagedImports$(autoEffects$, required$, "src/test/fixtures/source/forms/form.tsx")
-    assert$(effectsResult$.indexOf('import "./before"') < effectsResult$.indexOf('import {model}') && effectsResult$.indexOf('import "./after"') > effectsResult$.indexOf('import {model}'), "Managed side-effect imports retain evaluation order")
-    const roundTripEffects$ = `/*<<MD*/import "./before"; import {model} from "src/test/fixtures/source/md"; import "./after";/*MD>>*/
-        /*<<MD*/console.log(model);/*MD>>*/`
-    const effectsImports$ = 'import {model} from "src/test/fixtures/source/md";'
-    const regeneratedEffects$ = api$.normalizeManagedImports$(api$.replaceSourceBlocks$(roundTripEffects$, [effectsImports$, "console.log(model);"]), effectsImports$, "src/test/fixtures/source/forms/form.tsx", 0, roundTripEffects$)
-    assert$(regeneratedEffects$.indexOf('import "./before"') < regeneratedEffects$.indexOf('import {model}') && regeneratedEffects$.indexOf('import "./after"') > regeneratedEffects$.indexOf('import {model}'), "Replace then normalize preserves both previous auto-block side effects and order")
-    const twiceEffects$ = api$.normalizeManagedImports$(api$.replaceSourceBlocks$(regeneratedEffects$, [effectsImports$, "console.log(model);"]), effectsImports$, "src/test/fixtures/source/forms/form.tsx", 0, regeneratedEffects$)
-    assert$(twiceEffects$ === regeneratedEffects$ && (twiceEffects$.match(/import "\.\/before"/g) ?? []).length === 1, "Repeated Save to TS keeps bare imports once, without drift")
-    const assetImports$ = `import "./before.css";
-        import query$ from './query.sql?raw';
-        import styles$, {panel as panel$} from "./form.module.css";
-        import * as rawNamespace$ from "./notes.txt?raw";
-        import "./after.css";`
-    const customAssets$ = `import {default as customSql$} from "./custom.sql?raw";
-        import "./custom.css";
-        function FormJSX() { return <div className={styles$.panel}>{[query$, panel$, rawNamespace$.default, customSql$]}</div> }`
-    const assetSource$ = `/*<<MD*/${assetImports$}/*MD>>*/\n/*<<MD*/const value$ = 1;/*MD>>*/\n${customAssets$}`
-    const assetResult$ = api$.normalizeManagedImports$(api$.replaceSourceBlocks$(assetSource$, ['', 'const value$ = 2;']), '', 'src/test/fixtures/source/forms/assets.tsx', 0, assetSource$)
-    assert$(JSON.stringify(api$.sourceModulePaths$(assetResult$)) === JSON.stringify(['./before.css', './query.sql?raw', './form.module.css', './form.module.css', './notes.txt?raw', './after.css', './custom.sql?raw', './custom.css']), "AST retains raw query suffixes and CSS module/side-effect evaluation order")
-    assert$(assetResult$.includes('import query$ from "./query.sql?raw"') && assetResult$.includes('panel as panel$') && assetResult$.includes('import * as rawNamespace$'), "Raw/default/namespace and CSS named aliases survive regeneration")
-    assert$(assetResult$.endsWith(customAssets$), "Custom raw/CSS imports and JSX remain verbatim")
-    assert$(api$.normalizeManagedImports$(api$.replaceSourceBlocks$(assetResult$, ['', 'const value$ = 2;']), '', 'src/test/fixtures/source/forms/assets.tsx', 0, assetResult$) === assetResult$, "Raw and CSS import round trip is idempotent")
-    const projectedEffects$ = api$.normalizeManagedImports$(api$.replaceSourceBlocks$(roundTripEffects$, [effectsImports$, "console.log(model);"]), effectsImports$, "src/test/fixtures/source/sites/member/form.tsx", 0, roundTripEffects$, false)
-    assert$(!projectedEffects$.includes('import "./before"') && !projectedEffects$.includes('import "./after"'), "Site projection does not copy previous source-only bare imports")
-    reject$(() => api$.normalizeManagedImports$(source$.replace('/*<<MD*/' + required$, '/*<<MD*/').replace('import type {model}', 'import "./barrier"; import {model}'), required$, "src/test/fixtures/source/forms/form.tsx"), "Unsafe move across side-effect import fails before write")
-    reject$(() => api$.normalizeManagedImports$(source$.replace('from "../md"', 'from "src/wrong/md"'), required$, "src/test/fixtures/source/forms/form.tsx"), "Wrong-module metadata binding fails")
-    reject$(() => api$.normalizeManagedImports$(source$.replace('{model} from "../md"', '{other as model} from "../md"'), required$, "src/test/fixtures/source/forms/form.tsx"), "Wrong export alias fails")
-    const wrapperRequired$ = `import {attr_list_wrapper, attr_table_wrapper, attr_tree_wrapper} from "src/platform/metadata/tree-wrappers";
-        import type {attr_type_list_wrapper} from "src/platform/metadata/tree-wrappers";
-        import {md_catalog} from "src/platform/metadata/metadata";`
-    const consumerWrapperSource$ = `/*<<MD*/import {md_catalog} from "typeser";
-        import type {attr_table_wrapper, attr_type_list_wrapper} from "typeser/types";/*MD>>*/
-        import type {attr_list_wrapper} from "typeser/types";
-        /*<<MD*/export class sample extends md_catalog {
-            declare lines$: attr_table_wrapper<object>;
-            declare tree$: attr_tree_wrapper<object>;
-            declare refs$: attr_list_wrapper<typeof md_catalog>;
-            declare static readonly types$: attr_type_list_wrapper<typeof md_catalog>;
-        }/*MD>>*/`
-    const normalizedWrappers$ = api$.normalizeManagedImports$(
-        api$.replaceSourceBlocks$(consumerWrapperSource$, [wrapperRequired$, api$.sourceMdBlockContents$(consumerWrapperSource$, 2)[1]]),
-        wrapperRequired$, "src/test/fixtures/source/md.tsx", 0, consumerWrapperSource$,
-    )
-    assert$(normalizedWrappers$.includes('import {attr_list_wrapper, attr_table_wrapper, attr_tree_wrapper} from "typeser/tree-wrappers";') &&
-        normalizedWrappers$.includes('import type {attr_type_list_wrapper} from "typeser/tree-wrappers";') &&
-        !normalizedWrappers$.includes('src/platform/metadata/tree-wrappers') &&
-        !normalizedWrappers$.includes('from "typeser/types"'),
-        "Consumer package mode normalizes tree-wrappers imports to typeser/tree-wrappers and reconciles type-only typeser/types aliases")
-    reject$(() => api$.normalizeManagedImports$(
-        consumerWrapperSource$.replace('import type {attr_list_wrapper} from "typeser/types";', 'import {attr_list_wrapper} from "typeser/types";'),
-        wrapperRequired$, "src/test/fixtures/source/md.tsx", 0, consumerWrapperSource$,
-    ), "Value import of tree wrapper from typeser/types is rejected")
-    assert$(api$.replaceSourceBlocks$(source$, [required$, "changed"]).includes("/*<<MD*/\nchanged\n/*MD>>*/"), "Replace exact managed regions")
+    const normalize$ = (source$: string, requiredImports$ = required$, old$ = "") => api$.normalizeFormImports$(source$, requiredImports$, formFile$, old$)
+    const normalized$ = normalize$(source$)
+    assert$((normalized$.match(/import.*\{model\}/g) ?? []).length === 1, "A duplicate type binding yields to the existing value binding")
+    assert$(normalized$.includes('import {Ref, untouched}') && normalized$.includes('function FormJSX() { return "custom" }'), "Preserve mixed authored imports and JSX verbatim")
+    assert$(normalized$.indexOf('import "./side-effect"') < normalized$.indexOf('import {model}'), "Deduplication preserves the value import's evaluation position")
+    assert$(normalize$(normalized$) === normalized$, "Form import normalization is byte-stable")
+    reject$(() => normalize$(source$.replace('import {model} from "../md"', 'import {model} from "./other"')), "Wrong-module metadata binding fails")
+    reject$(() => normalize$(source$.replace('import {model}', 'import {other as model}')), "Wrong export bound to a managed local fails")
+    const modelImport$ = 'import {model} from "../md";'
+    const customAlias$ = 'import {read as model} from "./helpers";\n/*<<MD*/class Form {}/*MD>>*/\nexport function view() { return model() }'
+    assert$(normalize$(customAlias$, modelImport$) === customAlias$, "A site class cannot claim an authored import alias used by the renderer")
+    for (const local$ of ["const model = 1;", "type model = string;", "export interface model {}"]) {
+        const localSource$ = '/*<<MD*/class Form {}/*MD>>*/\n' + local$
+        assert$(normalize$(localSource$, modelImport$) === localSource$, "An optional site class preserves the authored declaration " + local$)
+    }
+    reject$(() => normalize$('/*<<MD*//*MD>>*/' + source$), "Reject the retired import-block layout")
+    reject$(() => normalize$(source$.replace('/*<<MD*/class', '/*<<MD*/import "./inside"; class')), "A form import inside the metadata block fails before writing")
+    reject$(() => normalize$(source$ + '\nimport "./late";'), "A second import section below the form fails before writing")
+    const lateExport$ = 'import "./setup";\n/*<<MD*/class Form { get() { return model } }/*MD>>*/\nexport {other} from "../md";'
+    assert$(normalize$(lateExport$, modelImport$) === lateExport$.replace('/*<<MD*/', modelImport$ + '\n/*<<MD*/'), "A re-export below the form keeps generated imports in the header")
+
+    const mixed$ = `// license
+import './first.css';
+import type {model, /* keep */ Helper} from "../md";
+import {type Model as Other, unused} from "./helpers";
+import './last.css';
+/*<<MD*/class Form { run(x: Helper) { return model.make(x) } }/*MD>>*/`
+    const promoted$ = normalize$(mixed$)
+    assert$(promoted$.includes('import {model, /* keep */ type Helper} from "../md"') && promoted$.includes('import {type Model as Other, unused} from "./helpers"'), "Promote only the needed runtime binding in a commented type clause")
+    assert$(promoted$.indexOf("first.css") < promoted$.indexOf('from "../md"') && promoted$.indexOf("last.css") > promoted$.indexOf('from "../md"'), "Type promotion stays between the original side effects")
+    const withoutModel$ = normalize$(api$.replaceSourceBlocks$(promoted$, ["class Form { field!: Helper }"]), "", required$)
+    assert$(!withoutModel$.includes("{model") && withoutModel$.includes("/* keep */ type Helper") && withoutModel$.includes("Other, unused"), "Only a formerly managed import without surviving uses is retired")
+    assert$(normalize$(withoutModel$, "", required$) === withoutModel$, "Removing obsolete bindings is idempotent")
+    const laterValue$ = 'import {type model, type Label} from "../md";\nimport "./setup";\nimport {helper} from "../md";\n/*<<MD*/class Form { run() { return [helper, model] } }/*MD>>*/'
+    const later$ = normalize$(laterValue$, 'import {model} from "../md";')
+    assert$(later$.indexOf('import "./setup"') < later$.indexOf('import {helper, model}') && later$.includes('{type Label}'), "Promoting a type cannot move evaluation ahead of an intervening side effect")
+    const changedToken$ = 'import "./before";\nimport {oldToken} from "../md";\nimport "./after";\n/*<<MD*/class Form { get() {return model} }/*MD>>*/'
+    const reused$ = normalize$(changedToken$, 'import {model} from "../md";', 'import {oldToken} from "../md";')
+    assert$(reused$ === changedToken$.replace("{oldToken}", "{model}"), "A replacement token uses the original module evaluation position")
+    const defaultBinding$ = 'import {default as model} from "../md";\n/*<<MD*/class Form { run() { return model } }/*MD>>*/'
+    assert$(normalize$(defaultBinding$, 'import model from "../md";') === defaultBinding$, "A named default alias and a default import identify the same export")
+    reject$(() => normalize$(defaultBinding$, 'import * as model from "../md";'), "A namespace binding cannot satisfy a default import")
+    const withAttributes$ = 'import {} from "./setup";\nimport model from "../data.json" with {type: "json"};\n/*<<MD*/class Form { run() { return model } }/*MD>>*/'
+    assert$(normalize$(withAttributes$, 'import model from "../data.json";') === withAttributes$, "An empty import clause and authored import attributes retain their source and position")
+
+    const assets$ = `import "./before.css";
+import query$ from './query.sql?raw';
+import styles$, {panel as panel$} from "./form.module.css";
+import * as rawNamespace$ from "./notes.txt?raw";
+import "./after.css";
+import {default as customSql$} from "./custom.sql?raw";
+import "./custom.css";`
+    const assetSource$ = assets$ + '\n/*<<MD*/class Form {}/*MD>>*/\nfunction FormJSX() { return <div className={styles$.panel}>{[query$, panel$, rawNamespace$.default, customSql$]}</div> }'
+    const regenerated$ = normalize$(api$.replaceSourceBlocks$(assetSource$, ["class Form { value = 2 }"]), "")
+    assert$(regenerated$.startsWith(assets$) && regenerated$.endsWith(assetSource$.slice(assetSource$.indexOf("function FormJSX"))), "Raw, default, namespace, aliased, bare and CSS imports survive regeneration verbatim")
+    assert$(normalize$(regenerated$, "") === regenerated$, "Repeated form saves preserve asset order and bytes")
+
+    // Canonical md.tsx also contains server-only imports in its metadata block.
+    const main$ = '/*<<MD*/import "./server-only"; class Model {}/*MD>>*/\nimport "./outside";'
+    const replaced$ = api$.replaceSourceBlocks$(main$, ["class Model {}"])
+    assert$(api$.normalizeManagedImports$(replaced$, "", "src/test/fixtures/source/md.tsx", 0, main$).includes("./server-only"), "Canonical model saves retain their managed side effects")
+    const siteModel$ = api$.normalizeManagedImports$(replaced$, "", "src/test/fixtures/source/sites/member/md.tsx", 0, main$, false)
+    assert$(!siteModel$.includes("./server-only") && siteModel$.includes("./outside"), "Source-only md.tsx imports stay outside the site's model")
+
+    const wrapperRequired$ = 'import {attr_table_wrapper, attr_tree_wrapper} from "src/platform/metadata/tree-wrappers";'
+    const wrapperSource$ = 'import type {attr_table_wrapper, attr_type_list_wrapper} from "typeser/types";\n/*<<MD*/class Form { run() { return attr_table_wrapper } }/*MD>>*/'
+    const wrappers$ = normalize$(wrapperSource$, wrapperRequired$)
+    assert$(wrappers$.includes('import {attr_table_wrapper, attr_tree_wrapper} from "typeser/tree-wrappers";') &&
+        wrappers$.includes('import type {attr_type_list_wrapper} from "typeser/types";'), "A wrapper that becomes a value uses its runtime package export; other types stay in place")
+    reject$(() => normalize$(wrapperSource$.replace("import type", "import"), wrapperRequired$), "Reject a runtime wrapper from the type-only re-export")
     const descriptor$ = (name$: string, code$: number, fieldCode$ = 0) => `export class ${name$} extends md_memory_object {
         static spec_$ = {staticFieldValues$: () => ({code$: ${code$}}), instanceFields$: () => ({field$: {role: attr_scalar, type: sys_integer, code$: ${fieldCode$}}})}
     }`

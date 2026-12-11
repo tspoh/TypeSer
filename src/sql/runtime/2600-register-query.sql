@@ -849,7 +849,7 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
--- Verified RLS projection state for fast runtime eligibility checks (B1P1-05).
+-- Verified RLS projection state for fast runtime eligibility checks.
 -- Every runtime check re-verifies live pg_class RLS/FORCE flags on both relations,
 -- live pg_policy digests on both relations, and live pg_proc volatility of all
 -- policy dependencies, falling back automatically to full inspection on any mismatch.
@@ -1112,10 +1112,10 @@ GRANT EXECUTE ON PROCEDURE a_call_conf_publish_balance_policies(), a_refresh_bal
 --   2. Stage 2 (recorder boundaries, single-timestamp batches, or boundaries saturated
 --      at in_at where both sides >= 257) runs a bounded Index Only Scan race up to 4097
 --      rows, estimates saturated side lengths across all three index coordinates
---      (period$, recorder$, rn$) — including one bounded jump beyond a single saturated
---      document/timestamp when earlier/later history exists — and compares
+--      (period$, recorder$, rn$) â€” including one bounded jump beyond a single saturated
+--      document/timestamp when earlier/later history exists â€” and compares
 --      (estimated visible totals + tail) vs forward work with strictly bounded cost
---      and full RLS isolation (W2R-16, W2R-17, W2R-20, W2R-24).
+--      and full RLS isolation.
 DROP FUNCTION IF EXISTS a_register_balance_prefer_tail(oid, oid, timestamp without time zone) CASCADE;
 DROP FUNCTION IF EXISTS a_register_balance_prefer_tail(oid, oid, timestamp without time zone, uuid, boolean) CASCADE;
 CREATE FUNCTION a_register_balance_prefer_tail(
@@ -1181,7 +1181,7 @@ DECLARE
     v_est_fwd numeric;
     v_est_tail numeric;
     v_hex text;
-    -- Totals cost estimation state (W2R-24, W2R-26)
+    -- Totals cost estimation state
     v_tot_budget numeric;
     v_tot_limit integer;
     v_est_tot numeric;
@@ -1198,6 +1198,8 @@ DECLARE
     v_b_min_d2 text;
     v_b_edge_d2 text;
     v_b_max_d2 text;
+    -- A zero digit marks end of text. Each Unicode code point uses the next digit.
+    v_text_radix CONSTANT numeric := 1114113;
     v_b_min_num numeric;
     v_b_edge_num numeric;
     v_b_max_num numeric;
@@ -1348,7 +1350,7 @@ BEGIN
     END IF;
 
     -- Stage 2 (forward): Bounded index-only probe up to 4097 rows, plus at most one jump beyond
-    -- a single saturated document or timestamp when earlier visible history exists (W2R-24).
+    -- a single saturated document or timestamp when earlier visible history exists.
     v_probe_cond := v_fwd_cond;
     v_probe_at := in_at;
     v_probe_rec := in_recorder;
@@ -1596,7 +1598,7 @@ BEGIN
     END LOOP;
 
     -- Stage 3: Account for caller-visible totals scan cost (estimated totals + tail < forward)
-    -- with strictly bounded O(1) probes over $balance (W2R-24, W2R-26).
+    -- with strictly bounded O(1) probes over $balance.
     -- Keep budget arithmetic in numeric and narrow to integer ONLY after capping at 4097.
     IF v_est_tail >= v_est_fwd THEN
         RETURN false;
@@ -1727,9 +1729,9 @@ BEGIN
             ELSE
                 v_b_min_num := 0; v_b_edge_num := 0; v_b_max_num := 0;
                 FOR v_ci IN 1..8 LOOP
-                    v_b_min_num := v_b_min_num * 95 + CASE WHEN v_ci <= length(v_s_min) THEN greatest(least(ascii(substr(v_s_min, v_ci, 1)) - 32, 94), 0) ELSE 0 END;
-                    v_b_edge_num := v_b_edge_num * 95 + CASE WHEN v_ci <= length(v_s_edge) THEN greatest(least(ascii(substr(v_s_edge, v_ci, 1)) - 32, 94), 0) ELSE 0 END;
-                    v_b_max_num := v_b_max_num * 95 + CASE WHEN v_ci <= length(v_s_max) THEN greatest(least(ascii(substr(v_s_max, v_ci, 1)) - 32, 94), 0) ELSE 0 END;
+                    v_b_min_num := v_b_min_num * v_text_radix + CASE WHEN v_ci <= length(v_s_min) THEN ascii(substr(v_s_min, v_ci, 1)) + 1 ELSE 0 END;
+                    v_b_edge_num := v_b_edge_num * v_text_radix + CASE WHEN v_ci <= length(v_s_edge) THEN ascii(substr(v_s_edge, v_ci, 1)) + 1 ELSE 0 END;
+                    v_b_max_num := v_b_max_num * v_text_radix + CASE WHEN v_ci <= length(v_s_max) THEN ascii(substr(v_s_max, v_ci, 1)) + 1 ELSE 0 END;
                 END LOOP;
             END IF;
         END IF;
@@ -1741,7 +1743,7 @@ BEGIN
             );
         END IF;
     ELSIF v_b_min_d1 IS NOT NULL AND v_b_edge_d1 = v_b_min_d1 AND cardinality(v_pk_cols) >= 2 THEN
-        -- All 4097 rows stayed inside one leading dim1 (e.g. first warehouse on bt_compare_stock$balance):
+        -- All 4097 rows stayed inside one leading dim1:
         -- estimate dim2 density inside that dim1, then count distinct dim1 values via bounded skip-scan.
         v_est_d1_rows := 4097.0;
         EXECUTE format(
@@ -1794,9 +1796,9 @@ BEGIN
                 ELSE
                     v_b_min_num := 0; v_b_edge_num := 0; v_b_max_num := 0;
                     FOR v_ci IN 1..8 LOOP
-                        v_b_min_num := v_b_min_num * 95 + CASE WHEN v_ci <= length(v_s_min) THEN greatest(least(ascii(substr(v_s_min, v_ci, 1)) - 32, 94), 0) ELSE 0 END;
-                        v_b_edge_num := v_b_edge_num * 95 + CASE WHEN v_ci <= length(v_s_edge) THEN greatest(least(ascii(substr(v_s_edge, v_ci, 1)) - 32, 94), 0) ELSE 0 END;
-                        v_b_max_num := v_b_max_num * 95 + CASE WHEN v_ci <= length(v_s_max) THEN greatest(least(ascii(substr(v_s_max, v_ci, 1)) - 32, 94), 0) ELSE 0 END;
+                        v_b_min_num := v_b_min_num * v_text_radix + CASE WHEN v_ci <= length(v_s_min) THEN ascii(substr(v_s_min, v_ci, 1)) + 1 ELSE 0 END;
+                        v_b_edge_num := v_b_edge_num * v_text_radix + CASE WHEN v_ci <= length(v_s_edge) THEN ascii(substr(v_s_edge, v_ci, 1)) + 1 ELSE 0 END;
+                        v_b_max_num := v_b_max_num * v_text_radix + CASE WHEN v_ci <= length(v_s_max) THEN ascii(substr(v_s_max, v_ci, 1)) + 1 ELSE 0 END;
                     END LOOP;
                 END IF;
             END IF;

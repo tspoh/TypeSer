@@ -6,6 +6,7 @@ import {rootDiv} from "src/platform/auth/pre-helpers";
 import {uiElementExposed$} from "src/platform/ui/contracts/ui-exposure"
 import {matchesShortcut$, parseShortcut$} from "src/platform/ui/common/shortcut"
 import {menuButtons$, type MenuLevel$} from "src/platform/ui/common/menu-registration"
+import {mergeThemeClassNames$, useOverlayThemeScope$} from "src/platform/ui/common/overlay-theme-scope"
 
 type Close = Dispatch<SetStateAction<boolean>>
 const closeFns = new Set<Close>()
@@ -20,6 +21,7 @@ type Props = {point$?: {x: number; y: number}, children: ReactNode, elementRef$:
 
 export function DropDownPortal$({point$, children, elementRef$, returnFocusRef$, setClosed$, openSide$ = false, registered_menu_ref$, level$}: Props) {
     const menuRef = useRef<HTMLDivElement|null>(null)
+    const overlayThemeClass$ = useOverlayThemeScope$()
     useLayoutEffect(() => {
         if (!registered_menu_ref$) return
         registered_menu_ref$.current = menuRef.current
@@ -66,6 +68,7 @@ export function DropDownPortal$({point$, children, elementRef$, returnFocusRef$,
         document.addEventListener("pointerdown", closeOutside)
         const closeScrolled$ = (event$: Event) => {
             if (event$.target instanceof Node && (menuRef.current?.contains(event$.target) || level$.portal_host$?.current?.contains(event$.target))) return
+            if (!point$ && anchor$ && event$.target instanceof Element && !event$.target.contains(anchor$)) return
             setClosed$(true)
         }
         const closeResized$ = () => setClosed$(true)
@@ -87,7 +90,7 @@ export function DropDownPortal$({point$, children, elementRef$, returnFocusRef$,
             window.removeEventListener("resize", closeResized$)
             closeFns.delete(setClosed$)
         }
-    }, [elementRef$, setClosed$, level$])
+    }, [elementRef$, setClosed$, level$, point$])
 
     const navigate$ = (event: React.KeyboardEvent<HTMLDivElement>) => {
         if (event.defaultPrevented || event.repeat || event.nativeEvent.isComposing) return
@@ -133,5 +136,5 @@ export function DropDownPortal$({point$, children, elementRef$, returnFocusRef$,
         : {minWidth: width, ...(openBottom ? {top: bottom} : {bottom: window.innerHeight - top}), ...(openRight ? {left} : {right: window.innerWidth - right})}
     style.maxHeight = Math.max(32, (openBottom ? window.innerHeight - bottom : top) - 8)
     style.overflowY = "auto"
-    return createPortal(<div ref={menuRef} className={styles.dropdownMenu} style={style} role="menu" onKeyDown={navigate$} onPointerDown={event => event.stopPropagation()}>{children}</div>, level$.portal_host$?.current ?? rootDiv)
+    return createPortal(<div ref={menuRef} className={mergeThemeClassNames$(styles.dropdownMenu, overlayThemeClass$)} style={style} role="menu" onKeyDown={navigate$} onPointerDown={event => event.stopPropagation()}>{children}</div>, level$.portal_host$?.current ?? rootDiv)
 }

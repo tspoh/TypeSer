@@ -204,6 +204,46 @@ function isParentOf<R extends object>(parent: RowNode<R>, child: RowNode<R>): bo
     return false
 }
 
+type RowSortPlan<R extends object> = {
+    parent: RowNode<R>
+    sorted: RowNode<R>[]
+}
+
+function collectSortPlans<R extends object>(
+    parent: RowNode<R>,
+    compare: (left: Row<R>, right: Row<R>) => number,
+    withChildren: boolean,
+    plans: RowSortPlan<R>[],
+): void {
+    const nodes: RowNode<R>[] = []
+    for (let cursor = parent.firstChildRow_$; cursor; cursor = cursor.nextSiblingRow_$) nodes.push(cursor)
+    if (nodes.length > 1) {
+        const sorted = [...nodes].sort((left, right) => compare(left.publicRow_$!, right.publicRow_$!))
+        if (sorted.some((node, index) => node !== nodes[index])) {
+            plans.push({parent, sorted})
+        }
+    }
+    if (withChildren) {
+        for (const node of nodes) {
+            if (node.firstChildRow_$) collectSortPlans(node, compare, true, plans)
+        }
+    }
+}
+
+function applySortPlans<R extends object>(plans: readonly RowSortPlan<R>[]): void {
+    for (const {parent, sorted} of plans) {
+        parent.firstChildRow_$ = sorted[0]
+        parent.lastChildRow_$ = sorted[sorted.length - 1]
+        for (let index = 0; index < sorted.length; index++) {
+            const node = sorted[index]
+            if (index === 0) delete node.prevSiblingRow_$
+            else node.prevSiblingRow_$ = sorted[index - 1]
+            if (index === sorted.length - 1) delete node.nextSiblingRow_$
+            else node.nextSiblingRow_$ = sorted[index + 1]
+        }
+    }
+}
+
 export class Rows<R extends object> extends attr_field implements Iterable<Row<R>> {
     readonly #parentRow: RowNode<R>
 
@@ -371,6 +411,17 @@ export class Rows<R extends object> extends attr_field implements Iterable<Row<R
 
         if (moved) markRowsChanged(parentRow.rootRow_$)
         return moved
+    }
+
+    sort(compare: (left: Row<R>, right: Row<R>) => number, withChildren = true): boolean {
+        assertRowsEditable$(this.#parentRow.rootRow_$)
+        if (this.#parentRow.deleted_$) throw new Error("Cannot sort children of a deleted tree row")
+        const plans: RowSortPlan<R>[] = []
+        collectSortPlans(this.#parentRow, compare, withChildren, plans)
+        if (!plans.length) return false
+        applySortPlans(plans)
+        markRowsChanged(this.#parentRow.rootRow_$)
+        return true
     }
 
     indexOfNode(node: RowNode<R>): number {
@@ -637,6 +688,10 @@ export class Tree<R extends object> extends Rows<R> {
 
     get rVer(): number {
         return this.parentNode$.rootRow_$.versionRows_$
+    }
+
+    get editable_$(): boolean {
+        return !this.parentNode$.rootRow_$.canonical_value_guard_$?.()
     }
 
     getById(idOrRow: number | Row<R>): Row<R> | undefined {

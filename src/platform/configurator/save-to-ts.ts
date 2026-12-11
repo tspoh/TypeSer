@@ -14,9 +14,9 @@ import type {sys_ui_form_command} from "src/platform/ui/model/ui-items";
 import {autoDynamicViewGuid$, md_dynamic_view} from "src/platform/query/dynamic-view";
 import type {Md_object} from "src/platform/metadata/metadata";
 import {assertDynamicViewSettings$, projectDynamicViewSettings$} from "src/platform/query/dynamic-view-settings-context";
-import {preserveClassExtensions$, omittedClassReferences$, normalizeManagedImports$, relativeImportPath$, relocateSourceImports$, projectSiteFormImports$, projectedSourceReferences$, replaceSourceBlocks$, sourceReferences$, sourceMdBlockContents$, sourceOutsideMdBlocks$, replaceSourceFunction$, dynamicViewFieldsSource$, validateSourceSyntax$} from "src/platform/configurator/source-authoring";
+import {preserveClassExtensions$, omittedClassReferences$, normalizeManagedImports$, normalizeFormImports$, relativeImportPath$, relocateSourceImports$, projectSiteFormImports$, type SiteFormImportTarget$, projectedSourceReferences$, replaceSourceBlocks$, sourceReferences$, formMetadataSource$, sourceOutsideMdBlocks$, replaceSourceFunction$, dynamicViewFieldsSource$, validateSourceSyntax$} from "src/platform/configurator/source-authoring";
 import {validateConfigurationSave$} from "src/platform/configurator/save-validation";
-import {compactPredefinedRef$, metadataGuidWithType$, metadataTypeHex$} from "src/platform/configurator/guid";
+import {compactPredefinedRef$, metadataGuidWithType$, metadataTypeHex$} from "src/platform/core/guid";
 import {isRegisterMetadata$, triggerHandlerBindingName$, triggerKind$, triggerKindFromManagedSql$, triggerManagedSql$, triggerRegisterContext$, triggerRlsOperation$, triggerSqlFileName$} from "src/platform/configurator/trigger-source";
 import {md_api_service, md_api_operation, md_api_resource} from "src/platform/metadata/api-service";
 import {includesSiteList$, isConfigurationApplicationUser$, mainFormSites$} from "src/platform/configurator/site-policy";
@@ -367,6 +367,12 @@ function fieldSpec$(context$: MdTsSourceContext$, owner$: Md_root, field$: attr_
                 owner$.prototype instanceof md_info_register ||
                 owner$.prototype instanceof md_accumulation_register ||
                 owner$.prototype instanceof md_turnover_register)) continue
+        if (key$ in {master$: 1}) {
+            if (value$ !== true) continue
+            if (!(owner$.prototype instanceof md_independent_info_register)) {
+                throw new Error(`master$ is allowed only on md_independent_info_register dimensions: ${owner$.name}.${field$.name$}`)
+            }
+        }
         if (key$ in {choice_parameters$: 1, choice_parameter_links$: 1}) {
             if (Array.isArray(value$) && value$.length) parts$.push(`${key$}: ${choicePolicyToTs$(value$, key$ in {choice_parameter_links$: 1}, context$)}`)
             continue
@@ -408,6 +414,8 @@ function staticFieldValues$(context$: MdTsSourceContext$, class$: Md_root, exclu
         if (key$ === "name$" || key$ in {navigation_text$: 1} && !storage$[key$]) continue
         if (!isForm$ && md_form.isOwnerFormRole_$(key$)) continue
         if (isForm$ && key$ in {main_form_sites$: 1} && !(class$ as typeof md_form).main_form_sites$.firstRow) continue
+        if (class$.prototype instanceof md_scalar_ref_union && key$ in {characteristic_number_types$: 1} &&
+            !(class$ as typeof md_scalar_ref_union).characteristic_number_types$.firstRow) continue
         if (key$ in {schema_name$: 1} && class$.prototype instanceof md_metadata) continue
         let value$ = Object.hasOwn(storage$, key$) ? storage$[key$] : undefined
         if (class$.prototype instanceof md_independent_info_register) {
@@ -419,9 +427,10 @@ function staticFieldValues$(context$: MdTsSourceContext$, class$: Md_root, exclu
         if (value$ === undefined || value$ === null) continue
         if (key$ === "icon$" && Object.is(value$, (base$ as any)?.[key$])) continue
         const field$ = (class$ as any).static_fields_$[key$] as attr_field
-        const emitted$ = site$ && key$ in {characteristic_string_types$: 1} && class$.prototype instanceof md_scalar_ref_union
-            ? [...(class$ as typeof md_scalar_ref_union).characteristic_string_types$].filter(row$ => characteristicTypeAtSite$(row$.value$, site$))
+        const emitted$ = site$ && key$ in {characteristic_string_types$: 1, characteristic_number_types$: 1} && class$.prototype instanceof md_scalar_ref_union
+            ? [...((class$ as typeof md_scalar_ref_union)[key$ as "characteristic_string_types$" | "characteristic_number_types$"])].filter(row$ => characteristicTypeAtSite$(row$.value$, site$))
             : value$
+        if (site$ && key$ in {characteristic_number_types$: 1} && Array.isArray(emitted$) && !emitted$.length) continue
         // A new or renamed group has its draft name before the class's static members are reloaded.
         const serialized$ = (key$ in {group$: 1} && value$ instanceof md_command_group || key$ in {codes_periodicity$: 1} && value$ instanceof md_document_numerator) && value$.predefined_name$
             ? `${sourceName$(value$.metadata_$)}.${value$.predefined_name$}`
@@ -931,11 +940,18 @@ function generatedImports$(
     mainModulePath$: string,
     formFile$: boolean,
     outputPath$: string,
-    allowedExternalModule$?: (module$: string, type$: Md_root) => boolean,
-    extraRoots$: readonly Md_root[] = [],
-    typeOnlyExcluded$?: ReadonlySet<string>,
+    options$: {
+        allowedExternalModule$?: (module$: string, type$: Md_root) => boolean,
+        extraRoots$?: readonly Md_root[],
+        typeOnlyExcluded$?: ReadonlySet<string>,
+        targetModules$?: ReadonlyMap<Md_root, string>,
+        originalClasses$?: readonly MetadataClassSnapshot[],
+    } = {},
 ) {
+    const {allowedExternalModule$, extraRoots$ = [], typeOnlyExcluded$, targetModules$, originalClasses$} = options$
     const references$ = sourceReferences$(code$)
+    const retired$ = new Set(originalClasses$?.filter(snapshot$ => !snapshot$.row$.is_new$ &&
+        (snapshot$.row$.marked_deleted$ || snapshot$.class$.name !== sourceName$(snapshot$.class$))).map(snapshot$ => snapshot$.class$))
     const ownTokens$ = new Set(ownClasses$.map(snapshot$ => snapshot$.class$))
     const mainTokens$ = new Set(mainClasses$.map(snapshot$ => snapshot$.class$))
     const importsByModule$ = new Map<string, Set<string>>()
@@ -946,11 +962,13 @@ function generatedImports$(
             visited$.add(class$)
             collect$(Object.values(class$.children ?? {}))
             if (ownTokens$.has(class$)) continue
-            const name$ = sourceName$(class$)
-            if (!references$.has(name$) || typeOnlyExcluded$?.has(name$)) continue
+            const name$ = originalClasses$ ? class$.name : sourceName$(class$)
+            if ((!references$.has(name$) && !retired$.has(class$)) || typeOnlyExcluded$?.has(name$)) continue
             let module$: string
             if (mainTokens$.has(class$)) {
                 module$ = mainModulePath$
+            } else if (targetModules$?.has(class$)) {
+                module$ = targetModules$.get(class$)!
             } else {
                 const match$ = /(?:^|&)path=([^&]+):\d+$/.exec(class$.src_path_$ ?? "")
                 if (!match$) throw new Error(`Source module path is unavailable for ${name$}`)
@@ -970,6 +988,8 @@ function generatedImports$(
     collect$(Object.values(md_root.children))
     for (const root$ of extraRoots$) collect$(Object.values(root$.children ?? {}))
     for (const snapshot$ of mainClasses$) collect$(Object.values(snapshot$.class$.children ?? {}))
+    if (targetModules$) collect$([...targetModules$.keys()])
+    if (originalClasses$) collect$(originalClasses$.map(snapshot$ => snapshot$.class$))
     const materializedImports$ = [...importsByModule$]
         .sort(([left$], [right$]) => left$.localeCompare(right$))
         .map(([module$, names$]) =>
@@ -990,13 +1010,8 @@ function generatedImports$(
     return imports$.join("\n")
 }
 
-function newFormFile$(imports$: string, code$: string, formName$: string) {
-    return `// auto imports here:
-/*<<MD*/
-${imports$}
-/*MD>>*/
-// custom imports here:
-import {console_log} from "src/platform/auth/pre-helpers";
+function newFormFile$(imports$: string, code$: string, formName$: string, file$: string) {
+    const source$ = `import {console_log} from "src/platform/auth/pre-helpers";
 
 // auto code here:
 /*<<MD*/
@@ -1010,6 +1025,7 @@ function FormJSX(form: FForm<Form>) {
     return <Form$>todo ${formName$}</Form$>
 }
 `
+    return normalizeFormImports$(source$, imports$, file$)
 }
 
 async function devPost$<Result$ extends object = Record<string, unknown>>(endpoint$: string, body$: unknown) {
@@ -1324,7 +1340,7 @@ function validateSiteDependencies$(
             if (class$.prototype instanceof md_style && (key$ === "class_name$" || key$ === "css_text$")) continue
             if (!isForm$ && md_form.isOwnerFormRole_$(key$)) continue
             if (key$ in {schema_name$: 1} && class$.prototype instanceof md_metadata) continue
-            if (key$ in {characteristic_string_types$: 1} && class$.prototype instanceof md_scalar_ref_union) continue
+            if (key$ in {characteristic_string_types$: 1, characteristic_number_types$: 1} && class$.prototype instanceof md_scalar_ref_union) continue
             if (!Object.hasOwn(staticStorage$, key$)) continue
             const value$ = staticStorage$[key$]
             if (value$ === undefined || value$ === null) continue
@@ -1688,10 +1704,11 @@ export async function saveSitesToTs(
                 "",
                 false,
                 sitePath$,
-                (module$, type$) => module$.startsWith("src/platform/") ||
-                    isSharedScalar$(type$) && module$.startsWith(sourcePrefix$),
-                [configuration$],
-                typeOnlyExcluded$,
+                {
+                    allowedExternalModule$: (module$, type$) => module$.startsWith("src/platform/") ||
+                        isSharedScalar$(type$) && module$.startsWith(sourcePrefix$),
+                    extraRoots$: [configuration$], typeOnlyExcluded$,
+                },
             )
             const sourceTypeImport$ = typeImports$.size
                 ? `import type {${[...typeImports$].sort().join(", ")}} from ${JSON.stringify(canonicalModule$)};`
@@ -1723,6 +1740,13 @@ export async function saveSitesToTs(
             })
             generatedFiles$.push(sitePath$)
 
+            const selectedFormTargetByClass$ = new Map<Md_root, string>()
+            for (const candidateForm$ of selectedForms$) {
+                selectedFormTargetByClass$.set(
+                    candidateForm$.class$,
+                    `${sourcePrefix$}sites/${siteName$}/forms/${formFileName$(sourceName$(candidateForm$.class$))}`,
+                )
+            }
             const siteFormExports$: {readonly name$: string, readonly path$: string}[] = []
             for (const formRoot$ of selectedForms$) {
                 const formFields$ = includesSiteList$(mainFormSites$(formRoot$.class$ as typeof md_form), site$)
@@ -1743,13 +1767,48 @@ export async function saveSitesToTs(
                         snapshot$ === formRoot$ ? formFields$ : excludedStaticFields$,
                     )).join("\n\n")
                 const sourceFormPath$ = classSourceFilePath$(formRoot$.class$)
-                const targetFormPath$ = `${sourcePrefix$}sites/${siteName$}/forms/${formFileName$(sourceName$(formRoot$.class$))}`
+                const targetFormPath$ = selectedFormTargetByClass$.get(formRoot$.class$)!
                 const siteMainModule$ = relativeModulePath$(targetFormPath$, sitePath$)
                 const sourceForm$ = await readAuthoringSource$(sourceFormPath$)
                 if (typeof sourceForm$.content !== "string") {
                     throw new Error(`get-md returned no source content for ${sourceFormPath$}`)
                 }
                 formCode$ = preserveClassExtensions$(sourceForm$.content, formCode$)
+                const projectedFormModules$ = new Map<Md_root, string>()
+                const projectedFormModuleSet$ = new Set<string>()
+                const siteFormTargets$: SiteFormImportTarget$[] = []
+                for (const candidateForm$ of formRoots$) {
+                    const candidateTargetPath$ = selectedFormTargetByClass$.get(candidateForm$.class$)
+                    const siteFormModule$ = candidateTargetPath$ ? relativeModulePath$(targetFormPath$, candidateTargetPath$) : undefined
+                    if (siteFormModule$) projectedFormModuleSet$.add(siteFormModule$)
+                    siteFormTargets$.push({
+                        name$: sourceName$(candidateForm$.class$),
+                        canonicalPath$: classSourceFilePath$(candidateForm$.class$),
+                        siteModule$: siteFormModule$,
+                    })
+                }
+                for (const member$ of selectedFormSnapshots$) {
+                    const ownerForm$ = nearestForm$(member$)
+                    const candidateTargetPath$ = ownerForm$ ? selectedFormTargetByClass$.get(ownerForm$.class$) : undefined
+                    if (candidateTargetPath$) {
+                        projectedFormModules$.set(member$.class$, relativeModulePath$(targetFormPath$, candidateTargetPath$))
+                    }
+                }
+                const relocatedFormSource$ = relocateSourceImports$(sourceForm$.content, sourceFormPath$, targetFormPath$)
+                const projectedImports$ = projectSiteFormImports$(
+                    relocatedFormSource$, targetFormPath$, mdPath$, siteMainModule$,
+                    siteOwnClasses$.map(snapshot$ => sourceName$(snapshot$.class$)), siteFormTargets$, omittedClasses$)
+                if (projectedImports$.missingForms$.length) {
+                    const formName$ = sourceName$(formRoot$.class$)
+                    for (const targetName$ of projectedImports$.missingForms$) {
+                        const message$ = `Site ${siteName$}: ${formName$} imports form ${targetName$} - missing`
+                        if (!seenSiteDependencyErrors$.has(message$)) {
+                            seenSiteDependencyErrors$.add(message$)
+                            siteDependencyErrors$.push(message$)
+                        }
+                    }
+                    continue
+                }
                 const metadataImports$ = generatedImports$(
                     formCode$,
                     group$,
@@ -1757,19 +1816,19 @@ export async function saveSitesToTs(
                     siteMainModule$,
                     true,
                     targetFormPath$,
-                    (module$, type$) => module$.startsWith("src/platform/") || module$ === siteMainModule$ ||
-                        isSharedScalar$(type$) && module$.startsWith(sourcePrefix$),
+                    {
+                        allowedExternalModule$: (module$, type$) => module$.startsWith("src/platform/") || module$ === siteMainModule$ ||
+                            projectedFormModuleSet$.has(module$) || isSharedScalar$(type$) && module$.startsWith(sourcePrefix$),
+                        typeOnlyExcluded$: projectedImports$.typeOnlyFormBindings$, targetModules$: projectedFormModules$,
+                    },
                 )
-                const projectedImports$ = projectSiteFormImports$(
-                    relocateSourceImports$(sourceForm$.content, sourceFormPath$, targetFormPath$), targetFormPath$, mdPath$, siteMainModule$,
-                    siteOwnClasses$.map(snapshot$ => sourceName$(snapshot$.class$)), metadataImports$)
-                const formImports$ = projectedImports$.imports$
+                const formImports$ = [metadataImports$, projectedImports$.imports$].filter(Boolean).join("\n")
                 pendingFiles$.push({
                     sourceFilePath: sourceFormPath$,
                     targetFilePath: targetFormPath$,
-                    replacements: [formImports$, formCode$],
+                    replacements: [formCode$],
                     expectedContent: sourceForm$.content,
-                    replacementContent: normalizeManagedImports$(replaceSourceBlocks$(projectedImports$.source$, [formImports$, formCode$]), formImports$, targetFormPath$, 0, projectedImports$.source$, false),
+                    replacementContent: normalizeFormImports$(replaceSourceBlocks$(projectedImports$.source$, [formCode$]), formImports$, targetFormPath$, projectedImports$.obsoleteImports$),
                 })
                 generatedFiles$.push(targetFormPath$)
                 siteFormExports$.push({name$: sourceName$(formRoot$.class$), path$: targetFormPath$})
@@ -1847,16 +1906,17 @@ export async function saveDynamicViewInitializersToTs$(updates$: readonly Dynami
     const files$: SaveFile[] = []
     for (const [filePath$, fileUpdates$] of updatesByFile$) {
         const readResult$ = await readAuthoringSource$(filePath$)
-        let [imports$, code$] = sourceMdBlockContents$(readResult$.content, 2)
+        let code$ = formMetadataSource$(readResult$.content, filePath$)
+        const imports$: string[] = []
         for (const update$ of fileUpdates$) {
             if (!/^[a-z][a-z0-9_]*\$$/.test(update$.field_name$)) throw new Error(`Invalid Dynamic View field name ${update$.field_name$}`)
             const initializer$ = `function ${update$.field_name$}() {\n    return ${valuePayload$(context$, update$.next$)} as const\n}`
             code$ = replaceSourceFunction$(code$, update$.field_name$, initializer$)
-            imports$ += "\n" + dynamicViewTypeImports$(filePath$, update$.next$)
+            imports$.push(dynamicViewTypeImports$(filePath$, update$.next$))
         }
         files$.push({
             filePath$: filePath$,
-            replacement$: normalizeManagedImports$(replaceSourceBlocks$(readResult$.content, [imports$, code$]), imports$, filePath$, 0, readResult$.content),
+            replacement$: normalizeFormImports$(replaceSourceBlocks$(readResult$.content, [code$]), imports$.join("\n"), filePath$),
             expectedContent$: readResult$.content,
             wholeFile$: true,
         })
@@ -2032,6 +2092,11 @@ export async function saveConfigurationToTs(
     const mdPath$ = configurationFilePath$(configuration$)
     const sourcePrefix$ = mdPath$.slice(0, mdPath$.lastIndexOf("/") + 1)
     const formsDirectory$ = `${sourcePrefix$}forms`
+    const formModules$ = new Map<Md_root, string>()
+    for (const snapshot$ of liveClasses$) {
+        const root$ = nearestForm$(snapshot$)
+        if (root$) formModules$.set(snapshot$.class$, formAutoImportModulePath$(`${formsDirectory$}/${formFileName$(sourceName$(root$.class$))}`))
+    }
     const triggersDirectory$ = `${sourcePrefix$}triggers`
     const triggerFiles$: SaveFile[] = []
     const triggerImports$: string[] = []
@@ -2137,7 +2202,7 @@ export async function saveConfigurationToTs(
     } else if (styleSource$) templateFiles$.push({filePath$: cssPath$, replacement$: "", createContent$: styleSource$})
     const styleImports$ = styleSource$ || existingStyleSource$ ? ['import mdStyles$ from "./md-styles.module.css";', 'import mdStylesSource$ from "./md-styles.module.css?raw";', 'import {readCellStyle} from "src/platform/styles/cell-style";'] : []
     const mainCode$ = [
-        [generatedImports$(mainBody$, mainOwnClasses$, [], "", false, mdPath$), ...styleImports$, ...triggerImports$].join("\n"),
+        [generatedImports$(mainBody$, mainOwnClasses$, [], "", false, mdPath$, {targetModules$: formModules$}), ...styleImports$, ...triggerImports$].join("\n"),
         mainBody$,
     ].join("\n\n")
 
@@ -2160,12 +2225,15 @@ export async function saveConfigurationToTs(
         const oldPath$ = `${formsDirectory$}/${formFileName$(formRoot$.class$.name)}`
         const newPath$ = `${formsDirectory$}/${formFileName$(sourceName$(formRoot$.class$))}`
         let previousSource$: string | undefined
+        let previousImports$ = ""
         let customSource$ = ""
         if (!formRoot$.row$.is_new$) {
             const source$ = await readAuthoringSource$(oldPath$)
             if (typeof source$.content !== "string") throw new Error(`get-md returned no source content for ${oldPath$}`)
             customSource$ = sourceOutsideMdBlocks$(source$.content)
             previousSource$ = source$.content
+            previousImports$ = generatedImports$(formMetadataSource$(previousSource$, oldPath$), group$, mainOwnClasses$,
+                relativeModulePath$(oldPath$, mdPath$), true, oldPath$, {originalClasses$: classes$})
             code$ = preserveClassExtensions$(source$.content, code$, new Map(group$.map(snapshot$ => [sourceName$(snapshot$.class$), snapshot$.class$.name])))
         }
         const imports$ = generatedImports$(
@@ -2175,17 +2243,18 @@ export async function saveConfigurationToTs(
             relativeModulePath$(newPath$, mdPath$),
             true,
             newPath$,
+            {targetModules$: formModules$},
         )
         formFiles$.push(formRoot$.row$.is_new$
             ? {
                 filePath$: newPath$,
                 replacement$: imports$,
-                createContent$: newFormFile$(imports$, code$, sourceName$(formRoot$.class$)),
+                createContent$: newFormFile$(imports$, code$, sourceName$(formRoot$.class$), newPath$),
             }
             : {
                 filePath$: oldPath$,
                 newFilePath$: oldPath$ === newPath$ ? undefined : newPath$,
-                replacement$: normalizeManagedImports$(replaceSourceBlocks$(previousSource$!, [imports$, code$]), imports$, oldPath$, 0, previousSource$!),
+                replacement$: normalizeFormImports$(replaceSourceBlocks$(previousSource$!, [code$]), imports$, oldPath$, previousImports$),
                 expectedContent$: previousSource$,
                 wholeFile$: true,
             })

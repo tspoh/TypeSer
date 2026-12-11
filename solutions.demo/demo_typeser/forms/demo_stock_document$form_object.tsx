@@ -1,5 +1,3 @@
-// auto imports here:
-/*<<MD*/
 import {md_form, sys_include_in_interface} from "typeser";
 import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "typeser/types";
 import type {FForm, Sys_ui_event} from "typeser/ui";
@@ -9,16 +7,14 @@ import {sys_ui_f_button, sys_ui_f_field_input, sys_ui_f_field_label, sys_ui_f_gr
 import {Decoration} from "typeser/ui/decoration";
 import type {Ref} from "typeser/ref";
 import {ui_enum_column_edit_mode} from "src/platform/ui/model/ui-enums";
-/*MD>>*/
-// custom imports here:
 import {isEmptyRef$, refGuid$, sameRef$} from "typeser/ref";
 import {formCommand$} from "typeser/commands";
 
 import {useEffect, useState} from "react";
 
-import {attachmentFilesTab$} from "../attachments";
-import {readWarehouseStock$} from "../warehouse-stock";
-import styles from "../work-features.module.css";
+import {attachmentFilesTab$} from "../shared-ui/attachments";
+import {readWarehouseStock$} from "../shared-ui/stock/warehouse-stock";
+import styles from "../shared-ui/work-features.module.css";
 
 // auto code here:
 /*<<MD*/

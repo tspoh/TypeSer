@@ -227,9 +227,10 @@
     "demo_typeser.integration": {
       "name": "Demo integration",
       "schema": "demo_typeser",
-      "sourcePath": "solutions.demo/demo_typeser/integration",
+      "sourcePath": "solutions.demo/demo_typeser/shared-ui/integration",
       "siteId": 3,
       "requestMode": "www",
+      "mcp": true,
       "authoring": {
         "start": true,
         "publish": false
@@ -243,7 +244,7 @@
       ],
       "prepare": [],
       "assets": {
-        "publicDir": "solutions.demo/demo_typeser/integration/public",
+        "publicDir": "solutions.demo/demo_typeser/shared-ui/integration/public",
         "shared": null
       },
       "targets": {

@@ -89,6 +89,7 @@ export function parseRegistry(input: unknown, packageApplication = false) {
         applications: record(object({
             name: text, schema: key, sourcePath,
             siteId: integer(1, 7), requestMode: choice('dba', 'dev', 'corp', 'www', 'auth'),
+            mcp: (value, location) => value === undefined ? undefined : boolean(value, location),
             authoring: object({start: boolean, publish: boolean}), actions: array(choice('start', 'publish')),
             groups: array(key), prepare: array(choice()),
             assets: object({publicDir: sourcePath, shared: nullable(key)}),

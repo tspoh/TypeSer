@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
+import {stripTypeScriptTypes} from 'node:module';
+import {pathToFileURL} from 'node:url';
+import {parse} from '@babel/parser';
 
 // Compare the published family domains before projecting the historical, pre-family wire format.
 function beforeReferenceFamilies(payload) {
@@ -97,9 +100,51 @@ function beforeRegisterVirtualTables(payload) {
     return result;
 }
 
+// Verify PUB-05 master-dimension publication before comparing against pre-PUB-05 snapshots.
+function beforeMasterDimensions(payload) {
+    const result = structuredClone(payload);
+    for (const type of result.types) {
+        const masterFields = [];
+        for (const field of type.attributes ?? []) {
+            if (!('is_master' in field)) continue;
+            assert.equal(field.is_master, true, `${type.new_name}.${field.new_name} must omit false is_master`);
+            assert.equal(type.typ, 'md_independent_info_register', `${type.new_name}.${field.new_name} is_master only allowed on independent info registers`);
+            assert.equal(field.typ, 'd', `${type.new_name}.${field.new_name} is_master only allowed on dimensions`);
+            masterFields.push(field.new_name);
+            delete field.is_master;
+        }
+        if (type.new_name === 'demo_sku_value') {
+            assert.deepEqual(masterFields.sort(), ['property$', 'sku$'], 'Characteristic value register must publish sku$ and property$ as master dimensions');
+        } else if (type.new_name === 'demo_feat_tariff') {
+            assert.deepEqual(masterFields, [], 'Non-master independent register must not publish is_master');
+        }
+    }
+    return result;
+}
+
+// Verify optional MCP guard before comparing against pre-MCP-OPT-01 snapshots.
+function beforeOptionalMcp(payload) {
+    const result = structuredClone(payload);
+    const install = result.configuration_pre_policies?.find(entry => entry.file_name === 'mcp_install-on_configuration_pre_policies.sql');
+    if (!install) return result;
+    const eol = install.sql.includes('\r\n') ? '\r\n' : '\n';
+    let sql = install.sql.replaceAll('\r\n', '\n');
+    for (const [snippet, replacement, expectedCount] of [
+        ["CREATE OR REPLACE FUNCTION a_mcp_enabled() RETURNS boolean LANGUAGE sql STABLE AS $$\n    SELECT lower(coalesce(current_setting('typeser.mcp_enabled', true), '')) NOT IN ('false', '0', 'off', 'no');\n$$;\nREVOKE ALL ON FUNCTION a_mcp_enabled() FROM PUBLIC,r1_runtime;\n\n", '', 1],
+        ["\nCREATE OR REPLACE FUNCTION a_site_http_route_refusal(site smallint, mode text, target text,\n    method text, path text, origin text) RETURNS a_site_http_refusal LANGUAGE plpgsql STABLE AS $refusal$\nBEGIN\n    IF NOT a_mcp_enabled() AND (\n        (target = '' AND mode='auth' AND path IN ('/.well-known/oauth-authorization-server','/api/oauth/authorize','/api/oauth/token','/api/oauth/revoke'))\n        OR (mode='www' AND ((target='open-ai' AND path='/api/runtime-mcp/open-ai')\n            OR (target='' AND path='/.well-known/oauth-protected-resource/api/runtime-mcp/open-ai')))\n    ) THEN\n        RETURN ROW(503,'MCP is disabled for this project.')::a_site_http_refusal;\n    END IF;\n    RETURN ROW(NULL::integer,NULL::text)::a_site_http_refusal;\nEND; $refusal$;\nREVOKE ALL ON FUNCTION a_site_http_route_refusal(smallint,text,text,text,text,text) FROM PUBLIC,r1_runtime;\n", '', 1],
+        ["    IF NOT a_mcp_enabled() THEN\n        response.status$ := 503;\n        response.body$ := '{\"error\":\"MCP is disabled for this project.\"}';\n        RETURN;\n    END IF;\n", '', 1],
+        [" IF NOT a_mcp_enabled() THEN RAISE EXCEPTION 'MCP is disabled for this project.'; END IF;\n", '', 2],
+    ]) {
+        assert.equal(sql.split(snippet).length - 1, expectedCount, 'Expected MCP optionality guard in mcp_install SQL');
+        sql = sql.replaceAll(snippet, replacement);
+    }
+    install.sql = eol === '\r\n' ? sql.replaceAll('\n', '\r\n') : sql;
+    return result;
+}
+
 // Verify the two new scalar contracts before comparing the historical publication payloads.
 export function beforeSafeNumbersAndUuid(payload) {
-    payload = beforeRegisterVirtualTables(beforeReferenceFamilies(payload));
+    payload = beforeOptionalMcp(beforeMasterDimensions(beforeRegisterVirtualTables(beforeReferenceFamilies(payload))));
     // Confirm current numbering metadata before reconstructing the captured pre-numerator payload.
     assert.deepEqual(payload.numerators, []);
     const {numerators, ...prior} = payload;
@@ -296,4 +341,200 @@ function jsonDispatch(sql, keys, replace) {
     const [literal, value] = matches[0];
     const replacement = replace(JSON.parse(value.replaceAll("''", "'")));
     return sql.replace(literal, "SELECT '" + JSON.stringify(replacement).replaceAll("'", "''") + suffix);
+}
+
+function checkCharacteristicBindingsGenerator() {
+    const source = readFileSync('src/platform/configurator/save-to-pg.ts', 'utf8');
+    const ast = parse(source, {sourceType: 'module', plugins: ['typescript']});
+    const fn = ast.program.body.find(node => node.type === 'FunctionDeclaration' && node.id.name === 'postgresCharacteristicBindingsSql$');
+    assert.ok(fn, 'postgresCharacteristicBindingsSql$ must exist');
+    const body = stripTypeScriptTypes(source.slice(fn.start, fn.end));
+
+    class MdCatalog {}
+    class MdDocument {}
+    class MdRefUnion {}
+    class AttrRefUnion {}
+    class AttrScalarRefUnion {}
+    class MdString {}
+    class MdNumber {}
+    class AttrRef {}
+    class AttrStandard {}
+    class MdEnum {}
+
+    class BaseNum extends MdNumber { static digit_count$ = 15; static precision$ = 5 }
+    class NarrowNum extends MdNumber { static digit_count$ = 6; static precision$ = 2; static min_value$ = 0; static max_value$ = 1000 }
+    class ValUnion { static type_number_$ = BaseNum; static type_string_$ = undefined }
+
+    class Plan {
+        static fields_$ = {
+            ref$: {name$: 'ref$'},
+            description$: {name$: 'description$'},
+            type$: {name$: 'type$', value_type$: ValUnion},
+        };
+    }
+
+    const compile = new Function(
+        'md_catalog', 'md_document', 'md_ref_union', 'attr_ref_union', 'attr_scalar_ref_union', 'md_string', 'md_number',
+        'attr_ref', 'attr_standard', 'md_enum',
+        'metadataTypeName$', 'isCharacteristicTypeField$', 'valuesIncludingInherited', 'characteristicTypeChoices$',
+        'standardAttributeIds', 'referenceDomainId$', 'characteristicNumberBounds$', 'sqlStringLiteral$',
+        body + '\nreturn postgresCharacteristicBindingsSql$;',
+    )(
+        MdCatalog, MdDocument, MdRefUnion, AttrRefUnion, AttrScalarRefUnion, MdString, MdNumber,
+        AttrRef, AttrStandard, MdEnum,
+        t => t.name,
+        f => f.name$ === 'type$',
+        obj => Object.values(obj),
+        () => [BaseNum, NarrowNum],
+        {owner$: -8, ref$: -1},
+        t => '0' + t.id$.slice(1),
+        t => ({digit_count$: t.digit_count$, precision$: t.precision$, int_digits$: t.digit_count$ - t.precision$, min_value$: t.min_value$ ?? -9999999999.99999, max_value$: t.max_value$ ?? 9999999999.99999}),
+        s => `'${s.replace(/'/g, "''")}'`,
+    );
+
+    const parsePublished = sql => {
+        const match = /SELECT '((?:''|[^'])*)'::jsonb/.exec(sql);
+        assert.ok(match, 'Published SQL must embed JSON descriptor');
+        return JSON.parse(match[1].replaceAll("''", "'"));
+    };
+
+    // Variant A: shared plan with dedicated catalog + document registers, plus T-10 narrowed md_number
+    class CatA extends MdCatalog { static id$ = '10101'; }
+    class DocA extends MdDocument { static id$ = '10102'; }
+    class RegCatA {
+        static fields_$ = {
+            obj$: {name$: 'obj$', value_type$: CatA},
+            prop$: {name$: 'prop$', value_type$: Plan},
+            val$: Object.assign(new AttrScalarRefUnion(), {name$: 'val$', value_type$: ValUnion}),
+        };
+    }
+    class RegDocA {
+        static fields_$ = {
+            obj$: {name$: 'obj$', value_type$: DocA},
+            prop$: {name$: 'prop$', value_type$: Plan},
+            val$: Object.assign(new AttrScalarRefUnion(), {name$: 'val$', value_type$: ValUnion}),
+        };
+    }
+    CatA.characteristics_binding_$ = () => ({id$: 1, definition_type$: Plan, value_register$: RegCatA,
+        definition_key$: Plan.fields_$.ref$, register_object$: RegCatA.fields_$.obj$,
+        register_property$: RegCatA.fields_$.prop$, register_value$: RegCatA.fields_$.val$});
+    DocA.characteristics_binding_$ = () => ({id$: 2, definition_type$: Plan, value_register$: RegDocA,
+        definition_key$: Plan.fields_$.ref$, register_object$: RegDocA.fields_$.obj$,
+        register_property$: RegDocA.fields_$.prop$, register_value$: RegDocA.fields_$.val$});
+
+    const unionPayload = {id: '10199', t_typ: 'c', attributes: [{new_name: 'n', new_type: '10190'}]};
+    const makeRegPayload = (id, name) => ({id, typ: 'md_independent_info_register', new_name: name,
+        attributes: [{new_name: 'obj$', typ: 'd'}, {new_name: 'prop$', typ: 'd'}, {new_name: 'val$', typ: 'i', new_type: unionPayload.id}]});
+    const ctxA = {
+        mainTypeByToken$: new Map([
+            [CatA, {id: '10101', typ: 'md_catalog', new_name: 'cat_a'}],
+            [DocA, {id: '10102', typ: 'md_document', new_name: 'doc_a'}],
+            [Plan, {id: '10110', typ: 'md_characteristic_type_plan', new_name: 'shared_plan'}],
+            [RegCatA, makeRegPayload('10121', 'reg_cat_a')],
+            [RegDocA, makeRegPayload('10122', 'reg_doc_a')],
+            [BaseNum, {id: '10190', t_typ: 'd', typ: 'md_number', new_name: 'base_num'}],
+            [NarrowNum, {id: '10191', t_typ: 'd', typ: 'md_number', new_name: 'narrow_num'}],
+        ]),
+        typeById$: new Map([[unionPayload.id, unionPayload]]),
+    };
+    const outA = parsePublished(compile('demo', ctxA));
+    assert.equal(outA.object['10101'].id, 1);
+    assert.equal(outA.object['10102'].id, 2);
+    assert.equal(Array.isArray(outA.definition['10110']), true);
+    assert.equal(outA.definition['10110'].length, 2);
+    assert.equal(outA.register['10121'].id, 1, 'Single-binding register stays a single JSON object');
+    assert.deepEqual(outA.object['10102'].members['10191'], {
+        branch: 'n', type: '10191', number_domain: 'narrow_num', digit_count: 6, precision: 2, min_value: 0, max_value: 1000,
+    });
+
+    // Variant B: shared plan + shared md_ref_union register (CatB + DocB)
+    class CatB extends MdCatalog { static id$ = '10201'; }
+    class DocB extends MdDocument { static id$ = '10202'; }
+    class OwnerUnion extends MdRefUnion { static types_$ = [CatB, DocB]; }
+    class SharedReg {
+        static fields_$ = {
+            obj$: Object.assign(new AttrRefUnion(), {name$: 'obj$', value_type$: OwnerUnion}),
+            prop$: {name$: 'prop$', value_type$: Plan},
+            val$: Object.assign(new AttrScalarRefUnion(), {name$: 'val$', value_type$: ValUnion}),
+        };
+    }
+    CatB.characteristics_binding_$ = () => ({id$: 11, definition_type$: Plan, value_register$: SharedReg,
+        definition_key$: Plan.fields_$.ref$, register_object$: SharedReg.fields_$.obj$,
+        register_property$: SharedReg.fields_$.prop$, register_value$: SharedReg.fields_$.val$});
+    DocB.characteristics_binding_$ = () => ({id$: 12, definition_type$: Plan, value_register$: SharedReg,
+        definition_key$: Plan.fields_$.ref$, register_object$: SharedReg.fields_$.obj$,
+        register_property$: SharedReg.fields_$.prop$, register_value$: SharedReg.fields_$.val$});
+    const ctxB = {
+        mainTypeByToken$: new Map([
+            [CatB, {id: '10201', typ: 'md_catalog', new_name: 'cat_b'}],
+            [DocB, {id: '10202', typ: 'md_document', new_name: 'doc_b'}],
+            [Plan, {id: '10110', typ: 'md_characteristic_type_plan', new_name: 'shared_plan'}],
+            [SharedReg, makeRegPayload('10220', 'shared_reg')],
+            [BaseNum, {id: '10190', t_typ: 'd', typ: 'md_number', new_name: 'base_num'}],
+            [NarrowNum, {id: '10191', t_typ: 'd', typ: 'md_number', new_name: 'narrow_num'}],
+        ]),
+        typeById$: new Map([[unionPayload.id, unionPayload]]),
+    };
+    const outB = parsePublished(compile('demo', ctxB));
+    assert.equal(Array.isArray(outB.register['10220']), true);
+    assert.deepEqual(outB.register['10220'].map(entry => entry.object_type), ['10201', '10202']);
+
+    // Negative: duplicate binding id within a shared plan/register rejected
+    DocB.characteristics_binding_$ = () => ({id$: 11, definition_type$: Plan, value_register$: SharedReg,
+        definition_key$: Plan.fields_$.ref$, register_object$: SharedReg.fields_$.obj$,
+        register_property$: SharedReg.fields_$.prop$, register_value$: SharedReg.fields_$.val$});
+    assert.throws(() => compile('demo', ctxB), /duplicates characteristic binding id 11/);
+
+    // Positive: independent plans and registers may each use id$: 1
+    class Plan2 {}
+    Plan2.fields_$ = {
+        ref$: {name$: 'ref$'},
+        description$: {name$: 'description$'},
+        type$: Object.assign(new AttrScalarRefUnion(), {name$: 'type$', value_type$: ValUnion}),
+    };
+    class CatC extends MdCatalog { static id$ = '10103'; }
+    class RegC {
+        static fields_$ = {
+            obj$: {name$: 'obj$', value_type$: CatC},
+            prop$: {name$: 'prop$', value_type$: Plan2},
+            val$: Object.assign(new AttrScalarRefUnion(), {name$: 'val$', value_type$: ValUnion}),
+        };
+    }
+    CatC.characteristics_binding_$ = () => ({id$: 1, definition_type$: Plan2, value_register$: RegC,
+        definition_key$: Plan2.fields_$.ref$, register_object$: RegC.fields_$.obj$,
+        register_property$: RegC.fields_$.prop$, register_value$: RegC.fields_$.val$});
+    const ctxIndependent = {
+        mainTypeByToken$: new Map([
+            [CatA, {id: '10101', typ: 'md_catalog', new_name: 'cat_a'}],
+            [Plan, {id: '10110', typ: 'md_characteristic_type_plan', new_name: 'shared_plan'}],
+            [RegCatA, makeRegPayload('10121', 'reg_cat_a')],
+            [CatC, {id: '10103', typ: 'md_catalog', new_name: 'cat_c'}],
+            [Plan2, {id: '10111', typ: 'md_characteristic_type_plan', new_name: 'plan_two'}],
+            [RegC, makeRegPayload('10123', 'reg_cat_c')],
+            [BaseNum, {id: '10190', t_typ: 'd', typ: 'md_number', new_name: 'base_num'}],
+            [NarrowNum, {id: '10191', t_typ: 'd', typ: 'md_number', new_name: 'narrow_num'}],
+        ]),
+        typeById$: new Map([[unionPayload.id, unionPayload]]),
+    };
+    const outIndependent = parsePublished(compile('demo', ctxIndependent));
+    assert.equal(outIndependent.object['10101'].id, 1);
+    assert.equal(outIndependent.object['10103'].id, 1);
+
+    // Negative: union containing non-catalog/document member rejected
+    class BadEnum extends MdEnum {}
+    OwnerUnion.types_$ = [CatB, DocB, BadEnum];
+    DocB.characteristics_binding_$ = () => ({id$: 12, definition_type$: Plan, value_register$: SharedReg,
+        definition_key$: Plan.fields_$.ref$, register_object$: SharedReg.fields_$.obj$,
+        register_property$: SharedReg.fields_$.prop$, register_value$: SharedReg.fields_$.val$});
+    assert.throws(() => compile('demo', ctxB), /does not connect the object and property references/);
+
+    // Negative: periodic register rejected
+    OwnerUnion.types_$ = [CatB, DocB];
+    ctxB.mainTypeByToken$.get(SharedReg).register_periodicity = 'day';
+    assert.throws(() => compile('demo', ctxB), /nonperiodic independent information register/);
+    console.log('PASS: postgresCharacteristicBindingsSql$ supports shared plan, document owners, shared md_ref_union registers, and narrowed md_number');
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+    checkCharacteristicBindingsGenerator();
 }

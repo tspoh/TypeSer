@@ -177,31 +177,83 @@ function checkStandardObjectFieldOwnership$() {
 
 checkStandardObjectFieldOwnership$()
 
-function checkQualifiedCharacteristicStrings$() {
+function checkQualifiedCharacteristicStringsAndNumbers$() {
     class ScalarUnion {}
     class StringType {}
+    class NumberType {}
+    class SysInteger extends NumberType {}
     class Text extends StringType {}
     class Notes extends StringType {}
     class FixedCode extends StringType {}
+    class BaseNumber extends NumberType { static digit_count$ = 15; static precision$ = 5 }
+    class NarrowAmount extends NumberType { static digit_count$ = 12; static precision$ = 2; static min_value$ = 0; static max_value$ = 100000 }
+    class NarrowInt extends NumberType { static digit_count$ = 6; static precision$ = 0 }
+    class TooManyDecimals extends NumberType { static digit_count$ = 10; static precision$ = 6 }
+    class TooManyIntDigits extends NumberType { static digit_count$ = 12; static precision$ = 0 }
+    class TooWideMin extends NumberType { static digit_count$ = 5; static precision$ = 0; static min_value$ = -10; static max_value$ = 10 }
+    class UnsignedBase extends NumberType { static digit_count$ = 10; static precision$ = 2; static mode$ = "unsigned" }
     class Values extends ScalarUnion {
-        static types_$ = [Text]
+        static types_$ = [Text, BaseNumber]
         static type_string_$ = Text
+        static type_number_$ = BaseNumber
         static characteristic_string_types$ = [{value$: Notes}, {value$: FixedCode}]
+        static characteristic_number_types$ = [{value$: NarrowAmount}, {value$: NarrowInt}, {value$: SysInteger}]
     }
-    const choices = new Function("md_scalar_ref_union", "md_string", "sys_string",
-        functionSource$("src/platform/metadata/impl-attr.ts", "characteristicTypeChoices$"))(ScalarUnion, StringType, Text)
+    const validateNumberQualifier$ = (v, q, c) => {
+        if (v === undefined) return
+        if (typeof v !== "number" || !Number.isInteger(v) || v < 0) throw new Error(`${q} invalid: ${c}`)
+        if (v > 15) throw new Error(`${q} > 15: ${c}`)
+    }
+    const effectiveNumberQualifiers$ = t => {
+        const {digit_count$ = 0, precision$ = 0} = t
+        validateNumberQualifier$(digit_count$, "digit_count$", t.name)
+        validateNumberQualifier$(precision$, "precision$", t.name)
+        if (!digit_count$) return {digit_count$: 10, precision$: 0}
+        if (precision$ > digit_count$) throw new Error(`precision > digit_count: ${t.name}`)
+        return {digit_count$, precision$}
+    }
+    const bounds = new Function("sys_integer", "sys_number_mode", "effectiveNumberQualifiers$",
+        functionSource$("src/platform/metadata/impl-attr.ts", "characteristicNumberBounds$"))(
+        SysInteger, {unsigned$: "unsigned"}, effectiveNumberQualifiers$,
+    )
+    const choices = new Function("md_scalar_ref_union", "md_string", "sys_string", "md_number", "characteristicNumberBounds$",
+        functionSource$("src/platform/metadata/impl-attr.ts", "characteristicTypeChoices$"))(
+        ScalarUnion, StringType, Text, NumberType, bounds,
+    )
     const field = {name$: "type$", value_type$: Values}
-    assert.deepEqual(choices(field), [Text, Notes, FixedCode])
-    assert.deepEqual(Values.types_$, [Text])
+    assert.deepEqual(choices(field), [Text, BaseNumber, Notes, FixedCode, NarrowAmount, NarrowInt, SysInteger])
+    assert.deepEqual(Values.types_$, [Text, BaseNumber])
     Values.type_string_$ = Notes
     assert.throws(() => choices(field), /unrestricted string storage/)
     Values.type_string_$ = Text
     Values.characteristic_string_types$.push({value$: FixedCode})
     assert.throws(() => choices(field), /repeated characteristic string type/)
-    console.log("PASS: one storage string supports distinct, selectable characteristic types")
+    Values.characteristic_string_types$.pop()
+
+    // Negative number nesting cases (T-10)
+    Values.characteristic_number_types$ = [{value$: TooManyDecimals}]
+    assert.throws(() => choices(field), /does not fit inside/)
+    Values.characteristic_number_types$ = [{value$: TooManyIntDigits}]
+    assert.throws(() => choices(field), /does not fit inside/)
+    Values.characteristic_number_types$ = [{value$: BaseNumber}]
+    assert.throws(() => choices(field), /repeated characteristic number type/)
+    Values.characteristic_number_types$ = [{value$: NarrowInt}, {value$: NarrowInt}]
+    assert.throws(() => choices(field), /repeated characteristic number type/)
+    Values.type_number_$ = undefined
+    Values.characteristic_number_types$ = [{value$: NarrowInt}]
+    assert.throws(() => choices(field), /requires a base md_number member/)
+    Values.type_number_$ = UnsignedBase
+    Values.characteristic_number_types$ = [{value$: TooWideMin}]
+    assert.throws(() => choices(field), /does not fit inside/)
+    Values.characteristic_number_types$ = [{value$: NarrowAmount}]
+    assert.throws(() => choices(field), /does not fit inside/, "NarrowAmount int_digits=10 > UnsignedBase int_digits=8")
+    class UnsignedNarrow extends NumberType { static digit_count$ = 6; static precision$ = 2; static mode$ = "unsigned" }
+    Values.characteristic_number_types$ = [{value$: UnsignedNarrow}]
+    assert.deepEqual(choices(field), [Text, BaseNumber, Notes, FixedCode, UnsignedNarrow])
+    console.log("PASS: one storage string and one storage number support nested, selectable characteristic types")
 }
 
-checkQualifiedCharacteristicStrings$()
+checkQualifiedCharacteristicStringsAndNumbers$()
 
 {
     const clear = new Function(functionSource$("src/platform/ui/field/field-input/FieldInputJSX.tsx","fieldCanClearValue$"))()

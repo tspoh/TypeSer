@@ -215,3 +215,96 @@
 .styleEditor textarea { width: 100%; box-sizing: border-box; padding: .36rem; font: inherit; color: inherit; background: var(--v-input-bg, Canvas); border: 1px solid var(--v-border-color); border-radius: .25rem; }
 
 .metadataPropertiesPanel label > span:first-child { overflow-wrap: normal; word-break: normal; }
+
+.siteNavPreview {
+    display: grid;
+    gap: 0.5rem;
+    margin-top: 0.75rem;
+    padding: 0.75rem;
+    border: var(--v-border);
+    border-radius: 0.5rem;
+    background-color: var(--v-t-bg);
+}
+
+.siteNavPreviewHeader {
+    display: grid;
+    gap: 0.15rem;
+}
+
+.siteNavPreviewHint,
+.siteNavPreviewEmpty,
+.siteNavPreviewSubtitle {
+    font-size: 0.85em;
+    opacity: 0.78;
+}
+
+.siteNavPreviewNotice {
+    padding: 0.35rem 0.55rem;
+    border-radius: 0.35rem;
+    font-size: 0.85em;
+    background-color: color-mix(in oklab, light-dark(#fef3c7, #78350f), transparent 35%);
+}
+
+.siteNavPreviewList {
+    list-style: none;
+    margin: 0;
+    padding-left: 1rem;
+    display: grid;
+    gap: 0.25rem;
+}
+
+.siteNavPreview > .siteNavPreviewList {
+    padding-left: 0;
+}
+
+.siteNavPreviewItem {
+    display: grid;
+    gap: 0.2rem;
+}
+
+.siteNavPreviewRow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+}
+
+.siteNavPreviewLink {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 0.4rem;
+    padding: 0.15rem 0.35rem;
+    border: none;
+    border-radius: 0.3rem;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    text-align: left;
+}
+
+.siteNavPreviewLink:hover {
+    background-color: var(--v-bg-hover, color-mix(in oklab, var(--v-bg-active), transparent 75%));
+}
+
+.siteNavPreviewLink[data-kind="subsystem"],
+.siteNavPreviewLink[data-kind="command_group"] {
+    font-weight: 600;
+}
+
+.siteNavPreviewBadge,
+.siteNavPreviewRlsBadge {
+    font-size: 0.75em;
+    font-weight: 600;
+    padding: 0.08rem 0.4rem;
+    border-radius: 999px;
+}
+
+.siteNavPreviewBadge {
+    background-color: color-mix(in oklab, light-dark(#dbeafe, #1e3a8a), transparent 20%);
+}
+
+.siteNavPreviewRlsBadge {
+    background-color: color-mix(in oklab, light-dark(#fee2e2, #7f1d1d), transparent 15%);
+    color: light-dark(#991b1b, #fecaca);
+}

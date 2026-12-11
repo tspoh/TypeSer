@@ -62,7 +62,7 @@ for (const item of items) {
 
 ## Read data and preview
 
-Register a non-mutating `md_command` in `sys_command_group.print$` with `multi_row$`. Read the selected records and their lines together in PostgreSQL under the effective user's permissions. Each entry in the preview packet contains a composed document and can supply a template for the administrator to edit. [Warehouse print command](../solutions.demo/demo_typeser/warehouse-print.ts) · [Batch query](../solutions.demo/demo_typeser/triggers/demo_stock_print-custom_trigger.sql) · [Grouped report](../solutions.demo/demo_typeser/stock-print.ts)
+Register a non-mutating `md_command` in `sys_command_group.print$` with `multi_row$`. Read the selected records and their lines together in PostgreSQL under the effective user's permissions. Each entry in the preview packet contains a composed document and can supply a template for the administrator to edit. [Warehouse print command](../solutions.demo/demo_typeser/shared-ui/printing/warehouse-print.ts) · [Batch query](../solutions.demo/demo_typeser/triggers/demo_stock_print-custom_trigger.sql) · [Grouped report](../solutions.demo/demo_typeser/shared-ui/printing/stock-print.ts)
 
 - Set `view_settings.read_only` to `false` to offer **Edit before print** on an editable form. Sheets are protected by default. Double-click a cell or press F2 to edit the preview copy. Enter applies the text and Escape discards it.
 - **Template…** lets a site administrator download the active template, upload a replacement, preview it and save it. The next print uses the saved site variant. **Restore default template** restores the file from the configuration.

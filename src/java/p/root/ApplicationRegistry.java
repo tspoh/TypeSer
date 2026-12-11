@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.env.Environment;
 import org.springframework.core.env.MapPropertySource;
+import org.springframework.core.env.SystemEnvironmentPropertySource;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -28,7 +29,13 @@ public record ApplicationRegistry(int version, Map<String, DeploymentEnvironment
     public record Asset(String application, Map<String, String> access) {}
     public record Application(String name, String schema, String sourcePath, int siteId, String requestMode,
             Authoring authoring, List<String> actions, List<String> groups, List<String> prepare,
-            ApplicationAssets assets, Map<String, Target> targets) {}
+            ApplicationAssets assets, Map<String, Target> targets, Boolean mcp) {
+        public Application(String name, String schema, String sourcePath, int siteId, String requestMode,
+                Authoring authoring, List<String> actions, List<String> groups, List<String> prepare,
+                ApplicationAssets assets, Map<String, Target> targets) {
+            this(name, schema, sourcePath, siteId, requestMode, authoring, actions, groups, prepare, assets, targets, null);
+        }
+    }
     public record Authoring(Boolean start, Boolean publish) {}
     public record ApplicationAssets(String publicDir, String shared) {}
     public record Target(int entryPointId, String origin, List<String> profiles) {}
@@ -158,6 +165,166 @@ public record ApplicationRegistry(int version, Map<String, DeploymentEnvironment
             END $locale$
             """.strip();
 
+    private static boolean parseStrictBoolean(String name, String raw) {
+        var normalized = raw.trim().toLowerCase(Locale.ROOT);
+        if ("true".equals(normalized)) return true;
+        if ("false".equals(normalized)) return false;
+        throw new IllegalStateException("Expected boolean " + name + ", got: " + raw);
+    }
+
+    public static boolean mcpEnabled(Path root) {
+        var envValue = System.getenv("TYPESER_MCP_ENABLED");
+        if (envValue != null && !envValue.isBlank()) {
+            return parseStrictBoolean("TYPESER_MCP_ENABLED", envValue);
+        }
+        var projectSetting = readProjectMcpSetting(root);
+        return projectSetting == null || projectSetting;
+    }
+
+    public static boolean mcpEnabled(Environment environment) {
+        var configuredRoot = System.getProperty("typeser.project-root");
+        var root = configuredRoot != null && !configuredRoot.isBlank()
+                ? Path.of(configuredRoot) : Path.of("").toAbsolutePath();
+        return mcpEnabled(environment, root);
+    }
+
+    public static boolean mcpEnabled(Environment environment, Path root) {
+        String higherThanEnv = null;
+        String fromEnv = null;
+        String lowerThanEnv = null;
+        if (environment instanceof ConfigurableEnvironment configurable) {
+            boolean seenEnvSource = false;
+            for (var source : configurable.getPropertySources()) {
+                boolean isEnvSource = "systemEnvironment".equals(source.getName())
+                        || source instanceof SystemEnvironmentPropertySource;
+                var value = source.getProperty("typeser.mcp.enabled");
+                String raw = value == null ? null : String.valueOf(value);
+                if (raw != null && raw.isBlank()) raw = null;
+                if (raw != null) {
+                    raw = environment.resolvePlaceholders(raw);
+                }
+                if (isEnvSource) {
+                    seenEnvSource = true;
+                    if (raw != null && fromEnv == null) fromEnv = raw;
+                } else if (raw != null) {
+                    if (!seenEnvSource) {
+                        if (higherThanEnv == null) higherThanEnv = raw;
+                    } else {
+                        if (lowerThanEnv == null) lowerThanEnv = raw;
+                    }
+                }
+            }
+        } else {
+            var raw = environment.getProperty("typeser.mcp.enabled");
+            if (raw != null && !raw.isBlank()) lowerThanEnv = raw;
+        }
+        if (fromEnv != null) {
+            var envBool = parseStrictBoolean("TYPESER_MCP_ENABLED", fromEnv);
+            if (higherThanEnv != null) {
+                var higherBool = parseStrictBoolean("typeser.mcp.enabled", higherThanEnv);
+                if (higherBool != envBool) {
+                    throw new IllegalStateException("Conflicting MCP setting: Spring property typeser.mcp.enabled="
+                            + higherBool + " conflicts with TYPESER_MCP_ENABLED=" + envBool
+                            + ". Set TYPESER_MCP_ENABLED for both host and build.");
+                }
+            }
+            return envBool;
+        }
+        var springRaw = higherThanEnv != null ? higherThanEnv : lowerThanEnv;
+        var projectSetting = readProjectMcpSetting(root);
+        if (springRaw != null) {
+            var springBool = parseStrictBoolean("typeser.mcp.enabled", springRaw);
+            if (projectSetting != null && projectSetting != springBool) {
+                throw new IllegalStateException("Conflicting MCP setting: Spring property typeser.mcp.enabled="
+                        + springBool + " differs from project manifest typeser.mcp=" + projectSetting
+                        + ". Set TYPESER_MCP_ENABLED for both host and build, or align package.json and Spring configuration.");
+            }
+            return springBool;
+        }
+        return projectSetting == null || projectSetting;
+    }
+
+    public boolean isMcpApplication(String key) {
+        var app = applications.get(key);
+        if (app == null) return false;
+        if (app.mcp() != null) return app.mcp();
+        return isBundledMcpApplication(key, app);
+    }
+
+    private static boolean isBundledMcpApplication(String key, Application app) {
+        try {
+            ApplicationRegistry defaults = null;
+            var configuredPlatform = System.getProperty("typeser.platform-root");
+            if (configuredPlatform != null && !configuredPlatform.isBlank()) {
+                var file = Path.of(configuredPlatform).resolve("common-resources/typeser-demo-apps.json").normalize();
+                if (Files.isRegularFile(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                    defaults = readDeclaration(Files.readString(file));
+                }
+            }
+            if (defaults == null) {
+                try (var input = ApplicationRegistry.class.getResourceAsStream("/typeser-demo-apps.json")) {
+                    if (input != null) {
+                        defaults = readDeclaration(new String(input.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+                    }
+                }
+            }
+            if (defaults == null) return false;
+            var bundled = defaults.applications().get(key);
+            return bundled != null && Boolean.TRUE.equals(bundled.mcp())
+                    && Objects.equals(bundled.schema(), app.schema())
+                    && bundled.siteId() == app.siteId()
+                    && Objects.equals(bundled.requestMode(), app.requestMode());
+        } catch (IOException error) {
+            return false;
+        }
+    }
+
+    public Set<Integer> mcpEntryPointIds(Selection selection) {
+        var ids = new HashSet<Integer>();
+        for (var entry : applications.entrySet()) {
+            if (!isMcpApplication(entry.getKey())) continue;
+            var target = entry.getValue().targets().get(selection.environment());
+            if (target != null && target.profiles().contains(selection.profile())) {
+                ids.add(target.entryPointId());
+            }
+        }
+        return Set.copyOf(ids);
+    }
+
+    public static Set<Integer> disabledMcpEntryPointIds(Environment environment) {
+        if (mcpEnabled(environment)) return Set.of();
+        var registry = load(environment);
+        return registry.mcpEntryPointIds(registry.select(environment));
+    }
+
+    static Boolean readProjectMcpSetting(Path root) {
+        try {
+            var normalizedRoot = root.toAbsolutePath().normalize();
+            if (!Files.isDirectory(normalizedRoot, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return null;
+            var realRoot = normalizedRoot.toRealPath();
+            var mapper = new ObjectMapper();
+            var manifest = realRoot.resolve("package.json");
+            if (Files.isRegularFile(manifest, java.nio.file.LinkOption.NOFOLLOW_LINKS) && manifest.equals(manifest.toRealPath())) {
+                var mcp = mapper.readTree(manifest.toFile()).path("typeser").path("mcp");
+                if (!mcp.isMissingNode() && !mcp.isNull()) {
+                    if (!mcp.isBoolean()) throw new IllegalStateException("Expected boolean typeser.mcp in package.json");
+                    return mcp.booleanValue();
+                }
+            }
+            var plan = realRoot.resolve(".local/create-typeser.json");
+            if (Files.isRegularFile(plan, java.nio.file.LinkOption.NOFOLLOW_LINKS) && plan.equals(plan.toRealPath())) {
+                var withMcp = mapper.readTree(plan.toFile()).path("with-mcp");
+                if (!withMcp.isMissingNode() && !withMcp.isNull()) {
+                    if (!withMcp.isBoolean()) throw new IllegalStateException("Expected boolean with-mcp in .local/create-typeser.json");
+                    return withMcp.booleanValue();
+                }
+            }
+            return null;
+        } catch (IOException error) {
+            throw new IllegalStateException("Cannot read project MCP setting", error);
+        }
+    }
+
     public static void configureEnvironment(ConfigurableEnvironment environment) {
         var selection = load(environment).select(environment);
         configureServerPort(environment, selection);
@@ -166,7 +333,8 @@ public record ApplicationRegistry(int version, Map<String, DeploymentEnvironment
         var initProperty = "spring.datasource.hikari.connection-init-sql";
         var configuredSql = environment.getProperty(initProperty, "");
         var setEnvironment = "SET typeser.environment = '" + selection.environment() + "'";
-        var sessionSql = setEnvironment + ";\n" + MESSAGE_LOCALE_SQL;
+        var setMcp = "SET typeser.mcp_enabled = '" + mcpEnabled(environment) + "'";
+        var sessionSql = setEnvironment + ";\n" + setMcp + ";\n" + MESSAGE_LOCALE_SQL;
         var initSql = configuredSql.isBlank() ? sessionSql : configuredSql + "\n;\n" + sessionSql;
         sources.addFirst(new MapPropertySource("typeser-jdbc-session", Map.of(initProperty, initSql)));
     }

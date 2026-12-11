@@ -1,4 +1,5 @@
 import {ExtendedTooltipJSX, useExtendedTooltip$} from "src/platform/ui/common/ExtendedTooltipJSX"
+import {mergeThemeClassNames$, useOverlayThemeScope$} from "src/platform/ui/common/overlay-theme-scope"
 import {expandUnionMemberTypes$} from "src/platform/metadata/reference-family";
 import {resolveFormHeight$} from "src/platform/ui/form/form-height-units"
 import {resolveFormItemLayout$, itemTextAlign$} from "src/platform/ui/group/group-usual/group-layout"
@@ -154,6 +155,7 @@ export function FieldInputJSX(
         ? dataPathAttribute$.value_type$ as Md_root | undefined
         : undefined
     const font$ = item$.font$
+    const overlayThemeClass$ = useOverlayThemeScope$(runtimeItem$.form$.Form$.theme_class_name$)
     const fontStyle$ = useMemo(() => formItemFontStyle$(font$), [
         font$?.name$, font$?.size$, font$?.scale$, font$?.bold$, font$?.italic$, font$?.underline$, font$?.strikeout$,
     ])
@@ -1696,9 +1698,9 @@ export function FieldInputJSX(
                 {!suggestionLoading$ && !suggestionError$ ? `${visibleRows$.length} options${suggestions$.current.more$ ? ", more available" : ""}` : ""}
             </div>
         </div>
-        if (!mobilePanelOpen$) return createPortal(<div className={styles.fieldDropList}
+        if (!mobilePanelOpen$) return createPortal(<div className={mergeThemeClassNames$(styles.fieldDropList, overlayThemeClass$)}
             data-validation={validationOpen$ ? 1 : undefined} style={style$}>{results$}{footer$}</div>, fieldPortalHost$())
-        return createPortal(<dialog ref={choiceDialogRef$} className={styles.fieldChoicePanel}
+        return createPortal(<dialog ref={choiceDialogRef$} className={mergeThemeClassNames$(styles.fieldChoicePanel, overlayThemeClass$)}
             aria-labelledby={`${inputId$}-choice-title`}
             style={{left: viewport$.left$, top: viewport$.top$, width: viewport$.width$, height: viewport$.height$}}
             onCancel={event$ => {
@@ -1745,7 +1747,7 @@ export function FieldInputJSX(
             : selectedFillCheckMessage$.level$ === "warning" ? "Warning"
                 : selectedFillCheckMessage$.level$ === "info" ? "Information"
                     : selectedFillCheckMessage$.level$ === "debug" ? "Developer message" : "Message"
-        return createPortal(<aside className={styles.fieldValidationBalloon} id={fillCheckMessageId$} style={style$}
+        return createPortal(<aside className={mergeThemeClassNames$(styles.fieldValidationBalloon, overlayThemeClass$)} id={fillCheckMessageId$} style={style$}
             role="alert" aria-label={levelTitle$} onPointerDown={event$ => event$.preventDefault()}>
             <header>
                 <strong>{levelTitle$}</strong>

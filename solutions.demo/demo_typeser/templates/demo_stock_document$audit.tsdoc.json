@@ -291,13 +291,13 @@
             {
               "c": 1,
               "style": "audit_difference",
-              "text": "Surplus · [surplus]",
+              "text": "[audit_caption] [surplus]",
               "contains_value": "template"
             },
             {
               "c": 3,
               "style": "audit_difference",
-              "text": "Shortage · [shortage]",
+              "text": "[audit_shortage_caption] [shortage]",
               "contains_value": "template"
             }
           ]

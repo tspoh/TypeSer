@@ -8,7 +8,7 @@ import {build} from "vite";
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const template = "solutions.demo/demo_typeser";
 
-const excerpts = JSON.parse(await readFile(path.join(root, template, "feature-excerpts.json"), "utf8"));
+const excerpts = JSON.parse(await readFile(path.join(root, template, "shared-ui", "feature-excerpts.json"), "utf8"));
 
 function browserContext() {
     const document = {nodeType: 9, addEventListener() {}, removeEventListener() {}};

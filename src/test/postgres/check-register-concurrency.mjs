@@ -38,6 +38,10 @@ async function checkRecorderTriggers(commitWhileBlocked) {
     const ids = await observer.sql("SELECT a_uuid_v7(right(id,4)) FROM a_type_map CROSS JOIN generate_series(1,5) WHERE type_name='rrw_document' AND t_typ='t';");
     const [seed, winner, loser, unchanged, moved] = ids.split('\n');
     for (const id of [seed,winner,loser,unchanged,moved]) assert.match(id,/^[0-9a-f-]{36}$/);
+    const rrwDocs = [seed,winner,loser,unchanged,moved];
+    await observer.sql(`INSERT INTO rrw_document("ref$","code$","date$","version$","is_deleted$")
+        SELECT id, 73000 + ord, timestamp '2041-05-01', 1, false
+        FROM unnest(ARRAY[${rrwDocs.map(id=>`'${id}'`).join(',')}]::uuid[]) WITH ORDINALITY AS t(id, ord);`);
     const a = 'RRW-'+seed, b = 'RRW-'+winner;
     const setupTrigger = `CREATE PROCEDURE pg_temp.rrw_post(doc uuid, original text, destination text, qty integer, debit boolean,
         expected text DEFAULT NULL) LANGUAGE plpgsql AS $body$
@@ -105,6 +109,7 @@ async function checkRecorderTriggers(commitWhileBlocked) {
             IF r.failed THEN RAISE EXCEPTION 'Cannot clean up nested record set: %',r.msg; END IF;
         END $cleanup$;`);
         for (const doc of [winner,loser,moved,unchanged,seed]) await observer.sql(post(doc,'input',a,null));
+        await observer.sql(`DELETE FROM rrw_document WHERE "ref$" IN (${rrwDocs.map(id=>`'${id}'`).join(',')});`);
     }
 }
 
@@ -116,6 +121,11 @@ try {
         recorders.push(id);
     }
     const [a,b,c] = recorders;
+    await observer.sql(`INSERT INTO demo_stock_document
+        SELECT (jsonb_populate_record(d.row, jsonb_build_object('ref$', t.id, 'code$', 'RCONC-' || t.ord,
+            'predefined_name$', NULL, 'posted$', false, 'is_deleted$', false, 'version$', 0))).*
+        FROM (SELECT d AS row FROM demo_stock_document d LIMIT 1) d
+        CROSS JOIN unnest(ARRAY[${recorders.map(id=>`'${id}'`).join(',')}]::uuid[]) WITH ORDINALITY AS t(id, ord);`);
     const firstPid = Number(await first.sql('SELECT pg_backend_pid();'));
     const secondPid = Number(await second.sql('SELECT pg_backend_pid();'));
     async function commitWhileSecondWaits(independentWrite) {
@@ -152,5 +162,8 @@ try {
     second.close();
     try {
         for (const id of recorders) await observer.sql(`CALL pg_temp.post_pair('${id}','north$',false,NULL);`);
+        if (recorders.length) {
+            await observer.sql(`DELETE FROM demo_stock_document WHERE "ref$" IN (${recorders.map(id=>`'${id}'`).join(',')});`);
+        }
     } finally { observer.close(); }
 }

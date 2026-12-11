@@ -1,5 +1,3 @@
-// auto imports here:
-/*<<MD*/
 import {attr_scalar, md_form, sys_include_in_interface, sys_string} from "src/platform/metadata/metadata";
 import {app_site, demo_link_input, demo_subsystems, trigger} from "../md";
 import {Decoration} from "src/platform/ui/field/decoration/Decoration";
@@ -9,9 +7,7 @@ import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecField
 import type {Ref} from "src/platform/runtime/impl-ref";
 import {callCustomTrigger$} from "src/platform/runtime/custom-trigger-runtime";
 import {openApplicationSite$} from "src/platform/ui/form/application-site-command";
-/*MD>>*/
-// custom imports here:
-import {featureGuide$} from "../feature-guide";
+import {featureGuide$} from "../shared-ui/feature-guide";
 
 // auto code here:
 /*<<MD*/

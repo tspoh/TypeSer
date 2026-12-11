@@ -16,6 +16,27 @@ CREATE TABLE IF NOT EXISTS a_register_recorder_guard (
 );
 REVOKE ALL ON a_register_recorder_guard FROM PUBLIC,r1_runtime;
 
+-- Advisory lock orders master-register writers and object deletion. Its
+-- companion row makes a newly committed master-register row after a fixed
+-- snapshot cause a serialization retry under repeatable read / serializable.
+CREATE TABLE IF NOT EXISTS a_register_master_guard (
+    register_id text NOT NULL,
+    master_ref uuid NOT NULL,
+    slot smallint NOT NULL CHECK (slot BETWEEN 0 AND 7),
+    PRIMARY KEY (register_id, master_ref, slot)
+);
+REVOKE ALL ON a_register_master_guard FROM PUBLIC, r1_runtime;
+
+-- Advisory lock orders subordinate owner writes and object deletion. Its
+-- companion row makes a newly committed subordinate after a fixed snapshot
+-- cause a serialization retry under repeatable read / serializable.
+CREATE TABLE IF NOT EXISTS a_owner_membership (
+    owner uuid NOT NULL,
+    slot smallint NOT NULL CHECK (slot BETWEEN 0 AND 7),
+    PRIMARY KEY (owner, slot)
+);
+REVOKE ALL ON a_owner_membership FROM PUBLIC, r1_runtime;
+
 CREATE OR REPLACE PROCEDURE a_lock_register_recorder(in_type_id text, in_table name, in_recorder uuid, in_touch_guard boolean)
 LANGUAGE plpgsql AS $$
 BEGIN
@@ -117,6 +138,1011 @@ REVOKE ALL ON PROCEDURE a_rebuild_object_numbers(text) FROM PUBLIC,r1_runtime;
 
 -- Typed deletion uses the same trusted platform role as object save. Business
 -- authorization belongs to BeforeDelete, never to a new DELETE RLS policy.
+DROP PROCEDURE IF EXISTS a_delete_obj_node CASCADE;
+CREATE PROCEDURE a_delete_obj_node(
+    IN ctx a_ctx,
+    INOUT result a_result,
+    IN in_type_id text,
+    IN in_object_ref uuid,
+    IN in_expected_version bigint,
+    IN in_load_mode boolean,
+    INOUT io_visited uuid[],
+    INOUT io_audit jsonb,
+    OUT out_deleted boolean,
+    IN in_expected_owner uuid DEFAULT NULL,
+    IN in_expected_parent uuid DEFAULT NULL,
+    IN in_allowed_candidates jsonb DEFAULT NULL,
+    IN in_cascade_allowed uuid[] DEFAULT NULL,
+    IN in_scope_rel regclass DEFAULT NULL
+) AS $delete_node$
+DECLARE
+    object_type record;
+    actual_version bigint;
+    actual_owner uuid;
+    actual_parent uuid;
+    old_name name;
+    old_rel regclass;
+    old_snapshot jsonb;
+    checked_snapshot jsonb;
+    hierarchical boolean;
+    has_kind boolean;
+    delete_ctx a_delete_ctx;
+    handler text;
+    affected bigint;
+    presentation text;
+    register_type record;
+    recorder_regs jsonb := '[]'::jsonb;
+    recorder_check jsonb;
+    register_result jsonb;
+    has_movements boolean;
+    master_reg record;
+    master_reg_ids text[] := '{}';
+    master_regs jsonb := '[]'::jsonb;
+    master_check jsonb;
+    has_master_rows boolean;
+    master_key_ids text[];
+    master_order_sql text;
+    master_delete_rows jsonb;
+    sub_type record;
+    sub_types jsonb := '[]'::jsonb;
+    sub_check jsonb;
+    has_residual_dep boolean;
+    child_refs uuid[];
+    child_ref uuid;
+    child_deleted boolean;
+    cascade_allowed uuid[] := in_cascade_allowed;
+    bfs_frontier uuid[];
+    bfs_next uuid[];
+    bfs_found uuid[];
+    bfs_type record;
+    bfs_sub record;
+    scope_expected_version bigint;
+BEGIN
+    out_deleted := false;
+    IF result.failed OR in_object_ref = ANY(io_visited) THEN RETURN; END IF;
+    IF in_allowed_candidates IS NOT NULL AND NOT (in_allowed_candidates ? in_object_ref::text) THEN
+        CALL a_log_error(result.msg, result.failed, 'Cascade deletion reached an object outside the confirmed marked set');
+        RETURN;
+    END IF;
+    IF in_scope_rel IS NOT NULL THEN
+        EXECUTE format('SELECT version FROM %s WHERE ref = $1', in_scope_rel)
+            INTO scope_expected_version USING in_object_ref;
+        GET DIAGNOSTICS affected = ROW_COUNT;
+        IF affected = 0 THEN
+            CALL a_log_error(result.msg, result.failed, 'Cascade deletion reached an object outside the confirmed marked set');
+            RETURN;
+        END IF;
+    END IF;
+    SELECT tm.* INTO STRICT object_type FROM a_type_map tm
+    WHERE tm.id = in_type_id AND tm.t_typ = 't'
+      AND tm.typ IN ('md_catalog', 'md_document', 'md_characteristic_type_plan')
+      AND tm.id <> '1f830';
+    IF cardinality(object_type.before_delete) = 0 THEN
+        CALL a_log_error(result.msg, result.failed, 'Deletion requires a BeforeDelete authorization handler');
+        RETURN;
+    END IF;
+    SELECT EXISTS (SELECT FROM a_type_field_map WHERE owner_id = object_type.id AND field_id = '-6') INTO hierarchical;
+    IF hierarchical AND NOT in_load_mode THEN
+        PERFORM pg_advisory_xact_lock(hashtextextended(current_schema() || ':hierarchy:' || object_type.id, 0));
+    END IF;
+    CALL a_lock_written_object(object_type.id, in_object_ref);
+    IF NOT in_load_mode THEN
+        -- Acquire before the row lock so for any single reference, master-register and
+        -- owner writers (:master -> FOR KEY SHARE) and object deletion (:master -> FOR UPDATE)
+        -- take those two locks in the same order. Multi-reference cycles propagate 40P01.
+        PERFORM pg_advisory_xact_lock(hashtextextended(current_schema() || ':master:' || in_object_ref::text, 0));
+    END IF;
+    -- Lock before capturing the authoritative old state. Concurrent update/delete
+    -- cannot change it between the permission check, handlers and final CAS.
+    IF in_expected_owner IS NOT NULL THEN
+        EXECUTE format('SELECT "version$", "owner$"::uuid FROM %I.%I WHERE "ref$" = $1 FOR UPDATE',
+            current_schema(), object_type.type_name) INTO actual_version, actual_owner USING in_object_ref;
+    ELSIF in_expected_parent IS NOT NULL THEN
+        EXECUTE format('SELECT "version$", "parent$"::uuid FROM %I.%I WHERE "ref$" = $1 FOR UPDATE',
+            current_schema(), object_type.type_name) INTO actual_version, actual_parent USING in_object_ref;
+    ELSE
+        EXECUTE format('SELECT "version$" FROM %I.%I WHERE "ref$" = $1 FOR UPDATE',
+            current_schema(), object_type.type_name) INTO actual_version USING in_object_ref;
+    END IF;
+    GET DIAGNOSTICS affected = ROW_COUNT;
+    IF affected = 0 THEN
+        RETURN; -- An already removed identity is an idempotent no-op.
+    END IF;
+    IF in_expected_owner IS NOT NULL AND actual_owner IS DISTINCT FROM in_expected_owner THEN
+        RETURN; -- Subordinate moved to another owner before locking.
+    END IF;
+    IF in_expected_parent IS NOT NULL AND actual_parent IS DISTINCT FROM in_expected_parent THEN
+        RETURN; -- Hierarchical child moved to another parent before locking.
+    END IF;
+    io_visited := array_append(io_visited, in_object_ref);
+    IF hierarchical AND NOT in_load_mode AND current_setting('transaction_isolation') IN ('repeatable read', 'serializable') THEN
+        INSERT INTO a_hierarchy_membership(parent, slot) SELECT in_object_ref, s FROM generate_series(0, 7) s
+            ON CONFLICT (parent, slot) DO UPDATE SET slot = excluded.slot;
+    END IF;
+    IF NOT in_load_mode AND current_setting('transaction_isolation') IN ('repeatable read', 'serializable')
+       AND EXISTS (
+           SELECT FROM a_type_field_map fm
+           JOIN a_type_map rt ON rt.id = fm.field_type_id
+           WHERE fm.field_id = '-8' AND fm.field_name = 'owner$'
+             AND (rt.id = object_type.id OR object_type.id = ANY(rt.reference_type_ids))
+       )
+    THEN
+        INSERT INTO a_owner_membership(owner, slot) SELECT in_object_ref, s FROM generate_series(0, 7) s
+            ON CONFLICT (owner, slot) DO UPDATE SET slot = excluded.slot;
+    END IF;
+    old_name := ('a_delete_old_' || replace(gen_random_uuid()::text, '-', ''))::name;
+    EXECUTE format('CREATE TEMP TABLE %I ON COMMIT DROP AS SELECT * FROM %I.%I WHERE "ref$" = $1',
+        old_name, current_schema(), object_type.type_name) USING in_object_ref;
+    old_rel := format('pg_temp.%I', old_name)::regclass;
+    EXECUTE format('SELECT jsonb_agg(to_jsonb(r)) FROM %s r', old_rel) INTO old_snapshot;
+    IF object_type.auto_numbering OR object_type.check_unique THEN
+        PERFORM a_lock_number_scopes(object_type.numbering_series_id, a_number_scope(object_type.numbering_scope, old_snapshot -> 0));
+    END IF;
+    IF coalesce(old_snapshot -> 0 ->> 'predefined_name$', '') <> '' THEN
+        CALL a_log_error(result.msg, result.failed, 'Predefined objects cannot be deleted');
+    ELSIF in_allowed_candidates IS NOT NULL AND (
+        actual_version IS DISTINCT FROM (in_allowed_candidates ->> in_object_ref::text)::bigint
+        OR (old_snapshot -> 0 ->> 'is_deleted$')::boolean IS DISTINCT FROM true
+    ) THEN
+        CALL a_log_error(result.msg, result.failed, 'A marked member of the cycle changed');
+    ELSIF in_scope_rel IS NOT NULL AND (
+        actual_version IS DISTINCT FROM scope_expected_version
+        OR (old_snapshot -> 0 ->> 'is_deleted$')::boolean IS DISTINCT FROM true
+    ) THEN
+        CALL a_log_error(result.msg, result.failed, 'A selected marked object changed before nested deletion');
+    ELSIF in_expected_version IS NOT NULL AND actual_version IS DISTINCT FROM in_expected_version THEN
+        CALL a_log_error(result.msg, result.failed, 'Object was changed by another session. Reload or cancel.');
+    END IF;
+    IF result.failed THEN
+        EXECUTE format('DROP TABLE IF EXISTS %s', old_rel);
+        RETURN;
+    END IF;
+    EXECUTE format('SELECT %1$I.presentation(jsonb_populate_record(NULL::%1$I.%2$I, to_jsonb(r)))::text FROM %3$s r',
+        current_schema(), object_type.type_name, old_rel) INTO presentation;
+    IF NOT in_load_mode AND in_allowed_candidates IS NULL AND cascade_allowed IS NULL THEN
+        -- Capture the complete initial cascade subtree once at the root after taking
+        -- root locks and before any BeforeDelete handler runs. Any node created later
+        -- in any branch (visited or unvisited) is excluded from recursion and rejected
+        -- atomically by the post-cascade residual dependency check.
+        cascade_allowed := ARRAY[in_object_ref];
+        bfs_frontier := ARRAY[in_object_ref];
+        WHILE cardinality(bfs_frontier) > 0 LOOP
+            bfs_next := '{}';
+            FOR bfs_type IN
+                SELECT tm.id, tm.type_name,
+                       EXISTS (SELECT FROM a_type_field_map WHERE owner_id = tm.id AND field_id = '-6') AS is_hier,
+                       array_agg(u) AS refs
+                FROM unnest(bfs_frontier) u
+                JOIN a_type_map tm ON tm.id = a_www_persistent_type_id(u) AND tm.t_typ = 't'
+                 AND tm.typ IN ('md_catalog', 'md_document', 'md_characteristic_type_plan')
+                GROUP BY tm.id, tm.type_name
+            LOOP
+                IF bfs_type.is_hier THEN
+                    EXECUTE format(
+                        'SELECT coalesce(array_agg("ref$"::uuid), ''{}''::uuid[]) FROM %I.%I WHERE "parent$" = ANY($1) AND NOT ("ref$"::uuid = ANY($2))',
+                        current_schema(), bfs_type.type_name
+                    ) INTO bfs_found USING bfs_type.refs, cascade_allowed;
+                    IF cardinality(bfs_found) > 0 THEN
+                        cascade_allowed := cascade_allowed || bfs_found;
+                        bfs_next := bfs_next || bfs_found;
+                    END IF;
+                END IF;
+                FOR bfs_sub IN
+                    SELECT tm.type_name
+                    FROM a_type_map tm
+                    JOIN a_type_field_map fm ON fm.owner_id = tm.id AND fm.field_id = '-8' AND fm.field_name = 'owner$'
+                    JOIN a_type_map rt ON rt.id = fm.field_type_id
+                    WHERE tm.t_typ = 't' AND tm.id ~ '^1[0-9a-f]{4}$'
+                      AND (rt.id = bfs_type.id OR bfs_type.id = ANY(rt.reference_type_ids))
+                LOOP
+                    EXECUTE format(
+                        'SELECT coalesce(array_agg("ref$"::uuid), ''{}''::uuid[]) FROM %I.%I WHERE "owner$" = ANY($1) AND NOT ("ref$"::uuid = ANY($2))',
+                        current_schema(), bfs_sub.type_name
+                    ) INTO bfs_found USING bfs_type.refs, cascade_allowed;
+                    IF cardinality(bfs_found) > 0 THEN
+                        cascade_allowed := cascade_allowed || bfs_found;
+                        bfs_next := bfs_next || bfs_found;
+                    END IF;
+                END LOOP;
+            END LOOP;
+            bfs_frontier := bfs_next;
+        END LOOP;
+    END IF;
+    delete_ctx := (object_type.id, in_object_ref, actual_version, old_rel, in_load_mode)::a_delete_ctx;
+    FOREACH handler IN ARRAY object_type.before_delete LOOP
+        EXECUTE format('SELECT * FROM %I.a_before_delete_trigger_dispatch($1,$2,$3,$4)', current_schema())
+            INTO STRICT result USING handler, ctx, result, delete_ctx;
+        EXECUTE format('SELECT jsonb_agg(to_jsonb(r)) FROM %s r', old_rel) INTO checked_snapshot;
+        IF checked_snapshot IS DISTINCT FROM old_snapshot THEN
+            RAISE EXCEPTION 'BeforeDelete changed the old snapshot: %', handler;
+        END IF;
+        IF result.failed THEN
+            EXECUTE format('DROP TABLE IF EXISTS %s', old_rel);
+            RETURN;
+        END IF;
+    END LOOP;
+
+    IF NOT in_load_mode THEN
+        -- Clear independent information registers whose master dimension references this object.
+        FOR master_reg IN
+            SELECT tm.id, tm.type_name,
+                   string_agg(
+                       CASE
+                           WHEN fm.field_type_t_typ IN ('f', 'u') THEN
+                               format('target.%1$I = $1::%2$I.%3$I', fm.field_name, current_schema(), fm.field_type_name)
+                           ELSE
+                               format('((target.%1$I).r)::uuid = $1', fm.field_name)
+                       END,
+                       ' OR ' ORDER BY fm.attnum
+                   ) AS match_sql
+            FROM a_type_map tm
+            JOIN a_type_field_map fm ON fm.owner_id = tm.id AND fm.field_typ = 'd' AND fm.is_master
+            LEFT JOIN a_type_map rt ON fm.field_type_t_typ IN ('f', 'u') AND rt.id = fm.field_type_id
+            LEFT JOIN a_type_field_map rfm ON fm.field_type_t_typ = 'c' AND rfm.owner_id = fm.field_type_id AND rfm.field_name = 'r'
+            LEFT JOIN a_type_map rrt ON rfm.field_type_id = rrt.id
+            WHERE tm.typ = 'md_independent_info_register' AND tm.t_typ = 't' AND tm.id ~ '^1[0-9a-f]{4}$'
+              AND (
+                  (fm.field_type_t_typ IN ('f', 'u') AND (rt.id = object_type.id OR object_type.id = ANY(rt.reference_type_ids)))
+                  OR (fm.field_type_t_typ = 'c' AND (rrt.id = object_type.id OR object_type.id = ANY(rrt.reference_type_ids)))
+              )
+            GROUP BY tm.id, tm.type_name
+            ORDER BY tm.id
+        LOOP
+            master_reg_ids := array_append(master_reg_ids, master_reg.id);
+            master_regs := master_regs || jsonb_build_array(jsonb_build_object(
+                'id', master_reg.id, 'type_name', master_reg.type_name, 'match_sql', master_reg.match_sql));
+            IF current_setting('transaction_isolation') IN ('repeatable read', 'serializable') THEN
+                INSERT INTO a_register_master_guard(register_id, master_ref, slot)
+                SELECT master_reg.id, in_object_ref, s FROM generate_series(0, 7) s
+                ON CONFLICT (register_id, master_ref, slot) DO UPDATE SET slot = excluded.slot;
+            END IF;
+            SELECT array_agg(field_id ORDER BY (field_id = '-13') DESC, attnum),
+                   string_agg(format('target.%I', field_name), ', ' ORDER BY (field_id = '-13') DESC, attnum)
+              INTO master_key_ids, master_order_sql
+              FROM a_type_field_map
+             WHERE owner_id = master_reg.id AND (field_typ = 'd' OR field_id = '-13');
+            EXECUTE format(
+                'SELECT coalesce(jsonb_agg(key_json ORDER BY row_ord), ''[]''::jsonb) FROM (' ||
+                '  SELECT row_number() OVER (ORDER BY %1$s) AS row_ord, ' ||
+                '         (SELECT jsonb_object_agg(e.key, e.value) FROM jsonb_each(%2$s) e WHERE e.key = ANY($2)) AS key_json ' ||
+                '  FROM %3$I.%4$I AS target WHERE (%5$s)' ||
+                ') s',
+                master_order_sql,
+                a_conf_full_json_expr(master_reg.id, 'target', false),
+                current_schema(), master_reg.type_name, master_reg.match_sql
+            ) INTO master_delete_rows USING in_object_ref, master_key_ids;
+            IF jsonb_array_length(master_delete_rows) > 0 THEN
+                CALL a_call_json_info_register(ctx, result, master_reg.id, 'delete', master_delete_rows, '{}'::jsonb, register_result, NULL, false);
+                IF result.failed THEN
+                    EXECUTE format('DROP TABLE IF EXISTS %s', old_rel);
+                    RETURN;
+                END IF;
+            END IF;
+        END LOOP;
+
+        -- Cascade to hierarchical children bounded by the root's initial cascade_allowed
+        -- set (top-down BeforeDelete, cycle-safe via io_visited). Any child added during
+        -- handler execution is caught and refused by the residual check below.
+        IF hierarchical THEN
+            SELECT EXISTS (SELECT FROM a_type_field_map WHERE owner_id = object_type.id AND field_id = '-7') INTO has_kind;
+            IF cascade_allowed IS NOT NULL THEN
+                EXECUTE format(
+                    'SELECT coalesce(array_agg("ref$"::uuid ORDER BY %s "ref$"), ''{}''::uuid[]) FROM %I.%I WHERE "parent$" = $1 AND NOT ("ref$"::uuid = ANY($2)) AND "ref$"::uuid = ANY($3)',
+                    CASE WHEN has_kind THEN '"is_group$" DESC, ' ELSE '' END,
+                    current_schema(), object_type.type_name
+                ) INTO child_refs USING in_object_ref, io_visited, cascade_allowed;
+            ELSE
+                EXECUTE format(
+                    'SELECT coalesce(array_agg("ref$"::uuid ORDER BY %s "ref$"), ''{}''::uuid[]) FROM %I.%I WHERE "parent$" = $1 AND NOT ("ref$"::uuid = ANY($2))',
+                    CASE WHEN has_kind THEN '"is_group$" DESC, ' ELSE '' END,
+                    current_schema(), object_type.type_name
+                ) INTO child_refs USING in_object_ref, io_visited;
+            END IF;
+            FOREACH child_ref IN ARRAY child_refs LOOP
+                IF child_ref = ANY(io_visited) THEN CONTINUE; END IF;
+                CALL a_delete_obj_node(ctx, result, object_type.id, child_ref, NULL, false, io_visited, io_audit, child_deleted, NULL, in_object_ref, in_allowed_candidates, cascade_allowed, in_scope_rel);
+                IF result.failed THEN
+                    EXECUTE format('DROP TABLE IF EXISTS %s', old_rel);
+                    RETURN;
+                END IF;
+            END LOOP;
+        END IF;
+
+        -- Cascade to subordinate catalogs referencing this object in owner$ (single-ref and union)
+        -- bounded by the root's initial cascade_allowed set.
+        FOR sub_type IN
+            SELECT tm.id, tm.type_name, fm.field_type_name,
+                   EXISTS (SELECT FROM a_type_field_map kf WHERE kf.owner_id = tm.id AND kf.field_id = '-7') AS has_kind,
+                   EXISTS (SELECT FROM a_type_field_map pf WHERE pf.owner_id = tm.id AND pf.field_id = '-6') AS has_parent
+            FROM a_type_map tm
+            JOIN a_type_field_map fm ON fm.owner_id = tm.id AND fm.field_id = '-8' AND fm.field_name = 'owner$'
+            JOIN a_type_map rt ON rt.id = fm.field_type_id
+            WHERE tm.t_typ = 't' AND tm.id ~ '^1[0-9a-f]{4}$'
+              AND (rt.id = object_type.id OR object_type.id = ANY(rt.reference_type_ids))
+            ORDER BY tm.id
+        LOOP
+            sub_types := sub_types || jsonb_build_array(jsonb_build_object(
+                'type_name', sub_type.type_name, 'field_type_name', sub_type.field_type_name));
+            IF cascade_allowed IS NOT NULL THEN
+                EXECUTE format(
+                    'SELECT coalesce(array_agg("ref$"::uuid ORDER BY %s "ref$"), ''{}''::uuid[]) FROM %I.%I WHERE "owner$" = $1::%I.%I AND NOT ("ref$"::uuid = ANY($2)) AND "ref$"::uuid = ANY($3)',
+                    CASE
+                        WHEN sub_type.has_parent AND sub_type.has_kind THEN '("parent$"::uuid <= ''00000000-0000-0000-0000-00000000ffff''::uuid) DESC, "is_group$" DESC, '
+                        WHEN sub_type.has_parent THEN '("parent$"::uuid <= ''00000000-0000-0000-0000-00000000ffff''::uuid) DESC, '
+                        WHEN sub_type.has_kind THEN '"is_group$" DESC, '
+                        ELSE ''
+                    END,
+                    current_schema(), sub_type.type_name, current_schema(), sub_type.field_type_name
+                ) INTO child_refs USING in_object_ref, io_visited, cascade_allowed;
+            ELSE
+                EXECUTE format(
+                    'SELECT coalesce(array_agg("ref$"::uuid ORDER BY %s "ref$"), ''{}''::uuid[]) FROM %I.%I WHERE "owner$" = $1::%I.%I AND NOT ("ref$"::uuid = ANY($2))',
+                    CASE
+                        WHEN sub_type.has_parent AND sub_type.has_kind THEN '("parent$"::uuid <= ''00000000-0000-0000-0000-00000000ffff''::uuid) DESC, "is_group$" DESC, '
+                        WHEN sub_type.has_parent THEN '("parent$"::uuid <= ''00000000-0000-0000-0000-00000000ffff''::uuid) DESC, '
+                        WHEN sub_type.has_kind THEN '"is_group$" DESC, '
+                        ELSE ''
+                    END,
+                    current_schema(), sub_type.type_name, current_schema(), sub_type.field_type_name
+                ) INTO child_refs USING in_object_ref, io_visited;
+            END IF;
+            FOREACH child_ref IN ARRAY child_refs LOOP
+                IF child_ref = ANY(io_visited) THEN CONTINUE; END IF;
+                CALL a_delete_obj_node(ctx, result, sub_type.id, child_ref, NULL, false, io_visited, io_audit, child_deleted, in_object_ref, NULL, in_allowed_candidates, cascade_allowed, in_scope_rel);
+                IF result.failed THEN
+                    EXECUTE format('DROP TABLE IF EXISTS %s', old_rel);
+                    RETURN;
+                END IF;
+            END LOOP;
+        END LOOP;
+
+        -- A child, subordinate, or register handler may have created a new dependency
+        -- on an already-traversed branch (parent$, earlier subordinate owner$, or
+        -- master$ register) while the owner/parent row was still present. Refuse
+        -- atomically rather than looping unboundedly or leaving orphans behind.
+        IF hierarchical THEN
+            EXECUTE format(
+                'SELECT EXISTS (SELECT FROM %I.%I WHERE "parent$" = $1 AND NOT ("ref$"::uuid = ANY($2)))',
+                current_schema(), object_type.type_name
+            ) INTO has_residual_dep USING in_object_ref, io_visited;
+            IF has_residual_dep THEN
+                CALL a_log_error(result.msg, result.failed, 'A deletion handler created or retained a hierarchical child dependency');
+                EXECUTE format('DROP TABLE IF EXISTS %s', old_rel);
+                RETURN;
+            END IF;
+        END IF;
+        FOR sub_check IN SELECT value FROM jsonb_array_elements(sub_types) LOOP
+            EXECUTE format(
+                'SELECT EXISTS (SELECT FROM %I.%I WHERE "owner$" = $1::%I.%I AND NOT ("ref$"::uuid = ANY($2)))',
+                current_schema(), sub_check ->> 'type_name', current_schema(), sub_check ->> 'field_type_name'
+            ) INTO has_residual_dep USING in_object_ref, io_visited;
+            IF has_residual_dep THEN
+                CALL a_log_error(result.msg, result.failed, 'A deletion handler created or retained a subordinate object dependency');
+                EXECUTE format('DROP TABLE IF EXISTS %s', old_rel);
+                RETURN;
+            END IF;
+        END LOOP;
+        FOR master_check IN SELECT value FROM jsonb_array_elements(master_regs) LOOP
+            EXECUTE format('SELECT EXISTS (SELECT FROM %I.%I AS target WHERE (%s))',
+                current_schema(), master_check ->> 'type_name', master_check ->> 'match_sql')
+                INTO has_master_rows USING in_object_ref;
+            IF has_master_rows THEN
+                CALL a_log_error(result.msg, result.failed, 'A deletion handler created or retained a master register dependency');
+                EXECUTE format('DROP TABLE IF EXISTS %s', old_rel);
+                RETURN;
+            END IF;
+        END LOOP;
+    END IF;
+
+    EXECUTE format('DELETE FROM %I.%I WHERE "ref$" = $1 AND "version$" = $2',
+        current_schema(), object_type.type_name) USING in_object_ref, actual_version;
+    GET DIAGNOSTICS affected = ROW_COUNT;
+    IF affected <> 1 THEN
+        CALL a_log_error(result.msg, result.failed, 'A deletion handler changed or removed the object during deletion');
+        EXECUTE format('DROP TABLE IF EXISTS %s', old_rel);
+        RETURN;
+    END IF;
+    CALL a_sync_stored_object_number(object_type.id, in_object_ref, NULL);
+    IF hierarchical THEN DELETE FROM a_hierarchy_membership WHERE parent = in_object_ref; END IF;
+    DELETE FROM a_owner_membership WHERE owner = in_object_ref;
+    IF cardinality(master_reg_ids) > 0 THEN
+        DELETE FROM a_register_master_guard WHERE register_id = ANY(master_reg_ids) AND master_ref = in_object_ref;
+    END IF;
+    DELETE FROM a_blob WHERE owner = in_object_ref;
+    FOR register_type IN
+        SELECT tm.id, tm.type_name, fm.field_type_name FROM a_type_map tm
+        JOIN a_type_field_map fm ON fm.owner_id = tm.id AND fm.field_name = 'recorder$'
+        JOIN a_type_map rt ON rt.id = fm.field_type_id
+        WHERE tm.typ IN ('md_info_register', 'md_accumulation_register', 'md_turnover_register')
+          AND tm.t_typ = 't' AND tm.id ~ '^1[0-9a-f]{4}$' AND (rt.id = object_type.id OR object_type.id = ANY(rt.reference_type_ids))
+        ORDER BY tm.id
+    LOOP
+        recorder_regs := recorder_regs || jsonb_build_array(jsonb_build_object(
+            'type_name', register_type.type_name, 'field_type_name', register_type.field_type_name));
+        CALL a_lock_register_recorder(register_type.id, register_type.type_name, in_object_ref,
+            current_setting('transaction_isolation') IN ('repeatable read', 'serializable'));
+        EXECUTE format('SELECT EXISTS (SELECT FROM %1$I.%2$I WHERE "recorder$" = $1::%1$I.%3$I)',
+            current_schema(), register_type.type_name, register_type.field_type_name) INTO has_movements USING in_object_ref;
+        IF has_movements THEN
+            CALL a_call_json_register_set(ctx, result, register_type.id, 'replace', in_object_ref, '[]'::jsonb, register_result, NULL, in_load_mode);
+            IF result.failed THEN
+                EXECUTE format('DROP TABLE IF EXISTS %s', old_rel);
+                RETURN;
+            END IF;
+            IF register_result <> '[]'::jsonb THEN
+                CALL a_log_error(result.msg, result.failed, 'Register BeforeWrite cannot leave movements for a deleted recorder');
+                EXECUTE format('DROP TABLE IF EXISTS %s', old_rel);
+                RETURN;
+            END IF;
+        END IF;
+        DELETE FROM a_register_recorder_guard WHERE register_id = register_type.id AND recorder = in_object_ref;
+    END LOOP;
+    FOREACH handler IN ARRAY object_type.on_delete LOOP
+        EXECUTE format('SELECT * FROM %I.a_on_delete_trigger_dispatch($1,$2,$3,$4)', current_schema())
+            INTO STRICT result USING handler, ctx, result, delete_ctx;
+        EXECUTE format('SELECT jsonb_agg(to_jsonb(r)) FROM %s r', old_rel) INTO checked_snapshot;
+        IF checked_snapshot IS DISTINCT FROM old_snapshot THEN
+            RAISE EXCEPTION 'OnDelete changed the old snapshot: %', handler;
+        END IF;
+        IF result.failed THEN
+            EXECUTE format('DROP TABLE IF EXISTS %s', old_rel);
+            RETURN;
+        END IF;
+    END LOOP;
+    EXECUTE format('SELECT "version$" FROM %I.%I WHERE "ref$" = $1',
+        current_schema(), object_type.type_name) INTO actual_version USING in_object_ref;
+    GET DIAGNOSTICS affected = ROW_COUNT;
+    IF affected <> 0 THEN RAISE EXCEPTION 'OnDelete recreated the deleted identity'; END IF;
+    IF NOT in_load_mode THEN
+        IF hierarchical THEN
+            EXECUTE format(
+                'SELECT EXISTS (SELECT FROM %I.%I WHERE "parent$" = $1 AND NOT ("ref$"::uuid = ANY($2)))',
+                current_schema(), object_type.type_name
+            ) INTO has_residual_dep USING in_object_ref, io_visited;
+            IF has_residual_dep THEN
+                CALL a_log_error(result.msg, result.failed, 'OnDelete created a hierarchical child dependency');
+                EXECUTE format('DROP TABLE IF EXISTS %s', old_rel);
+                RETURN;
+            END IF;
+        END IF;
+        FOR sub_check IN SELECT value FROM jsonb_array_elements(sub_types) LOOP
+            EXECUTE format(
+                'SELECT EXISTS (SELECT FROM %I.%I WHERE "owner$" = $1::%I.%I AND NOT ("ref$"::uuid = ANY($2)))',
+                current_schema(), sub_check ->> 'type_name', current_schema(), sub_check ->> 'field_type_name'
+            ) INTO has_residual_dep USING in_object_ref, io_visited;
+            IF has_residual_dep THEN
+                CALL a_log_error(result.msg, result.failed, 'OnDelete created a subordinate object dependency');
+                EXECUTE format('DROP TABLE IF EXISTS %s', old_rel);
+                RETURN;
+            END IF;
+        END LOOP;
+        FOR master_check IN SELECT value FROM jsonb_array_elements(master_regs) LOOP
+            EXECUTE format('SELECT EXISTS (SELECT FROM %I.%I AS target WHERE (%s))',
+                current_schema(), master_check ->> 'type_name', master_check ->> 'match_sql')
+                INTO has_master_rows USING in_object_ref;
+            IF has_master_rows THEN
+                CALL a_log_error(result.msg, result.failed, 'OnDelete created a master register dependency');
+                EXECUTE format('DROP TABLE IF EXISTS %s', old_rel);
+                RETURN;
+            END IF;
+        END LOOP;
+        FOR recorder_check IN SELECT value FROM jsonb_array_elements(recorder_regs) LOOP
+            EXECUTE format('SELECT EXISTS (SELECT FROM %1$I.%2$I WHERE "recorder$" = $1::%1$I.%3$I)',
+                current_schema(), recorder_check ->> 'type_name', recorder_check ->> 'field_type_name')
+                INTO has_movements USING in_object_ref;
+            IF has_movements THEN
+                CALL a_log_error(result.msg, result.failed, 'OnDelete created register movements for a deleted recorder');
+                EXECUTE format('DROP TABLE IF EXISTS %s', old_rel);
+                RETURN;
+            END IF;
+        END LOOP;
+    END IF;
+    io_audit := io_audit || jsonb_build_array(jsonb_build_object(
+        'ref', in_object_ref,
+        'type_id', object_type.id,
+        'presentation', coalesce(presentation, ''),
+        'version', old_snapshot -> 0 ->> 'version$',
+        'is_deleted', (old_snapshot -> 0 ->> 'is_deleted$')::boolean
+    ));
+    EXECUTE format('DROP TABLE %s', old_rel);
+    out_deleted := true;
+END;
+$delete_node$ LANGUAGE plpgsql;
+
+DROP PROCEDURE IF EXISTS a_delete_obj_tracked CASCADE;
+CREATE PROCEDURE a_delete_obj_tracked(
+    IN ctx a_ctx, INOUT result a_result, IN in_type_id text, IN in_object_ref uuid,
+    IN in_expected_version bigint, IN in_load_mode boolean,
+    OUT removed boolean, OUT deleted_audit jsonb,
+    IN in_allowed_candidates jsonb DEFAULT NULL,
+    IN in_emit_audit boolean DEFAULT true,
+    IN in_done_rel regclass DEFAULT NULL,
+    IN in_done_types_rel regclass DEFAULT NULL,
+    IN in_done_regs_rel regclass DEFAULT NULL
+) AS $delete_tracked$
+DECLARE
+    visited uuid[] := '{}';
+    audit jsonb := '[]'::jsonb;
+    nested_audit jsonb := '[]'::jsonb;
+    full_audit jsonb := '[]'::jsonb;
+    audit_entry jsonb;
+    deleted boolean := false;
+    delete_refused boolean := false;
+    active_audit_token text;
+    audit_token text;
+    audit_rel_name text;
+    nested_rel_name text;
+    watch_rel_name text;
+    audit_seq_reg regclass;
+    owns_audit_queue boolean := false;
+    audit_seq_before bigint := 0;
+    audit_seq_after bigint := 0;
+    inserted_seq bigint;
+    is_cascaded boolean;
+    prev_nest_depth integer := 0;
+    prev_enable_seqscan text;
+    has_watched_writes boolean := false;
+    watch_type_id text;
+    watch_self_oid oid;
+    watch_type_seen boolean;
+    active_scope_token text;
+    active_scope_rel regclass;
+    track_counts_on boolean := false;
+    before_write_stats jsonb := '{}'::jsonb;
+    check_grp record;
+    recreated boolean;
+    has_dep boolean;
+    sub_type record;
+    master_reg record;
+    rec_reg record;
+    has_rec_rows boolean;
+    q_row record;
+    emit_ctx a_ctx;
+BEGIN
+    removed := false;
+    deleted_audit := '[]'::jsonb;
+    IF result.failed THEN RETURN; END IF;
+    active_scope_token := nullif(current_setting('r1.delete_scope_token', true), '');
+    IF active_scope_token IS NOT NULL THEN
+        IF active_scope_token !~ '^[0-9a-f]{32}$' THEN
+            RAISE EXCEPTION 'Delete scope does not belong to the active operation';
+        END IF;
+        SELECT c.oid::regclass
+          INTO active_scope_rel
+          FROM pg_class c
+         WHERE c.relnamespace = pg_my_temp_schema()
+           AND c.relname = 'a_del_scope_' || active_scope_token
+           AND c.relkind = 'r'
+           AND pg_get_userbyid(c.relowner) = current_user
+           AND obj_description(c.oid, 'pg_class') = 'typeser:delete_scope:' || active_scope_token
+           AND NOT has_table_privilege('r1_runtime', c.oid, 'INSERT')
+           AND NOT has_table_privilege('r1_runtime', c.oid, 'SELECT');
+        IF active_scope_rel IS NULL THEN
+            RAISE EXCEPTION 'Delete scope does not belong to the active operation';
+        END IF;
+    END IF;
+    active_audit_token := nullif(current_setting('r1.delete_audit_token', true), '');
+    IF active_audit_token IS NOT NULL THEN
+        IF active_audit_token !~ '^[0-9a-f]{32}$' THEN
+            RAISE EXCEPTION 'Delete audit queue does not belong to the active operation';
+        END IF;
+        SELECT format('%I.%I', n.nspname, c.relname)
+          INTO audit_rel_name
+          FROM pg_class c
+          JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE c.relnamespace = pg_my_temp_schema()
+           AND c.relname = 'a_del_audit_' || active_audit_token
+           AND c.relkind = 'r'
+           AND pg_get_userbyid(c.relowner) = current_user
+           AND obj_description(c.oid, 'pg_class') = 'typeser:delete_audit:' || active_audit_token
+           AND NOT has_table_privilege('r1_runtime', c.oid, 'INSERT')
+           AND NOT has_table_privilege('r1_runtime', c.oid, 'SELECT');
+        SELECT format('%I.%I', n.nspname, c.relname)
+          INTO nested_rel_name
+          FROM pg_class c
+          JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE c.relnamespace = pg_my_temp_schema()
+           AND c.relname = 'a_del_nested_' || active_audit_token
+           AND c.relkind = 'r'
+           AND pg_get_userbyid(c.relowner) = current_user
+           AND obj_description(c.oid, 'pg_class') = 'typeser:delete_nested:' || active_audit_token
+           AND NOT has_table_privilege('r1_runtime', c.oid, 'INSERT')
+           AND NOT has_table_privilege('r1_runtime', c.oid, 'SELECT');
+        SELECT format('%I.%I', n.nspname, c.relname)
+          INTO watch_rel_name
+          FROM pg_class c
+          JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE c.relnamespace = pg_my_temp_schema()
+           AND c.relname = 'a_del_watch_' || active_audit_token
+           AND c.relkind = 'r'
+           AND pg_get_userbyid(c.relowner) = current_user
+           AND obj_description(c.oid, 'pg_class') = 'typeser:delete_watch:' || active_audit_token
+           AND NOT has_table_privilege('r1_runtime', c.oid, 'INSERT')
+           AND NOT has_table_privilege('r1_runtime', c.oid, 'SELECT');
+        IF audit_rel_name IS NULL OR nested_rel_name IS NULL OR watch_rel_name IS NULL THEN
+            RAISE EXCEPTION 'Delete audit queue does not belong to the active operation';
+        END IF;
+    ELSIF in_emit_audit IS NOT FALSE THEN
+        owns_audit_queue := true;
+        audit_token := replace(gen_random_uuid()::text, '-', '');
+        audit_rel_name := format('pg_temp.%I', 'a_del_audit_' || audit_token);
+        nested_rel_name := format('pg_temp.%I', 'a_del_nested_' || audit_token);
+        watch_rel_name := format('pg_temp.%I', 'a_del_watch_' || audit_token);
+        EXECUTE format(
+            'CREATE TEMP TABLE %s (seq bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, real_user_ref uuid, current_user_ref uuid, '
+            'request_id uuid, session_id uuid, request_mode text, site uuid, proc text, '
+            'type_id text NOT NULL, object_ref uuid NOT NULL, presentation text, version bigint, is_deleted boolean, cascaded boolean NOT NULL DEFAULT false) ON COMMIT DROP',
+            audit_rel_name);
+        EXECUTE format('REVOKE ALL ON TABLE %s FROM PUBLIC, r1_runtime', audit_rel_name);
+        EXECUTE format('COMMENT ON TABLE %s IS %L', audit_rel_name, 'typeser:delete_audit:' || audit_token);
+        EXECUTE format(
+            'CREATE TEMP TABLE %s (seq bigint PRIMARY KEY, type_id text NOT NULL, object_ref uuid NOT NULL, '
+            'presentation text, version bigint, is_deleted boolean, cascaded boolean NOT NULL DEFAULT false) ON COMMIT DROP',
+            nested_rel_name);
+        EXECUTE format('REVOKE ALL ON TABLE %s FROM PUBLIC, r1_runtime', nested_rel_name);
+        EXECUTE format('COMMENT ON TABLE %s IS %L', nested_rel_name, 'typeser:delete_nested:' || audit_token);
+        EXECUTE format(
+            'CREATE TEMP TABLE %s (class_oid oid PRIMARY KEY, base_writes bigint NOT NULL, is_type_self boolean NOT NULL DEFAULT false) ON COMMIT DROP',
+            watch_rel_name);
+        EXECUTE format('REVOKE ALL ON TABLE %s FROM PUBLIC, r1_runtime', watch_rel_name);
+        EXECUTE format('COMMENT ON TABLE %s IS %L', watch_rel_name, 'typeser:delete_watch:' || audit_token);
+        PERFORM set_config('r1.delete_audit_token', audit_token, true);
+    END IF;
+    IF audit_rel_name IS NOT NULL THEN
+        audit_seq_reg := pg_get_serial_sequence(audit_rel_name, 'seq')::regclass;
+        EXECUTE format('SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM %s', audit_seq_reg)
+            INTO audit_seq_before;
+    END IF;
+    prev_nest_depth := coalesce(nullif(current_setting('r1.delete_nest_depth', true), '')::integer, 0);
+    IF in_load_mode IS NOT TRUE THEN
+        track_counts_on := coalesce(current_setting('track_counts', true), 'off') = 'on';
+    END IF;
+    IF in_done_rel IS NOT NULL AND in_done_types_rel IS NOT NULL AND in_load_mode IS NOT TRUE THEN
+        IF track_counts_on THEN
+            IF in_done_regs_rel IS NOT NULL THEN
+                EXECUTE format(
+                    'WITH watched AS ( '
+                    '  SELECT class_oid FROM %s '
+                    '  UNION '
+                    '  SELECT class_oid FROM %s '
+                    ') '
+                    'SELECT coalesce(jsonb_object_agg(class_oid::text, pg_stat_get_xact_tuples_inserted(class_oid) + pg_stat_get_xact_tuples_updated(class_oid)), ''{}''::jsonb) FROM watched',
+                    in_done_types_rel, in_done_regs_rel
+                ) INTO before_write_stats;
+            ELSE
+                EXECUTE format(
+                    'SELECT coalesce(jsonb_object_agg(class_oid::text, pg_stat_get_xact_tuples_inserted(class_oid) + pg_stat_get_xact_tuples_updated(class_oid)), ''{}''::jsonb) FROM %s',
+                    in_done_types_rel
+                ) INTO before_write_stats;
+            END IF;
+        END IF;
+    END IF;
+    BEGIN
+        PERFORM set_config('r1.delete_nest_depth', (prev_nest_depth + 1)::text, true);
+        CALL a_delete_obj_node(ctx, result, in_type_id, in_object_ref, in_expected_version, in_load_mode IS TRUE, visited, audit, deleted, NULL, NULL, in_allowed_candidates, NULL, active_scope_rel);
+        PERFORM set_config('r1.delete_nest_depth', prev_nest_depth::text, true);
+        IF deleted AND result.failed IS NOT TRUE THEN
+            has_watched_writes := false;
+            IF audit_seq_reg IS NOT NULL AND nested_rel_name IS NOT NULL THEN
+                EXECUTE format('SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM %s', audit_seq_reg)
+                    INTO audit_seq_after;
+                IF audit_seq_after > audit_seq_before THEN
+                    IF track_counts_on AND watch_rel_name IS NOT NULL THEN
+                        EXECUTE format(
+                            'SELECT EXISTS (SELECT FROM %s WHERE (pg_stat_get_xact_tuples_inserted(class_oid) + pg_stat_get_xact_tuples_updated(class_oid)) > base_writes)',
+                            watch_rel_name
+                        ) INTO has_watched_writes;
+                    ELSE
+                        has_watched_writes := true;
+                    END IF;
+                    IF prev_nest_depth = 0 THEN
+                        EXECUTE format(
+                            'WITH drained AS (DELETE FROM %s WHERE seq > $1 RETURNING seq, type_id, object_ref, presentation, version, is_deleted, cascaded) '
+                            'SELECT coalesce(jsonb_agg(jsonb_build_object(''ref'', object_ref, ''type_id'', type_id, ''presentation'', presentation, ''version'', version::text, ''is_deleted'', is_deleted, ''cascaded'', cascaded, ''nested'', true) ORDER BY seq), ''[]''::jsonb) '
+                            'FROM drained',
+                            nested_rel_name
+                        ) INTO nested_audit USING audit_seq_before;
+                    ELSIF in_allowed_candidates IS NOT NULL OR has_watched_writes THEN
+                        prev_enable_seqscan := current_setting('enable_seqscan');
+                        PERFORM set_config('enable_seqscan', 'off', true);
+                        EXECUTE format(
+                            'SELECT coalesce(jsonb_agg(jsonb_build_object(''ref'', object_ref, ''type_id'', type_id, ''presentation'', presentation, ''version'', version::text, ''is_deleted'', is_deleted, ''cascaded'', cascaded, ''nested'', true) ORDER BY seq), ''[]''::jsonb) '
+                            'FROM %s WHERE seq > $1',
+                            nested_rel_name
+                        ) INTO nested_audit USING audit_seq_before;
+                        PERFORM set_config('enable_seqscan', prev_enable_seqscan, true);
+                    END IF;
+                END IF;
+            END IF;
+        END IF;
+        IF deleted AND result.failed IS NOT TRUE THEN
+            full_audit := nested_audit || audit;
+            IF in_load_mode IS NOT TRUE THEN
+                -- For multi-object cascades or nested subtrees where a watched table was written
+                -- after nested deletions finished (or when track_counts is off), verify all deleted
+                -- identities for recreation, recorder movements, hierarchical parent$, subordinate
+                -- owner$, and master$ independent registers.
+                IF jsonb_array_length(audit) > 1 OR (jsonb_array_length(nested_audit) > 0 AND has_watched_writes) THEN
+                    FOR check_grp IN
+                        SELECT e ->> 'type_id' AS type_id, tm.type_name,
+                               EXISTS (SELECT FROM a_type_field_map WHERE owner_id = tm.id AND field_id = '-6') AS is_hier,
+                               array_agg(DISTINCT (e ->> 'ref')::uuid) AS refs
+                        FROM jsonb_array_elements(full_audit) e
+                        JOIN a_type_map tm ON tm.id = (e ->> 'type_id') AND tm.t_typ = 't'
+                        GROUP BY e ->> 'type_id', tm.id, tm.type_name
+                        ORDER BY e ->> 'type_id'
+                    LOOP
+                        EXECUTE format('SELECT EXISTS (SELECT FROM %I.%I WHERE "ref$" = ANY($1))', current_schema(), check_grp.type_name)
+                            INTO recreated USING check_grp.refs;
+                        IF recreated THEN
+                            CALL a_log_error(result.msg, result.failed, 'A deletion handler recreated a deleted object');
+                            EXIT;
+                        END IF;
+                        IF check_grp.is_hier THEN
+                            EXECUTE format('SELECT EXISTS (SELECT FROM %I.%I WHERE "parent$" = ANY($1))',
+                                current_schema(), check_grp.type_name)
+                                INTO has_dep USING check_grp.refs;
+                            IF has_dep THEN
+                                CALL a_log_error(result.msg, result.failed, 'A deletion handler created or retained a hierarchical child dependency');
+                                EXIT;
+                            END IF;
+                        END IF;
+                        FOR sub_type IN
+                            SELECT tm.type_name
+                              FROM a_type_map tm
+                              JOIN a_type_field_map fm ON fm.owner_id = tm.id AND fm.field_id = '-8' AND fm.field_name = 'owner$'
+                              JOIN a_type_map rt ON rt.id = fm.field_type_id
+                             WHERE tm.t_typ = 't' AND tm.id ~ '^1[0-9a-f]{4}$'
+                               AND (rt.id = check_grp.type_id OR check_grp.type_id = ANY(rt.reference_type_ids))
+                        LOOP
+                            EXECUTE format('SELECT EXISTS (SELECT FROM %I.%I WHERE "owner$" = ANY($1))',
+                                current_schema(), sub_type.type_name)
+                                INTO has_dep USING check_grp.refs;
+                            IF has_dep THEN
+                                CALL a_log_error(result.msg, result.failed, 'A deletion handler created or retained a subordinate object dependency');
+                                EXIT;
+                            END IF;
+                        END LOOP;
+                        IF result.failed THEN EXIT; END IF;
+                        FOR master_reg IN
+                            SELECT tm.type_name,
+                                   string_agg(
+                                       CASE
+                                           WHEN fm.field_type_t_typ IN ('f', 'u') THEN
+                                               format('target.%I = ANY($1)', fm.field_name)
+                                           ELSE
+                                               format('((target.%I).r)::uuid = ANY($1)', fm.field_name)
+                                       END,
+                                       ' OR ' ORDER BY fm.attnum
+                                   ) AS match_sql
+                              FROM a_type_map tm
+                              JOIN a_type_field_map fm ON fm.owner_id = tm.id AND fm.field_typ = 'd' AND fm.is_master
+                              LEFT JOIN a_type_map rt ON fm.field_type_t_typ IN ('f', 'u') AND rt.id = fm.field_type_id
+                              LEFT JOIN a_type_field_map rfm ON fm.field_type_t_typ = 'c' AND rfm.owner_id = fm.field_type_id AND rfm.field_name = 'r'
+                              LEFT JOIN a_type_map rrt ON rfm.field_type_id = rrt.id
+                             WHERE tm.typ = 'md_independent_info_register' AND tm.t_typ = 't' AND tm.id ~ '^1[0-9a-f]{4}$'
+                               AND (
+                                   (fm.field_type_t_typ IN ('f', 'u') AND (rt.id = check_grp.type_id OR check_grp.type_id = ANY(rt.reference_type_ids)))
+                                   OR (fm.field_type_t_typ = 'c' AND (rrt.id = check_grp.type_id OR check_grp.type_id = ANY(rrt.reference_type_ids)))
+                               )
+                             GROUP BY tm.id, tm.type_name
+                             ORDER BY tm.id
+                        LOOP
+                            EXECUTE format('SELECT EXISTS (SELECT FROM %I.%I AS target WHERE (%s))',
+                                current_schema(), master_reg.type_name, master_reg.match_sql)
+                                INTO has_dep USING check_grp.refs;
+                            IF has_dep THEN
+                                CALL a_log_error(result.msg, result.failed, 'A deletion handler created or retained a master register dependency');
+                                EXIT;
+                            END IF;
+                        END LOOP;
+                        IF result.failed THEN EXIT; END IF;
+                        FOR rec_reg IN
+                            SELECT tm.type_name
+                              FROM a_type_map tm
+                              JOIN a_type_field_map fm ON fm.owner_id = tm.id AND fm.field_name = 'recorder$'
+                              JOIN a_type_map rt ON rt.id = fm.field_type_id
+                             WHERE tm.typ IN ('md_info_register', 'md_accumulation_register', 'md_turnover_register')
+                               AND tm.t_typ = 't' AND tm.id ~ '^1[0-9a-f]{4}$'
+                               AND (rt.id = check_grp.type_id OR check_grp.type_id = ANY(rt.reference_type_ids))
+                        LOOP
+                            EXECUTE format('SELECT EXISTS (SELECT FROM %I.%I WHERE "recorder$" = ANY($1))',
+                                current_schema(), rec_reg.type_name)
+                                INTO has_rec_rows USING check_grp.refs;
+                            IF has_rec_rows THEN
+                                CALL a_log_error(result.msg, result.failed, 'A deletion handler created register movements for a deleted recorder');
+                                EXIT;
+                            END IF;
+                        END LOOP;
+                        IF result.failed THEN EXIT; END IF;
+                    END LOOP;
+                END IF;
+                -- For batch deletions, check previously removed objects using the compact
+                -- done_types/done_regs tables without rescanning done_rel unless an INSERT
+                -- or UPDATE actually touched the table/register (or track_counts is off).
+                IF result.failed IS NOT TRUE AND in_done_rel IS NOT NULL AND in_done_types_rel IS NOT NULL THEN
+                    FOR check_grp IN EXECUTE format(
+                        'SELECT type_id, type_name, class_oid FROM %s ORDER BY type_id',
+                        in_done_types_rel)
+                    LOOP
+                        IF NOT track_counts_on
+                           OR (pg_stat_get_xact_tuples_inserted(check_grp.class_oid) + pg_stat_get_xact_tuples_updated(check_grp.class_oid))
+                              > coalesce((before_write_stats ->> check_grp.class_oid::text)::bigint, -1)
+                        THEN
+                            EXECUTE format('SELECT EXISTS (SELECT FROM %I.%I t JOIN %s d ON d.type_id = $1 AND t."ref$" = d.ref)',
+                                current_schema(), check_grp.type_name, in_done_rel)
+                                INTO recreated USING check_grp.type_id;
+                            IF recreated THEN
+                                CALL a_log_error(result.msg, result.failed, 'A deletion handler recreated a deleted object');
+                                EXIT;
+                            END IF;
+                        END IF;
+                    END LOOP;
+                    IF result.failed IS NOT TRUE AND in_done_regs_rel IS NOT NULL THEN
+                        FOR rec_reg IN EXECUTE format(
+                            'SELECT type_id, reg_name, class_oid FROM %s ORDER BY type_id, reg_name',
+                            in_done_regs_rel)
+                        LOOP
+                            IF NOT track_counts_on
+                               OR (pg_stat_get_xact_tuples_inserted(rec_reg.class_oid) + pg_stat_get_xact_tuples_updated(rec_reg.class_oid))
+                                  > coalesce((before_write_stats ->> rec_reg.class_oid::text)::bigint, -1)
+                            THEN
+                                EXECUTE format('SELECT EXISTS (SELECT FROM %I.%I r JOIN %s d ON d.type_id = $1 AND r."recorder$" = d.ref)',
+                                    current_schema(), rec_reg.reg_name, in_done_rel)
+                                    INTO has_rec_rows USING rec_reg.type_id;
+                                IF has_rec_rows THEN
+                                    CALL a_log_error(result.msg, result.failed, 'A deletion handler created register movements for a deleted recorder');
+                                    EXIT;
+                                END IF;
+                            END IF;
+                        END LOOP;
+                    END IF;
+                END IF;
+            END IF;
+        END IF;
+        IF result.failed THEN
+            delete_refused := true;
+            RAISE EXCEPTION USING ERRCODE = 'R1001', MESSAGE = 'Delete refused';
+        END IF;
+        -- Buffer this call's own Delete audit inside the subtransaction so any rollback
+        -- of this call or of an enclosing batch/cycle discards buffered entries automatically.
+        -- Each nested object is written once into nested_rel_name (indexed by seq); enclosing
+        -- frames inspect their subtree by seq > audit_seq_before and depth 0 drains once.
+        IF deleted AND in_emit_audit IS NOT FALSE AND audit_rel_name IS NOT NULL THEN
+            FOR audit_entry IN SELECT value FROM jsonb_array_elements(audit) LOOP
+                is_cascaded := ((audit_entry ->> 'ref')::uuid <> in_object_ref);
+                EXECUTE format(
+                    'INSERT INTO %s (real_user_ref, current_user_ref, request_id, session_id, request_mode, site, proc, type_id, object_ref, presentation, version, is_deleted, cascaded) '
+                    'VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING seq',
+                    audit_rel_name)
+                    INTO inserted_seq
+                    USING ctx.real_user_ref, ctx.current_user_ref, ctx.request_id, ctx.session_id,
+                          ctx.request_mode::text, ctx.site::uuid, ctx.proc,
+                          audit_entry ->> 'type_id', (audit_entry ->> 'ref')::uuid,
+                          audit_entry ->> 'presentation', (audit_entry ->> 'version')::bigint,
+                          (audit_entry ->> 'is_deleted')::boolean, is_cascaded;
+                IF prev_nest_depth > 0 AND nested_rel_name IS NOT NULL THEN
+                    EXECUTE format(
+                        'INSERT INTO %s (seq, type_id, object_ref, presentation, version, is_deleted, cascaded) '
+                        'VALUES ($1, $2, $3, $4, $5, $6, $7)',
+                        nested_rel_name)
+                        USING inserted_seq, audit_entry ->> 'type_id', (audit_entry ->> 'ref')::uuid,
+                              audit_entry ->> 'presentation', (audit_entry ->> 'version')::bigint,
+                              (audit_entry ->> 'is_deleted')::boolean, is_cascaded;
+                END IF;
+            END LOOP;
+            IF watch_rel_name IS NOT NULL THEN
+                IF prev_nest_depth > 0 THEN
+                    -- Register watched tables (self, subordinates, master registers, recorder registers)
+                    -- once per distinct deleted type so enclosing frames only re-read nested_rel_name
+                    -- when an INSERT or UPDATE actually touches a watched table.
+                    FOR watch_type_id IN
+                        SELECT DISTINCT e ->> 'type_id' FROM jsonb_array_elements(audit) e
+                    LOOP
+                        SELECT tm.class_oid INTO watch_self_oid FROM a_type_map tm WHERE tm.id = watch_type_id AND tm.t_typ = 't';
+                        IF watch_self_oid IS NULL THEN CONTINUE; END IF;
+                        EXECUTE format('SELECT EXISTS (SELECT FROM %s WHERE class_oid = $1 AND is_type_self)', watch_rel_name)
+                            INTO watch_type_seen USING watch_self_oid;
+                        IF NOT watch_type_seen THEN
+                            EXECUTE format(
+                                'INSERT INTO %s (class_oid, base_writes, is_type_self) '
+                                'VALUES ($1, pg_stat_get_xact_tuples_inserted($1) + pg_stat_get_xact_tuples_updated($1), true) '
+                                'ON CONFLICT (class_oid) DO UPDATE SET is_type_self = true',
+                                watch_rel_name) USING watch_self_oid;
+                            EXECUTE format(
+                                'WITH dep_oids AS ( '
+                                '  SELECT tm.class_oid FROM a_type_map tm '
+                                '  JOIN a_type_field_map fm ON fm.owner_id = tm.id AND fm.field_id = ''-8'' AND fm.field_name = ''owner$'' '
+                                '  JOIN a_type_map rt ON rt.id = fm.field_type_id '
+                                '  WHERE tm.t_typ = ''t'' AND tm.id ~ ''^1[0-9a-f]{4}$'' '
+                                '    AND (rt.id = $1 OR $1 = ANY(rt.reference_type_ids)) '
+                                '  UNION '
+                                '  SELECT tm.class_oid FROM a_type_map tm '
+                                '  JOIN a_type_field_map fm ON fm.owner_id = tm.id AND fm.field_typ = ''d'' AND fm.is_master '
+                                '  LEFT JOIN a_type_map rt ON fm.field_type_t_typ IN (''f'', ''u'') AND rt.id = fm.field_type_id '
+                                '  LEFT JOIN a_type_field_map rfm ON fm.field_type_t_typ = ''c'' AND rfm.owner_id = fm.field_type_id AND rfm.field_name = ''r'' '
+                                '  LEFT JOIN a_type_map rrt ON rfm.field_type_id = rrt.id '
+                                '  WHERE tm.typ = ''md_independent_info_register'' AND tm.t_typ = ''t'' AND tm.id ~ ''^1[0-9a-f]{4}$'' '
+                                '    AND ((fm.field_type_t_typ IN (''f'', ''u'') AND (rt.id = $1 OR $1 = ANY(rt.reference_type_ids))) '
+                                '      OR (fm.field_type_t_typ = ''c'' AND (rrt.id = $1 OR $1 = ANY(rrt.reference_type_ids)))) '
+                                '  UNION '
+                                '  SELECT tm.class_oid FROM a_type_map tm '
+                                '  JOIN a_type_field_map fm ON fm.owner_id = tm.id AND fm.field_name = ''recorder$'' '
+                                '  JOIN a_type_map rt ON rt.id = fm.field_type_id '
+                                '  WHERE tm.typ IN (''md_info_register'', ''md_accumulation_register'', ''md_turnover_register'') '
+                                '    AND tm.t_typ = ''t'' AND tm.id ~ ''^1[0-9a-f]{4}$'' '
+                                '    AND (rt.id = $1 OR $1 = ANY(rt.reference_type_ids)) '
+                                ') '
+                                'INSERT INTO %s (class_oid, base_writes, is_type_self) '
+                                'SELECT class_oid, pg_stat_get_xact_tuples_inserted(class_oid) + pg_stat_get_xact_tuples_updated(class_oid), false '
+                                'FROM dep_oids WHERE class_oid IS NOT NULL '
+                                'ON CONFLICT (class_oid) DO NOTHING',
+                                watch_rel_name) USING watch_type_id;
+                        END IF;
+                    END LOOP;
+                ELSIF audit_seq_after > audit_seq_before THEN
+                    EXECUTE format('DELETE FROM %s', watch_rel_name);
+                END IF;
+            END IF;
+        END IF;
+    EXCEPTION
+        WHEN SQLSTATE 'R1001' THEN
+            PERFORM set_config('r1.delete_nest_depth', prev_nest_depth::text, true);
+            IF NOT delete_refused THEN
+                IF owns_audit_queue THEN
+                    EXECUTE format('DROP TABLE IF EXISTS %s', watch_rel_name);
+                    EXECUTE format('DROP TABLE IF EXISTS %s', nested_rel_name);
+                    EXECUTE format('DROP TABLE IF EXISTS %s', audit_rel_name);
+                    PERFORM set_config('r1.delete_audit_token', '', true);
+                END IF;
+                RAISE;
+            END IF;
+            deleted := false; -- Rolls back the root object, cascaded/nested deletions, and buffered audit entries while keeping result.failed and result.msg.
+        WHEN OTHERS THEN
+            PERFORM set_config('r1.delete_nest_depth', prev_nest_depth::text, true);
+            IF owns_audit_queue THEN
+                EXECUTE format('DROP TABLE IF EXISTS %s', watch_rel_name);
+                EXECUTE format('DROP TABLE IF EXISTS %s', nested_rel_name);
+                EXECUTE format('DROP TABLE IF EXISTS %s', audit_rel_name);
+                PERFORM set_config('r1.delete_audit_token', '', true);
+            END IF;
+            RAISE;
+    END;
+    IF deleted AND result.failed IS NOT TRUE THEN
+        removed := true;
+        deleted_audit := full_audit;
+    END IF;
+    IF owns_audit_queue THEN
+        BEGIN
+            IF removed THEN
+                FOR q_row IN EXECUTE format('SELECT * FROM %s ORDER BY seq', audit_rel_name) LOOP
+                    emit_ctx := NULL;
+                    emit_ctx.real_user_ref := q_row.real_user_ref;
+                    emit_ctx.current_user_ref := q_row.current_user_ref;
+                    emit_ctx.request_id := q_row.request_id;
+                    emit_ctx.session_id := q_row.session_id;
+                    emit_ctx.request_mode := q_row.request_mode::a_request_mode_enum;
+                    emit_ctx.site := q_row.site;
+                    emit_ctx.proc := q_row.proc;
+                    PERFORM a_event_log_emit(emit_ctx, '_$Data$_.Delete', q_row.object_ref, '', '', 3::smallint, q_row.presentation);
+                END LOOP;
+            END IF;
+            EXECUTE format('DROP TABLE IF EXISTS %s', watch_rel_name);
+            EXECUTE format('DROP TABLE IF EXISTS %s', nested_rel_name);
+            EXECUTE format('DROP TABLE IF EXISTS %s', audit_rel_name);
+            PERFORM set_config('r1.delete_audit_token', '', true);
+        EXCEPTION WHEN OTHERS THEN
+            EXECUTE format('DROP TABLE IF EXISTS %s', watch_rel_name);
+            EXECUTE format('DROP TABLE IF EXISTS %s', nested_rel_name);
+            EXECUTE format('DROP TABLE IF EXISTS %s', audit_rel_name);
+            PERFORM set_config('r1.delete_audit_token', '', true);
+            RAISE;
+        END;
+    END IF;
+END;
+$delete_tracked$ LANGUAGE plpgsql;
+REVOKE ALL ON PROCEDURE a_delete_obj_tracked(a_ctx,a_result,text,uuid,bigint,boolean,jsonb,boolean,regclass,regclass,regclass) FROM PUBLIC, r1_runtime;
+
 DROP PROCEDURE IF EXISTS a_call_delete_obj CASCADE;
 CREATE PROCEDURE a_call_delete_obj(
     IN ctx a_ctx, INOUT result a_result, IN data anyelement, OUT removed boolean,
@@ -126,20 +1152,7 @@ DECLARE
     object_type record;
     object_ref uuid;
     expected_version bigint;
-    actual_version bigint;
-    old_name name;
-    old_rel regclass;
-    old_snapshot jsonb;
-    checked_snapshot jsonb;
-    hierarchical boolean;
-    has_children boolean;
-    delete_ctx a_delete_ctx;
-    handler text;
-    affected bigint;
-    presentation text;
-    register_type record;
-    register_result jsonb;
-    has_movements boolean;
+    deleted_audit jsonb;
 BEGIN
     removed := false;
     IF result.failed THEN RETURN; END IF;
@@ -162,117 +1175,7 @@ BEGIN
         CALL a_log_error(result.msg, result.failed, 'Deletion requires a BeforeDelete authorization handler');
         RETURN;
     END IF;
-    SELECT EXISTS (SELECT FROM a_type_field_map WHERE owner_id=object_type.id AND field_id='-6') INTO hierarchical;
-    IF hierarchical AND in_load_mode IS NOT TRUE THEN
-        PERFORM pg_advisory_xact_lock(hashtextextended(current_schema() || ':hierarchy:' || object_type.id,0));
-    END IF;
-    CALL a_lock_written_object(object_type.id,object_ref);
-    old_name := ('a_delete_old_' || replace(gen_random_uuid()::text, '-', ''))::name;
-    EXECUTE format('CREATE TEMP TABLE %I ON COMMIT DROP AS SELECT * FROM %I.%I WITH NO DATA',
-        old_name, current_schema(), object_type.type_name);
-    old_rel := format('pg_temp.%I', old_name)::regclass;
-    BEGIN
-        -- Lock before capturing the authoritative old state. Concurrent update/delete
-        -- cannot change it between the permission check, handlers and final CAS.
-        EXECUTE format('SELECT "version$" FROM %I.%I WHERE "ref$" = $1 FOR UPDATE',
-            current_schema(), object_type.type_name) INTO actual_version USING object_ref;
-        GET DIAGNOSTICS affected = ROW_COUNT;
-        IF affected = 0 THEN
-            EXECUTE format('DROP TABLE %s', old_rel);
-            RETURN; -- An already removed identity is an idempotent no-op.
-        END IF;
-        IF hierarchical AND in_load_mode IS NOT TRUE THEN
-            IF current_setting('transaction_isolation') IN ('repeatable read','serializable') THEN
-                INSERT INTO a_hierarchy_membership(parent,slot) SELECT object_ref,s FROM generate_series(0,7) s
-                    ON CONFLICT (parent,slot) DO UPDATE SET slot=excluded.slot;
-            END IF;
-            EXECUTE format('SELECT EXISTS(SELECT FROM %I.%I WHERE "parent$"=$1)',current_schema(),object_type.type_name)
-                INTO has_children USING object_ref;
-            IF has_children THEN
-                CALL a_log_error(result.msg,result.failed,'Move or delete the children before deleting this object');
-                RAISE EXCEPTION USING ERRCODE='R1001', MESSAGE='Delete refused';
-            END IF;
-        END IF;
-        EXECUTE format('INSERT INTO %s SELECT * FROM %I.%I WHERE "ref$" = $1',
-            old_rel, current_schema(), object_type.type_name) USING object_ref;
-        EXECUTE format('SELECT jsonb_agg(to_jsonb(r)) FROM %s r', old_rel) INTO old_snapshot;
-        IF object_type.auto_numbering OR object_type.check_unique THEN
-            PERFORM a_lock_number_scopes(object_type.numbering_series_id,a_number_scope(object_type.numbering_scope,old_snapshot->0));
-        END IF;
-        IF coalesce(old_snapshot -> 0 ->> 'predefined_name$', '') <> '' THEN
-            CALL a_log_error(result.msg, result.failed, 'Predefined objects cannot be deleted');
-        ELSIF actual_version IS DISTINCT FROM expected_version THEN
-            CALL a_log_error(result.msg, result.failed, 'Object was changed by another session. Reload or cancel.');
-        END IF;
-        IF result.failed THEN RAISE EXCEPTION USING ERRCODE = 'R1001', MESSAGE = 'Delete refused'; END IF;
-        EXECUTE format('SELECT %1$I.presentation(jsonb_populate_record(NULL::%1$I.%2$I, to_jsonb(r)))::text FROM %3$s r',
-            current_schema(), object_type.type_name, old_rel) INTO presentation;
-        delete_ctx := (object_type.id, object_ref, expected_version, old_rel, in_load_mode IS TRUE)::a_delete_ctx;
-        FOREACH handler IN ARRAY object_type.before_delete LOOP
-            EXECUTE format('SELECT * FROM %I.a_before_delete_trigger_dispatch($1,$2,$3,$4)', current_schema())
-                INTO STRICT result USING handler, ctx, result, delete_ctx;
-            EXECUTE format('SELECT jsonb_agg(to_jsonb(r)) FROM %s r', old_rel) INTO checked_snapshot;
-            IF checked_snapshot IS DISTINCT FROM old_snapshot THEN
-                RAISE EXCEPTION 'BeforeDelete changed the old snapshot: %', handler;
-            END IF;
-            IF result.failed THEN RAISE EXCEPTION USING ERRCODE = 'R1001', MESSAGE = 'Delete refused'; END IF;
-        END LOOP;
-        IF hierarchical AND in_load_mode IS NOT TRUE THEN
-            EXECUTE format('SELECT EXISTS(SELECT FROM %I.%I WHERE "parent$"=$1)',current_schema(),object_type.type_name)
-                INTO has_children USING object_ref;
-            IF has_children THEN
-                CALL a_log_error(result.msg,result.failed,'Move or delete the children before deleting this object');
-                RAISE EXCEPTION USING ERRCODE='R1001', MESSAGE='Delete refused';
-            END IF;
-        END IF;
-        EXECUTE format('DELETE FROM %I.%I WHERE "ref$" = $1 AND "version$" = $2',
-            current_schema(), object_type.type_name) USING object_ref, expected_version;
-        GET DIAGNOSTICS affected = ROW_COUNT;
-        IF affected <> 1 THEN RAISE EXCEPTION 'Delete CAS failed after BeforeDelete'; END IF;
-        CALL a_sync_stored_object_number(object_type.id, object_ref, NULL);
-        IF hierarchical THEN DELETE FROM a_hierarchy_membership WHERE parent=object_ref; END IF;
-        DELETE FROM a_blob WHERE owner = object_ref;
-        FOR register_type IN
-            SELECT tm.id, tm.type_name, fm.field_type_name FROM a_type_map tm
-            JOIN a_type_field_map fm ON fm.owner_id = tm.id AND fm.field_name = 'recorder$'
-            JOIN a_type_map rt ON rt.id = fm.field_type_id
-            WHERE tm.typ IN ('md_info_register', 'md_accumulation_register', 'md_turnover_register')
-              AND tm.t_typ = 't' AND tm.id ~ '^1[0-9a-f]{4}$' AND (rt.id = object_type.id OR object_type.id = ANY(rt.reference_type_ids))
-            ORDER BY tm.id
-        LOOP
-            CALL a_lock_register_recorder(register_type.id,register_type.type_name,object_ref,
-                current_setting('transaction_isolation') IN ('repeatable read','serializable'));
-            EXECUTE format('SELECT EXISTS (SELECT FROM %1$I.%2$I WHERE "recorder$" = $1::%1$I.%3$I)',
-                current_schema(), register_type.type_name, register_type.field_type_name) INTO has_movements USING object_ref;
-            IF has_movements THEN
-                CALL a_call_json_register_set(ctx, result, register_type.id, 'replace', object_ref, '[]'::jsonb, register_result, NULL, in_load_mode);
-                IF result.failed THEN RAISE EXCEPTION USING ERRCODE = 'R1001', MESSAGE = 'Delete refused'; END IF;
-                IF register_result <> '[]'::jsonb THEN
-                    CALL a_log_error(result.msg, result.failed, 'Register BeforeWrite cannot leave movements for a deleted recorder');
-                    RAISE EXCEPTION USING ERRCODE = 'R1001', MESSAGE = 'Delete refused';
-                END IF;
-            END IF;
-            DELETE FROM a_register_recorder_guard WHERE register_id=register_type.id AND recorder=object_ref;
-        END LOOP;
-        FOREACH handler IN ARRAY object_type.on_delete LOOP
-            EXECUTE format('SELECT * FROM %I.a_on_delete_trigger_dispatch($1,$2,$3,$4)', current_schema())
-                INTO STRICT result USING handler, ctx, result, delete_ctx;
-            EXECUTE format('SELECT jsonb_agg(to_jsonb(r)) FROM %s r', old_rel) INTO checked_snapshot;
-            IF checked_snapshot IS DISTINCT FROM old_snapshot THEN
-                RAISE EXCEPTION 'OnDelete changed the old snapshot: %', handler;
-            END IF;
-            IF result.failed THEN RAISE EXCEPTION USING ERRCODE = 'R1001', MESSAGE = 'Delete refused'; END IF;
-        END LOOP;
-        EXECUTE format('SELECT "version$" FROM %I.%I WHERE "ref$" = $1',
-            current_schema(), object_type.type_name) INTO actual_version USING object_ref;
-        GET DIAGNOSTICS affected = ROW_COUNT;
-        IF affected <> 0 THEN RAISE EXCEPTION 'OnDelete recreated the deleted identity'; END IF;
-        removed := true;
-        PERFORM a_event_log_emit(ctx, '_$Data$_.Delete', object_ref, '', '', 3::smallint, presentation);
-    EXCEPTION WHEN SQLSTATE 'R1001' THEN
-        NULL; -- The existing R1001 block rolls back a refused deletion.
-    END;
-    EXECUTE format('DROP TABLE %s', old_rel);
+    CALL a_delete_obj_tracked(ctx, result, object_type.id, object_ref, expected_version, in_load_mode IS TRUE, removed, deleted_audit);
 END;
 $delete$ LANGUAGE plpgsql;
 
@@ -1079,8 +1982,45 @@ BEGIN
 END;
 $$;
 
+CREATE OR REPLACE FUNCTION a_lock_object_owner_error(in_owner_ref uuid)
+RETURNS text LANGUAGE plpgsql AS $$
+DECLARE
+    target_type_id text;
+    target_typ a_type_typ;
+    target_table name;
+    exists_flag integer;
+BEGIN
+    target_type_id := a_www_persistent_type_id(in_owner_ref);
+    SELECT tm.typ, tm.type_name INTO target_typ, target_table
+      FROM a_type_map tm
+     WHERE tm.id = target_type_id AND tm.t_typ = 't'
+       AND tm.typ IN ('md_catalog', 'md_document', 'md_characteristic_type_plan', 'md_enum', 'md_site');
+    IF target_table IS NULL THEN
+        RETURN 'Owner object type is unavailable';
+    END IF;
+    IF target_typ IN ('md_enum', 'md_site') THEN
+        -- Enumerations and sites are static published values: verify the value exists
+        -- without acquiring deletion locks or writing to a_owner_membership.
+        EXECUTE format('SELECT 1 FROM %I.%I WHERE "ref$" = $1', current_schema(), target_table)
+            INTO exists_flag USING in_owner_ref;
+        IF exists_flag IS NULL THEN
+            RETURN 'Owner object does not exist';
+        END IF;
+        RETURN NULL;
+    END IF;
+    PERFORM pg_advisory_xact_lock_shared(hashtextextended(current_schema() || ':master:' || in_owner_ref::text, 0));
+    EXECUTE format('SELECT 1 FROM %I.%I WHERE "ref$" = $1 FOR KEY SHARE', current_schema(), target_table)
+        INTO exists_flag USING in_owner_ref;
+    IF exists_flag IS NULL THEN
+        RETURN 'Owner object does not exist';
+    END IF;
+    RETURN NULL;
+END;
+$$;
+REVOKE ALL ON FUNCTION a_lock_object_owner_error(uuid) FROM PUBLIC, r1_runtime;
+
 CREATE OR REPLACE FUNCTION a_object_hierarchy_error(in_type text, in_table text, in_ref uuid,
-    in_candidate regclass, in_previous jsonb)
+    in_candidate regclass, in_previous jsonb, in_load_mode boolean DEFAULT false)
 RETURNS text LANGUAGE plpgsql AS $$
 DECLARE
     has_parent boolean;
@@ -1098,6 +2038,7 @@ BEGIN
         IF in_previous IS NOT NULL AND (in_previous ->> 'is_group$')::boolean IS DISTINCT FROM candidate_kind THEN
             RETURN 'An existing item cannot change between item and folder';
         END IF;
+        IF in_load_mode IS TRUE THEN RETURN NULL; END IF;
         -- The standard value type of a characteristic-plan folder is always empty.
         IF candidate_kind AND EXISTS (SELECT FROM a_type_map WHERE id=in_type AND typ='md_characteristic_type_plan') THEN
             EXECUTE format('UPDATE %s SET "type$"=NULL WHERE "type$" IS DISTINCT FROM NULL', in_candidate);
@@ -1122,7 +2063,7 @@ BEGIN
             IF FOUND THEN RETURN format('Field %s is unavailable for this kind of object',invalid_field); END IF;
         END IF;
     END IF;
-    IF NOT has_parent THEN RETURN NULL; END IF;
+    IF in_load_mode IS TRUE OR NOT has_parent THEN RETURN NULL; END IF;
     EXECUTE format('SELECT "parent$"::uuid FROM %s', in_candidate) INTO STRICT parent_ref;
     RETURN a_parent_hierarchy_error(in_table, in_ref, parent_ref, has_kind);
 END;
@@ -1178,6 +2119,8 @@ DECLARE
     hierarchy_error text;
     hierarchy_change boolean;
     candidate_parent uuid;
+    candidate_owner uuid;
+    owner_error text;
     candidate_scope text;
     assigned_load_ref boolean := in_load_mode IS TRUE AND NOT in_is_insert;
     current_version bigint;
@@ -1338,12 +2281,10 @@ BEGIN
         END IF;
 
         CALL a_blob_candidate(in_table_id, in_actual_ref, old_data_rel, in_data_rel, false);
-        IF in_load_mode IS NOT TRUE THEN
-            hierarchy_error := a_object_hierarchy_error(in_table_id, r_type.type_name, in_actual_ref, in_data_rel, old_data_snapshot -> 0);
-            IF hierarchy_error IS NOT NULL THEN
-                CALL a_log_error(result.msg, result.failed, hierarchy_error);
-                EXIT write_pipeline;
-            END IF;
+        hierarchy_error := a_object_hierarchy_error(in_table_id, r_type.type_name, in_actual_ref, in_data_rel, old_data_snapshot -> 0, in_load_mode IS TRUE);
+        IF hierarchy_error IS NOT NULL THEN
+            CALL a_log_error(result.msg, result.failed, hierarchy_error);
+            EXIT write_pipeline;
         END IF;
 
 
@@ -1453,11 +2394,25 @@ BEGIN
             IF result.failed THEN EXIT write_pipeline; END IF;
         END LOOP;
 
-        IF in_load_mode IS NOT TRUE AND cardinality(r_type.before_write) > 0 THEN
-            hierarchy_error := a_object_hierarchy_error(in_table_id, r_type.type_name, in_actual_ref, in_data_rel, old_data_snapshot -> 0);
+        IF cardinality(r_type.before_write) > 0 THEN
+            hierarchy_error := a_object_hierarchy_error(in_table_id, r_type.type_name, in_actual_ref, in_data_rel, old_data_snapshot -> 0, in_load_mode IS TRUE);
             IF hierarchy_error IS NOT NULL THEN
                 CALL a_log_error(result.msg, result.failed, hierarchy_error);
                 EXIT write_pipeline;
+            END IF;
+        END IF;
+        IF EXISTS (SELECT FROM a_type_field_map WHERE owner_id = in_table_id AND field_id = '-8' AND field_name = 'owner$') THEN
+            EXECUTE format('SELECT "owner$"::uuid FROM %s', in_data_rel) INTO STRICT candidate_owner;
+            IF candidate_owner IS NULL OR candidate_owner <= '00000000-0000-0000-0000-00000000ffff'::uuid THEN
+                CALL a_log_error(result.msg, result.failed, 'Owner must be filled for a subordinate object');
+                EXIT write_pipeline;
+            END IF;
+            IF in_load_mode IS NOT TRUE AND (in_is_insert OR candidate_owner IS DISTINCT FROM (old_data_snapshot -> 0 ->> 'owner$')::uuid) THEN
+                owner_error := a_lock_object_owner_error(candidate_owner);
+                IF owner_error IS NOT NULL THEN
+                    CALL a_log_error(result.msg, result.failed, owner_error);
+                    EXIT write_pipeline;
+                END IF;
             END IF;
         END IF;
         IF posting_field IS NOT NULL AND cardinality(r_type.before_write) > 0 THEN
@@ -1486,6 +2441,18 @@ BEGIN
                     ON CONFLICT (parent,slot) DO UPDATE SET slot=excluded.slot
                     WHERE a_hierarchy_membership.xmin <> pg_current_xact_id()::xid;
             END IF;
+        END IF;
+        IF in_load_mode IS NOT TRUE AND candidate_owner IS NOT NULL
+            AND (in_is_insert OR candidate_owner IS DISTINCT FROM (old_data_snapshot -> 0 ->> 'owner$')::uuid)
+            AND EXISTS (
+                SELECT FROM a_type_map tm
+                 WHERE tm.id = a_www_persistent_type_id(candidate_owner)
+                   AND tm.t_typ = 't'
+                   AND tm.typ IN ('md_catalog', 'md_document', 'md_characteristic_type_plan')
+            ) THEN
+            INSERT INTO a_owner_membership(owner, slot) VALUES (candidate_owner, hashtext(in_actual_ref::text) & 7)
+                ON CONFLICT (owner, slot) DO UPDATE SET slot = excluded.slot
+                WHERE a_owner_membership.xmin <> pg_current_xact_id()::xid;
         END IF;
         IF in_is_insert THEN
             sql_cmd := format(
@@ -1800,6 +2767,8 @@ BEGIN
     EXECUTE format('DROP TABLE IF EXISTS pg_temp.%I', data_name);
     data_rel := NULL;
 EXCEPTION
+    WHEN serialization_failure OR deadlock_detected THEN
+        RAISE;
     WHEN others THEN
         BEGIN
             IF data_rel IS NOT NULL THEN
@@ -2033,6 +3002,8 @@ BEGIN
     EXECUTE format('DROP TABLE IF EXISTS pg_temp.%I', data_name);
     data_rel := NULL;
 EXCEPTION
+    WHEN serialization_failure OR deadlock_detected THEN
+        RAISE;
     WHEN others THEN
         BEGIN
             IF data_rel IS NOT NULL THEN
@@ -2272,6 +3243,7 @@ REVOKE ALL ON PROCEDURE a_call_save_obj_rel(a_ctx,a_result,text,boolean,uuid,big
     a_call_save_obj(a_ctx,a_result,anyelement,jsonb,boolean),
     a_call_json_save_obj(a_ctx,a_result,text,jsonb,jsonb,jsonb,jsonb,boolean),
     a_call_conf_save_obj(a_ctx,a_result,jsonb,jsonb,jsonb,boolean),
+    a_delete_obj_node(a_ctx,a_result,text,uuid,bigint,boolean,uuid[],jsonb,uuid,uuid,jsonb,uuid[],regclass),
     a_call_delete_obj(a_ctx,a_result,anyelement,boolean) FROM PUBLIC,r1_runtime;
 
 DROP FUNCTION IF EXISTS a_conf_union_json(text, jsonb) CASCADE;

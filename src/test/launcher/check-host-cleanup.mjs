@@ -14,6 +14,15 @@ import {postmasterState} from '../../tooling/application/windows-postgres.mjs';
 
 const repoRoot = realpathSync.native(fileURLToPath(new URL('../../../', import.meta.url)));
 
+function copyApplicationModules(platform) {
+    const relative = 'src/tooling/application';
+    for (const entry of readdirSync(path.join(repoRoot, relative), {withFileTypes: true})) {
+        if (entry.isFile() && entry.name.endsWith('.mjs')) {
+            copyFileSync(path.join(repoRoot, relative, entry.name), path.join(platform, relative, entry.name));
+        }
+    }
+}
+
 async function allocatePort(excluded = new Set()) {
     for (let attempt = 0; attempt < 50; attempt++) {
         const server = createServer();
@@ -206,9 +215,7 @@ test('Java host unloads automatically when the parent dev process dies abruptly 
         mkdirSync(path.join(app, '.local'), {recursive: true});
         writeFileSync(path.join(platform, 'package.json'), JSON.stringify({name: 'typeser', version: rootManifest.version, typeserHost: hostVersion, type: 'module'}) + '\n');
         copyFileSync(path.join(repoRoot, 'bin/typeser.mjs'), path.join(platform, 'bin/typeser.mjs'));
-        for (const file of ['host.mjs', 'local-http.mjs', 'binary-host.mjs', 'source-host.mjs', 'database.mjs', 'windows-postgres.mjs']) {
-            copyFileSync(path.join(repoRoot, 'src/tooling/application', file), path.join(platform, 'src/tooling/application', file));
-        }
+        copyApplicationModules(platform);
         const {javaHome, extraEnv} = prepareJavaHostFixture(work, app, hostVersion);
         writeFileSync(path.join(app, 'package.json'), JSON.stringify({name: 'fixture-app', type: 'module', typeser: {javaHost: 'binary'}}) + '\n');
         const pidFile = path.join(app, '.local/java.pid');
@@ -400,9 +407,7 @@ function stageNpmDevApp(work, app, hostVersion, {javaHost = 'binary'} = {}) {
         bin: {typeser: './bin/typeser.mjs'},
     }, null, 2) + '\n');
     copyFileSync(path.join(repoRoot, 'bin/typeser.mjs'), path.join(pkgTypeser, 'bin/typeser.mjs'));
-    for (const file of ['commands.mjs', 'vite-exit.mjs', 'host.mjs', 'local-http.mjs', 'binary-host.mjs', 'source-host.mjs', 'database.mjs', 'windows-postgres.mjs']) {
-        copyFileSync(path.join(repoRoot, 'src/tooling/application', file), path.join(pkgTypeser, 'src/tooling/application', file));
-    }
+    copyApplicationModules(pkgTypeser);
     copyFileSync(path.join(repoRoot, 'src/tooling/package-sources.mjs'), path.join(pkgTypeser, 'src/tooling/package-sources.mjs'));
     copyFileSync(path.join(repoRoot, 'src/tooling/configuration-sql-boundary.mjs'), path.join(pkgTypeser, 'src/tooling/configuration-sql-boundary.mjs'));
     writeFileSync(path.join(pkgTypeser, 'dist/vite-class-source.mjs'),
@@ -469,9 +474,7 @@ test('TSR207-04: killing only npm during npm run dev stops typeser dev and Java,
             bin: {typeser: './bin/typeser.mjs'},
         }, null, 2) + '\n');
         copyFileSync(path.join(repoRoot, 'bin/typeser.mjs'), path.join(pkgTypeser, 'bin/typeser.mjs'));
-        for (const file of ['commands.mjs', 'vite-exit.mjs', 'host.mjs', 'local-http.mjs', 'binary-host.mjs', 'source-host.mjs', 'database.mjs', 'windows-postgres.mjs']) {
-            copyFileSync(path.join(repoRoot, 'src/tooling/application', file), path.join(pkgTypeser, 'src/tooling/application', file));
-        }
+        copyApplicationModules(pkgTypeser);
         copyFileSync(path.join(repoRoot, 'src/tooling/package-sources.mjs'), path.join(pkgTypeser, 'src/tooling/package-sources.mjs'));
         copyFileSync(path.join(repoRoot, 'src/tooling/configuration-sql-boundary.mjs'), path.join(pkgTypeser, 'src/tooling/configuration-sql-boundary.mjs'));
         writeFileSync(path.join(pkgTypeser, 'dist/vite-class-source.mjs'),
@@ -1273,9 +1276,7 @@ test('TSR207-F06 / TSR207-N04: port-conflict retry recovers from both direct EAD
         mkdirSync(path.join(app, '.local'), {recursive: true});
         writeFileSync(path.join(platform, 'package.json'), JSON.stringify({name: 'typeser', version: rootManifest.version, typeserHost: hostVersion, type: 'module'}) + '\n');
         copyFileSync(path.join(repoRoot, 'bin/typeser.mjs'), path.join(platform, 'bin/typeser.mjs'));
-        for (const file of ['host.mjs', 'local-http.mjs', 'binary-host.mjs', 'source-host.mjs', 'database.mjs', 'windows-postgres.mjs']) {
-            copyFileSync(path.join(repoRoot, 'src/tooling/application', file), path.join(platform, 'src/tooling/application', file));
-        }
+        copyApplicationModules(platform);
         const {javaHome, extraEnv} = prepareJavaHostFixture(work, app, hostVersion);
         writeFileSync(path.join(app, 'package.json'), JSON.stringify({name: 'fixture-bind-retry', type: 'module', typeser: {javaHost: 'binary'}}) + '\n');
         const pidFile = path.join(app, '.local/java.pid');
@@ -1454,3 +1455,153 @@ test('TSR207-R01 / TSR207-F02: POSIX sourceClasspath drains live process-group m
             rmSync(work, {recursive: true, force: true});
         }
     });
+
+test('T-11: typeser dev hot-restarts one or all Vite sites with r / r <site> while keeping Java host PID alive', async () => {
+    const temp = realpathSync.native(tmpdir());
+    const work = mkdtempSync(path.join(temp, 'typeser-vite-hot-restart-'));
+    const app = path.join(work, 'app');
+    const nodeModulesLink = path.join(work, 'node_modules');
+    const trackedPids = new Set();
+    try {
+        const rootManifest = JSON.parse(readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
+        const hostVersion = rootManifest.typeserHost;
+        const platform = path.join(app, 'node_modules/typeser');
+        mkdirSync(path.join(platform, 'bin'), {recursive: true});
+        mkdirSync(path.join(platform, 'src/tooling/application'), {recursive: true});
+        mkdirSync(path.join(platform, 'dist'), {recursive: true});
+        writeFileSync(path.join(platform, 'package.json'), JSON.stringify({
+            name: 'typeser', version: rootManifest.version, typeserHost: hostVersion, type: 'module',
+        }) + '\n');
+        copyFileSync(path.join(repoRoot, 'bin/typeser.mjs'), path.join(platform, 'bin/typeser.mjs'));
+        copyApplicationModules(platform);
+        copyFileSync(path.join(repoRoot, 'src/tooling/package-sources.mjs'), path.join(platform, 'src/tooling/package-sources.mjs'));
+        copyFileSync(path.join(repoRoot, 'src/tooling/configuration-sql-boundary.mjs'), path.join(platform, 'src/tooling/configuration-sql-boundary.mjs'));
+        writeFileSync(path.join(platform, 'dist/vite-class-source.mjs'),
+            'export const devClassSourcePlugin = () => ({plugin: {name: "fixture-class-source"}, generateScopedName: name => name});\n');
+        symlinkSync(path.join(repoRoot, 'node_modules'), nodeModulesLink, process.platform === 'win32' ? 'junction' : 'dir');
+
+        mkdirSync(path.join(app, '.local'), {recursive: true});
+        mkdirSync(path.join(app, 'secrets'), {recursive: true});
+        mkdirSync(path.join(app, 'dba'), {recursive: true});
+        mkdirSync(path.join(app, 'web'), {recursive: true});
+        mkdirSync(path.join(app, 'public'), {recursive: true});
+        writeFileSync(path.join(app, 'dba/index.html'), '<!doctype html><title>Fixture DBA</title>\n');
+        writeFileSync(path.join(app, 'web/index.html'), '<!doctype html><title>Fixture Web v1</title>\n');
+        writeFileSync(path.join(app, 'md.tsx'), 'export const configuration = {};\n');
+        writeFileSync(path.join(app, 'md-forms.tsx'), 'export const forms = {};\n');
+        writeFileSync(path.join(app, 'secrets/dev-secrets.json'), JSON.stringify({
+            TYPESER_DATABASE_URL: 'jdbc:postgresql://127.0.0.1:1/fixture',
+            TYPESER_DATABASE_USER: 'fixture',
+            TYPESER_DATABASE_PASSWORD: 'fixture',
+            TYPESER_DEPLOY_TOKEN: 'restart-fixture-token',
+        }) + '\n');
+        writeFileSync(path.join(app, 'package.json'), JSON.stringify({
+            name: 'fixture-restart-app', type: 'module', typeser: {javaHost: 'binary'},
+        }) + '\n');
+
+        const {javaHome, extraEnv} = prepareJavaHostFixture(work, app, hostVersion);
+        writeFileSync(path.join(app, '.local/create-typeser.json'), JSON.stringify({
+            mode: 'existing', ready: true, schema: 'app', javaHome,
+        }, null, 2) + '\n');
+
+        const pidFile = path.join(app, '.local/java.pid');
+        const {proc, dbaPort, webPort, output} = await withPortConflictRetry(async () => {
+            const excluded = new Set();
+            const nextDbaPort = await allocatePortPair(excluded);
+            excluded.add(nextDbaPort); excluded.add(nextDbaPort + 1);
+            let nextWebPort;
+            for (let attempt = 0; attempt < 60; attempt++) {
+                const base = await allocatePort(excluded);
+                if (!excluded.has(base + 1) && !excluded.has(base + 2) &&
+                    await isPortFree(base + 1) && await isPortFree(base + 2)) {
+                    nextWebPort = base;
+                    break;
+                }
+            }
+            assert.ok(nextWebPort, 'Could not allocate consecutive ports for corp site');
+            excluded.add(nextWebPort); excluded.add(nextWebPort + 1); excluded.add(nextWebPort + 2);
+            const authoringPort = await allocatePort(excluded);
+            writeFileSync(path.join(app, 'typeser-apps.json'), JSON.stringify({
+                version: 1,
+                environments: {dev: {authoringProfile: 'dev', authoringPort}},
+                schemas: {app: {sourcePath: '.'}},
+                assets: {},
+                applications: {
+                    'app.dba': {name: 'Fixture DBA', schema: 'app', requestMode: 'dba', sourcePath: 'dba', assets: {publicDir: 'public'}, targets: {dev: {entryPointId: nextDbaPort}}},
+                    'app.web': {name: 'Fixture Web', schema: 'app', requestMode: 'corp', sourcePath: 'web', assets: {publicDir: 'public'}, targets: {dev: {entryPointId: nextWebPort}}},
+                },
+            }, null, 2) + '\n');
+
+            if (existsSync(pidFile)) unlinkSync(pidFile);
+            const env = {
+                ...process.env,
+                ...extraEnv,
+                TYPESER_TEST_HOST_PORT: String(authoringPort),
+                TYPESER_TEST_DBA_PORT: String(nextDbaPort),
+                TYPESER_TEST_PID_FILE: pidFile,
+            };
+            const child = spawn(process.execPath, [path.join(platform, 'bin/typeser.mjs'), 'dev'], {
+                cwd: app, env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
+            });
+            trackedPids.add(child.pid);
+            let out = '';
+            child.stdout.on('data', chunk => { out += chunk; });
+            child.stderr.on('data', chunk => { out += chunk; });
+            await waitUntil(() => out.includes('Press q and Enter') || child.exitCode !== null, 25000,
+                () => 'typeser dev did not become ready:\n' + out);
+            if (!out.includes('Press q and Enter')) throw new Error(out);
+            return {proc: child, dbaPort: nextDbaPort, webPort: nextWebPort, output: () => out};
+        });
+        assert.ok(output().includes('Press q and Enter'), output());
+        assert.ok(output().includes('r <site>'), 'Startup prompt should advertise r / r <site>:\n' + output());
+        const initialJavaPid = Number(readFileSync(pidFile, 'utf8').trim());
+        trackedPids.add(initialJavaPid);
+        assert.ok(isRunning(initialJavaPid), 'Java host should be alive');
+
+        const firstWeb = await fetch(`http://127.0.0.1:${webPort}/`);
+        assert.equal(firstWeb.status, 200);
+        assert.match(await firstWeb.text(), /Fixture Web v1/);
+
+        // 1. Unknown site reports available sites without touching Java or Vite.
+        proc.stdin.write('r nonexistent\n');
+        await waitUntil(() => output().includes('Unknown site "nonexistent"'), 10000, () => 'Expected unknown site message:\n' + output());
+        assert.equal(Number(readFileSync(pidFile, 'utf8').trim()), initialJavaPid);
+
+        // 2. Restart ONLY app.web via `r web` and verify updated page + unchanged Java PID.
+        writeFileSync(path.join(app, 'web/index.html'), '<!doctype html><title>Fixture Web v2</title>\n');
+        proc.stdin.write('r web\n');
+        await waitUntil(() => output().includes('Restarted Fixture Web'), 15000, () => 'Expected single-site restart output:\n' + output());
+        assert.equal(output().includes('Restarted Fixture DBA'), false, 'Single-site restart must not restart DBA site');
+        assert.equal(Number(readFileSync(pidFile, 'utf8').trim()), initialJavaPid, 'Java host PID must remain unchanged after r <site>');
+        assert.ok(isRunning(initialJavaPid));
+        const restartedWeb = await fetch(`http://127.0.0.1:${webPort}/`);
+        assert.equal(restartedWeb.status, 200);
+        assert.match(await restartedWeb.text(), /Fixture Web v2/);
+
+        // 3. Restart ALL Vite sites via `r` and verify both serve HTTP 200 while Java PID remains unchanged.
+        proc.stdin.write('r\n');
+        await waitUntil(() => output().includes('Restarted Fixture DBA') && (output().match(/Restarted Fixture Web/g)?.length ?? 0) >= 2,
+            20000, () => 'Expected all-sites restart output:\n' + output());
+        assert.equal(Number(readFileSync(pidFile, 'utf8').trim()), initialJavaPid, 'Java host PID must remain unchanged after r');
+        assert.ok(isRunning(initialJavaPid));
+        assert.equal((await fetch(`http://127.0.0.1:${dbaPort}/`)).status, 200);
+        assert.equal((await fetch(`http://127.0.0.1:${webPort}/`)).status, 200);
+
+        // 4. Clean shutdown via q + Enter stops all Vite sites and Java host cleanly.
+        proc.stdin.write('q\n');
+        await waitUntil(() => proc.exitCode !== null, 15000, () => 'typeser dev did not exit cleanly on q:\n' + output());
+        assert.equal(proc.exitCode, 0, 'typeser dev must exit with code 0 on q:\n' + output());
+        await waitUntil(() => !isRunning(initialJavaPid), 10000, 'Java host must stop after q');
+        assert.equal(await isPortFree(dbaPort), true, 'DBA Vite port must be freed after q');
+        assert.equal(await isPortFree(webPort), true, 'Web Vite port must be freed after q');
+    } finally {
+        for (const pid of trackedPids) {
+            if (pid && isRunning(pid)) {
+                try { process.kill(pid, 'SIGKILL'); } catch { /* Already exited. */ }
+            }
+        }
+        assert.equal(path.dirname(realpathSync.native(work)), temp);
+        try { rmSync(work, {recursive: true, force: true, maxRetries: 10, retryDelay: 100}); }
+        catch { /* Best-effort temp cleanup on Windows. */ }
+    }
+});

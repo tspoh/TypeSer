@@ -1,5 +1,3 @@
-// auto imports here:
-/*<<MD*/
 import {md_form, sys_include_in_interface} from "typeser";
 import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "typeser/types";
 import type {FForm, Sys_ui_event} from "typeser/ui";
@@ -7,8 +5,6 @@ import {Decoration} from "typeser/ui/decoration";
 import {app_site, demo_stock_pack_input, demo_stock_pack_result, demo_stock_pack_size, demo_subsystems, trigger} from "../md";
 import {sys_ui_f_button, sys_ui_f_field_label, sys_ui_f_group_command_bar} from "src/platform/ui/model/ui-items";
 import type {Ref} from "typeser/ref";
-/*MD>>*/
-// custom imports here:
 import {formCommand$} from "typeser/commands";
 import {callCustomTrigger$} from "src/platform/runtime/custom-trigger-runtime";
 import {operationResponseError$} from "src/platform/runtime/operation-messages";

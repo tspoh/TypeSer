@@ -4,8 +4,8 @@ import {parse, parseExpression} from "@babel/parser"
 type Node$ = {type: string, start: number, end: number, [key: string]: any}
 type Edit$ = {start: number, end: number, text: string}
 
-function ast$(source$: string): Node$ {
-    const parsed$ = parse(source$, {sourceType: "module", plugins: ["typescript", "jsx"], errorRecovery: true})
+function ast$(source$: string, tokens$ = false): Node$ {
+    const parsed$ = parse(source$, {sourceType: "module", plugins: ["typescript", "jsx"], errorRecovery: true, tokens: tokens$})
     const errors$ = parsed$.errors?.filter(error$ => error$.reasonCode !== "VarRedeclaration")
     if (errors$?.length) throw errors$[0]
     return parsed$ as unknown as Node$
@@ -54,13 +54,34 @@ export function sourceOutsideMdBlocks$(source$: string) {
     return apply$(source$, sourceBlocks$(source$).map(block$ => ({start: block$.start, end: block$.end, text: ""})))
 }
 
+function formMetadataBlock$(source$: string, file$: string, syntax$: Node$) {
+    const blocks$ = sourceBlocks$(source$, syntax$.comments)
+    if (blocks$.length !== 1) throw new Error(`${file$}: expected exactly one form metadata block, got ${blocks$.length}`)
+    const [block$] = blocks$
+    const statements$ = syntax$.program.body as Node$[]
+    if (statements$.some(node$ => node$.type === "ImportDeclaration" && node$.end > block$.start)) {
+        throw new Error(`${file$}: put all form imports before the metadata block`)
+    }
+    const body$ = statements$.filter(node$ => node$.start < block$.end && node$.end > block$.start)
+    if (body$.some(node$ => node$.start < block$.contentStart$ || node$.end > block$.contentEnd$) ||
+        !body$.some(node$ => (node$.type === "ExportNamedDeclaration" ? node$.declaration : node$)?.type === "ClassDeclaration")) {
+        throw new Error(`${file$}: the metadata block must enclose the form class`)
+    }
+    return block$
+}
+
+export function formMetadataSource$(source$: string, file$: string) {
+    const block$ = formMetadataBlock$(source$, file$, ast$(source$))
+    return source$.slice(block$.contentStart$, block$.contentEnd$).replace(/^\r?\n|\r?\n$/g, "")
+}
+
 export type SourceReferenceAnalysis$ = {
     readonly values$: ReadonlySet<string>
     readonly types$: ReadonlySet<string>
     readonly topLevelValues$: ReadonlyMap<string, "local" | "exported" | "imported">
 }
 
-function analyzeSourceReferences$(roots$: readonly {readonly syntax$: Node$, readonly omitted$?: ReturnType<typeof sourceBlocks$>}[]): SourceReferenceAnalysis$ {
+function analyzeSourceReferences$(roots$: readonly {readonly syntax$: Node$, readonly omitted$?: ReturnType<typeof sourceBlocks$>}[]) {
     type Scope$ = {parent$?: Scope$, varScope$: boolean, values$: Set<string>, types$: Set<string>}
     const scope$ = (parent$?: Scope$, varScope$ = false): Scope$ => ({parent$, varScope$, values$: new Set(), types$: new Set()})
     const bindings$ = new WeakSet<Node$>()
@@ -238,7 +259,7 @@ function analyzeSourceReferences$(roots$: readonly {readonly syntax$: Node$, rea
         }
         if (!bound$) (reference$.erased$ ? types$ : values$).add(reference$.name$)
     }
-    return {values$, types$, topLevelValues$}
+    return {values$, types$, topLevelValues$, declaredTypes$: rootScope$.types$}
 }
 
 /** External identifier references split into runtime value references and type-only erased references. */
@@ -468,27 +489,82 @@ function imports$(source$: string) {
 }
 function binding$(declaration$: Node$, item$: Node$) {
     return {module: declaration$.source.value as string, local: item$.local.name as string,
-        imported: item$.type === "ImportSpecifier" ? item$.imported.name ?? item$.imported.value : item$.type,
+        imported: (item$.type === "ImportSpecifier" ? item$.imported.name ?? item$.imported.value :
+            item$.type === "ImportDefaultSpecifier" ? "default" : "*") as string,
+        namespace: item$.type === "ImportNamespaceSpecifier",
         type: declaration$.importKind === "type" || item$.importKind === "type"}
+}
+type ImportBinding$ = ReturnType<typeof binding$>
+
+export type SiteFormImportTarget$ = {
+    readonly name$: string
+    readonly canonicalPath$: string
+    readonly siteModule$?: string
+}
+
+function isTypeOnlyModuleDeclaration$(node$: Node$) {
+    if (node$.type === "ImportDeclaration") {
+        if (node$.importKind === "type") return true
+        return node$.specifiers.length > 0 && node$.specifiers.every((item$: Node$) => item$.importKind === "type")
+    }
+    if (node$.type === "ExportNamedDeclaration") {
+        if (node$.exportKind === "type") return true
+        return node$.specifiers.length > 0 && node$.specifiers.every((item$: Node$) => item$.exportKind === "type")
+    }
+    if (node$.type === "ExportAllDeclaration") {
+        return node$.exportKind === "type"
+    }
+    return false
 }
 
 /** Form dependencies come from the selected site and declared imports, not from its message/JSX text. */
 export function projectSiteFormImports$(source$: string, file$: string, mainFile$: string, siteModule$: string,
-    siteClasses$: readonly string[], generatedImports$: string) {
-    const block$ = sourceBlocks$(source$)[0]
-    if (!block$) throw new Error(`${file$}: managed import block is missing`)
-    const required$ = [generatedImports$]
+    siteClasses$: readonly string[], formTargets$: readonly SiteFormImportTarget$[] = [], omittedClasses$: ReadonlySet<string> = new Set()) {
+    const syntax$ = ast$(source$)
+    formMetadataBlock$(source$, file$, syntax$)
+    const omitted$: ImportBinding$[] = []
     const edits$: Edit$[] = []
-    for (const declaration$ of imports$(source$)) {
-        if (moduleKey$(declaration$.source.value, file$) === moduleKey$(mainFile$, file$)) {
-            edits$.push({start: declaration$.source.start, end: declaration$.source.end, text: JSON.stringify(siteModule$)})
-        } else if (declaration$.start >= block$.contentStart$ && declaration$.end <= block$.contentEnd$ && declaration$.specifiers.length) {
-            required$.push(text$(source$, declaration$))
+    const missingForms$: string[] = []
+    const seenMissingForms$ = new Set<string>()
+    const typeOnlyFormBindings$ = new Set<string>()
+    const mainKey$ = moduleKey$(mainFile$, file$)
+    const formsByKey$ = new Map<string, SiteFormImportTarget$>()
+    for (const target$ of formTargets$) {
+        formsByKey$.set(moduleKey$(target$.canonicalPath$, file$), target$)
+    }
+    for (const node$ of syntax$.program.body) {
+        if (!["ImportDeclaration", "ExportNamedDeclaration", "ExportAllDeclaration"].includes(node$.type)) continue
+        const specifier$ = node$.source?.value
+        if (typeof specifier$ !== "string") continue
+        const key$ = moduleKey$(specifier$, file$)
+        if (key$ === mainKey$) {
+            edits$.push({start: node$.source.start, end: node$.source.end, text: JSON.stringify(siteModule$)})
+            if (node$.type === "ImportDeclaration") for (const item$ of node$.specifiers) {
+                const binding = binding$(node$, item$)
+                if (omittedClasses$.has(binding.imported)) omitted$.push({...binding, module: siteModule$})
+            }
+            continue
+        }
+        const formTarget$ = formsByKey$.get(key$)
+        if (formTarget$) {
+            if (formTarget$.siteModule$) {
+                edits$.push({start: node$.source.start, end: node$.source.end, text: JSON.stringify(formTarget$.siteModule$)})
+            } else if (isTypeOnlyModuleDeclaration$(node$)) {
+                if (node$.type === "ImportDeclaration") {
+                    for (const item$ of node$.specifiers) {
+                        const imported$ = binding$(node$, item$)
+                        typeOnlyFormBindings$.add(imported$.local)
+                        if (!imported$.namespace && imported$.imported !== "default") typeOnlyFormBindings$.add(imported$.imported)
+                    }
+                }
+            } else if (!seenMissingForms$.has(formTarget$.name$)) {
+                seenMissingForms$.add(formTarget$.name$)
+                missingForms$.push(formTarget$.name$)
+            }
         }
     }
-    if (siteClasses$.length) required$.push(`import {${[...new Set(siteClasses$)].sort().join(", ")}} from ${JSON.stringify(siteModule$)};`)
-    // Retained aliases/types and any genuinely missing imports must also resolve against the site.
-    return {source$: apply$(source$, edits$), imports$: required$.join("\n")}
+    const imports$ = siteClasses$.length ? `import {${[...new Set(siteClasses$)].sort().join(", ")}} from ${JSON.stringify(siteModule$)};` : ""
+    return {source$: apply$(source$, edits$), imports$, obsoleteImports$: importLines$(omitted$, false).lines$.join("\n"), missingForms$, typeOnlyFormBindings$}
 }
 
 function isCompatibleWrapperTypeAlias$(canonical$: ReturnType<typeof binding$>, candidate$: ReturnType<typeof binding$>, file$: string) {
@@ -503,19 +579,14 @@ function isCompatibleWrapperTypeAlias$(canonical$: ReturnType<typeof binding$>, 
 }
 
 function sameManagedImport$(owner$: ReturnType<typeof binding$>, candidate$: ReturnType<typeof binding$>, file$: string) {
-    return owner$.imported === candidate$.imported && (
+    return owner$.imported === candidate$.imported && owner$.namespace === candidate$.namespace && (
         moduleKey$(owner$.module, file$) === moduleKey$(candidate$.module, file$) ||
         isCompatibleWrapperTypeAlias$(owner$, candidate$, file$)
     )
 }
 
-/** Metadata imports have one owner; unrelated manual bindings and side-effect imports keep their position. */
-export function normalizeManagedImports$(source$: string, requiredImports$: string, file$: string, blockIndex$ = 0, previousSource$ = source$, preservePreviousSideEffects$ = true, omittedBindings$?: ReadonlySet<string>) {
-    const block$ = sourceBlocks$(source$)[blockIndex$]
-    if (!block$) throw new Error(`${file$}: managed import block is missing`)
-    const start$ = block$.start, end$ = block$.contentEnd$
-    const sourceImports$ = imports$(source$)
-    const required$ = new Map<string, ReturnType<typeof binding$>>()
+function requiredImportBindings$(requiredImports$: string, file$: string) {
+    const required$ = new Map<string, ImportBinding$>()
     for (const declaration$ of imports$(requiredImports$)) for (const item$ of declaration$.specifiers) {
         const value$ = binding$(declaration$, item$), old$ = required$.get(value$.local)
         if (old$) {
@@ -527,12 +598,237 @@ export function normalizeManagedImports$(source$: string, requiredImports$: stri
                 required$.set(value$.local, {...value$, type: value$.type && old$.type})
                 continue
             }
-            if (moduleKey$(old$.module, file$) !== moduleKey$(value$.module, file$) || old$.imported !== value$.imported) {
+            if (!sameManagedImport$(old$, value$, file$)) {
                 throw new Error(`${file$}: incompatible generated import ${value$.local}`)
             }
         }
         required$.set(value$.local, {...value$, type: value$.type && (old$?.type ?? true)})
     }
+    return required$
+}
+
+function publicImportStyle$(declarations$: readonly Node$[]) {
+    return import.meta.env?.TYPESER_PACKAGE_IMPORTS === "true" ||
+        declarations$.some(node$ => node$.source.value === "typeser" || node$.source.value.startsWith("typeser/"))
+}
+
+function importSpecifierText$(binding$: ImportBinding$) {
+    const exported$ = /^[A-Za-z_$][\w$]*$/.test(binding$.imported) ? binding$.imported : JSON.stringify(binding$.imported)
+    return binding$.imported === binding$.local ? exported$ : `${exported$} as ${binding$.local}`
+}
+
+function importLines$(bindings$: Iterable<ImportBinding$>, publicStyle$: boolean) {
+    const lines$: string[] = [], modules$: string[] = []
+    const groups$ = new Map<string, {prefix$: string, module$: string, names$: string[], index$: number}>()
+    for (const binding$ of bindings$) {
+        const module$ = publicStyle$ ? packageImport$(binding$.module) : binding$.module
+        const prefix$ = binding$.type ? "import type " : "import "
+        if (binding$.namespace || binding$.imported === "default") {
+            lines$.push(`${prefix$}${binding$.namespace ? "* as " : ""}${binding$.local} from ${JSON.stringify(module$)};`)
+            modules$.push(module$)
+            continue
+        }
+        const key$ = prefix$ + module$
+        let group$ = groups$.get(key$)
+        if (!group$) {
+            group$ = {prefix$, module$, names$: [], index$: lines$.length}
+            groups$.set(key$, group$)
+            lines$.push("")
+            modules$.push(module$)
+        }
+        group$.names$.push(importSpecifierText$(binding$))
+    }
+    for (const group$ of groups$.values()) {
+        lines$[group$.index$] = `${group$.prefix$}{${group$.names$.join(", ")}} from ${JSON.stringify(group$.module$)};`
+    }
+    return {lines$, modules$}
+}
+
+/** Edit tokens in a mixed clause so comments, retained bindings and import attributes survive. */
+function editFormImport$(source$: string, syntax$: Node$, declaration$: Node$, removed$: Set<Node$>, promoted$: Set<Node$>, edits$: Edit$[]) {
+    if (!removed$.size && !promoted$.size) return
+    const items$ = declaration$.specifiers as Node$[]
+    const kept$ = items$.filter(item$ => !removed$.has(item$))
+    const tokens$ = (syntax$.tokens as Node$[]).filter(token$ =>
+        token$.start >= declaration$.start && token$.end <= declaration$.end && typeof token$.type === "object")
+    if (!kept$.length && !syntax$.comments.some((comment$: Node$) => comment$.start > declaration$.start && comment$.end < declaration$.end)) {
+        const lineStart$ = source$.lastIndexOf("\n", declaration$.start - 1) + 1
+        const lineEnd$ = /^[ \t]*\r?\n/.exec(source$.slice(declaration$.end))
+        const wholeLine$ = lineEnd$ && /^[ \t]*$/.test(source$.slice(lineStart$, declaration$.start))
+        edits$.push({start: wholeLine$ ? lineStart$ : declaration$.start, end: declaration$.end + (wholeLine$ ? lineEnd$[0].length : 0), text: ""})
+        return
+    }
+    const hasNamed$ = kept$.some(item$ => item$.type === "ImportSpecifier")
+    const promoteClause$ = promoted$.size > 0 && declaration$.importKind === "type"
+    for (const token$ of tokens$) {
+        const item$ = items$.find(item$ => item$.start <= token$.start && item$.end >= token$.end)
+        let remove$ = !kept$.length
+        if (item$) {
+            remove$ = removed$.has(item$) || promoted$.has(item$) && item$.importKind === "type" && token$.start === item$.start
+        } else if (kept$.length && token$.end <= declaration$.source.start) {
+            const tokenText$ = text$(source$, token$)
+            if (tokenText$ === ",") {
+                const previous$ = items$.findLast(item$ => item$.end <= token$.start)!
+                remove$ = removed$.has(previous$) || previous$.type === "ImportDefaultSpecifier" && kept$.length === 1 ||
+                    previous$.type === "ImportSpecifier" && items$.some(item$ => item$.start >= token$.end) && !kept$.some(item$ => item$.start > token$.start)
+            } else if (tokenText$ === "{" || tokenText$ === "}") remove$ = !hasNamed$
+            else if (tokenText$ === "type") remove$ = promoteClause$
+        }
+        if (remove$) {
+            const spaces$ = /^[ \t]*/.exec(source$.slice(token$.end))![0].length
+            edits$.push({start: token$.start, end: token$.end + spaces$, text: ""})
+        }
+    }
+    if (promoteClause$) for (const item$ of kept$) {
+        if (!promoted$.has(item$)) edits$.push({start: item$.start, end: item$.start, text: "type "})
+    }
+}
+
+/** Reconcile only generated bindings, keeping the first existing value import at its evaluation position. */
+export function normalizeFormImports$(source$: string, requiredImports$: string, file$: string, obsoleteImports$ = "") {
+    const syntax$ = ast$(source$, true)
+    const block$ = formMetadataBlock$(source$, file$, syntax$)
+    const declarations$ = (syntax$.program.body as Node$[]).filter(node$ => node$.type === "ImportDeclaration")
+    const required$ = requiredImportBindings$(requiredImports$, file$)
+    const obsolete$ = requiredImportBindings$(obsoleteImports$, file$)
+    const {values$, types$, topLevelValues$, declaredTypes$} = analyzeSourceReferences$([{syntax$}])
+    let metadataRefs$: ReadonlySet<string> | undefined
+    const usedByMetadata$ = (name$: string) => {
+        metadataRefs$ ??= sourceReferences$(source$.slice(block$.contentStart$, block$.contentEnd$))
+        return metadataRefs$.has(name$)
+    }
+    const owners$ = new Map<string, {item$: Node$, type$: boolean}>()
+    const movedFrom$ = new Map<string, Node$>()
+    const firstRuntime$ = new Map<string, Node$>()
+    for (const node$ of syntax$.program.body) {
+        if (!node$.source || !["ImportDeclaration", "ExportNamedDeclaration", "ExportAllDeclaration"].includes(node$.type) ||
+            isTypeOnlyModuleDeclaration$(node$)) continue
+        const module$ = moduleKey$(node$.source.value, file$)
+        if (!firstRuntime$.has(module$)) firstRuntime$.set(module$, node$)
+    }
+    for (const node$ of declarations$) for (const item$ of node$.specifiers) {
+        const binding = binding$(node$, item$), wanted$ = required$.get(binding.local)
+        if (!wanted$) continue
+        if (!sameManagedImport$(wanted$, binding, file$)) {
+            // The previous form metadata can identify a binding whose target module was renamed.
+            const previous$ = obsolete$.get(binding.local)
+            if (previous$ && previous$.imported === wanted$.imported && previous$.namespace === wanted$.namespace &&
+                sameManagedImport$(previous$, binding, file$)) {
+                if (!movedFrom$.has(binding.local) && !binding.type) movedFrom$.set(binding.local, node$)
+                continue
+            }
+            // Site exports and JSX-based suggestions cannot claim an author's existing local name.
+            if (!usedByMetadata$(binding.local)) {
+                required$.delete(binding.local)
+                continue
+            }
+            throw new Error(`${file$}: ${binding.local} imports ${binding.imported} from ${binding.module}; expected ${wanted$.imported} from ${wanted$.module}`)
+        }
+        const owner$ = owners$.get(binding.local)
+        if (!owner$ || owner$.type$ && !binding.type) owners$.set(binding.local, {item$, type$: binding.type})
+    }
+    const edits$: Edit$[] = []
+    const missing$ = new Map(required$)
+    const namedClauses$ = new Map<string, Node$>()
+    const vacantClauses$ = new Map<string, Node$>()
+    const changes$ = new Map<Node$, {removed$: Set<Node$>, promoted$: Set<Node$>}>()
+    for (const node$ of declarations$) {
+        const removed$ = new Set<Node$>(), promoted$ = new Set<Node$>()
+        for (const item$ of node$.specifiers) {
+            const binding = binding$(node$, item$), wanted$ = required$.get(binding.local)
+            if (!wanted$) {
+                const old$ = obsolete$.get(binding.local)
+                if (old$ && sameManagedImport$(old$, binding, file$) && !values$.has(binding.local) && !types$.has(binding.local)) removed$.add(item$)
+                continue
+            }
+            if (owners$.get(binding.local)?.item$ !== item$) {
+                removed$.add(item$)
+                continue
+            }
+            if (binding.type && !wanted$.type && values$.has(binding.local)) {
+                const runtime$ = firstRuntime$.get(moduleKey$(wanted$.module, file$))
+                if (isCompatibleWrapperTypeAlias$(wanted$, binding, file$) || runtime$ && node$.start < runtime$.start) {
+                    removed$.add(item$)
+                    continue
+                }
+                promoted$.add(item$)
+            }
+            missing$.delete(binding.local)
+        }
+        if (removed$.size || promoted$.size) changes$.set(node$, {removed$, promoted$})
+        if (node$.attributes?.length) continue
+        if (node$.importKind !== "type" && isTypeOnlyModuleDeclaration$(node$) && !promoted$.size) continue
+        const names$ = (node$.specifiers as Node$[]).filter(item$ => item$.type === "ImportSpecifier")
+        const lastNamed$ = names$.findLast(item$ => !removed$.has(item$))
+        const prefix$ = node$.importKind === "type" && !promoted$.size ? "type " : "value "
+        const key$ = prefix$ + moduleKey$(node$.source.value, file$)
+        if (lastNamed$ && !namedClauses$.has(key$)) namedClauses$.set(key$, lastNamed$)
+        else if (!lastNamed$ && names$.length && !vacantClauses$.has(key$)) vacantClauses$.set(key$, names$[0])
+    }
+    const additions$ = new Map<Node$, string[]>()
+    const newBindings$ = new Map<Node$ | undefined, ImportBinding$[]>()
+    const lastImport$ = declarations$.at(-1)
+    for (const binding of missing$.values()) {
+        const existing$ = topLevelValues$.get(binding.local)
+        if ((declaredTypes$.has(binding.local) || existing$ && existing$ !== "imported") && !usedByMetadata$(binding.local)) continue
+        const type$ = binding.type || !values$.has(binding.local) && types$.has(binding.local)
+        const module$ = moduleKey$(binding.module, file$)
+        const typeClause$ = type$ && (namedClauses$.get("type " + module$) ?? vacantClauses$.get("type " + module$))
+        const clause$ = typeClause$ || namedClauses$.get("value " + module$) || vacantClauses$.get("value " + module$)
+        if (!clause$ || binding.namespace || binding.imported === "default") {
+            const runtime$ = firstRuntime$.get(module$)
+            const anchor$ = runtime$ && runtime$.end <= block$.start ? runtime$ : movedFrom$.get(binding.local) ?? lastImport$
+            const group$ = newBindings$.get(anchor$) ?? []
+            group$.push({...binding, type: type$})
+            newBindings$.set(anchor$, group$)
+        } else {
+            const names$ = additions$.get(clause$) ?? []
+            names$.push((type$ && !typeClause$ ? "type " : "") + importSpecifierText$(binding))
+            additions$.set(clause$, names$)
+        }
+    }
+    for (const [node$, {removed$, promoted$}] of changes$) {
+        // Reuse the position of a disappearing metadata clause for its new bindings.
+        for (const item$ of removed$) {
+            const names$ = additions$.get(item$)
+            if (!names$) continue
+            removed$.delete(item$)
+            additions$.delete(item$)
+            edits$.push({start: item$.start, end: item$.end, text: names$.join(", ")})
+        }
+        editFormImport$(source$, syntax$, node$, removed$, promoted$, edits$)
+    }
+    for (const [item$, names$] of additions$) edits$.push({start: item$.end, end: item$.end, text: ", " + names$.join(", ")})
+    for (const [anchor$, bindings$] of newBindings$) {
+        const eol$ = source$.includes("\r\n") ? "\r\n" : "\n"
+        const lines$ = importLines$(bindings$, publicImportStyle$(declarations$)).lines$.join(eol$)
+        // Insert after the import's trailing comment, leaving file headers and directives first.
+        if (!anchor$) {
+            const at$ = Math.min(syntax$.program.body[0]?.start ?? block$.start, block$.start)
+            edits$.push({start: at$, end: at$, text: lines$ + eol$ + eol$})
+            continue
+        }
+        let at$ = anchor$.end
+        for (const comment$ of anchor$.trailingComments ?? []) {
+            if (comment$.start === block$.start || !/^[ \t]*$/.test(source$.slice(at$, comment$.start))) break
+            at$ = comment$.end
+        }
+        const newline$ = /^[ \t]*\r?\n/.exec(source$.slice(at$))
+        if (newline$) at$ += newline$[0].length
+        edits$.push({start: at$, end: at$, text: (newline$ ? "" : eol$) + lines$ + eol$})
+    }
+    const result$ = apply$(source$, edits$)
+    validateSourceSyntax$(result$)
+    return result$
+}
+
+/** Metadata imports have one owner; unrelated manual bindings and side-effect imports keep their position. */
+export function normalizeManagedImports$(source$: string, requiredImports$: string, file$: string, blockIndex$ = 0, previousSource$ = source$, preservePreviousSideEffects$ = true, omittedBindings$?: ReadonlySet<string>) {
+    const block$ = sourceBlocks$(source$)[blockIndex$]
+    if (!block$) throw new Error(`${file$}: managed import block is missing`)
+    const start$ = block$.start, end$ = block$.contentEnd$
+    const sourceImports$ = imports$(source$)
+    const required$ = requiredImportBindings$(requiredImports$, file$)
     const used$ = sourceReferences$(source$)
     // A previous auto block can contain authoring-tool-managed helper imports.
     // Keep their exact bindings when generated classes or preserved custom code use them.
@@ -579,25 +875,7 @@ export function normalizeManagedImports$(source$: string, requiredImports$: stri
         edits$.push({start: declaration$.start, end: declaration$.end, text: retained$.length
             ? `import ${declaration$.importKind === "type" ? "type " : ""}${other$.join(", ")} from ${JSON.stringify(declaration$.source.value)};` : ""})
     }
-    const groups$ = new Map<string, {module$: string, type$: boolean, names$: string[], index$: number}>()
-    const lines$: string[] = []
-    const modules$: string[] = []
-    const publicImports$ = import.meta.env?.TYPESER_PACKAGE_IMPORTS === "true" ||
-        previousImports$.some(node$ => node$.source.value === "typeser" || node$.source.value.startsWith("typeser/"))
-    for (const value$ of required$.values()) {
-        if (publicImports$) value$.module = packageImport$(value$.module)
-        if (value$.imported.startsWith("Import")) {
-            const name$ = value$.imported === "ImportDefaultSpecifier" ? value$.local : '* as ' + value$.local
-            lines$.push('import ' + (value$.type ? 'type ' : '') + name$ + ' from ' + JSON.stringify(value$.module) + ';')
-            modules$.push(value$.module)
-            continue
-        }
-        const id$ = value$.module + ':' + value$.type
-        let group$ = groups$.get(id$)
-        if (!group$) { group$ = {module$: value$.module, type$: value$.type, names$: [], index$: lines$.length}; groups$.set(id$, group$); lines$.push(""); modules$.push(value$.module) }
-        group$.names$.push(value$.imported + (value$.imported === value$.local ? '' : ' as ' + value$.local))
-    }
-    for (const group$ of groups$.values()) lines$[group$.index$] = 'import ' + (group$.type$ ? 'type ' : '') + '{' + group$.names$.join(', ') + '} from ' + JSON.stringify(group$.module$) + ';'
+    const {lines$, modules$} = importLines$(required$.values(), publicImportStyle$(previousImports$))
     const sideEffects$ = new Set<string>()
     for (const [ownerSource$, declarations$, blockStart$, blockEnd$] of [
         [source$, sourceImports$, start$, end$],
@@ -864,8 +1142,19 @@ export function completeSourceIdentities$(sources$: ReadonlyMap<string, string>)
 export function sourceModulePaths$(source$: string) { return imports$(source$).map(node$ => node$.source.value as string) }
 export function normalizeAuthoringImports$(source$: string, file$: string, sources$: ReadonlyMap<string, string>) {
     const block$ = sourceMdBlockContents$(source$)[0]
-    if (block$ === undefined) return source$
-    const required$ = imports$(block$).map(node$ => text$(block$, node$))
+    const form$ = /^(.*\/)?forms\/[^/]+\.tsx?$/.exec(file$.replaceAll("\\", "/"))
+    if (block$ === undefined) {
+        // A helper beside a form may have no markers. An indexed form must have its class block.
+        if (form$) {
+            const indexPath$ = (form$[1] ?? "") + "md-forms.tsx"
+            const indexSource$ = sources$.get(indexPath$)
+            if (indexSource$ && sourceModulePaths$(indexSource$).some(module$ => moduleKey$(module$, indexPath$) === moduleKey$(file$, file$))) {
+                formMetadataSource$(source$, file$)
+            }
+        }
+        return source$
+    }
+    const required$: string[] = form$ ? [] : imports$(block$).map(node$ => text$(block$, node$))
     const own$ = new Set(classes$(source$).map(node$ => node$.id.name))
     const names$ = sourceReferences$(source$)
     const catalog$ = new Map<string, string>()
@@ -873,10 +1162,13 @@ export function normalizeAuthoringImports$(source$: string, file$: string, sourc
     for (const [name$, module$] of catalog$) {
         if (module$ !== file$ && names$.has(name$) && !own$.has(name$)) required$.push(`import {${name$}} from "${relativeImportPath$(file$, module$.replace(/\.tsx?$/, ""))}";`)
     }
+    if (form$) return normalizeFormImports$(source$, required$.join("\n"), file$)
     for (const node$ of imports$(source$)) {
         for (const item$ of node$.specifiers) {
             const b$ = binding$(node$, item$), module$ = catalog$.get(b$.imported)
-            if (module$) required$.push(`import ${b$.type ? "type " : ""}{${b$.imported}${b$.local === b$.imported ? "" : " as " + b$.local}} from "${relativeImportPath$(file$, module$.replace(/\.tsx?$/, ""))}";`)
+            if (module$) {
+                required$.push(`import ${b$.type ? "type " : ""}{${importSpecifierText$(b$)}} from "${relativeImportPath$(file$, module$.replace(/\.tsx?$/, ""))}";`)
+            }
         }
         if (/^src\/platform\/(?:(?:types\/types|ui\/contracts\/types-ui|metadata\/metadata|metadata\/tree-wrappers|runtime\/impl-ref)(?:\.tsx?)?$|query\/)/.test(node$.source.value)) required$.push(text$(source$, node$))
     }

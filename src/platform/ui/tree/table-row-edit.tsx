@@ -103,6 +103,7 @@ export class TableRowEdit$<R extends object> {
         if (differentRow$) item$.on_activate_row$?.({item$})
         if (differentField$) {
             item$.current_item$ = field$.item$
+            t$.setContextField$(field$.item$)
             item$.on_activate_field$?.({item$})
         }
         if (differentField$ || differentRow$) {
@@ -286,8 +287,9 @@ export function InlineCell$<R extends object>({edit$, session$}: {edit$: TableRo
         })
         const item$ = Object.create(column$, {
             data_path$: {get: () => Reflect.get(row$, key$), set: value$ => {
-                if (edit$.session$ !== session$ || !edit$.eligible$(row$, field$) || t$.data_path$.getById(row$.id) !== row$) throw Error("This cell is no longer editable")
+                if (edit$.session$ !== session$ || !edit$.eligible$(row$, field$) || t$.data_path$.getById(row$) !== row$) throw Error("This cell is no longer editable")
                 row$.set(key$, value$)
+                t$.form$.clear_fill_check_messages_for_table_cell_$(t$.item$, row$, key$)
             }},
             attributes$: {value: {data_path$: (row$ as Row<R> & md_object).metadata_$.fields_$[key$ as never]}},
             bound_path_$: {value: () => bound$}, choice_parameter_links$: {value: links$},
@@ -300,12 +302,13 @@ export function InlineCell$<R extends object>({edit$, session$}: {edit$: TableRo
         const cell$: FieldCellHost$ = {initial_text$: session$.initial_text$,
             direct$: column$.edit_mode$ === mode.directly$,
             key_$: (key$, shift$) => edit$.keyInCell$(key$, shift$),
-            contains_$: element$ => !!t$.containerRef$.current?.contains(element$),
+            contains_$: element$ => !!element$ && (!!t$.containerRef$.current?.contains(element$) || !!input$.current?.contains(element$)),
             leave_$: () => edit$.session$ === session$ && session$.field$.item$ === field$.item$ ? edit$.finish$(false, true) : true,
             changed_$: changed$ => {
                 if (changed$) {
                     session$.changed$ = true
-                    t$.form$.notify_interactive_change_$(item$, false)
+                    t$.form$.clear_fill_check_messages_for_table_cell_$(t$.item$, row$, key$)
+                    t$.form$.notify_interactive_change_$(item$)
                     column$.on_change$?.({item$: column$})
                     t$.form$.notify_interactive_change_$(t$.item$)
                     t$.item$.on_change$?.({item$: t$.item$})

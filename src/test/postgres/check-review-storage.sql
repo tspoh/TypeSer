@@ -207,11 +207,30 @@ BEGIN
             ASSERT EXISTS (SELECT FROM a_blob WHERE owner=(leaf->>'-1')::uuid AND field_id=902 AND version=revision AND data=payload);
         END IF;
     END LOOP;
-    UPDATE a_type_map SET before_delete=ARRAY['review_children_are_checked_first'] WHERE id='1396c';
+    CREATE OR REPLACE FUNCTION a_before_delete_trigger_dispatch(in_trigger_name text, in_ctx a_ctx, in_result a_result, in_write_ctx a_delete_ctx)
+    RETURNS a_result LANGUAGE plpgsql AS $bd$
+    DECLARE ref_kind boolean;
+    BEGIN
+        EXECUTE format('SELECT "is_group$" FROM %s', in_write_ctx.old_data_rel) INTO ref_kind;
+        IF in_trigger_name = 'review_refuse_leaf' AND NOT coalesce(ref_kind, false) THEN
+            CALL a_log_error(in_result.msg, in_result.failed, 'Refused leaf delete');
+        END IF;
+        RETURN in_result;
+    END $bd$;
+    UPDATE a_type_map SET before_delete=ARRAY['review_refuse_leaf'] WHERE id='1396c';
     SELECT * INTO STRICT candidate FROM hch_catalog WHERE "ref$"=(parent->>'-1')::uuid;
     res.failed:=false;
     CALL a_call_delete_obj(ctx,res,candidate,removed);
-    ASSERT res.failed AND NOT removed AND res.msg::text LIKE '%children%',res.msg::text;
+    ASSERT res.failed AND NOT removed AND res.msg::text LIKE '%Refused leaf delete%'
+       AND EXISTS (SELECT FROM hch_catalog WHERE "ref$"=(parent->>'-1')::uuid)
+       AND EXISTS (SELECT FROM hch_catalog WHERE "ref$"=(leaf->>'-1')::uuid)
+       AND EXISTS (SELECT FROM a_blob WHERE owner=(leaf->>'-1')::uuid AND field_id=902),res.msg::text;
+    UPDATE a_type_map SET before_delete=ARRAY['review_allow_cascade'] WHERE id='1396c';
+    res:=NULL; res.failed:=false;
+    CALL a_call_delete_obj(ctx,res,candidate,removed);
+    ASSERT NOT res.failed AND removed
+       AND NOT EXISTS (SELECT FROM hch_catalog WHERE "ref$" IN ((parent->>'-1')::uuid,(leaf->>'-1')::uuid))
+       AND NOT EXISTS (SELECT FROM a_blob WHERE owner=(leaf->>'-1')::uuid AND field_id=902),res.msg::text;
 END $blob$;
 ROLLBACK;
 

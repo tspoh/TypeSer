@@ -4,6 +4,7 @@ import {existsSync} from 'node:fs';
 import path from 'node:path';
 
 import {configurationSqlBoundary} from './configuration-sql-boundary.mjs';
+import {MCP_DISABLED_MESSAGE, isMcpPackageInstalled, isProjectMcpEnabled, mcpDisabledHtml, mcpPackageName} from './application/mcp.mjs';
 
 function checkLauncherImports() {
     return {
@@ -32,6 +33,8 @@ export function runtimeBuild() {
         target: 'esnext', assetsDir: '', assetsInlineLimit: 0, modulePreload: false,
         minify: 'terser', terserOptions: {nameCache: {}, compress: {passes: 2}, mangle: {properties: {regex: /\$$/}}},
         rolldownOptions: {output: {entryFileNames: '[name]-[hash].mjs',
+            // Simplify the linked chunks before Terser applies the shared property dictionary.
+            minify: {syntax: true, identifiers: false, whitespace: false},
             plugins: [checkLauncherImports()],
             codeSplitting: {groups: [
                 // Assign third-party modules before the launcher claims its platform dependencies.
@@ -74,6 +77,120 @@ function optionalQr() {
     };
 }
 
+function resolveMcpProjectRoot(explicitRoot, viteRoot) {
+    if (explicitRoot) return path.resolve(explicitRoot);
+    const candidate = viteRoot ? path.resolve(viteRoot) : process.cwd();
+    if (existsSync(path.join(candidate, 'package.json'))) return candidate;
+    return process.cwd();
+}
+
+const NON_SCRIPT_ASSET_RE = /\.(?:css|scss|sass|less|styl|ico|png|svg|jpe?g|gif|webp|avif|woff2?|ttf|eot|otf|json|webmanifest|xml|txt|pdf|map)$/i;
+
+function isHtmlImporter(importer) {
+    if (typeof importer !== 'string' || !importer) return false;
+    return /\.html?$/i.test(importer.split(/[?#]/, 1)[0]);
+}
+
+function shouldReplaceDisabledMcpEntry(id, requestImporter, options) {
+    if (!id || id.startsWith('\0')) return false;
+    const clean = id.split(/[?#]/, 1)[0];
+    if (!clean || clean.startsWith('/@') || clean === 'vite/preload-helper' || clean.startsWith('vite/')) return false;
+    if (/\.html?$/i.test(clean) && !/[?&]html-proxy\b/.test(id)) return false;
+    if (NON_SCRIPT_ASSET_RE.test(clean)) return false;
+    return Boolean(options?.isEntry) || isHtmlImporter(requestImporter);
+}
+
+function disabledMcpEntrySource() {
+    return [
+        `const message = ${JSON.stringify(MCP_DISABLED_MESSAGE)};`,
+        `if (typeof document !== 'undefined') {`,
+        `    document.title = 'MCP disabled';`,
+        `    const container = document.getElementById('root') ?? document.body;`,
+        `    if (container) {`,
+        `        const main = document.createElement('main');`,
+        `        const alert = document.createElement('p');`,
+        `        alert.setAttribute('role', 'alert');`,
+        `        alert.textContent = message;`,
+        `        main.appendChild(alert);`,
+        `        container.replaceChildren(main);`,
+        `    }`,
+        `}`,
+        `throw new Error(message);`,
+        '',
+    ].join('\n');
+}
+
+export function optionalMcp({projectRoot, mcpEnabled, mcpSite = false, profile} = {}) {
+    const disabledEntryPrefix = '\0typeser-mcp-disabled-entry:';
+    let importer;
+    let enabled;
+    function computeEnabled(rootDir) {
+        return typeof mcpEnabled === 'boolean' ? mcpEnabled : isProjectMcpEnabled(rootDir, process.env, {profile});
+    }
+    return {
+        name: 'typeser-optional-mcp', enforce: 'pre',
+        config(config, env) {
+            const rootDir = resolveMcpProjectRoot(projectRoot, config.root);
+            enabled = computeEnabled(rootDir);
+            const result = {define: {'import.meta.env.TYPESER_MCP_ENABLED': JSON.stringify(enabled)}};
+            // A disabled MCP site must never publish static public assets such as landing.html.
+            if (env?.command === 'build' && !enabled && mcpSite) result.publicDir = false;
+            return result;
+        },
+        configResolved(config) {
+            const rootDir = resolveMcpProjectRoot(projectRoot, config.root);
+            importer = path.join(rootDir, 'package.json');
+            enabled = computeEnabled(rootDir);
+        },
+        configureServer(server) {
+            if (enabled || !mcpSite) return;
+            const html = mcpDisabledHtml();
+            const length = Buffer.byteLength(html);
+            server.middlewares.use((req, res, next) => {
+                if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+                res.statusCode = 503;
+                res.setHeader('Content-Type', 'text/html; charset=utf-8');
+                res.setHeader('Cache-Control', 'no-store');
+                res.setHeader('Content-Length', length);
+                res.end(req.method === 'HEAD' ? undefined : html);
+            });
+        },
+        transformIndexHtml(html) {
+            if (enabled || !mcpSite) return html;
+            const moduleScripts = html.match(/<script\b[^>]*\btype\s*=\s*(?:"module"|'module'|module)[^>]*>[\s\S]*?<\/script>/gi) ?? [];
+            if (!moduleScripts.length) return mcpDisabledHtml();
+            return '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>MCP disabled</title></head>'
+                + `<body><div id="root"></div><noscript><main><p role="alert">${MCP_DISABLED_MESSAGE}</p></main></noscript>`
+                + moduleScripts.join('') + '</body></html>\n';
+        },
+        async resolveId(id, requestImporter, options) {
+            if (!enabled && mcpSite && shouldReplaceDisabledMcpEntry(id, requestImporter, options)) {
+                return disabledEntryPrefix + encodeURIComponent(id);
+            }
+            const pkg = mcpPackageName(id);
+            if (!pkg) return;
+            if (!enabled) {
+                this.error(`${MCP_DISABLED_MESSAGE} Enable MCP dependencies (@modelcontextprotocol) to import "${pkg}".`);
+            }
+            if (!isMcpPackageInstalled(importer, pkg)) {
+                this.error(`MCP is enabled for this project, but the optional package "${pkg}" is not installed. Install "${pkg}" or set typeser.mcp to false in package.json.`);
+            }
+            return this.resolve(id, importer, {...options, skipSelf: true});
+        },
+        load(id) {
+            if (id.startsWith(disabledEntryPrefix)) return disabledMcpEntrySource();
+        },
+        generateBundle(_options, bundle) {
+            if (enabled || !mcpSite) return;
+            for (const item of Object.values(bundle)) {
+                if (item.type === 'asset' && /\.html?$/i.test(item.fileName) && item.fileName !== 'index.html') {
+                    item.source = mcpDisabledHtml();
+                }
+            }
+        },
+    };
+}
+
 /** A site may place its static front page at / and keep the application at /home. */
 export function staticFrontPage(requestMode) {
     return {
@@ -92,11 +209,11 @@ export function staticFrontPage(requestMode) {
 }
 
 /** Browser runtime defaults and source resolution for a TypeSer application. */
-export function typeSerSources({configurator = false} = {}) {
+export function typeSerSources({configurator = false, projectRoot, mcpEnabled, mcpSite = false, profile} = {}) {
     return {
         define: {__IS_DEV__: 0, __DEV_TOKEN__: '""'},
         build: runtimeBuild(),
-        plugins: [configurationSqlBoundary(configurator), optionalQr()],
+        plugins: [configurationSqlBoundary(configurator), optionalQr(), optionalMcp({projectRoot, mcpEnabled, mcpSite, profile})],
         resolve: {
             alias: {
                 'src/platform': fileURLToPath(new URL('../platform', import.meta.url)),

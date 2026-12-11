@@ -20,7 +20,7 @@ body, h1, h2, h3, p, figure, pre { margin: 0; }
 body { overflow-wrap: break-word; }
 a { color: var(--blue); text-underline-offset: .23em; }
 a:hover { text-decoration-thickness: .13em; }
-:is(a, button):focus-visible { outline: 3px solid light-dark(#ac5608, #ffbf6c); outline-offset: 4px; }
+:is(a, button, summary):focus-visible { outline: 3px solid light-dark(#ac5608, #ffbf6c); outline-offset: 4px; }
 .wrap { width: min(76rem, 90%); margin-inline: auto; }
 .skip { position: absolute; top: -6rem; padding: .5rem 1rem; background: var(--surface); z-index: 1; }
 .skip:focus { top: .5rem; }
@@ -48,8 +48,11 @@ h1 { font-size: clamp(2.8rem, 5.2vw, 4.95rem); line-height: 1.04; font-weight: 6
 h1 em { color: var(--blue); font-style: normal; }
 .lead, .section-intro, .walkthrough p { color: var(--muted); }
 .lead { max-width: 57ch; margin-block: 1.2rem 1.45rem; font-size: 1.12rem; }
+.hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1rem; }
 .button { display: inline-flex; align-items: center; padding: .7rem 1.12rem .78rem; border-radius: .35rem; color: light-dark(white, #11213d); background: var(--blue); font-weight: 650; text-decoration: none; }
 .button:hover { background: light-dark(#193da8, #c0d1ff); }
+.button-secondary { border: 1px solid currentColor; color: var(--blue); background: transparent; }
+.button-secondary:hover { background: var(--surface); }
 .model { background: light-dark(#edf2f9, #1c2b42); border: 1px solid var(--line); border-radius: .65rem; padding: clamp(1.1rem, 2.1vw, 2rem); font-size: .96rem; }
 .model-input { display: flex; gap: .72rem; align-items: center; }
 .model-input strong, .branches strong { display: block; font-weight: 650; }
@@ -88,7 +91,9 @@ code { font-family: var(--mono); }
 .metadata-preview img { height: 100%; object-fit: cover; object-position: left top; }
 .metadata-examples figcaption { margin-top: .65rem; color: var(--muted); }
 .database { margin-top: clamp(2rem, 4vw, 3.6rem); }
-.database h3 { font-size: clamp(1.5rem, 2.6vw, 2.15rem); }
+.technical-details > summary { width: fit-content; max-width: 100%; color: var(--blue); font-weight: 650; cursor: pointer; }
+.technical-details[open] > summary { margin-bottom: 1rem; }
+#sites .technical-details, #warehouse .walkthrough + h3 { margin-top: 1.5rem; }
 .type-map { width: 100%; margin-block: 1.3rem 2.2rem; border-collapse: collapse; text-align: left; }
 .type-map caption { margin-bottom: .55rem; text-align: left; font-weight: 600; }
 .type-map thead { background: var(--paper); color: var(--muted); font-size: .9rem; }
@@ -187,7 +192,9 @@ footer .wrap span:last-child { font-size: .9rem; font-weight: 400; }
   .nav-links { gap: .4rem; }
   .nav-links a { font-size: .8125rem; }
 }
-#warehouse-perspectives { margin-block: 0.75rem; }
+#warehouse-perspectives { margin-block: 1rem 1.35rem; align-items: start; }
+#warehouse-perspectives figcaption { margin: 0; flex-wrap: wrap; gap: .4rem 1rem; }
+#warehouse-perspectives .manager-links { display: flex; flex-wrap: wrap; gap: .4rem 1rem; font: .875rem/1.5 "Segoe UI", Roboto, sans-serif; }
 
 .capability-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: 1rem; margin-block: 1.5rem; }
 .capability-grid article { display: flex; flex-direction: column; padding: 1.15rem; border: 1px solid var(--line); border-radius: .65rem; background: var(--surface); }

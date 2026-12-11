@@ -1,5 +1,5 @@
 import {execFile} from 'node:child_process';
-import {fstatSync, readFileSync, realpathSync} from 'node:fs';
+import {existsSync, fstatSync, mkdtempSync, readFileSync, realpathSync, rmSync} from 'node:fs';
 import path from 'node:path';
 import {createInterface} from 'node:readline';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -8,10 +8,12 @@ import {build} from 'vite';
 import {staticFrontPage, typeSerSources} from '../package-sources.mjs';
 import {devClassSourcePlugin} from '../../../dist/vite-class-source.mjs';
 import {settings, startDatabase, stopDatabase} from './database.mjs';
+import {buildScratchDirectory, publishStagedDist} from './dist-publication.mjs';
 import {startHost} from './host.mjs';
+import {isMcpApplication, isProjectMcpEnabled} from './mcp.mjs';
 import {startOwnedViteServer} from './vite-exit.mjs';
 
-export {startOwnedViteServer};
+export {publishStagedDist, startOwnedViteServer};
 
 function isNullStdin() {
     if (process.stdin.isTTY) return false;
@@ -239,8 +241,20 @@ function registryFor(root) {
     return JSON.parse(readFileSync(path.join(root, 'typeser-apps.json'), 'utf8'));
 }
 
-function siteConfig(root, registry, app) {
-    const sources = typeSerSources({configurator: app.requestMode === 'dba'});
+function activeBuildProfile(env = process.env) {
+    return String(env?.SPRING_PROFILES_ACTIVE ?? '').trim() || 'dev';
+}
+
+function siteConfig(root, registry, appKey, app, mcpEnabled = isProjectMcpEnabled(root, process.env, {profile: activeBuildProfile()})) {
+    const platformRoot = realpathSync.native(fileURLToPath(new URL('../../../', import.meta.url)));
+    const profile = activeBuildProfile();
+    const sources = typeSerSources({
+        configurator: app.requestMode === 'dba',
+        projectRoot: root,
+        mcpEnabled,
+        mcpSite: isMcpApplication(appKey, app, platformRoot),
+        profile,
+    });
     const configuration = path.resolve(root, registry.schemas[app.schema].sourcePath);
     return {...sources, plugins: [...sources.plugins, staticFrontPage(app.requestMode)], configFile: false, envDir: false, root: path.resolve(root, app.sourcePath),
         publicDir: path.resolve(root, app.assets.publicDir),
@@ -256,8 +270,41 @@ export async function buildApplication(project, key) {
     const apps = Object.entries(registry.applications).filter(([id, app]) =>
         (!key || id === key) && app.targets.dev && !['auth', 'dba'].includes(app.requestMode));
     if (apps.length !== 1) throw new Error('Select a registered application with typeser build <application-key>.');
-    const config = siteConfig(root, registry, apps[0][1]);
-    await build({...config, build: {...config.build, outDir: path.join(root, 'dist')}});
+    const config = siteConfig(root, registry, apps[0][0], apps[0][1]);
+    const localDir = buildScratchDirectory(root);
+    const stagingDir = mkdtempSync(path.join(localDir, 'vite-build-'));
+    try {
+        const result = await build({...config, build: {...config.build, outDir: stagingDir, emptyOutDir: true}});
+        const bundles = Array.isArray(result) ? result : [result];
+        const generated = new Set(bundles.flatMap(bundle => bundle.output.map(file => file.fileName)));
+        publishStagedDist(root, apps[0][0], stagingDir, {generated});
+    } finally {
+        rmSync(stagingDir, {recursive: true, force: true});
+    }
+}
+
+function resolveRestartTargets(siteEntries, query) {
+    const trimmed = query.trim();
+    if (!trimmed) return {entries: [...siteEntries]};
+    const lower = trimmed.toLowerCase();
+    const stripped = lower.endsWith('$') ? lower.slice(0, -1) : lower;
+    const byKey = siteEntries.filter(entry => entry.key.toLowerCase() === lower);
+    if (byKey.length === 1) return {entries: byKey};
+    const byName = siteEntries.filter(entry => entry.name.toLowerCase() === lower);
+    if (byName.length === 1) return {entries: byName};
+    const byShort = siteEntries.filter(entry => {
+        const suffix = (entry.key.split('.').at(-1) ?? '').toLowerCase();
+        const dir = path.basename(entry.app.sourcePath).toLowerCase();
+        const suffixStripped = suffix.endsWith('$') ? suffix.slice(0, -1) : suffix;
+        const dirStripped = dir.endsWith('$') ? dir.slice(0, -1) : dir;
+        return suffix === lower || suffixStripped === stripped || dir === lower || dirStripped === stripped;
+    });
+    if (byShort.length === 1) return {entries: byShort};
+    const available = siteEntries.map(entry => `${entry.key} (${entry.name})`).join(', ');
+    if (byShort.length > 1 || byKey.length > 1 || byName.length > 1) {
+        return {error: `Ambiguous site "${trimmed}". Specify one of: ${available}`};
+    }
+    return {error: `Unknown site "${trimmed}". Available sites: ${available}`};
 }
 
 export async function developApplication(project) {
@@ -266,7 +313,7 @@ export async function developApplication(project) {
     if (!plan.ready) throw new Error('Finish npm create typeser for this directory before running the development application.');
     const registry = registryFor(root);
     const platformRoot = realpathSync.native(fileURLToPath(new URL('../../../', import.meta.url)));
-    const sites = [];
+    const siteEntries = [];
     const databaseOwner = {};
     let host;
     let started;
@@ -274,6 +321,7 @@ export async function developApplication(project) {
     let sessionWatch;
     let finish;
     let stopping = false;
+    let restartQueue = Promise.resolve();
     const stopController = new AbortController();
     const stopped = new Promise(resolve => {
         finish = () => {
@@ -283,6 +331,57 @@ export async function developApplication(project) {
             resolve();
         };
     });
+    const startSite = async (currentRegistry, appKey, app, mcpEnabled = isProjectMcpEnabled(root, process.env, {profile: 'dev'})) => {
+        const port = app.targets.dev.entryPointId;
+        const config = siteConfig(root, currentRegistry, appKey, app, mcpEnabled);
+        const token = app.requestMode === 'dba' ? JSON.parse(readFileSync(path.join(root, 'secrets/dev-secrets.json'), 'utf8')).TYPESER_DEPLOY_TOKEN : '';
+        const locations = devClassSourcePlugin({sourceRoot: root, ideaProject: path.basename(root), platformRoot});
+        // Host Vite on a TypeSer-owned HTTP server in middlewareMode so Vite never registers
+        // its own SIGTERM / stdin-EOF process.exit() handlers while TypeSer owns shutdown.
+        const server = await startOwnedViteServer({...config, plugins: [...config.plugins, locations.plugin],
+            css: {modules: {generateScopedName: locations.generateScopedName}},
+            define: {...config.define, __IS_DEV__: 1, __DEV_TOKEN__: JSON.stringify(token),
+                'import.meta.env.TYPESER_ENVIRONMENT': '"dev"',
+                'import.meta.env.TYPESER_PACKAGE_IMPORTS': '"true"'},
+            server: {fs: {allow: [root],
+                deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/secrets/**',
+                    root.split(path.sep).join('/').replace(/([*?()[\]{}!])/g, '\\$1') + '/.local/**']}}},
+            {host: '127.0.0.1', port});
+        if (stopping) {
+            await server.close();
+            return null;
+        }
+        return server;
+    };
+    const siteUrl = entry => `http://localhost:${entry.port + 1}${entry.requestMode === 'auth' ? '/' : '/?token=1'}`;
+    const restartSites = async query => {
+        if (stopping) return;
+        const resolved = resolveRestartTargets(siteEntries, query);
+        if (resolved.error) {
+            console.log(resolved.error);
+            return;
+        }
+        let latestRegistry = registry;
+        try { latestRegistry = registryFor(root); } catch { /* Keep the active registry if temporarily unreadable. */ }
+        const restartMcpEnabled = isProjectMcpEnabled(root, process.env, {profile: 'dev'});
+        for (const entry of resolved.entries) {
+            if (stopping) return;
+            console.log(`Restarting Vite site ${entry.name} (${entry.key})...`);
+            const previous = entry.server;
+            entry.server = null;
+            if (previous) await previous.close();
+            if (stopping) return;
+            const nextApp = latestRegistry.applications?.[entry.key]?.targets?.dev ? latestRegistry.applications[entry.key] : entry.app;
+            const server = await startSite(latestRegistry, entry.key, nextApp, restartMcpEnabled);
+            if (!server) return;
+            entry.app = nextApp;
+            entry.name = nextApp.name;
+            entry.port = nextApp.targets.dev.entryPointId;
+            entry.requestMode = nextApp.requestMode;
+            entry.server = server;
+            console.log(`Restarted ${entry.name}  ${siteUrl(entry)}`);
+        }
+    };
     process.once('SIGINT', finish);
     process.once('SIGTERM', finish);
     process.once('SIGHUP', finish);
@@ -301,31 +400,36 @@ export async function developApplication(project) {
             throw error;
         }
         if (stopping) return;
-        for (const app of Object.values(registry.applications).filter(app => app.targets.dev)) {
+        const devMcpEnabled = isProjectMcpEnabled(root, process.env, {profile: 'dev'});
+        for (const [appKey, app] of Object.entries(registry.applications).filter(([, candidate]) => candidate.targets.dev)) {
             if (stopping) return;
-            const port = app.targets.dev.entryPointId;
-            const config = siteConfig(root, registry, app);
-            const token = app.requestMode === 'dba' ? JSON.parse(readFileSync(path.join(root, 'secrets/dev-secrets.json'), 'utf8')).TYPESER_DEPLOY_TOKEN : '';
-            const locations = devClassSourcePlugin({sourceRoot: root, ideaProject: path.basename(root), platformRoot});
-            // Host Vite on a TypeSer-owned HTTP server in middlewareMode so Vite never registers
-            // its own SIGTERM / stdin-EOF process.exit() handlers while TypeSer owns shutdown.
-            const site = await startOwnedViteServer({...config, plugins: [...config.plugins, locations.plugin],
-                css: {modules: {generateScopedName: locations.generateScopedName}},
-                define: {...config.define, __IS_DEV__: 1, __DEV_TOKEN__: JSON.stringify(token),
-                    'import.meta.env.TYPESER_ENVIRONMENT': '"dev"',
-                    'import.meta.env.TYPESER_PACKAGE_IMPORTS': '"true"'},
-                server: {fs: {allow: [root],
-                    deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/secrets/**',
-                        root.split(path.sep).join('/').replace(/([*?()[\]{}!])/g, '\\$1') + '/.local/**']}}},
-                {host: '127.0.0.1', port});
-            sites.push(site);
-            console.log(app.name + '  http://localhost:' + (port + 1) + (app.requestMode === 'auth' ? '/' : '/?token=1'));
+            const server = await startSite(registry, appKey, app, devMcpEnabled);
+            if (!server) return;
+            const entry = {key: appKey, name: app.name, port: app.targets.dev.entryPointId, requestMode: app.requestMode, app, server};
+            siteEntries.push(entry);
+            console.log(entry.name + '  ' + siteUrl(entry));
         }
         if (stopping) return;
-        console.log('Press q and Enter, or Ctrl+C, to stop.');
+        console.log('Press q and Enter, or Ctrl+C, to stop. Press r and Enter (or r <site>) to restart Vite sites.');
         if (!isNullStdin() && !process.stdin.readableEnded && !process.stdin.destroyed) {
             input = createInterface({input: process.stdin, terminal: false});
-            input.on('line', line => { if (line.trim().toLowerCase() === 'q') finish(); });
+            input.on('line', line => {
+                const trimmed = line.trim();
+                const lower = trimmed.toLowerCase();
+                if (lower === 'q') {
+                    finish();
+                    return;
+                }
+                if (lower === 'r' || /^r\s+/.test(lower)) {
+                    if (stopping) return;
+                    const query = trimmed.slice(1).trim();
+                    restartQueue = restartQueue
+                        .then(() => restartSites(query))
+                        .catch(error => {
+                            if (!stopping) console.error('Vite site restart failed:', error instanceof Error ? error.message : String(error));
+                        });
+                }
+            });
         }
         await Promise.race([
             stopped,
@@ -342,7 +446,8 @@ export async function developApplication(project) {
         process.off('SIGINT', finish);
         process.off('SIGTERM', finish);
         process.off('SIGHUP', finish);
-        try { await Promise.all(sites.map(site => site.close())); }
+        await restartQueue.catch(() => {});
+        try { await Promise.all(siteEntries.map(entry => entry.server?.close())); }
         finally { try { await host?.stop(); } finally { if (started) stopDatabase(root, plan, databaseOwner); } }
     }
 }

@@ -140,6 +140,15 @@ async function main() {
     for (const templateName of ['empty_template', 'demo_typeser']) {
         await compareSources('solutions.demo/' + templateName, demoExtensions);
     }
+    const integrationSource = registry.applications['demo_typeser.integration'].sourcePath;
+    if (integrationSource === 'solutions.demo/demo_typeser/shared-ui/integration') {
+        const canonicalSite = path.join(platform, integrationSource);
+        const legacySite = path.join(platform, 'solutions.demo/demo_typeser/integration');
+        for (const name of ['index.html', ...(await readdir(path.join(canonicalSite, 'public'))).map(name => 'public/' + name)]) {
+            assert.deepEqual(await readFile(path.join(legacySite, name)), await readFile(path.join(canonicalSite, name)), name);
+        }
+        assert.match(await readFile(path.join(legacySite, 'main.tsx'), 'utf8'), /import "\.\.\/shared-ui\/integration\/main"/);
+    }
     assert.deepEqual(await load(path.join(platform, 'common-resources/typeser-demo-apps.json')), registry);
     const utilityGuide = await readFile(path.join(root, 'docs/platform-utilities.md'), 'utf8');
     const examples = [...utilityGuide.matchAll(/```ts\r?\n([\s\S]*?)```/g)].map(match => match[1]);

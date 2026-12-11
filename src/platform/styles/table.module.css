@@ -530,3 +530,7 @@
 .tableContainer [data-fixed="left"][data-fixed-edge] { box-shadow: inset -2px 0 var(--v-border-color); }
 .tableContainer [data-fixed="right"][data-fixed-edge] { box-shadow: inset 2px 0 var(--v-border-color); }
 .tableContainer [data-negative="1"] { color: var(--ts-negative-color, #c62828); }
+.tableContainer [data-invalid-cell="1"] {
+  box-shadow: inset 0 0 0 1.5px var(--ts-negative-color, #c62828);
+  background-color: color-mix(in srgb, var(--ts-negative-color, #c62828) 10%, transparent);
+}

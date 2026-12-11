@@ -81,6 +81,9 @@ BEGIN
     ELSE ASSERT r.failed AND r.msg::text ILIKE '%'||expect||'%',r.msg::text; END IF;
     RETURN info;
 END $$;
+-- The positive edit-lock and DML tests both require UPDATE on the fixture row.
+CREATE POLICY dlk_edit_row ON rrw_independent FOR UPDATE TO r1_runtime
+    USING (warehouse$='DLK-edit') WITH CHECK (warehouse$='DLK-edit');
 DO $edit$
 DECLARE f edit_fixture; form uuid:=gen_random_uuid(); other uuid:=gen_random_uuid(); target jsonb; reg jsonb;
     first_lock jsonb; info jsonb; stale jsonb; r a_result; d rrw_document; previous timestamptz; offsite a_ctx;
@@ -119,11 +122,8 @@ END $edit$;
 CREATE POLICY dlk_unreadable ON rrw_document AS RESTRICTIVE FOR SELECT TO r1_runtime USING(false);
 DO $$ DECLARE f edit_fixture; BEGIN
     SELECT * INTO f FROM edit_fixture;
-    PERFORM pg_temp.edit(f.one,gen_random_uuid(),'lock',jsonb_build_object('type_id',pg_temp.id('rrw_document'),'key',f.doc),'modified or deleted');
+    PERFORM pg_temp.edit(f.one,gen_random_uuid(),'lock',jsonb_build_object('type_id',pg_temp.id('rrw_document'),'key',f.doc),'not permitted');
 END $$;
--- Allow this fixture row to reach the editor's DML and raise both retryable errors there.
-CREATE POLICY dlk_retry_row ON rrw_independent FOR UPDATE TO r1_runtime
-    USING (warehouse$='DLK-edit') WITH CHECK (warehouse$='DLK-edit');
 CREATE FUNCTION pg_temp.retry_write() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     RAISE EXCEPTION 'retry register write' USING ERRCODE=current_setting('test.retry_state');

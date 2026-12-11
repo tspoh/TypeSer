@@ -57,7 +57,7 @@ public final class SelectedStartup implements ApplicationContextInitializer<Conf
             input.scope().configureEnvironment(environment);
             capturedIngress=ingress();
             sources=new SelectedSourceInputs(input.scope(),input.fullReceiptInputs(),new SelectedSourceInputs.Artifact(input.artifactPath(),input.artifactSha256()));
-            transport=ExistingDatabasePreflight.capture(input.scope(),settings);
+            transport=ExistingDatabasePreflight.capture(input.scope(),settings,ApplicationRegistry.mcpEnabled(environment,root));
             if(!(context.getBeanFactory() instanceof DefaultListableBeanFactory factory))throw new IllegalStateException("startup_bean_factory_unsupported");
             rejectDefinitions(factory);
             initial=observe();checkExecutable();

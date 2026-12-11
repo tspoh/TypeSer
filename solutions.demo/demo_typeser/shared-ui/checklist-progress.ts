@@ -2,7 +2,7 @@ import type {Md_form} from "src/platform/metadata/metadata"
 import type {Row, Rows} from "src/platform/metadata/impl-tree"
 import type {attr_tree_wrapper} from "src/platform/metadata/tree-wrappers"
 import type {RuntimeForm} from "src/platform/ui/form/runtime-form"
-import type {demo_feat_ui_step} from "./md"
+import type {demo_feat_ui_step} from "../md"
 
 export function observeChecklist$(form$: Pick<RuntimeForm<Md_form>, "use$" | "on_dispose_$">,
     steps$: () => attr_tree_wrapper<demo_feat_ui_step>, path$: attr_tree_wrapper<demo_feat_ui_step>,

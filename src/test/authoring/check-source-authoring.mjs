@@ -14,8 +14,8 @@ import {createServer} from "vite"
 function checkSiteImports$() {
     const root$ = fileURLToPath(new URL("../../../", import.meta.url))
     const generator$ = fs.readFileSync(path.join(root$, "src/platform/configurator/save-to-ts.ts"), "utf8")
-    const function$ = parse(generator$, {sourceType: "module", plugins: ["typescript"]}).program.body
-        .find(node$ => node$.type === "FunctionDeclaration" && node$.id.name === "generatedImports$")
+    const functions$ = parse(generator$, {sourceType: "module", plugins: ["typescript"]}).program.body
+    const function$ = functions$.find(node$ => node$.type === "FunctionDeclaration" && node$.id.name === "generatedImports$")
     assert.ok(function$, "Test the current generatedImports$ implementation")
     class fixture_entity {}
     class md_form {}
@@ -26,7 +26,53 @@ function checkSiteImports$() {
     const imports$ = vm.runInNewContext(stripTypeScriptTypes(generator$.slice(function$.start, function$.end), {mode: "transform"}) + "\ngeneratedImports$", host$)
     const actualDriver$ = 'export function message$() {return "The fixture_entity must confirm physical receipt."}'
     assert.ok(actualDriver$.includes("The fixture_entity must confirm physical receipt."), "Exercise a neutral literal with the excluded metadata class name")
-    const generate$ = code$ => imports$(code$, [], [], "../md", true, "solutions/work/sites/app$/forms/fixture_form.tsx", module$ => module$.startsWith("src/platform/"))
+    const generate$ = code$ => imports$(code$, [], [], "../md", true, "solutions/work/sites/app$/forms/fixture_form.tsx", {allowedExternalModule$: module$ => module$.startsWith("src/platform/")})
+    const formFile$ = "src/fixture/forms/fixture_form.tsx"
+    const template$ = functions$.find(node$ => node$.type === "FunctionDeclaration" && node$.id.name === "newFormFile$")
+    const newForm$ = vm.runInNewContext(stripTypeScriptTypes(generator$.slice(template$.start, template$.end), {mode: "transform"}) + "\nnewFormFile$",
+        {normalizeFormImports$: authoring$.normalizeFormImports$})
+    const initialCode$ = "export type Form = typeof fixture_form; export class fixture_form extends md_form {}"
+    const initialImports$ = generate$(initialCode$)
+    const created$ = newForm$(initialImports$, initialCode$, "fixture_form", formFile$)
+    assert.equal(authoring$.formMetadataSource$(created$, formFile$), initialCode$)
+    assert.ok(created$.slice(0, created$.indexOf("/*<<MD*/")).includes('import {md_form}') && created$.includes("function FormJSX("))
+    assert.equal(authoring$.normalizeFormImports$(created$, initialImports$, formFile$), created$)
+    const draft$ = 'import "./before.css";\n/*<<MD*/export class fixture_form {read() {return fixture_entity}}/*MD>>*/'
+    const sources$ = new Map([["src/fixture/md.tsx", "export class fixture_entity {}"],
+        ["src/fixture/md-forms.tsx", '/*<<MD*/import {fixture_form} from "./forms/fixture_form"; export const forms = [fixture_form];/*MD>>*/'],
+        [formFile$, draft$]])
+    const completed$ = authoring$.normalizeAuthoringImports$(draft$, formFile$, sources$)
+    assert.ok(completed$.startsWith('import "./before.css";\nimport {fixture_entity} from "../md";'))
+    assert.equal(authoring$.normalizeAuthoringImports$(completed$, formFile$, sources$), completed$)
+    const manual$ = 'import {path as fixture_entity} from "src/platform/query/custom";\n/*<<MD*/export class fixture_form {}/*MD>>*/\nexport const view = fixture_entity();'
+    assert.equal(authoring$.normalizeAuthoringImports$(manual$, formFile$, sources$), manual$)
+    class renamed_entity {}
+    class deleted_entity {}
+    class new_form {}
+    const snapshot$ = (class$, row$ = {}) => ({class$, row$})
+    const originalClasses$ = [snapshot$(renamed_entity), snapshot$(deleted_entity, {marked_deleted$: true}), snapshot$(new_form, {is_new$: true})]
+    host$.sourceName$ = class$ => class$ === renamed_entity ? "current_entity" : class$.name
+    const before$ = 'import "./setup";\nimport {renamed_entity, deleted_entity, extra} from "../md";\n/*<<MD*/class Form { run() {return renamed_entity} }/*MD>>*/'
+    const previousImports$ = imports$(authoring$.formMetadataSource$(before$, formFile$), [], originalClasses$.slice(0, 2), "../md", true, formFile$, {originalClasses$})
+    assert.match(previousImports$, /import \{deleted_entity, renamed_entity\} from "\.\.\/md"/)
+    const after$ = authoring$.replaceSourceBlocks$(before$, ["class Form { run() {return current_entity} }"])
+    const saved$ = authoring$.normalizeFormImports$(after$, 'import {current_entity} from "../md";', formFile$, previousImports$)
+    assert.ok(saved$.startsWith('import "./setup";\nimport {extra, current_entity} from "../md";'))
+    assert.equal(authoring$.normalizeFormImports$(saved$, 'import {current_entity} from "../md";', formFile$, previousImports$), saved$)
+    class attached_entity {}
+    attached_entity.src_path_$ = "path=src/fixture/forms/old_form.tsx:1"
+    const crossCode$ = "class Form { run() {return attached_entity} }"
+    const oldLocation$ = imports$(crossCode$, [], [], "../md", true, formFile$, {originalClasses$: [snapshot$(attached_entity)]})
+    const targetModules$ = new Map([[attached_entity, "src/fixture/forms/new_form"], [new_form, "src/fixture/forms/new_form"]])
+    const newLocation$ = imports$(crossCode$, [], [], "../md", true, formFile$, {targetModules$})
+    const otherForm$ = 'import "./before";\nimport {attached_entity} from "./old_form";\nimport "./after";\n/*<<MD*/' + crossCode$ + '/*MD>>*/'
+    const moved$ = authoring$.normalizeFormImports$(otherForm$, newLocation$, formFile$, oldLocation$)
+    assert.deepEqual(authoring$.sourceModulePaths$(moved$).slice(0, 3), ["./before", "./new_form", "./after"])
+    assert.equal(authoring$.normalizeFormImports$(moved$, newLocation$, formFile$, oldLocation$), moved$)
+    assert.match(imports$("new_form.open()", [], [], "../md", true, formFile$, {targetModules$}), /import \{new_form\} from "\.\/new_form"/)
+    assert.throws(() => authoring$.normalizeAuthoringImports$(draft$.replace("/*<<MD*/", "").replace("/*MD>>*/", ""), formFile$, sources$), /exactly one form metadata block/)
+    assert.throws(() => authoring$.normalizeAuthoringImports$('/*<<MD*//*MD>>*/' + draft$, formFile$, sources$), /exactly one form metadata block/)
+    assert.equal(authoring$.normalizeAuthoringImports$('export const helper = 1;', 'src/fixture/forms/helper.ts', sources$), 'export const helper = 1;')
     const aliased$ = '/*<<MD*/ export class trigger extends generated_base {} /*MD>>*/\nexport {trigger as task_trigger};'
     assert.deepEqual([...authoring$.sourceReferences$(aliased$, "outside-md")], ["trigger"]);
     assert.throws(() => authoring$.sourceReferences$(aliased$.replace("class trigger ", "class other "), "outside-md"), /trigger/);
@@ -69,13 +115,13 @@ function checkSiteImports$() {
         assert.ok(!authoring$.sourceReferences$(projectedCatalog$).has(name$), "Save Sites omits " + name$)
     }
 
-    const source$ = `/*<<MD*/import {app_site, fixture_entity, fixture_request} from "src/fixture/md";/*MD>>*/
+    const source$ = `import {app_site, fixture_entity, fixture_request} from "src/fixture/md";
         /*<<MD*/export class fixture_form {static sites$ = [app_site.fixture_site$]}/*MD>>*/
         export function message$() {return [fixture_request, "The fixture_entity must confirm physical receipt."]}`
     const project$ = source$ => {
-        const projected$ = authoring$.projectSiteFormImports$(source$, "src/fixture/forms/fixture_form.tsx", "src/fixture/md.tsx", "../md", ["fixture_request", "fixture_result"], "")
-        return authoring$.normalizeManagedImports$(authoring$.replaceSourceBlocks$(projected$.source$, [projected$.imports$, "export class fixture_form {}"]),
-            projected$.imports$, "src/fixture/sites/fixture_site$/forms/fixture_form.tsx", 0, projected$.source$, false)
+        const projected$ = authoring$.projectSiteFormImports$(source$, "src/fixture/forms/fixture_form.tsx", "src/fixture/md.tsx", "../md", ["fixture_request", "fixture_result"], [], new Set(["app_site", "fixture_entity"]))
+        return authoring$.normalizeFormImports$(authoring$.replaceSourceBlocks$(projected$.source$, ["export class fixture_form {}"]),
+            projected$.imports$, "src/fixture/sites/fixture_site$/forms/fixture_form.tsx", projected$.obsoleteImports$)
     }
     const temporaryRoot$ = path.resolve(".local/source-checks"); fs.mkdirSync(temporaryRoot$, {recursive: true})
     const directory$ = fs.mkdtempSync(path.join(temporaryRoot$, "r1-site-imports-"))
@@ -96,6 +142,63 @@ function checkSiteImports$() {
         assert.ok(path.basename(directory$).startsWith("r1-site-imports-"))
         fs.rmSync(directory$, {recursive: true})
     }
+    const formTargets$ = [
+        {name$: "included_card", canonicalPath$: "src/fixture/forms/included_card.tsx", siteModule$: "./included_card"},
+        {name$: "excluded_card", canonicalPath$: "src/fixture/forms/excluded_card.tsx"},
+    ]
+    const crossFormCanonical$ = [
+        'import {included_card as CardAlias, type IncludedParams$} from "./included_card";',
+        'import type {ExcludedParams$} from "./excluded_card";',
+        'import {included_card} from "./included_card";',
+        '/*<<MD*/export class fixture_form {}/*MD>>*/',
+        'export function open$(p$: IncludedParams$, e$?: ExcludedParams$) { return [CardAlias, included_card, p$, e$]; }',
+    ].join("\n")
+    const crossFormRelocated$ = authoring$.relocateSourceImports$(
+        crossFormCanonical$,
+        "src/fixture/forms/fixture_form.tsx",
+        "src/fixture/sites/fixture_site$/forms/fixture_form.tsx",
+    )
+    const crossFormProjected$ = authoring$.projectSiteFormImports$(
+        crossFormRelocated$,
+        "src/fixture/sites/fixture_site$/forms/fixture_form.tsx",
+        "src/fixture/md.tsx",
+        "../md",
+        ["fixture_request"],
+        formTargets$,
+    )
+    assert.deepEqual(crossFormProjected$.missingForms$, [], "Included form and type-only excluded form imports must pass")
+    const crossFormFinal$ = authoring$.normalizeFormImports$(
+        authoring$.replaceSourceBlocks$(crossFormProjected$.source$, ["export class fixture_form {}"]),
+        crossFormProjected$.imports$,
+        "src/fixture/sites/fixture_site$/forms/fixture_form.tsx",
+    )
+    assert.ok(crossFormFinal$.includes('from "./included_card"'), "Included form imports must rewrite to site projection")
+    assert.ok(!crossFormFinal$.includes("../../../forms/included_card"), "Included form must not import canonical form")
+    assert.ok(crossFormFinal$.includes('import type {ExcludedParams$} from "../../../forms/excluded_card"'), "Excluded form type-only import stays canonical")
+    assert.ok(crossFormFinal$.includes("included_card as CardAlias"), "Included form import alias must be preserved")
+
+    const crossFormMissingValue$ = authoring$.relocateSourceImports$(
+        'import {excluded_card, type ExcludedParams$} from "./excluded_card";\n/*<<MD*/export class fixture_form {}/*MD>>*/\nexport const x$ = excluded_card;\n',
+        "src/fixture/forms/fixture_form.tsx",
+        "src/fixture/sites/fixture_site$/forms/fixture_form.tsx",
+    )
+    const crossFormMissingScan$ = authoring$.projectSiteFormImports$(
+        crossFormMissingValue$,
+        "src/fixture/sites/fixture_site$/forms/fixture_form.tsx",
+        "src/fixture/md.tsx",
+        "../md",
+        [],
+        formTargets$,
+    )
+    assert.deepEqual(crossFormMissingScan$.missingForms$, ["excluded_card"], "Excluded form value import must be reported")
+
+    const siteFile$ = "src/fixture/sites/fixture_site$/forms/fixture_form.tsx"
+    const bare$ = 'import "./included_card";\nimport "../md";\nimport "./excluded_card";\n/*<<MD*/export class fixture_form {}/*MD>>*/'
+    const bareSite$ = authoring$.projectSiteFormImports$(authoring$.relocateSourceImports$(bare$, formFile$, siteFile$),
+        siteFile$, "src/fixture/md.tsx", "../md", [], formTargets$)
+    assert.deepEqual(authoring$.sourceModulePaths$(bareSite$.source$), ["./included_card", "../md", "../../../forms/excluded_card"])
+    assert.deepEqual(bareSite$.missingForms$, ["excluded_card"], "A bare import executes the form and requires its inclusion on the site")
+
     console.log("PASS: neutral literal fixture, excluded-class guard, and positive/negative site import compilation")
 }
 
@@ -120,9 +223,9 @@ async function checkDynamicViewSave$() {
     view$[store$] = {fields$: true, query_text$: query$}
     view$.fields$ = {iterate: function* () {yield {field$: {field$: "text$", value_type$: sys_string}}}}
     view$.metadata_$ = {fields_$: {fields$: {valueToJSON$: () => '[{field$: {field$: "text$", value_type$: sys_string}}]'}}}
-    const original$ = `/*<<MD*/import "./before.css"; import query$ from './query.sql?raw';
+    const original$ = `import "./before.css"; import query$ from './query.sql?raw';
         import type {sys_string as Text$} from "src/platform/metadata/metadata";
-        import "./after.css";/*MD>>*/
+        import "./after.css";
         /*<<MD*/function view$(): object {const braces$ = /}/; return {query$: \`nested: \${({text$: "}"}).text$}\`, braces$}}
         export class fixture_form {}/*MD>>*/
         export function custom$(value$: Text$) {return [query$, value$, "/*<<MD*/ fixture_entity /*MD>>*/"]}`
@@ -154,12 +257,12 @@ async function checkDynamicViewSave$() {
     await api$.saveDynamicViewInitializersToTs$([update$])
     const saved$ = files$.get("src/test/fixtures/source/forms/fixture_form.tsx")
     assert.equal(writes$, 1); assert.equal(completions$, 1)
-    assert.equal(authoring$.sourceOutsideMdBlocks$(saved$), authoring$.sourceOutsideMdBlocks$(original$), "Source sync preserves custom raw/CSS imports and functions")
-    assert.ok(saved$.includes('import query$ from "./query.sql?raw"'))
+    assert.equal(saved$.slice(saved$.indexOf("export function custom$(")), original$.slice(original$.indexOf("export function custom$(")), "Source sync preserves custom code verbatim")
+    assert.ok(saved$.includes("import query$ from './query.sql?raw'"))
     assert.ok(saved$.includes('import {sys_string} from "src/platform/metadata/metadata"'))
     assert.ok(saved$.includes('import type {sys_string as Text$}'))
     assert.ok(saved$.indexOf('./before.css') < saved$.indexOf('./query.sql?raw') && saved$.indexOf('./after.css') > saved$.indexOf('./query.sql?raw'))
-    const code$ = authoring$.sourceMdBlockContents$(saved$, 2)[1]
+    const code$ = authoring$.sourceMdBlockContents$(saved$, 1)[0]
     const initializer$ = parse(code$, {sourceType: "module", plugins: ["typescript"]}).program.body.find(node$ => node$.type === "FunctionDeclaration")
     const value$ = vm.runInNewContext(stripTypeScriptTypes(code$.slice(initializer$.start, initializer$.end)) + "\nview$()",
         {__IS_DEV__: 1, keyNames$: {text$: "text$"}, sys_string})
@@ -187,10 +290,11 @@ async function checkViteAssets$() {
         fs.writeFileSync(path.join(directory$, "form.module.css"), ".fixture_entity { color: red; }")
         fs.writeFileSync(path.join(directory$, "before.css"), ".before { color: blue; }")
         fs.writeFileSync(path.join(directory$, "after.css"), ".after { color: green; }")
-        const source$ = `/*<<MD*/import "./before.css"; import query$ from "./query.sql?raw";
-            import styles$ from "./form.module.css"; import "./after.css";/*MD>>*/
-            /*<<MD*/export function assets$() {return {query$, styles$}}/*MD>>*/`
-        const rewritten$ = authoring$.normalizeManagedImports$(authoring$.replaceSourceBlocks$(source$, ['', authoring$.sourceMdBlockContents$(source$, 2)[1]]), '', 'assets.tsx', 0, source$)
+        const source$ = `import "./before.css"; import query$ from "./query.sql?raw";
+            import styles$ from "./form.module.css"; import "./after.css";
+            /*<<MD*/export class Form {}/*MD>>*/
+            export function assets$() {return {query$, styles$}}`
+        const rewritten$ = authoring$.normalizeFormImports$(authoring$.replaceSourceBlocks$(source$, ["export class Form {}"]), "", "assets.tsx")
         fs.writeFileSync(path.join(directory$, "assets.tsx"), rewritten$)
         server$ = await createServer({root: directory$, configFile: false, envFile: false, cacheDir: path.join(directory$, ".vite"),
             logLevel: "silent", server: {middlewareMode: true, ws: false, watch: null}, optimizeDeps: {noDiscovery: true},
@@ -242,6 +346,68 @@ async function checkPublicTreeWrappers$() {
             assert.equal(publicMod$[name$], internalMod$[name$], `${name$} must preserve identical class identity across public and legacy imports`)
         }
         console.log("PASS: public typeser/tree-wrappers export preserves exact class identity with legacy alias")
+
+        // PUB-05: verify master$ validation on md_independent_info_register dimensions and rejection elsewhere.
+        const md$ = await server$.ssrLoadModule("src/platform/metadata/metadata.ts")
+        const init$ = await server$.ssrLoadModule("src/platform/metadata/metadata-init.ts")
+        const reg$ = await server$.ssrLoadModule("src/platform/metadata/independent-info-register.ts")
+        init$.initRootMetadata()
+        class SampleCat extends md$.md_catalog {}
+        class SampleDoc extends md$.md_document {}
+        class SamplePlan extends md$.md_characteristic_type_plan {}
+        class SampleEnum extends md$.md_enum {}
+        class UnionObj extends md$.md_ref_union { static types_$ = [SampleCat, SampleDoc] }
+        class UnionEnum extends md$.md_ref_union { static types_$ = [SampleEnum] }
+        class ScalarRefCat extends md$.md_scalar_ref_union { static types_$ = [md$.sys_string, SampleCat] }
+        class ScalarOnly extends md$.md_scalar_ref_union { static types_$ = [md$.sys_string, md$.sys_int] }
+
+        const makeField$ = (Role$, value_type$, kind$, master$ = true) => Object.defineProperties(Object.create(Role$.prototype), {
+            name$: {value: "f$"},
+            value_type$: {value: value_type$},
+            info_register_kind$: {value: kind$},
+            master$: {value: master$},
+        })
+        const dim$ = md$.sys_info_register_field_kind.dimension$
+        const res$ = md$.sys_info_register_field_kind.resource$
+        const attr$ = md$.sys_info_register_field_kind.attribute$
+        assert.ok(dim$ && res$ && attr$ && dim$ !== res$ && dim$ !== attr$, "sys_info_register_field_kind values must be initialized")
+
+        for (const [Role$, target$, label$] of [
+            [md$.attr_ref, SampleCat, "catalog ref"],
+            [md$.attr_ref, SampleDoc, "document ref"],
+            [md$.attr_ref, SamplePlan, "characteristic plan ref"],
+            [md$.attr_ref_union, UnionObj, "catalog/document ref union"],
+            [md$.attr_scalar_ref_union, ScalarRefCat, "scalar/catalog ref union"],
+        ]) {
+            const okField$ = makeField$(Role$, target$, dim$, true)
+            assert.equal(reg$.isMasterDimensionEligible$(okField$), true, `${label$} must be eligible for master$`)
+            assert.equal(reg$.independentInfoRegisterFieldError$(okField$), undefined, `${label$} master dimension must validate`)
+            assert.match(reg$.independentInfoRegisterFieldError$(makeField$(Role$, target$, res$, true)) ?? "", /Master flag/,
+                `${label$} resource must reject master$`)
+            assert.match(reg$.independentInfoRegisterFieldError$(makeField$(Role$, target$, attr$, true)) ?? "", /Master flag/,
+                `${label$} attribute must reject master$`)
+        }
+        for (const [Role$, target$, label$] of [
+            [md$.attr_ref, SampleEnum, "enum ref"],
+            [md$.attr_scalar, md$.sys_string, "scalar string"],
+            [md$.attr_ref_union, UnionEnum, "enum-only ref union"],
+            [md$.attr_scalar_ref_union, ScalarOnly, "scalar-only union"],
+        ]) {
+            const badField$ = makeField$(Role$, target$, dim$, true)
+            assert.equal(reg$.isMasterDimensionEligible$(badField$), false, `${label$} must not be eligible for master$`)
+            assert.match(reg$.independentInfoRegisterFieldError$(badField$) ?? "", /Master flag/,
+                `${label$} dimension must reject master$`)
+        }
+        class BadMasterCatalog extends md$.md_catalog {
+            static spec_$ = md$.registerType(this, {
+                staticFieldValues$: () => ({code$: 63591}),
+                instanceFields$: () => ({
+                    ref_field$: {role: md$.attr_ref, type: SampleCat, code$: 1, master$: true},
+                }),
+            })
+        }
+        assert.throws(() => init$.initMetadata(BadMasterCatalog), /master\$ is allowed only on md_independent_info_register/)
+        console.log("PASS: master$ dimension validation covers catalog/document/plan/union targets and rejects non-dimensions/scalars/enums/non-registers")
     } finally {
         await server$.close()
     }

@@ -72,6 +72,22 @@ public class ConfigRoot implements jakarta.servlet.Filter {
     @Autowired(required = false)
     LauncherLifecycle launcherLifecycle;
 
+    static final String MCP_DISABLED_HTML =
+            "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>MCP disabled</title></head>"
+                    + "<body><main><p role=\"alert\">MCP is disabled for this project.</p></main></body></html>\n";
+
+    private volatile java.util.Set<Integer> disabledMcpEntryPoints;
+
+    private boolean isDisabledMcpEntryPoint(EntityRootEntryPoint entryPoint) {
+        if (environment == null || entryPoint == null || entryPoint.getId() == null || entryPoint.getId() == 0) return false;
+        var ids = disabledMcpEntryPoints;
+        if (ids == null) {
+            ids = ApplicationRegistry.disabledMcpEntryPointIds(environment);
+            disabledMcpEntryPoints = ids;
+        }
+        return ids.contains(entryPoint.getId());
+    }
+
     @Bean
     WebServerFactoryCustomizer<TomcatServletWebServerFactory> tomcatCustomizer() {
 
@@ -236,6 +252,15 @@ public class ConfigRoot implements jakarta.servlet.Filter {
                 res.setContentType("text/html; charset=UTF-8");
                 res.getWriter().write("401/3");
                 log.info("401/3 - port {} {}", port, requestURI);
+                return;
+            }
+            if (isDisabledMcpEntryPoint(entryPoint)) {
+                res.setStatus(HttpServletResponse.SC_SERVICE_UNAVAILABLE);
+                res.setHeader("Cache-Control", "no-store");
+                res.setContentType("text/html; charset=UTF-8");
+                if (!"HEAD".equalsIgnoreCase(req.getMethod())) {
+                    res.getWriter().write(MCP_DISABLED_HTML);
+                }
                 return;
             }
             if (proxyPort != null) {

@@ -568,8 +568,12 @@ class ExistingDatabasePreflightTests {
         var f=bootstrapFixture(new Scenario(),List.of("empty_template"));var snapshot=LocalDevSettings.readSnapshot(f.root);
         var transport=ExistingDatabasePreflight.capture(f.scope,snapshot);
         var source=transport.runtimeSource();assertThat(source.getLoginTimeout()).isEqualTo(30);assertThat(source.getSocketTimeout()).isZero();assertThat(source.getQueryTimeout()).isZero();
-        assertThat(source.getOptions()).isEqualTo("-c typeser.environment=dev");
+        assertThat(source.getOptions()).isEqualTo("-c typeser.environment=dev -c typeser.mcp_enabled=true");
         assertThat(transport.diagnosticSource().getOptions()).isNull();
+        Files.writeString(f.root.resolve("package.json"), "{\"name\":\"fixture\",\"typeser\":{\"mcp\":false}}\n");
+        var disabledTransport=ExistingDatabasePreflight.capture(f.scope,snapshot);
+        assertThat(disabledTransport.runtimeSource().getOptions()).isEqualTo("-c typeser.environment=dev -c typeser.mcp_enabled=false");
+        assertThat(ExistingDatabasePreflight.capture(f.scope,snapshot,true).runtimeSource().getOptions()).isEqualTo("-c typeser.environment=dev -c typeser.mcp_enabled=true");
         assertThat(transport.diagnosticSource().getSocketTimeout()).isEqualTo(10);assertThat(transport.diagnosticSource().getQueryTimeout()).isEqualTo(5);
         ExistingDatabasePreflight.verifyBootstrapConnection(f.scope,transport,f.connection,
                 new ExistingDatabasePreflight.TargetIdentity("typeser_dev","42","123456789"),()->{});

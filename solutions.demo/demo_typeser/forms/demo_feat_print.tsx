@@ -1,4 +1,3 @@
-/*<<MD*/
 import {app_site, demo_print_request, demo_stock_balance_input, demo_stock_document, demo_stock_document$print, demo_subsystems, demo_warehouse, sku_stock_template, trigger} from "../md";
 import {attr_ref, md_form, sys_include_in_interface} from "typeser";
 import type {FForm, Sys_ui_event} from "typeser/ui";
@@ -7,15 +6,13 @@ import {sys_ui_f_button, sys_ui_f_field_input, sys_ui_f_group_command_bar, sys_u
 import {sys_ui_f_dynamic_view} from "src/platform/query/dynamic-view-ui";
 import type {Ref} from "typeser/ref";
 import {Decoration} from "typeser/ui/decoration";
-/*MD>>*/
-
-import {featureGuide$} from "../feature-guide";
+import {featureGuide$} from "../shared-ui/feature-guide";
 import {formCommand$, withObjectCommandErrors$} from "typeser/commands";
 import {isEmptyRef$} from "typeser/ref";
-import {readWarehouseStock$} from "../warehouse-stock";
-import {printStock$} from "../stock-print";
-import {recordView$} from "../record-view";
-import {warehousePrint$} from "../warehouse-print";
+import {readWarehouseStock$} from "../shared-ui/stock/warehouse-stock";
+import {printStock$} from "../shared-ui/printing/stock-print";
+import {recordView$} from "../shared-ui/record-view";
+import {warehousePrint$} from "../shared-ui/printing/warehouse-print";
 
 /*<<MD*/
 export type Form = typeof demo_feat_print
@@ -49,7 +46,7 @@ function FormJSX(form$: FForm<Form>) {
     return <Form$>
         <Intro$ title$="Select a document for its QR printout, or choose a warehouse to print its full stock report."/>
         {featureGuide$(form$, {
-            source$: "warehouse-print.ts",
+            source$: "shared-ui/printing/warehouse-print.ts",
             proves$: "Inspect a posted warehouse document and reconcile its lines with an inventory workbook.",
             steps$: [
                 "Select a document and choose **Preview document** to see its lines and QR code.",

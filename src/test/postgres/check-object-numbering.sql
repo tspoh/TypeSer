@@ -87,9 +87,15 @@ BEGIN
     ASSERT (SELECT scope_key='6340-01-01' AND series_id=shared FROM a_object_number WHERE object_ref=(b->>'ref$')::uuid);
     owner1:=pg_temp.num_save('num_lab_whole','{"description$":"Scope alpha"}','{"prefix":"OWN-"}');
     owner2:=pg_temp.num_save('num_lab_whole','{"description$":"Scope beta"}','{"prefix":"OWN-"}');
+    parent1:=pg_temp.num_save('num_lab_whole','{"description$":"Scope loop"}','{"prefix":"OWN-"}');
     FOREACH n IN ARRAY ARRAY['num_lab_whole','num_lab_owner','num_lab_parent','num_lab_subordinate','num_lab_text_plan','num_lab_integer_plan'] LOOP
-        a:=pg_temp.num_save(n,jsonb_build_object('description$','Numbering'));
-        b:=pg_temp.num_save(n,jsonb_build_object('description$','Numbering'));
+        IF n IN ('num_lab_owner', 'num_lab_subordinate') THEN
+            a:=pg_temp.num_save(n,jsonb_build_object('description$','Numbering','owner$',parent1->'ref$'));
+            b:=pg_temp.num_save(n,jsonb_build_object('description$','Numbering','owner$',parent1->'ref$'));
+        ELSE
+            a:=pg_temp.num_save(n,jsonb_build_object('description$','Numbering'));
+            b:=pg_temp.num_save(n,jsonb_build_object('description$','Numbering'));
+        END IF;
         ASSERT a->>'code$'<>b->>'code$', n;
     END LOOP;
     a:=pg_temp.num_save('num_lab_owner',jsonb_build_object('owner$',owner1->'ref$'));
@@ -102,11 +108,11 @@ BEGIN
     ASSERT a->>'code$'=b->>'code$';
     ASSERT (SELECT scope_key=(owner1->>'ref$')||'|'||(parent1->>'ref$') FROM a_object_number WHERE object_ref=(a->>'ref$')::uuid);
     ASSERT a_number_scope('within_owner',jsonb_build_object('owner$',upper(owner1->>'ref$')))=owner1->>'ref$';
-    parent1:=pg_temp.num_save('num_lab_subordinate','{}');
-    a:=pg_temp.num_save('num_lab_subordinate',jsonb_build_object('parent$',parent1->'ref$'),'{"prefix":"OPT-"}');
+    parent1:=pg_temp.num_save('num_lab_subordinate',jsonb_build_object('owner$',owner1->'ref$'));
+    a:=pg_temp.num_save('num_lab_subordinate',jsonb_build_object('owner$',owner1->'ref$','parent$',parent1->'ref$'),'{"prefix":"OPT-"}');
     ASSERT a->>'code$'='OPT-0000001';
     ASSERT a_next_object_code((SELECT id FROM a_type_map WHERE type_name='num_lab_subordinate'),
-        jsonb_build_object('parent$',parent1->'ref$'),'OPT-')='OPT-0000002', format('Stored %s, scope %s',a,(SELECT scope_key FROM a_object_number WHERE object_ref=(a->>'ref$')::uuid));
+        jsonb_build_object('owner$',owner1->'ref$','parent$',parent1->'ref$'),'OPT-')='OPT-0000002', format('Stored %s, scope %s',a,(SELECT scope_key FROM a_object_number WHERE object_ref=(a->>'ref$')::uuid));
     parent1:=pg_temp.num_save('num_lab_parent','{}');
     a:=pg_temp.num_save('num_lab_parent',jsonb_build_object('parent$',parent1->'ref$'));
     ASSERT (SELECT scope_key=parent1->>'ref$' FROM a_object_number WHERE object_ref=(a->>'ref$')::uuid);

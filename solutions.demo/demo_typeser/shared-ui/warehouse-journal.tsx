@@ -3,7 +3,7 @@ import {sys_ui_f_dynamic_view} from "src/platform/query/dynamic-view-ui";
 import {sys_ui_f_field, sys_ui_f_field_label, sys_ui_f_group_command_bar} from "src/platform/ui/model/ui-items";
 import type {FForm} from "src/platform/ui/contracts/types-ui";
 import type {Ref} from "src/platform/runtime/impl-ref";
-import type {demo_stock_document, demo_stock_kind} from "./md";
+import type {demo_stock_document, demo_stock_kind} from "../md";
 import type {attr_field, md_form} from "src/platform/metadata/metadata";
 import {recordView$, type RecordView$} from "./record-view";
 import {q_schema_data_set_field, type q_schema_field_use_restriction} from "src/platform/query/query-metadata";

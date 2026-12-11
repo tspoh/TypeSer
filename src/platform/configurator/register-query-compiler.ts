@@ -882,7 +882,9 @@ function turnoverTable$(type: RegisterQueryType$, periodicity: Periodicity$, aut
     let points = "movements"
     if (balances) {
         const totals = q(type.name + "$balance")
-        ctes.push(`eligibility AS MATERIALIZED (SELECT a_register_balance_totals_eligible(${quoteLiteral$(source)}::regclass, ${quoteLiteral$(totals)}::regclass) AS ok)`)
+        const registerOid = quoteLiteral$(source) + "::regclass", totalsOid = quoteLiteral$(totals) + "::regclass"
+        // The opening balance ends immediately before the lower movement boundary.
+        ctes.push(`eligibility AS MATERIALIZED (SELECT CASE WHEN ${begin.period} IS NOT NULL AND a_register_balance_totals_eligible(${registerOid}, ${totalsOid}) THEN a_register_balance_prefer_tail(${registerOid}, ${totalsOid}, ${begin.period}, ${begin.recorder}::uuid, NOT ${begin.inclusive}) ELSE FALSE END AS ok)`)
         const opening = (exprs: string[]) => [...dimCols, ...exprs.map((v,i) => v + " AS o" + i)].join(", ")
         const gate = "(SELECT ok FROM eligibility)"
         const dimGroup = groupBy(dimKeys)
@@ -934,8 +936,16 @@ function turnoverTable$(type: RegisterQueryType$, periodicity: Periodicity$, aut
     }
     if (resultFields.some(f => f.name.length > 63) || new Set(resultFields.map(f=>f.name)).size !== resultFields.length)
         throw new Error("Ambiguous or oversized virtual register column in " + type.name)
+    // An open bound is unbounded. At equal timestamps an unqualified inclusive
+    // endpoint includes every recorder on its side.
+    const orderedBounds = balances && begin.period !== "NULL" && end.period !== "NULL"
+        ? ` WHERE ${begin.period} IS NULL OR ${end.period} IS NULL OR ${begin.period} < ${end.period} OR (${begin.period} = ${end.period} AND CASE ` +
+          `WHEN ${begin.recorder} IS NULL AND ${end.recorder} IS NULL THEN ${begin.inclusive} AND ${end.inclusive} ` +
+          `WHEN ${begin.recorder} IS NULL THEN ${begin.inclusive} WHEN ${end.recorder} IS NULL THEN ${end.inclusive} ` +
+          `ELSE ${begin.recorder} < ${end.recorder} OR (${begin.recorder} = ${end.recorder} AND ${begin.inclusive} AND ${end.inclusive}) END)`
+        : ""
     return {returns: `TABLE (${resultFields.map(f=>q(f.name)+" "+f.type).join(", ")})`,
-        body: `WITH ${ctes.join(", ")} SELECT ${resultFields.map(f=>`(${f.expr})::${f.type} AS ${q(f.name)}`).join(", ")} FROM ${points} p`}
+        body: `WITH ${ctes.join(", ")} SELECT ${resultFields.map(f=>`(${f.expr})::${f.type} AS ${q(f.name)}`).join(", ")} FROM ${points} p${orderedBounds}`}
 }
 
 function registerFunctionSql$(functionName: string, sourceType: RegisterQueryType$,

@@ -1,5 +1,3 @@
-// auto imports here:
-/*<<MD*/
 import {attr_dynamic_view, attr_scalar, md_form, sys_include_in_interface, sys_string} from "typeser";
 import {app_site, demo_sku, demo_sku_kind, demo_subsystems, demo_uom} from "../md";
 import {Decoration} from "typeser/ui/decoration";
@@ -13,14 +11,8 @@ import type {Ref} from "typeser/ref";
 import {effectiveDynamicViewGrouping$} from "src/platform/query/dynamic-view-settings-context";
 import {keyNames$} from "typeser/key-names";
 import {ui_enum_table_representation} from "src/platform/ui/model/ui-enums";
-/*MD>>*/
-// custom imports here:
-
-
-
-
 import {formCommand$} from "typeser/commands"
-import {featureGuide$} from "../feature-guide";
+import {featureGuide$} from "../shared-ui/feature-guide";
 
 
 // auto code here:

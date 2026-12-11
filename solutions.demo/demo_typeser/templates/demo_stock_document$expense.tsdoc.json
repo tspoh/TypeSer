@@ -252,7 +252,8 @@
             {
               "c": 1,
               "style": "head",
-              "text": "Total quantity"
+              "contains_value": "parameter",
+              "parameter": "total_caption"
             },
             {
               "c": 3,

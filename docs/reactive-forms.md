@@ -65,6 +65,75 @@ Any producer that changes `error$` reaches the same subscription. For programmat
 
 Call `form$.bind_route_tabs_$(ShowcasePages$)` in the form builder to link a page group to the URL. The index follows the order of its child pages, starting at zero. For example, `/feature-text?tab=5` opens **Validation**. Selecting the first page removes `tab` from the URL. Browser Back and Forward restore previous selections. A nested group can keep its own selection while the outer group owns the URL. [Demo form](../solutions.demo/demo_typeser/forms/demo_feat_ui_text.tsx)
 
+## Route parameters and form instances
+
+Two hooks control how one form class handles multiple contexts and URL query parameters:
+
+- **`AppManagerParameters.route_parameters_$(class$, url$)`:** Supply this callback when configuring the application shell (`app_manager`). Whenever a navigation route or Home resolves to `class$`, the shell calls `route_parameters_$(class$, url$)` with the parsed `URL` and merges the returned object into the opened form's `parameters$` before built-in route keys (`tab_index_$`, `row_url_$`, `open_row_$`, `new_row_$`) are added.
+- **`unique$` on `Sys_ui_form_parameters`:** Controls form-instance deduplication for non-`lock_owner$` forms. With `unique$: false` (the default), opening the same form class under the same `owner$` activates the existing instance. With `unique$: true`, every open creates a separate instance. Passing any other key (such as a record reference, string key or metadata class token, compared with `Object.is`) maintains one reusable instance per `(form_class_$, owner$, unique$)` tuple, and `reinitialize_$()` preserves the previous `unique$` unless overridden.
+
+**URL synchronization boundaries:** The application shell automatically synchronizes only four form-local query parameters with browser history — `row`, `open`, `new` and `tab` — alongside the application-wide `by_user` context. Navigating to a different pathname clears `row`, `open` and `tab` while keeping other search parameters from the source URL unless overridden by the target URL. Arbitrary custom query parameters are **not** tracked per tab across tab switching or browser Back/Forward; if a form needs custom query parameters kept in sync with internal state, read them in `route_parameters_$` (paired with `unique$` when multiple contexts can stay open together) and manage any custom history updates explicitly.
+
+## Styling forms, themes and portaled overlays
+
+Choose the styling entry point that matches how much of TypeSer's built-in layout you want to keep:
+
+| Mechanism | Scope | Preserves auto-layout? | Use when |
+| --- | --- | --- | --- |
+| `Form$.theme_class_name$` and `<OverlayThemeScope$>` | Form viewport, floating window `<section>` and all portaled overlays (`fieldDropList`, `fieldChoicePanel`, `fieldValidationBalloon`, `dropdownMenu`) | **Yes** | Overriding `--v-*` / `--ts-negative-color` CSS custom properties or theme classes for a form, workspace or portal while keeping automatic grid/window sizing. |
+| Typed item properties (`back_color$`, `text_color$`, `border_color$`, `font$`, `mark_negatives$`, `footer_*`) | Single control, label or footer cell | **Yes** | Highlighting individual fields, captions or numeric footers declaratively. |
+| Dynamic View conditional appearance | Matching list rows and cells | **Yes** | Highlighting rows or cells based on data conditions. |
+| `class_name$` on `Form$` or a form item | That element (and for `Form$.class_name$`, both the floating window `<section>` and viewport `<div>`) | **No (opts out on affected controls)** | Building a bespoke custom-CSS page or dashboard layout where your stylesheet owns widths, heights and flex/grid rules. |
+
+### Where `class_name$` disables automatic layout
+
+Setting `class_name$` intentionally hands layout geometry to custom CSS on several core containers:
+
+- **`Form$.class_name$`:** Disables automatic viewport layout/padding (`groupContentStyle$`) on the inner viewport `<div>` **and** is applied a second time on the outer floating window `<section>` (disabling automatic floating-window `width$`, `height$`, `minHeight`, `maxWidth` and `maxHeight` calculations). Avoid setting padding, shadows or borders on `Form$.class_name$` when a form can open as a floating window, or use `Form$.theme_class_name$` instead when you only need theme tokens.
+- **`sys_ui_f_group_usual.class_name$`:** Opts the group out of `group-layout.ts` grid/stretch placement and renders a plain wrapper `<div>`.
+- **`sys_ui_f_button.class_name$`:** Omits default button geometry, font metrics and the standard `.formButton` styling.
+- **`sys_ui_f_table_view.class_name$`:** Omits automatic cover sizing, natural-size measurement (`data-natural-size`) and single-column `horizontal_stretch$`.
+
+### Propagating theme scopes to portaled overlays
+
+Dropdown lists, reference pickers, validation balloons and menus render through portals into the active top-layer `<dialog>` (via `fieldPortalHost$()`) or `document.body`, outside the form's DOM subtree. Set `theme_class_name$` on `<Form$>` — or wrap any sub-region in `<OverlayThemeScope$ class_name$={styles.theme}>` imported from `typeser/ui` — to propagate those CSS classes onto the form, its floating window and every portaled overlay without disabling automatic layout or breaking focus traps and positioning:
+
+```tsx
+import {OverlayThemeScope$} from "typeser/ui"
+import styles from "./warehouse-portal.module.css"
+
+function FormJSX(form$: FForm<Form>) {
+    const {Form$, createMaterializedItems_$} = form$
+    return <Form$ theme_class_name$={styles.portal}>
+        {/* Built-in auto-layout stays active; dropdowns, choice panels,
+            validation balloons and menus inherit styles.portal */}
+    </Form$>
+}
+```
+
+For a complete custom-themed CSS Module using `light-dark()` custom properties, see [warehouse-portal.module.css](../solutions.demo/demo_typeser/shared-ui/warehouse-portal.module.css).
+
+### Platform CSS custom properties
+
+TypeSer defines its base palette and focus/elevation tokens in [common-preload.css](../src/platform/styles/common-preload.css) using CSS `light-dark()` tied to `html` `color-scheme` (switched by `prefers-color-scheme` and `html[data-typeser-inverted-theme]`):
+
+| Token | Role |
+| --- | --- |
+| `--v-bg-base`, `--v-t-bg` | Primary viewport background and table surface background |
+| `--v-bg`, `--header-bg` | Secondary panel/chrome surface and table/window header background |
+| `--v-text-color` | Default foreground text color |
+| `--v-button-bg`, `--v-button-hover-bg` | Standard button fill and hover fill |
+| `--v-button-default-bg`, `--v-button-default-hover-bg`, `--v-button-default-border` | Primary/default button fill, hover fill and border |
+| `--v-bg-active` | Active/highlighted subtle surface |
+| `--v-row-active-bg`, `--v-row-active-color` | Active selected table row background and text color |
+| `--v-bg-impotant` | Subtle highlight surface for emphasized cells/notices |
+| `--v-border-color`, `--v-border`, `--v-tb` | Standard hairline border color, border shorthand and table cell border |
+| `--v-danger`, `--ts-negative-color` | Destructive/error accent and negative-number / invalid-cell highlight (`#c62828` fallback) |
+| `--v-focus-color`, `--v-focus-shadow` | Focus outline color and ring shadow |
+| `--v-popup-shadow` | Drop shadow for floating popups and portaled menus |
+
+**Compatibility rules:** Keep `light-dark()` pairs aligned with `color-scheme` on your theme container so portaled controls match light and dark modes automatically. Never override `box-sizing`, virtualized row `position`/`transform` or native top-layer `<dialog>` stacking inside custom theme scopes; customize table and overlay surfaces through the tokens above.
+
 ## Add fields selected at runtime
 
 The SKU catalog's characteristic binding uses its item kind to select property definitions. Switch between Rolled oats and Black tea to compare the resulting editors and values. An authored object form can embed them with `objectCharacteristicItems$(form$, form$.parameters$.object_characteristics_$)`. Saving the object and its edited property values uses one transaction. [Definition and storage](architecture.md#object-characteristics) · [Live exercise source](../solutions.demo/demo_typeser/forms/demo_feat_characteristics.tsx)
