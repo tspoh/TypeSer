@@ -100,11 +100,10 @@ DECLARE
     reply jsonb;
     north uuid := (SELECT ref$ FROM demo_warehouse WHERE predefined_name$ = 'north$');
     carton uuid := (SELECT ref$ FROM demo_sku WHERE predefined_name$ = 'carton$');
-    min_kind uuid := (SELECT ref$ FROM demo_stock_kind WHERE predefined_name$ = 'minimum$');
     day1 timestamp := timestamp '2097-06-11 15:30:00';
     day2 timestamp := timestamp '2097-06-12 15:30:00';
-    doc demo_stock_document;
-    line demo_stock_line;
+    doc demo_minimum_stock;
+    line demo_minimum_stock_line;
     fn_spec record;
     fn_sql text;
     m_start integer;
@@ -169,16 +168,16 @@ BEGIN
     ), '{}'::jsonb, reply);
     ASSERT NOT res.failed, format('Failed tariff write: %s', res.msg);
 
-    doc := NULL; doc.kind$ := min_kind; doc.date$ := day1; doc.warehouse$ := north;
+    doc := NULL; doc.date$ := day1; doc.warehouse$ := north;
     doc.posted$ := true; doc.is_deleted$ := false;
-    line.sku$ := carton; line.quantity$ := 7.5; doc.lines$ := ARRAY[line];
+    line := NULL; line.sku$ := carton; line.minimum$ := 7.5; doc.lines$ := ARRAY[line];
     res := NULL; res.failed := false;
     CALL a_call_save_obj(ctx, res, doc);
     ASSERT NOT res.failed, format('Failed minimum day1 post: %s', res.msg);
 
-    doc := NULL; doc.kind$ := min_kind; doc.date$ := day2; doc.warehouse$ := north;
+    doc := NULL; doc.date$ := day2; doc.warehouse$ := north;
     doc.posted$ := true; doc.is_deleted$ := false;
-    line.sku$ := carton; line.quantity$ := 12; doc.lines$ := ARRAY[line];
+    line := NULL; line.sku$ := carton; line.minimum$ := 12; doc.lines$ := ARRAY[line];
     res := NULL; res.failed := false;
     CALL a_call_save_obj(ctx, res, doc);
     ASSERT NOT res.failed, format('Failed minimum day2 post: %s', res.msg);

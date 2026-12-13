@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "kind": "template",
-  "title": "Goods issue note",
+  "title": "Sales invoice",
   "page_settings": {
     "paper_size": "a4",
     "orientation": "portrait",
@@ -38,6 +38,10 @@
         "bottom": "medium"
       }
     },
+    "head_num": {
+      "extends": "head",
+      "h_align": "right"
+    },
     "body": {
       "extends": "base",
       "border": {
@@ -55,11 +59,22 @@
         "decimals": 3
       }
     },
+    "money": {
+      "extends": "body",
+      "h_align": "right",
+      "format": {
+        "decimals": 2
+      }
+    },
     "total": {
-      "extends": "quantity",
+      "extends": "money",
       "font": {
         "bold": true
       }
+    },
+    "note": {
+      "extends": "base",
+      "text_color": "#4B5C5A"
     },
     "sign": {
       "extends": "base",
@@ -83,7 +98,7 @@
             {
               "c": 2,
               "style": "title",
-              "text": "Goods issue note",
+              "text": "Sales invoice",
               "col_span": 2
             }
           ]
@@ -106,7 +121,7 @@
             {
               "c": 2,
               "style": "base",
-              "text": "Dispatch warehouse · [warehouse]",
+              "text": "Warehouse · [warehouse] · Customer · [counterparty]",
               "contains_value": "template",
               "col_span": 2
             }
@@ -152,11 +167,13 @@
     },
     "TableHeader": {
       "col_widths_mm": [
-        10,
+        9,
+        18,
+        66,
+        16,
         24,
-        91,
-        22,
-        38
+        24,
+        28
       ],
       "rows": [
         {
@@ -184,8 +201,18 @@
             },
             {
               "c": 5,
-              "style": "head",
+              "style": "head_num",
               "text": "Quantity"
+            },
+            {
+              "c": 6,
+              "style": "head_num",
+              "text": "Price (USD)"
+            },
+            {
+              "c": 7,
+              "style": "head_num",
+              "text": "Amount (USD)"
             }
           ]
         }
@@ -193,11 +220,13 @@
     },
     "Row": {
       "col_widths_mm": [
-        10,
+        9,
+        18,
+        66,
+        16,
         24,
-        91,
-        22,
-        38
+        24,
+        28
       ],
       "rows": [
         {
@@ -234,6 +263,18 @@
               "style": "quantity",
               "contains_value": "parameter",
               "parameter": "quantity"
+            },
+            {
+              "c": 6,
+              "style": "money",
+              "contains_value": "parameter",
+              "parameter": "price"
+            },
+            {
+              "c": 7,
+              "style": "money",
+              "contains_value": "parameter",
+              "parameter": "amount"
             }
           ]
         }
@@ -241,9 +282,9 @@
     },
     "Footer": {
       "col_widths_mm": [
-        65,
-        56,
-        64
+        93,
+        40,
+        52
       ],
       "rows": [
         {
@@ -253,18 +294,30 @@
               "c": 1,
               "style": "head",
               "contains_value": "parameter",
-              "parameter": "total_caption"
+              "parameter": "total_amount_caption"
             },
             {
               "c": 3,
               "style": "total",
               "contains_value": "parameter",
-              "parameter": "total_quantity"
+              "parameter": "total_amount"
             }
           ]
         },
         {
-          "height_mm": 16,
+          "height_mm": 7,
+          "cells": [
+            {
+              "c": 1,
+              "style": "note",
+              "contains_value": "parameter",
+              "parameter": "finance_summary",
+              "col_span": 3
+            }
+          ]
+        },
+        {
+          "height_mm": 12,
           "cells": []
         },
         {

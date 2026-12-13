@@ -9,6 +9,7 @@ import {keyNames$} from "src/platform/core/key-names"
 import {sys_ui_all_functions} from "./all-functions"
 export {sys_ui_all_functions}
 import type {sys_ui_find_references, sys_ui_delete_marked_objects, sys_ui_reference_settings} from "./reference-forms";
+import type {sys_ui_recalculate_totals} from "./register-totals";
 import type {JSX} from "react";
 import {sys_ui_f_field_blob_picture} from "src/platform/ui/field/FieldPicture";
 import {sys_ui_f_field_blob_file} from "src/platform/ui/field/FieldFile";
@@ -24,7 +25,7 @@ import {type Sys_ui_form_parameters,} from "src/platform/ui/model/ui-forms";
 import {sys_ui_f_button, sys_ui_f_field, sys_ui_f_field_check_box, sys_ui_f_field_input, sys_ui_f_group_command_bar, sys_ui_f_group_page, sys_ui_f_group_pages, sys_ui_f_group_usual, sys_ui_f_list_view, sys_ui_f_table_view, sys_ui_f_tree_view, sys_ui_form_command} from "src/platform/ui/model/ui-items";
 import styles from "src/platform/styles/ui-forms.module.css";
 import {valuesIncludingInherited} from "src/platform/core/helpers";
-import {isAutoObjectFieldVisible$} from "src/platform/ui/form/auto-object-field-policy";
+import {autoCheckBoxProps$, isAutoObjectFieldVisible$} from "src/platform/ui/form/auto-object-field-policy";
 import type {Tree} from "src/platform/metadata/impl-tree";
 import {console_log} from "src/platform/auth/pre-helpers";
 import {autoDynamicViewGuid$, md_dynamic_view} from "src/platform/query/dynamic-view";
@@ -103,6 +104,8 @@ export class sys_ui_default_list extends md_form {
         }) as md_dynamic_view<dynamic_view_stub_row>
         const {FormCommandBar$} = createMaterializedItems_$(sys_ui_f_group_command_bar)
         const {DynamicList$} = createMaterializedItems_$(sys_ui_f_dynamic_view)
+        const listGuide$ = persistent$ && !choice_mode$ ? list_class$.default_list_guide_$?.() : undefined
+        const {ListGuide$} = createMaterializedItems_$(Decoration)
         const groupFields$ = persistent$ && !choice_mode$ ? list_class$.default_list_group_fields_$?.() : undefined
         if (groupFields$?.length) {
             replaceListGroupingFields$(dynamicView$.settings$.addLast({}).structure$, groupFields$.map(field$ =>
@@ -119,6 +122,7 @@ export class sys_ui_default_list extends md_form {
             updateSelect$()
         }
         return <Form$>
+            {listGuide$ && <ListGuide$ title$={listGuide$.title$} link$={listGuide$.link$}/>}
             <FormCommandBar$ auto_fill$={!choice_mode$} hide_all_actions$={choice_mode$}>
                 {choice_mode$ && <Select$ standard_command_key$={keyNames$.select_choice$} command_source$={DynamicList$} default_button$/>}
                 {choice_mode$ && <Create$ standard_command_key$={keyNames$.create_choice$} command_source$={DynamicList$}/>}
@@ -465,12 +469,17 @@ export class sys_ui_memory_object_properties extends md_form {
             const fName = field$.name$;
             const name = `Property_${fName}`;
             const valueType$ = field$.value_type$
+            const inputProperties$ = fieldInputProperties$?.get(fName)
+            const check$ = !inputProperties$?.password_mode$ && autoCheckBoxProps$(valueType$)
+            if (check$) {
+                const Check$ = createMaterializedItems_$(sys_ui_f_field_check_box)[name]
+                return <Check$ key={name} data_path$={objectPath$[fName]} read_only$={inputProperties$?.read_only$} {...check$}/>
+            }
             const blobType$ = valueType$ && isSubtype$(valueType$, md_blob)
                 ? valueType$ as typeof md_blob : undefined
             const Field$ = createMaterializedItems_$(blobType$?.mode$ === sys_blob_mode.picture$
                 ? sys_ui_f_field_blob_picture
                 : blobType$?.mode$ === sys_blob_mode.data$ ? sys_ui_f_field_blob_file : sys_ui_f_field_input)[name];
-            const inputProperties$ = fieldInputProperties$?.get(fName)
             const characteristic$ = parameters$.characteristic_editor$
             if (characteristic$?.value$ === field$) {
                 bindCharacteristicValueInput$(form$, Field$ as typeof Field$ & sys_ui_f_field_input,
@@ -487,15 +496,15 @@ export class sys_ui_memory_object_properties extends md_form {
             const View$ = field$ instanceof attr_tree ? sys_ui_f_tree_view : sys_ui_f_table_view
             const Table$ = createMaterializedItems_$(View$)[`Table_${fieldName$}`]
             const TableCommandBar$ = createMaterializedItems_$(sys_ui_f_group_command_bar)[`TableCommandBar_${fieldName$}`]
-            const ColumnItems$ = createMaterializedItems_$(sys_ui_f_field)
             const rowFields$ = field$ instanceof attr_collection_list
                 ? [value_list_item_any.fields_$.value$]
                 : valuesIncludingInherited(field$.value_type$!.fields_$)
             const rowPath$ = Table$.rowPath_$ as Record<string, unknown>
             const columns$ = rowFields$.map(rowField$ => {
                 const rowFieldName$ = rowField$.name$
-                const Column$ = ColumnItems$[`Column_${fieldName$}_${rowFieldName$}`]
-                return <Column$ key={Column$.name$}
+                const check$ = autoCheckBoxProps$(rowField$.value_type$)
+                const Column$ = createMaterializedItems_$(check$ ? sys_ui_f_field_check_box : sys_ui_f_field)[`Column_${fieldName$}_${rowFieldName$}`]
+                return <Column$ key={Column$.name$} {...check$}
                     title$={rowField$.description$ || identifierCaption$(rowFieldName$)}
                     data_path$={rowPath$[rowFieldName$]}/>
             })
@@ -553,7 +562,6 @@ export class sys_ui_collection_view extends md_form {
             : attribute_form$ === "list" ? sys_ui_f_list_view : sys_ui_f_table_view
         const {CollectionView$} = createMaterializedItems_$(View$)
         form$.set_main_item_$(CollectionView$, true)
-        const ColumnItems$ = createMaterializedItems_$(sys_ui_f_field)
         const {CommandBar$} = createMaterializedItems_$(sys_ui_f_group_command_bar)
         const {Ok$, Cancel$} = createMaterializedItems_$(sys_ui_f_button)
         form$.accept_dialog_$ = async () => {
@@ -567,8 +575,9 @@ export class sys_ui_collection_view extends md_form {
         const fields$ = isSubtype$(row_type$, value_list_item_any) ? [row_type$.fields_$.value$] : valuesIncludingInherited(row_type$.fields_$)
         const columns$ = fields$.map(field$ => {
             const fieldName$ = field$.name$
-            const Column$ = ColumnItems$[`Column_${fieldName$}`]
-            return <Column$ title$={field$.description$ || identifierCaption$(fieldName$)} {...form$.parameters$.choice_fields_$?.get(fieldName$)}
+            const check$ = autoCheckBoxProps$(field$.value_type$)
+            const Column$ = createMaterializedItems_$(check$ ? sys_ui_f_field_check_box : sys_ui_f_field)[`Column_${fieldName$}`]
+            return <Column$ title$={field$.description$ || identifierCaption$(fieldName$)} {...check$} {...form$.parameters$.choice_fields_$?.get(fieldName$)}
                 {...(check_mode$ && {read_only$: true})} data_path$={rowPath$[fieldName$]}/>
         })
         if (check_mode$) {
@@ -667,6 +676,7 @@ export type StandardForms = {
     sys_ui_about: typeof sys_ui_about
     sys_ui_find_references: typeof sys_ui_find_references
     sys_ui_delete_marked_objects: typeof sys_ui_delete_marked_objects
+    sys_ui_recalculate_totals: typeof sys_ui_recalculate_totals
     sys_ui_all_functions: typeof sys_ui_all_functions
     sys_ui_reference_settings: typeof sys_ui_reference_settings
     sys_ui_development_account?: typeof sys_ui_development_account

@@ -16,6 +16,7 @@ export async function getReferenceChoices$(type$: Md_persistent, text$: string, 
     const response$ = await fetchPost<Record<string, unknown>>("runtime/choice", {
         type: (type$.code$ & 0xffff).toString(16).padStart(4, "0"), text: text$,
         ...hierarchyChoiceWire$(scope$),
+        ...type$.word_search_$ && text$.trim() ? {word_search: true} : {},
         ...displayField$ ? {predefined_description: true} : {},
         ...anchor$ ? {anchor: strictPersistentGuidForType$(type$, anchor$.ref_guid_$, "Reference choice anchor")} : {},
         ...parameters$.length ? {parameters: parameters$} : {},

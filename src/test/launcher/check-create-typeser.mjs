@@ -291,12 +291,24 @@ async function check() {
         });
         const sources = [modern ? path.join('solutions', oldState.schema, 'md.tsx') : 'md.tsx', 'java/pom.xml', 'typeser-apps.json'];
         const originals = sources.map(file => readFileSync(path.join(legacy, file), 'utf8'));
-        const hostArchive = path.join(release, 'typeser-java-host-' + json(path.join(root, 'package.json')).typeserHost + '.tgz');
         run(legacy, ['install', '--no-audit', '--no-fund', archive]);
-        assert.ok(run(legacy, ['run', 'dev'], '', 1).includes('npm install --save-exact @typeser/java-host@' + json(path.join(root, 'package.json')).typeserHost));
-        run(legacy, ['install', '--no-audit', '--no-fund', hostArchive]);
         assert.notEqual(version(), from);
-        assert.equal(version(), json(path.join(root, 'package.json')).version);
+        const candidate = json(path.join(root, 'package.json'));
+        assert.equal(version(), candidate.version);
+        const hostFile = path.join(legacy, 'node_modules/@typeser/java-host/package.json');
+        const installed = existsSync(hostFile) ? json(hostFile).version : undefined;
+        const probe = ['exec', '--offline', '--', 'typeser', 'host', 'dev', '--dry-run'];
+        if (installed !== candidate.typeserHost) {
+            const hint = 'Run npm install --save-exact @typeser/java-host@' + candidate.typeserHost;
+            assert.ok(run(legacy, probe, '', 1).includes(hint), 'Expected ' + hint);
+            const hostArchive = path.join(release, 'typeser-java-host-' + candidate.typeserHost + '.tgz');
+            run(legacy, ['install', '--no-audit', '--no-fund', hostArchive]);
+        }
+        const host = JSON.parse(run(legacy, probe));
+        assert.equal(host.mode, 'binary');
+        assert.equal(host.typeserHost, candidate.typeserHost);
+        assert.ok(existsSync(host.jar));
+        console.log('PASS: Java host ' + (installed === host.typeserHost ? 'reused ' : 'installed ') + host.typeserHost);
         await withDev(legacy, npm, () => {
             run(legacy, ['run', 'save:pg']);
             assert.equal(sql("SELECT description$ FROM existing_app.app_user WHERE ref$ = '" + ref + "'"), 'Before upgrade');

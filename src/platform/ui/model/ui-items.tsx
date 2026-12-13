@@ -38,6 +38,7 @@ import {TreeSearchAddition$} from "src/platform/ui/search/TreeSearchAddition";
 import {ui_enum_search_on_input} from "src/platform/ui/model/ui-enums";
 import {
     attr_data_path,
+    attr_standard, md_document, type Md_document,
     attr_event,
     attr_memory,
     attr_scalar,
@@ -653,8 +654,26 @@ export class sys_ui_f_table_view<DataPath$ = RuntimeAttrTree<any>> extends sys_u
     } as const satisfies MdModelClassSpec<Sys_ui_f_table_view>)
 }
 
-export function skipOnDataEntry$(item$: {skip_on_input$?: U<Sys_bool_null>; warning_on_edit_representation$?: ui_enum_warning_on_edit_representation}) {
-    return item$.skip_on_input$ ?? item$.warning_on_edit_representation$ === ui_enum_warning_on_edit_representation.show$
+type EditWarningField$ = {
+    warning_on_edit_representation$?: ui_enum_warning_on_edit_representation
+    warning_on_edit$?: string
+    attributes$?: {data_path$?: unknown}
+    form$?: RuntimeForm<any>
+}
+
+export function editWarning$(item$: EditWarningField$) {
+    const mode$ = item$.warning_on_edit_representation$
+    if (mode$ === ui_enum_warning_on_edit_representation.dont_show$) return
+    const field$ = item$.attributes$?.data_path$
+    const main$ = item$.form$?.parameters$.main$
+    const number$ = field$ instanceof attr_standard && main$ instanceof md_document &&
+        field$ === main$.metadata_$.fields_$.code$ && (main$.metadata_$ as Md_document).auto_numbering$ !== false
+    if (!number$ && mode$ !== ui_enum_warning_on_edit_representation.show$) return
+    return item$.warning_on_edit$ || (number$ ? "Document numbers are assigned automatically.\nContinue editing?" : "Continue editing?")
+}
+
+export function skipOnDataEntry$(item$: EditWarningField$ & {skip_on_input$?: U<Sys_bool_null>}) {
+    return item$.skip_on_input$ ?? !!editWarning$(item$)
 }
 
 export type Sys_ui_f_field = typeof sys_ui_f_field
@@ -987,12 +1006,13 @@ export class sys_ui_f_field_check_box extends sys_ui_f_field {
 export type Sys_ui_f_field_period = typeof sys_ui_f_field_period
 export class sys_ui_f_field_period extends sys_ui_f_field {
 
+    declare empty_caption$: string
     declare border$: sys_ui_border
     declare border_color$: sys_ui_color
 
     static spec_$ = /* @__PURE__ */ registerType(this, {
         staticFieldValues$: () => ({description$: "Form Field Period"} as const satisfies SpecStatic<Sys_ui_f_field_period>),
-        instanceFields$: () => ({border$: {role: attr_memory, type: sys_ui_border}, border_color$: {role: attr_memory, type: sys_ui_color}} as const satisfies SpecFields<Sys_ui_f_field_period>),
+        instanceFields$: () => ({border$: {role: attr_memory, type: sys_ui_border}, border_color$: {role: attr_memory, type: sys_ui_color}, empty_caption$: {role: attr_scalar, type: sys_string}} as const satisfies SpecFields<Sys_ui_f_field_period>),
     } as const satisfies MdModelClassSpec<Sys_ui_f_field_period>)
 
     render$() { return <MaterializedFieldPeriodJSX item$={this}/> }
@@ -1176,6 +1196,7 @@ export class sys_ui_f_group_pages extends sys_ui_f_group {
 export type Sys_ui_f_group_page = typeof sys_ui_f_group_page
 export class sys_ui_f_group_page extends sys_ui_f_group {
 
+    declare close_owner_$?: RuntimeForm<any>
     declare closeable$: boolean
     declare only_in_all_actions$: U<Sys_bool_null>
     declare representation$: ui_enum_button_representation
@@ -1418,15 +1439,17 @@ export class sys_ui_f_group_popup extends sys_ui_f_group {
           const current$ = () => occurrence_current$() && !signal$?.aborted && !this.form$.lifetime_signal_$.aborted &&
               !this.form$.layout_states_$.blocked$ &&
               !(this.form$.layout_states_$.manager$ as {long_operation_active$?: boolean} | undefined)?.long_operation_active$
-          if (!current$() || this.resolve_activation_$()?.disabled !== false) return false
+          const activation$ = this.resolve_activation_$()
+          if (!current$() || !activation$ || activation$.disabled) return false
+          const closeForm$ = activation$.command$ === this.form$.Form$.metadata_$.commands_$?.close_form$
           return runUiIntent$(this.form$, current$, async () => {
               const context$ = this.resolve_activation_$()
-              if (!current$() || !context$ || context$.disabled) return false
+              if (!current$() || !context$ || context$.disabled || closeForm$ && context$.command$ !== activation$.command$) return false
               await this.form$.execute_command_$(context$.command$, {
                   item$: this, command_source$: context$.commandSource$, current_source$: context$.currentSource$,
               })
               return !signal$?.aborted
-          }, signal$)
+          }, signal$, undefined, closeForm$)
       }
 
       button_jsx_$(elementRef$?: Ref<HTMLButtonElement>, showInAllActionsOnly$?: boolean) {
@@ -1450,6 +1473,7 @@ export class sys_ui_f_group_popup extends sys_ui_f_group {
               ? <span style={{display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: this.title_height$, overflow: "hidden", whiteSpace: "normal"}}>{title$}</span> : title$
           return <CorpButton
               intent_form_$={this.form$}
+              close_form_$={command$ === this.form$.Form$.metadata_$.commands_$?.close_form$}
               intent_action_$={(signal$, current$) => this.activate_button_$(signal$, current$)}
               register_interaction_$={interaction$.register_$}
               elementRef$={elementRef$ ?? (this as typeof this & {set_element_$(element$: HTMLElement | null): void}).set_element_$}

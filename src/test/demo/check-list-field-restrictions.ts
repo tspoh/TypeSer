@@ -4,10 +4,10 @@ import {effectiveDynamicViewGrouping$, effectiveDynamicViewSelection$, projectDy
 import type {sys_ui_f_dynamic_view} from "src/platform/query/dynamic-view-ui"
 import type {MdJsonInstance} from "src/platform/types/types"
 import {q_comparison, q_filter, q_order, q_selected_fields, q_setting_structure_item_collection} from "src/platform/query/query-metadata"
-import type {demo_stock_document} from "../../../solutions.demo/demo_typeser/md"
+import type {demo_purchase_receipt} from "../../../solutions.demo/demo_typeser/md"
 
 export function checkListFieldRestrictions$(expect$: (condition$: unknown, message$: string) => void,
-    documents$: typeof demo_stock_document, item$: sys_ui_f_dynamic_view) {
+    documents$: typeof demo_purchase_receipt, item$: sys_ui_f_dynamic_view) {
     const names$ = (view$: md_dynamic_view, purpose$: "selection_fields$" | "group_fields$" | "order_fields$" | "filter_fields$") => {
         const projection$ = projectDynamicViewSettings$(view$)
         return projection$[purpose$].map(field$ => projection$.projected_field_by_path$.get(qFieldKey$(field$.field$))!.name$)

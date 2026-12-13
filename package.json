@@ -1,7 +1,7 @@
 {
   "name": "typeser",
-  "version": "2.0.9",
-  "typeserHost": "2.0.2",
+  "version": "2.0.10",
+  "typeserHost": "2.0.3",
   "description": "Open-source ERP platform with a transactional PostgreSQL ledger, typed TypeScript metadata and reactive multi-site applications",
   "keywords": ["erp", "typescript", "postgresql", "ledger", "row-level-security", "inventory", "metadata"],
   "license": "Apache-2.0",
@@ -87,7 +87,8 @@
     "pack:release": "node scripts/pack-release.mjs",
     "pack:host": "node scripts/pack-release.mjs --host",
     "pack:create": "node scripts/pack-create.mjs",
-    "check:create": "node --experimental-test-module-mocks --test src/test/launcher/check-create-macos.mjs src/test/launcher/check-create-mcp-prompt.mjs src/test/launcher/check-create-windows-postgres.mjs src/test/launcher/check-host-cleanup.mjs src/test/launcher/check-local-http.mjs src/test/launcher/check-pack-release.mjs src/test/launcher/check-release-draft.mjs src/test/launcher/check-install-versions.mjs && node src/test/launcher/check-create-typeser.mjs && npm run check:create-server",
+    "precheck:create": "npm run build:package-tools && npm run build:host",
+    "check:create": "node --test src/test/launcher/check-local-http.mjs && node --experimental-test-module-mocks --test src/test/launcher/check-create-macos.mjs src/test/launcher/check-create-mcp-prompt.mjs src/test/launcher/check-create-windows-postgres.mjs src/test/launcher/check-host-cleanup.mjs src/test/launcher/check-pack-release.mjs src/test/launcher/check-release-draft.mjs src/test/launcher/check-install-versions.mjs && node --test src/test/launcher/check-create-setup.mjs && npm run check:create-server && node src/test/launcher/check-create-typeser.mjs",
     "check:split-host": "node src/test/launcher/check-split-host.mjs",
     "check:create-server": "node src/test/launcher/check-create-server.mjs",
     "check:docs": "node scripts/check-public-docs.mjs",
@@ -110,12 +111,12 @@
     "check-source-layout": "node scripts/typeser.mjs tool check-source-layout"
   },
   "dependencies": {
-    "@babel/parser": "8.0.8",
-    "@fontsource/roboto": "5.3.0",
-    "@iconify-icons/bi": "^1.2.19",
-    "@iconify-icons/mdi": "^1.2.48",
-    "@iconify-icons/mdi-light": "^1.2.5",
-    "@iconify/react": "^6.0.3",
+    "@babel/parser": "8.1.7",
+    "@fontsource/roboto": "5.3.1",
+    "@iconify-icons/bi": "^2.0.1",
+    "@iconify-icons/mdi": "^2.0.0",
+    "@iconify-icons/mdi-light": "^2.0.1",
+    "@iconify/react": "^6.0.5",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "terser": "5.51.4"
@@ -146,12 +147,12 @@
     "@modelcontextprotocol/ext-apps": "2.0.3",
     "qrcode": "1.5.4",
     "@jridgewell/trace-mapping": "0.3.31",
-    "@types/node": "^26.6.5",
+    "@types/node": "^26.6.12",
     "@types/qrcode": "1.5.6",
-    "@types/react": "19.3.0",
+    "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "typescript": "^7.0.2",
     "unplugin-inline-const-enum": "^0.0.4",
-    "vite": "8.3.5"
+    "vite": "8.4.2"
   }
 }

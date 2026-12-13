@@ -42,7 +42,7 @@ export async function checkAppearanceBrowser({send,evaluate,frames,until,errors}
     const url = new URL("/sku-stock?token=1&row=00000000-0000-0000-0000-000000030d7b", origin).href
     await send("Page.navigate", {url})
     await wait('!!oat() && !!tea()')
-    for (const [title, valueEdge] of [["Stock", "right"], ["Minimum stock", "right"], ["Code", "right"], ["Unit of measure", "left"]]) {
+    for (const [title, valueEdge] of [["Stock", "right"], ["Minimum stock", "right"], ["Code", "right"], ["Unit", "left"]]) {
         assert.deepEqual(await read('window.ap.stockColumnEdges(oat(), ' + JSON.stringify(title) + ')'), ["left", valueEdge], title)
     }
     assert.deepEqual(await read('marked(oat()).map((v,i)=>v ? i : null).filter(v=>v!==null)'),[1])
@@ -86,8 +86,8 @@ export async function checkAppearanceBrowser({send,evaluate,frames,until,errors}
     await wait('get("tbody tr").some(row=>row.innerText.includes("North warehouse"))')
     await send("Page.navigate",{url:new URL("/minimum-stock-levels?token=1&new",origin).href})
     await wait('button("Post and close") && get("th").some(e=>e.innerText.trim()==="Minimum stock")')
-    assert.ok(await read('get("input").some(e=>e.value==="Minimum stock level")'), "New document uses its journal kind")
-    await wait('document.body.innerText.includes("Setting a minimum")')
+    assert.ok(await read('document.body.innerText.includes("Minimum stock level (Creation)")'), "New document opens its dedicated class")
+    await wait('document.body.innerText.includes("Minimum stock levels.")')
     assert.deepEqual(errors,[])
     console.log("PASS: minimum stock journal, strict threshold, column scope, typed condition, style selection, entire row, cancel, persistence and reset")
 }

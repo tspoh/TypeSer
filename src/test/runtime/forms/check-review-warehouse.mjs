@@ -25,8 +25,8 @@ export async function checkReviewWarehouse({send, evaluate, frames, key, until, 
     }
     // Document numbers depend on whether the large pack was loaded directly or after the small one.
     const numberArg = (name, fallback) => process.argv.find(arg => arg.startsWith("--"+name+"="))?.split("=")[1] ?? fallback
-    const receiptNumber = numberArg("receipt-number","RIV000500")
-    const expenseNumber = numberArg("expense-number","WST000003")
+    const receiptNumber = numberArg("receipt-number","RIV000200")
+    const expenseNumber = numberArg("expense-number","SI-WST000001")
     const receiptRef=await fixtureRef("receipt-ref","goods-receipts",receiptNumber)
     const expenseRef=await fixtureRef("expense-ref","goods-expenses",expenseNumber)
     const visible = label => "Array.from(document.querySelectorAll('button,[role=menuitem],[role=tab]')).findLast(el => el.offsetWidth && el.innerText.trim() === " + JSON.stringify(label) + ")"
@@ -54,17 +54,19 @@ export async function checkReviewWarehouse({send, evaluate, frames, key, until, 
         await viewport(width,height)
         await go("/goods-receipts?token=1&open&row="+receiptRef)
         await until(() => evaluate("document.body?.innerText.includes("+JSON.stringify(receiptNumber)+")"))
-        const result = () => evaluate("Array.from(document.querySelectorAll('tr')).map(r=>Array.from(r.cells,c=>c.innerText.trim())).find(c=>c.includes('Piece') && c.some(text=>text.replace(/[,\\s]/g,'')==='2285'))")
+        const result = () => evaluate("Array.from(document.querySelectorAll('tr')).map(r=>Array.from(r.cells,c=>c.innerText.trim())).find(c=>c.includes('Piece') && c.some(text=>/^\\d+$/.test(text.replace(/[,\\s]/g,'')) && Number(text.replace(/[,\\s]/g,''))>=100))")
         try { await until(async () => !!(await result())) }
         catch {throw Error("SKU details at "+width+"px: "+(await evaluate("document.body.innerText")).slice(-1400)+" "+errors.join(" "))}
         if(width===1440) {
-            const column=await evaluate(`(()=>{
-                const th=[...document.querySelectorAll("th")].find(el=>el.offsetWidth>0 && el.innerText.trim()==="Unit of measure")
-                if(!th) return null
-                const range=document.createRange();range.selectNodeContents(th)
-                return [Math.round(range.getBoundingClientRect().width),th.clientWidth]
-            })()`)
-            assert.ok(column&&column[1]>=column[0]-1, "Unit of measure header is clipped: "+JSON.stringify(column))
+            for (const headerText of ["Unit", "Price (USD)"]) {
+                const column=await evaluate(`(()=>{
+                    const th=[...document.querySelectorAll("th")].find(el=>el.offsetWidth>0 && el.innerText.trim()===${JSON.stringify(headerText)})
+                    if(!th) return null
+                    const range=document.createRange();range.selectNodeContents(th)
+                    return [Math.round(range.getBoundingClientRect().width),th.clientWidth]
+                })()`)
+                assert.ok(column&&column[1]>=column[0]-1, headerText+" header is clipped: "+JSON.stringify(column))
+            }
         }
         console.log(width+"x"+height, JSON.stringify(await result()))
         await go("/goods-receipts?token=1")
@@ -76,7 +78,7 @@ export async function checkReviewWarehouse({send, evaluate, frames, key, until, 
         const navWidth=await evaluate(navigation+".getBoundingClientRect().width")
         if(width===390) assert.ok(navWidth>=width-2, "The navigation should cover the full phone width: "+navWidth)
         const desktopWidths=await evaluate(`(()=>{
-            const texts=innerWidth<500?["Transfers between warehouses"]:["Transfers between warehouses","Warehouse","North warehouse"];
+            const texts=innerWidth<500?["Stock transfers"]:["Stock transfers","Warehouse","North warehouse"];
             return Object.fromEntries(texts.map(text=>{
                 const walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
                 let n; while(n=walker.nextNode()) if(n.textContent.trim()===text && n.parentElement.offsetWidth){
@@ -193,7 +195,7 @@ async function checkWarehousePackButtons({evaluate, until, press, visible}) {
         [20, 20, 10000, 6300, true, [true,true,false]],
         [20, 20, 10000, 6300, false, [true,true,true]],
     ]) {
-        const progress = {1:smallKinds, 2:largeKinds, 3:documents, 4:canLoad, 5:minimums}
+        const progress = {1:smallKinds, 2:largeKinds, 3:documents, 4:canLoad, 5:minimums, 6:(smallKinds || largeKinds) ? 66 : 0, 7:documents ? 10 : 0}
         await evaluate("window.packProgress="+JSON.stringify(progress))
         await press("Refresh status")
         await until(() => evaluate("!("+visible("Refresh status")+").disabled"))

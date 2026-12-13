@@ -9,7 +9,7 @@ export type UiIntentState$ = {
 
 /** A renderer registration is an occurrence, never a selector or an arbitrary DOM retry. */
 export type NativeUiGesture$ = Pick<MouseEvent, "button" | "ctrlKey" | "altKey" | "shiftKey" | "metaKey">
-export type NativeUiTarget$ = {form$?: RuntimeForm<any>, current_$(): boolean, activate_$(signal$: AbortSignal, gesture$?: NativeUiGesture$): Promise<boolean> | boolean}
+export type NativeUiTarget$ = {form$?: RuntimeForm<any>, close_form$?: boolean, current_$(): boolean, activate_$(signal$: AbortSignal, gesture$?: NativeUiGesture$): Promise<boolean> | boolean}
 type RegisteredElement$ = HTMLElement & {r1_native_target_$?: NativeUiTarget$}
 export function registerNativeUiTarget$(element$: HTMLElement, target$: NativeUiTarget$) {
     const registered$ = element$ as RegisteredElement$
@@ -34,7 +34,7 @@ export function withNativeUiOwnership$<T>(form$: RuntimeForm<any>, element$: HTM
 
 /** Synchronous admission leaves native event/default semantics intact. Only pending
  * admission needs a continuation, supplied by the concrete renderer/consumer. */
-export function prepareUiIntent$(form$: RuntimeForm<any>, current$: () => boolean, element$?: HTMLElement, signal$?: AbortSignal): boolean | Promise<boolean> {
+export function prepareUiIntent$(form$: RuntimeForm<any>, current$: () => boolean, element$?: HTMLElement, signal$?: AbortSignal, closeForm$ = false): boolean | Promise<boolean> {
     const state$ = uiIntentState$(form$), intent$ = {}
     state$.pending$ = intent$
     const alive$ = () => state$.pending$ === intent$ && !signal$?.aborted && current$() &&
@@ -51,6 +51,8 @@ export function prepareUiIntent$(form$: RuntimeForm<any>, current$: () => boolea
         const item$ = candidate$.layout_states_$.active_item$
         if (!item$ || element$ && item$.contains_element_$?.(element$)) continue
         candidates$.push({form$: candidate$, item$})
+        // Only the owner's explicit Close may defer its unselected reference to the discard question.
+        if (closeForm$ && candidate$ === form$ && item$.choice_draft_$?.()) continue
         let result$: boolean | Promise<boolean> | undefined
         try {result$ = item$.try_deactivate_$?.()}
         catch (error$) {console.log("UI departure failed", error$); return false}
@@ -72,8 +74,8 @@ export function prepareUiIntent$(form$: RuntimeForm<any>, current$: () => boolea
         void result$.then(value$ => {signal$.removeEventListener("abort", abort$); resolve$(!signal$.aborted && value$)})
     })
 }
-export async function runUiIntent$(form$: RuntimeForm<any>, current$: () => boolean, action$: () => boolean | Promise<boolean>, signal$?: AbortSignal, element$?: HTMLElement): Promise<boolean> {
-    const admission$ = prepareUiIntent$(form$, current$, element$, signal$), state$ = uiIntentState$(form$), intent$ = state$.pending$
+export async function runUiIntent$(form$: RuntimeForm<any>, current$: () => boolean, action$: () => boolean | Promise<boolean>, signal$?: AbortSignal, element$?: HTMLElement, closeForm$ = false): Promise<boolean> {
+    const admission$ = prepareUiIntent$(form$, current$, element$, signal$, closeForm$), state$ = uiIntentState$(form$), intent$ = state$.pending$
     const permitted$ = admission$ instanceof Promise ? await admission$ : admission$
     if (!permitted$ || state$.pending$ !== intent$ || signal$?.aborted || !current$() || !gAllOpenForms.has(form$) || form$.lifetime_signal_$.aborted || form$.layout_states_$.blocked$) return false
     // The command may legitimately close its own form after this dispatch boundary.

@@ -14,6 +14,8 @@ DECLARE
     item demo_sku;
     warehouse demo_warehouse;
     previous_warehouse demo_warehouse;
+    cp demo_counterparty;
+    previous_cp demo_counterparty;
     unrestricted boolean;
     writable uuid[];
     root_parent boolean;
@@ -58,6 +60,13 @@ BEGIN
             OR NOT EXISTS (SELECT FROM demo_sku_kind WHERE ref$ = item.kind$)) THEN
             CALL a_log_error(result.msg, result.failed, 'Choose an item kind and a unit of measure.'); RETURN;
         END IF;
+        IF NOT item.is_group$ AND (coalesce(item.purchase_price$, 0) < 0 OR coalesce(item.sales_price$, 0) < 0) THEN
+            CALL a_log_error(result.msg, result.failed, 'Default purchase and sales prices cannot be negative.'); RETURN;
+        END IF;
+        IF NOT item.is_group$ AND (item.purchase_price$ IS NULL OR item.sales_price$ IS NULL) THEN
+            EXECUTE format('UPDATE %s SET purchase_price$ = $1, sales_price$ = $2', write_ctx.candidate_data_rel)
+                USING coalesce(item.purchase_price$, 0), coalesce(item.sales_price$, 0);
+        END IF;
     ELSIF target = 'demo_warehouse' THEN
         warehouse := a_write_temp_row(write_ctx.candidate_data_rel, NULL::demo_warehouse);
         SELECT demo_can_manage_stock_access(ctx) OR EXISTS (
@@ -94,6 +103,48 @@ BEGIN
         )) THEN
             CALL a_log_error(result.msg, result.failed, 'Enter a unique warehouse prefix of 1 to 12 letters or digits.'); RETURN;
         END IF;
+    ELSIF target = 'demo_counterparty' THEN
+        cp := a_write_temp_row(write_ctx.candidate_data_rel, NULL::demo_counterparty);
+        IF NOT cp.is_supplier$ AND NOT cp.is_customer$ THEN
+            CALL a_log_error(result.msg, result.failed, 'Mark the counterparty as a supplier, a customer, or both.'); RETURN;
+        END IF;
+        SELECT demo_can_manage_stock_access(ctx) OR EXISTS (
+            SELECT FROM demo_stock_access g WHERE g.catalogs$ AND g.all_warehouses$
+                AND ((NOT g.group$ AND g.account$ = ctx.current_user_ref) OR (g.group$ AND ctx.current_user_ref = ANY(g.members$)))
+        ) INTO unrestricted;
+        IF NOT unrestricted THEN
+            writable := demo_granted_warehouse_nodes(ctx.current_user_ref, false);
+            IF write_ctx.operation = 'update' THEN
+                previous_cp := a_write_temp_row(write_ctx.old_data_rel, NULL::demo_counterparty);
+                IF previous_cp.public$ OR cp.public$
+                   OR (previous_cp.scope_warehouse$ = ANY(writable)) IS NOT TRUE THEN
+                    CALL a_log_error(result.msg, result.failed, 'This counterparty or its public visibility cannot be changed.'); RETURN;
+                END IF;
+            ELSIF cp.public$ THEN
+                CALL a_log_error(result.msg, result.failed, 'Creating a public counterparty requires access to all warehouses.'); RETURN;
+            END IF;
+            IF (cp.scope_warehouse$ = ANY(writable)) IS NOT TRUE THEN
+                CALL a_log_error(result.msg, result.failed, 'Choose a warehouse within your catalog write scope.'); RETURN;
+            END IF;
+        END IF;
+        IF cp.scope_warehouse$ IS NULL THEN
+            SELECT (repeat('0', 28) || right(id, 4))::uuid INTO STRICT cp.scope_warehouse$ FROM a_type_map WHERE type_name = 'demo_warehouse' AND t_typ = 't';
+            EXECUTE format('UPDATE %s SET scope_warehouse$ = $1', write_ctx.candidate_data_rel) USING cp.scope_warehouse$;
+        END IF;
+        IF btrim(coalesce(cp.code$, '')) = '' THEN
+            cp.code$ := a_next_object_code(write_ctx.type_id, write_ctx.candidate_data_rel,
+                CASE WHEN cp.is_supplier$ AND NOT cp.is_customer$ THEN 'SUP-' WHEN cp.is_customer$ AND NOT cp.is_supplier$ THEN 'CUS-' ELSE 'CP-' END, 3);
+            EXECUTE format('UPDATE %s SET code$ = $1', write_ctx.candidate_data_rel) USING cp.code$;
+        END IF;
+    ELSIF target = 'demo_expense_category' THEN
+        DECLARE exp_code text;
+        BEGIN
+            EXECUTE format('SELECT code$ FROM %s', write_ctx.candidate_data_rel) INTO STRICT exp_code;
+            IF btrim(coalesce(exp_code, '')) = '' THEN
+                exp_code := a_next_object_code(write_ctx.type_id, write_ctx.candidate_data_rel, 'EXP-', 2);
+                EXECUTE format('UPDATE %s SET code$ = $1', write_ctx.candidate_data_rel) USING exp_code;
+            END IF;
+        END;
     ELSIF target = 'demo_sku_kind_property' THEN
         assignment := a_write_temp_row(write_ctx.candidate_data_rel, NULL::demo_sku_kind_property);
         IF NOT EXISTS (SELECT FROM demo_sku_kind WHERE ref$ = assignment.owner$)

@@ -22,19 +22,19 @@ export class demo_feat_grouping extends md_form {
 // custom code here:
 function FormJSX(form$: FForm<Form>) {
     const {Form$} = form$
-    const view$ = recordView$(demo_sku)
+    const view$ = recordView$(demo_sku, {field$: demo_sku.fields_$.is_group$, value$: false})
     return <Form$>{featureGuide$(form$, {
             source$: "shared-ui/feature-list.tsx",
             proves$: "Answer an inventory question by grouping, filtering and formatting the same live SKU list.",
             steps$: [
-                "Choose **Group by → Item kind** and expand a group.",
+                "Choose **Group by → Item kind** and expand **Ingredient** to find Rolled oats.",
                 "In **Configure list**, add a unit filter or an appearance rule and finish editing.",
             ],
             excerpt$: "grouping",
             contract$: "The dynamic list queries PostgreSQL with the active settings, and the database applies the caller's row policies.",
         })}{featureList$(form$, view$,
         "Choose Group by → Item kind. Expand Ingredient to see its SKUs, then filter by unit of measure and sort by Item name.",
-        "Open Configure list to add a second grouping level or apply a configured style to the SKU code. Remove the filter to compare the full catalog.")}
+        "Open Configure list to add a second grouping level or apply a configured style to the SKU code. Remove your filter to compare all items.", false, "grouping-items", 0)}
 
     </Form$>
 }

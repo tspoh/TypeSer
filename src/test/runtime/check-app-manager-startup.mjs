@@ -28,7 +28,10 @@ async function main() {
     const report={status:'RUNNING',baselineExpectedMissing:baseline,fixtureRoot:fixture,nodeVersion:process.version,cases:[],liveOperations:0,
         boundary:'Actual current app_manager and unchanged RuntimeForm modules and actual metadata/form wrappers. Isolated DOM/history/media/storage/rAF adapters; no React DOM mount, HTTP, SQL, services, row controller/business application or provider auth.'};
     async function write(name,bytes){assert.ok(!name.split(/[\\/]/).some(x=>x==='..'||x.startsWith('.')));const file=path.join(fixture,name);assert.equal(await fs.realpath(path.dirname(file)),path.dirname(file));await fs.writeFile(file,bytes,{flag:'wx'});return file;}
-    function host(initial) {
+    function host(initial, compact=false) {
+        const mediaListeners=new Set();
+        const navigationMedia={matches:compact,addEventListener(_,fn){mediaListeners.add(fn);},removeEventListener(_,fn){mediaListeners.delete(fn);},
+            resize(matches){this.matches=matches;for(const fn of mediaListeners)fn();}};
         const errors=[],history=[],document={nodeType:9,addEventListener(){},removeEventListener(){}};
         function element(tag='div'){return {nodeType:1,tagName:tag.toUpperCase(),nodeName:tag.toUpperCase(),ownerDocument:document,
             style:{setProperty(){},removeProperty(){}},setAttribute(){},removeAttribute(){},addEventListener(){},removeEventListener(){},appendChild(){},removeChild(){},
@@ -36,7 +39,7 @@ async function main() {
         const rootElement=element();document.body=element('body');document.documentElement=element('html');document.createElement=element;document.getElementById=id=>{assert.equal(id,'root');return rootElement;};
         const window={document,setInterval(){return 1;},clearInterval(){},location:new URL(initial,'http://startup-fixture.invalid'),addEventListener(){},removeEventListener(){},open(){throw new Error('Navigation popup forbidden');},
             close(){},getComputedStyle(){return {};},innerWidth:1024,innerHeight:768,scrollY:0,scrollTo(){},navigator:{userAgent:'actual-manager-host-adapter'},
-            matchMedia(){return {matches:false,addEventListener(){},removeEventListener(){}};}};
+            matchMedia(query){return query==='(max-width: 48rem)'?navigationMedia:{matches:false,addEventListener(){},removeEventListener(){}};}};
         window.history={state:null,pushState(state,_,url){this.state=state;history.push({kind:'push',url:String(url),state});if(url!=null)window.location=new URL(url,window.location.href);},
             replaceState(state,_,url){this.state=state;history.push({kind:'replace',url:String(url),state});if(url!=null)window.location=new URL(url,window.location.href);},go(){throw new Error('History traversal outside startup scope');}};
         const frame=callback=>{queueMicrotask(()=>callback(performance.now()));return 1;};window.requestAnimationFrame=frame;document.defaultView=window;
@@ -63,6 +66,8 @@ async function main() {
         const entry=await write('neutral-startup-fixture.tsx',String.raw`import {isValidElement,type ReactNode} from 'react';
 import {app_manager} from 'src/platform/runtime/app-manager';
 import type {AppManagerParameters, app_manager$nav_tree} from 'src/platform/runtime/app-manager';
+import {withRequestedUser$} from 'src/platform/auth/requested-user';
+import {Link$,type LinkProps} from 'src/platform/ui/common/Link';
 import {TreeTableState} from 'src/platform/ui/tree/tree';
 import {RuntimeForm} from 'src/platform/ui/form/runtime-form';
 import {RuntimeRenderError} from 'src/platform/ui/form/RuntimeRenderError';
@@ -70,10 +75,10 @@ import {gAllOpenForms} from 'src/platform/runtime/globals';
 import {initMetadata} from 'src/platform/metadata/metadata-init';
 import {md_form,md_metadata} from 'src/platform/metadata/metadata';
 import type {MdModelClassSpec,SpecStatic,SpecStaticValues} from 'src/platform/types/types';
-import type {FForm} from 'src/platform/ui/contracts/types-ui';
+import type {FForm,RuntimeTreeCell} from 'src/platform/ui/contracts/types-ui';
 import type {Sys_ui_form_parameters} from 'src/platform/ui/model/ui-forms';
 import {ui_enum_form_view_mode} from 'src/platform/ui/model/ui-enums';
-type Options$={primary:boolean;hook:'present'|'absent'|'missing-marker';namedHome:boolean;requestedUser:string;reuse:boolean;navigationSearch?:boolean;homeCount?:0|2};
+type Options$={primary:boolean;hook:'present'|'absent'|'missing-marker';namedHome:boolean;requestedUser:string;reuse:boolean;navigationSearch?:boolean;homeCount?:0|2;menu?:boolean;panel?:boolean};
 type Marker$={readonly identity$:object;readonly ordinal$:number;readonly destination$:'home'|'other'};
 type Opening$=Sys_ui_form_parameters&{marker$:Marker$};
 export async function run$(options$:Options$){
@@ -125,10 +130,12 @@ export async function run$(options$:Options$){
     };
     const parameters$:AppManagerParameters={
         application_context$:{init$:{configuration_schema:'startup_fixture',site_ref:'fixture-site',real_user_ref:'fixture-real-user',requested_user$:options$.requestedUser,
+            ...(options$.menu?{capabilities:{epoch:'fixture',types:{7102:1,7103:1},commands:{},system:0}}:{}),
             configuration_version:{pg_version:'1',deploy_version:'1',ready:true,enforced:true},email:'fixture@localhost',name:'Fixture',picture:'',real_email:'fixture@localhost',real_name:'Fixture',
             impersonated:false,debug_auth_allowed:false,source_authoring_allowed:false,application_sites:[]},
             authenticate_$(){throw new Error('Authentication forbidden in standalone startup check');},request_$(){throw new Error('HTTP forbidden in standalone startup check');}},
         classes$:[StartupConfiguration$],replace_primary_page$:options$.primary,
+        ...(options$.menu&&options$.primary?{navigation_query_keys$:['pace']}:{}),
         ...(options$.navigationSearch===undefined?{}:{navigation_search$:options$.navigationSearch}),
         ...(options$.hook==='absent'?{}:{route_parameters_$:hook$}),
     };
@@ -162,8 +169,58 @@ export async function run$(options$:Options$){
         const startup$={trace:trace$.slice(),children:await Promise.all(children$.map(facts$)),homeConstructors:constructed$.filter(x=>x.form_class_$===StartupHome$).length,otherConstructors:constructed$.filter(x=>x.form_class_$===StartupOther$).length,
             callbackCount:returned$.length,managerFailure:managerFailure$,managerInitializationFailed:managerFailure$!==null,
             url:window.location.href,historyState:window.history.state,actualManager:manager$.form_class_$===app_manager,
+            preference:manager$.nav_tree_open$,visible:manager$.nav_tree_visible$,
             navigationSearchField:!!manager$.items$.NavigationSearch$,navigationSearchProvider:typeof navigation$.row_search_text$==='function',
             navigationReadOnly:navigation$.read_only$,navigationRowActions:navigation$.row_actions_enabled_$};
+        if(options$.panel){
+            const media$=window.matchMedia('(max-width: 48rem)') as MediaQueryList & {resize(compact:boolean):void};
+            const states$:Array<[boolean|null,boolean]>=[];
+            const record$=()=>states$.push([manager$.nav_tree_open$,manager$.nav_tree_visible$]);
+            const go$=async (path$:string)=>{
+                if(!await manager$.navigate_$!(path$))throw new Error('Navigation failed '+path$);
+                await settle$();
+                record$();
+            };
+            record$();
+            await go$('/other');
+            await go$('/home');
+            await go$('/other');
+            manager$.toggle_navigation_$();record$();
+            await go$('/home');
+            await go$('/other');
+            manager$.open_navigation_if_docked_$();record$();
+            manager$.toggle_navigation_$();record$();
+            await go$('/home');
+            media$.resize(true);record$();
+            manager$.toggle_navigation_$();record$();
+            manager$.toggle_navigation_$();record$();
+            media$.resize(false);record$();
+            await go$('/other');
+            return states$;
+        }
+        if(options$.menu){
+            const row$=[...manager$.nav_tree$.iterate(true)].find(item$=>item$.link$==='/home');
+            if(!row$)throw new Error('Missing Home navigation row');
+            const cell$:RuntimeTreeCell<app_manager$nav_tree>=manager$.items$.NavigationColumn$.custom_table_cell$;
+            const link$=cell$((...values$)=>values$,row$);
+            if(!isValidElement<LinkProps>(link$)||link$.type!==Link$||link$.props.inherit_query$!==false||!link$.props.onNavigate$)
+                throw new Error('Menu links must use the router without inheriting the current query');
+            const href$=withRequestedUser$(link$.props.to$);
+            if(options$.primary){
+                // A setting can change while the same menu cell remains mounted.
+                const updated$=new URL(window.location.href);
+                updated$.searchParams.set('pace','0');
+                window.history.replaceState(window.history.state,'',updated$);
+            }
+            const before$=trace$.length;
+            if(window.matchMedia('(max-width: 48rem)').matches)manager$.toggle_navigation_$();
+            const menuVisible$=manager$.nav_tree_visible$;
+            await link$.props.onNavigate$(href$);
+            await settle$();
+            return {startup:startup$,href:href$,url:window.location.href,events:trace$.slice(before$),
+                menuVisible:menuVisible$,visible:manager$.nav_tree_visible$,preference:manager$.nav_tree_open$,
+                allowed:manager$.capabilities$?.allows$({type$:StartupHome$.code$})};
+        }
         let reuse$:object|null=null;
         if(options$.reuse&&firstHome$){
             const other$=children$.find(child$=>child$.form_class_$===StartupOther$);
@@ -226,6 +283,8 @@ export async function run$(options$:Options$){
             assert.equal(start.navigationSearchProvider,scenario.navigationSearch!==false,'Navigation caption search follows the field setting');
             assert.equal(start.navigationReadOnly,true,'Navigation rows are read-only');
             assert.equal(start.navigationRowActions,false,'Navigation does not display a row toolbar');
+            assert.equal(start.preference,null,'Startup has no manual panel preference');
+            assert.equal(start.visible,!!scenario.other,'Only Home starts with the docked panel hidden');
             const needsHome=!scenario.primary||!scenario.other;
             assert.equal(homeJsx.length,needsHome?1:0);assert.equal(otherJsx.length,scenario.other?1:0);assert.equal(start.children.length,scenario.other&&!scenario.primary?2:1);
             const expectedMissing=negative||baseline&&!scenario.primary;
@@ -246,6 +305,41 @@ export async function run$(options$:Options$){
             if(result.reuse){assert.equal(result.reuse.sameInstance,true);assert.equal(result.reuse.sameOriginalParametersMarker,true);assert.equal(result.reuse.homeConstructors,1);}
             assert.equal(world.errors.length,expectedMissing&&needsHome?1:0,'Only the intended required-marker rejection may be logged');
             report.cases.push({scenario,result,history:world.history,errors:world.errors,status:expectedMissing?'EXPECTED_REQUIRED_MARKER_FAILURE':'PASS'});
+        }
+        for(const primary of [false,true]){
+            const panelWorld=host('/home');
+            vm.runInContext(code,panelWorld.sandbox,{timeout:20000});
+            const states=await panelWorld.sandbox.AppManagerStartupCheck.run$({primary,hook:'present',namedHome:true,requestedUser:'',reuse:false,panel:true});
+            assert.deepEqual(JSON.parse(JSON.stringify(states)),[
+                [null,false],[null,true],[null,false],[null,true], // Follow the active workspace.
+                [false,false],[false,false],[false,false],[false,false], // Manual hide also survives a tour request.
+                [true,true],[true,true], // Manual show includes Home.
+                [true,false],[true,true],[true,false],[true,true],[true,true], // Compact mode leaves the preference intact.
+            ]);
+            assert.deepEqual(panelWorld.errors,[]);
+            report.cases.push({scenario:{name:primary?'primary-panel':'retained-panel'},states,status:'PASS'});
+        }
+        for(const primary of [false,true])for(const compact of [false,true]){
+            const origin='http://startup-fixture.invalid';
+            const world=host(primary?'/other?token=1&new&by_user=reader@localhost&tab=2&pace=750&filter=old#section':'/other?token=1&new',compact);
+            vm.runInContext(code,world.sandbox,{timeout:20000});
+            const result=await world.sandbox.AppManagerStartupCheck.run$({primary,hook:'present',namedHome:true,
+                requestedUser:primary?'reader@localhost':'',reuse:false,menu:true});
+            assert.equal(result.startup.children.find(child=>child.kind==='other').pendingParameters.new,true,'Direct link still requests creation');
+            assert.equal(result.href,primary?'/home?by_user=reader@localhost':'/home');
+            const expected=new URL(result.href,origin);
+            if(primary)expected.searchParams.set('pace','0');
+            const calls=result.events.filter(event=>event.event==='callback');
+            assert.equal(calls.length,1);
+            assert.equal(calls[0].url,expected.href,'Menu activation uses only the destination and opted-in settings');
+            assert.equal(result.url,expected.href,'History must not merge in the source query again');
+            assert.equal(result.allowed,true,'Removing a login token from the URL must not invalidate the session');
+            assert.equal(result.startup.visible,!compact);
+            assert.equal(result.menuVisible,true);
+            assert.equal(result.visible,false,'Home hides the automatic panel and a menu selection closes the compact overlay');
+            assert.equal(result.preference,null);
+            assert.deepEqual(world.errors,[]);
+            report.cases.push({scenario:{name:(primary?'primary-menu':'retained-menu')+(compact?'-compact':'')},result,history:world.history,status:'PASS'});
         }
         report.status=baseline?'BASELINE_P007_REPRODUCED_WITH_ACTUAL_MANAGER':'PASS';report.assertionBoundary='Exact stateful callback/constructor trace, callback URL, raw eager vs later row parameters, constructor marker identity, actual failure view/initialization and same-instance reuse. Primary-page traces available for exact before/after comparison.';
     }catch(error){report.status='FAIL';report.error={name:error.name,message:error.message,stack:error.stack};throw error;}

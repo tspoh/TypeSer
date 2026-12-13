@@ -165,7 +165,8 @@ BEGIN
     ASSERT t.final_keys=jsonb_build_array(jsonb_build_object('-14',a,'-12',98),jsonb_build_object('-14',a,'-12',99));
     PERFORM pg_temp.probe('empty');
     ASSERT pg_temp.save_set('rrw_stock','replace',a,jsonb_build_array(first_row))='[]';
-    ASSERT NOT EXISTS (SELECT FROM rrw_stock$balance WHERE warehouse$ IN ('grouped','initial','generated'));
+    ASSERT (SELECT count(*)=3 AND bool_and(quantity$=0) FROM rrw_stock$balance
+            WHERE warehouse$ IN ('grouped','initial','generated'));
     PERFORM pg_temp.probe('add');
     ASSERT jsonb_array_length(pg_temp.save_set('rrw_stock','replace',a,'[]'))=1;
     ASSERT jsonb_array_length(pg_temp.save_set('rrw_stock','append',b,'[]'))=1;
@@ -313,7 +314,7 @@ BEGIN
     FOREACH reg IN ARRAY expected LOOP
         ASSERT pg_temp.save_set(reg,'read',doc.ref$,'[]')='[]';
     END LOOP;
-    ASSERT NOT EXISTS (SELECT FROM rrw_stock$balance WHERE warehouse$='deletion') AND
+    ASSERT (SELECT quantity$=0 FROM rrw_stock$balance WHERE warehouse$='deletion') AND
         NOT EXISTS (SELECT FROM rrw_turnover$turnover WHERE warehouse$='deletion') AND
         NOT EXISTS (SELECT FROM rrw_daily$slice_first WHERE warehouse$='deletion') AND
         NOT EXISTS (SELECT FROM rrw_position$slice_last WHERE warehouse$='deletion');

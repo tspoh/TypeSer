@@ -2,7 +2,7 @@ import {attr_scalar, attr_table, md_form, sys_bool, sys_include_in_interface, sy
 import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "src/platform/types/types";
 import type {FForm, Sys_ui_event} from "src/platform/ui/contracts/types-ui";
 import type {Ref} from "src/platform/runtime/impl-ref";
-import {app_site, demo_feat_release, demo_feat_workstream, demo_stock_document, demo_subsystems} from "../md";
+import {app_site, demo_feat_release, demo_feat_workstream, demo_purchase_receipt, demo_request, demo_subsystems} from "../md";
 import {Decoration} from "src/platform/ui/field/decoration/Decoration";
 import {sys_ui_f_button, sys_ui_f_field_check_box, sys_ui_f_field_input, sys_ui_f_field_label, sys_ui_f_group_command_bar, sys_ui_f_group_page, sys_ui_f_group_pages, sys_ui_f_group_popup, sys_ui_f_group_usual, sys_ui_f_table_view, sys_ui_form_command, sys_ui_picture} from "src/platform/ui/model/ui-items";
 import {sys_ui_f_dynamic_view} from "src/platform/query/dynamic-view-ui";
@@ -19,6 +19,8 @@ import alert from "@iconify-icons/mdi/alert-octagon-outline"
 import checklist from "@iconify-icons/mdi/clipboard-check-outline"
 import restore from "@iconify-icons/mdi/restore"
 import styles from "../shared-ui/feature-list.module.css"
+
+import {canCreateInSession$} from "../shared-ui/commerce-format";
 
 // auto code here:
 /*<<MD*/
@@ -66,7 +68,9 @@ function FormJSX(form$: FForm<Form>) {
             <MenusTab$ title$="Menus">{MenusPage$(form$)}</MenusTab$>
             <WindowsTab$ title$="Windows & commands">{WindowPage$(form$)}</WindowsTab$>
         </ShowcasePages$>
-        <Playback$ markdown$ title$="For a guided sequence across real form controls, open [Requests](/requests), create a request and choose **Fill example**. You can repeat the sequence while the request is still a draft."/>
+        <Playback$ markdown$ title$={canCreateInSession$(form$, demo_request)
+            ? "Open [Requests](/requests), create a request and choose **Fill example**. Repeat the sequence while the request is a draft."
+            : "Change **Handoff note** in **Subscriptions** and press Tab. Choose **Edit and preview → Open preview** to read the same note. [Run Warehouse locally](https://github.com/tspoh/TypeSer/blob/main/docs/getting-started.md) to try creating a request."}/>
     </Form$>
 }
 
@@ -222,17 +226,17 @@ function MenusPage$(form$: FForm<Form>) {
 function WindowPage$(form$: FForm<Form>) {
     const {createMaterializedItems_$} = form$
     const {WindowGuide$} = createMaterializedItems_$(Decoration)
-    const {Documents$} = createMaterializedItems_$(sys_ui_f_dynamic_view<RecordView$<typeof demo_stock_document>>)
+    const {Documents$} = createMaterializedItems_$(sys_ui_f_dynamic_view<RecordView$<typeof demo_purchase_receipt>>)
     const {Tools$} = createMaterializedItems_$(sys_ui_f_group_command_bar)
     const {OpenDocument$} = createMaterializedItems_$(sys_ui_f_button)
     return <>
         <WindowGuide$ title$="Select a document and open its floating form with Ctrl+F8. Maximize it, then restore it. Print runs the registered warehouse document command. Go to → Attachments opens files belonging to this document."/>
-        <Documents$ data_path$={recordView$(demo_stock_document)} read_only$ height_in_table_rows$={6} horizontal_stretch$>
+        <Documents$ data_path$={recordView$(demo_purchase_receipt)} read_only$ height_in_table_rows$={6} horizontal_stretch$>
             <Tools$ command_source$={Documents$} auto_fill$>
                 <OpenDocument$ current_source$={Documents$.path$.current_data$} command$={sys_ui_form_command.adjust_value$({
                     title$: "Open floating document", shortcut$: {ctrl$: true, key$: "F8"}, action$: async () => {
                         const key$ = Documents$.current_key_$()
-                        if (typeof key$ === "string") await openReferenceObject$(form$, demo_stock_document.getRef$(key$))
+                        if (typeof key$ === "string") await openReferenceObject$(form$, demo_purchase_receipt.getRef$(key$))
                     },
                 })}/>
             </Tools$>

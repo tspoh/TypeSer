@@ -4,12 +4,24 @@ import {stripTypeScriptTypes} from "node:module"
 import {parse} from "@babel/parser"
 
 const source = await readFile(new URL("../../../platform/runtime/live-capabilities.ts",import.meta.url),"utf8")
-const {LiveCapabilities$, TypeCapability, permittedCommands$, allowsAction$, requireAction$} =
+const {LiveCapabilities$, TypeCapability, typeAllows$, SystemCapability, permittedCommands$, allowsAction$, requireAction$} =
     await import("data:text/javascript;base64," + Buffer.from(stripTypeScriptTypes(source,{mode: "transform"})).toString("base64"))
 
 let identity = "warehouse-user"
 const pending = []
 const snapshot = (epoch, mask) => ({epoch,types: {42: mask}, commands: {91: mask === 1 ? 0 : 1}, system: 4})
+for (const [system, canRebuild, canDelete] of [[15,true,true],[13,true,false],[7,false,true],[5,false,false],[31,false,false]]) {
+    const access = new LiveCapabilities$({...snapshot("admin",1),system},() => identity,async () => undefined)
+    assert.equal(access.allows$({system$:SystemCapability.recalculateTotals}),canRebuild)
+    assert.equal(access.allows$({system$:SystemCapability.deleteMarked}),canDelete)
+    access.dispose$()
+}
+for (const [extra, valid, totals] of [[8,true,true],[16,true,false],[24,true,true],[7,false,false],[-8,false,false],[8.5,false,false],[2147483648,false,false]]) {
+    const access = new LiveCapabilities$({...snapshot("extended",3),system:7,system_ext:extra},() => identity,async () => undefined)
+    assert.equal(access.allows$({system$:SystemCapability.recalculateTotals}),totals)
+    assert.equal(access.allows$({system$:SystemCapability.allFunctions,type$:42,command$:91}),valid)
+    access.dispose$()
+}
 const store = new LiveCapabilities$(snapshot("initial",1),() => identity,
     epoch => new Promise(resolve => pending.push({epoch, resolve})))
 const form = {layout_states_$: {manager$: {capabilities$: store}}}
@@ -73,6 +85,103 @@ assert.equal(store.allows$({system$:4}),false)
 store.dispose$()
 assert.equal(pending.length,0)
 
+// Exercise the actual manager subscriptions and builder against a frozen form and a bound tree.
+{
+    const manager = await readFile(new URL("../../../platform/runtime/app-manager.tsx", import.meta.url), "utf8")
+    const part = (first, last) => {
+        const from = manager.indexOf(first), to = manager.indexOf(last, from)
+        assert.ok(from >= 0 && to > from, first)
+        return manager.slice(from,to)
+    }
+    const setup = part("function navigationCommands$(", "function NavigationToggle$(") +
+        part("const commands$ = configurationCommands$(configuration$)", "const refreshAccess$ =")
+    class Persistent {}
+    class Catalog extends Persistent {}
+    class Example extends Catalog {static code$ = 42; static navigation_text$ = "Details"}
+    const rights = (epoch, mask, command) => ({epoch, types:{42:mask}, commands:{91:command}, system:0})
+    let next = rights("1",3,1), visible = true, fail = false, builds = 0, calls = 0
+    const access = new LiveCapabilities$(next, () => "user", async () => next)
+    const tree = []
+    tree.addLast = fields => {
+        const row = {...fields, children:{iterate:()=>[]}, delete:()=>tree.splice(tree.indexOf(row),1)}
+        tree.push(row)
+        return row
+    }
+    const labels = () => tree.map(row => row.presentation$)
+    const observer = () => ({
+        invalidated:0, refreshed:0,
+        invalidate_form_items_$(){this.invalidated++},
+        refresh_object_capabilities_$(){this.refreshed++},
+    })
+    const open = observer(), owner = observer()
+    const managerForm = {
+        layout_states_$:{manager$:{capabilities$:access}}, nav_tree$:tree, items$:{NavigationTree_$:{}},
+        invalidate_form_items_$:()=>owner.invalidate_form_items_$(), refresh_object_capabilities_$:()=>owner.refresh_object_capabilities_$(),
+    }
+    const deps = {
+        form:managerForm, access$:access, configuration$:{children:{Example}}, configurationClasses$:[Example],
+        configurationCommands$:()=>{builds++;return [{code$:91,visible_for$:()=>visible}]},
+        homeForm$:{description$:"Home",icon$:1}, typeAllows$, TypeCapability, managedForms:()=>[open],
+        commandCategory$:()=>1, sys_command_group_category:{navigation$:1}, commandGroup$:()=>undefined,
+        serviceCommand$:()=>false, commandTitle$:()=>"Command", commandRequirement$:cmd=>({command$:cmd.code$}),
+        formCommandContext$:form$=>({form$}), md_command:class {}, md_subsystem:class {}, md_form:class {},
+        md_catalog:Catalog, md_document:class {}, md_characteristic_type_plan:class {}, md_persistent:Persistent,
+        isSubtype$:(type,base)=>type.prototype instanceof base, isRegisterClass$:()=>false, isEmptySubsystem$:sub=>!sub,
+        includeInNavigation$:()=>true, listPresentation$:type=>type.name,
+        routeForClass$:type=>{
+            if (fail && type === Example) throw new Error("Failed after Home and Command")
+            return type === Example ? "/example" : "/home"
+        },
+    }
+    new Function(...Object.keys(deps), '"use strict";'+stripTypeScriptTypes(setup,{mode:"transform"}))(...Object.values(deps))
+    Object.freeze(managerForm)
+    const stable = managerForm.configuration_commands_$
+    assert.equal(stable[0].code$,91)
+    access.subscribe$(()=>calls++)
+    const apply = async (update,expected) => {
+        next = update
+        await access.refresh$()
+        assert.deepEqual(labels(),expected)
+        assert.equal(managerForm.configuration_commands_$,stable)
+        assert.equal(builds,1)
+    }
+    const all = ["Home","Command","Example"]
+    const original = tree[0]
+    await apply(rights("2",1,1),all)
+    assert.equal(tree[0],original,"edit-only changes do not rebuild the menu")
+    await apply(rights("3",0,1),["Home","Command"])
+    assert.equal(managerForm.items$.NavigationTree_$.fixed_row_height$,28)
+    await apply(rights("4",0,0),["Home"])
+    await apply(rights("5",1,0),["Home","Example"])
+    assert.equal(managerForm.items$.NavigationTree_$.fixed_row_height$,42)
+    await apply(rights("6",1,1),all)
+    visible = false
+    await apply(rights("7",1,1),["Home","Example"])
+    visible = true
+    await apply(rights("8",0,1),["Home","Command"])
+    const old = [...tree], errors = [], report = console.error
+    try {
+        console.error = (message,error)=>errors.push(error)
+        fail = true
+        await apply(rights("9",1,1),["Home","Command"])
+    } finally {
+        fail = false
+        console.error = report
+    }
+    assert.equal(errors.length,1)
+    assert.match(errors[0].message,/Failed after Home/)
+    assert.ok(old.every((row,index)=>row === tree[index]),"rollback retains the user's original rows")
+    assert.equal(access.allows$({type$:42}),true)
+    await apply({epoch:"9"},all)
+    const recovered = tree[0]
+    await apply({epoch:"9"},all)
+    assert.equal(tree[0],recovered)
+    assert.equal(calls,8)
+    for (const target of [owner,open]) assert.deepEqual([target.invalidated,target.refreshed],[8,8])
+    access.dispose$()
+}
+console.log("PASS frozen manager, live type and command rights, menu rollback and isolated retry")
+
 // Rendering the row menu needs only type rights. Read the current object on invocation.
 const viewSource = await readFile(new URL("../../../platform/query/dynamic-view-ui.tsx",import.meta.url),"utf8")
 const declarations = parse(viewSource,{sourceType:"module",plugins:["typescript","jsx"]}).program.body
@@ -88,7 +197,7 @@ let reads = 0, deletions = 0, postings = 0
 const errors = [], confirmations = []
 const object = {object_capabilities_$:{mask:3,reason:"A later inventory closed the warehouse.",epoch:"current"},
     delete_$: async () => {deletions++}, write_$: async () => {postings++}}
-const ref = {get_object_$: async () => {reads++; return object}}
+const ref = {metadata_$:Receipt,get_object_$: async () => {reads++; return object}}
 const session = new LiveCapabilities$(snapshot("current",127),() => "tester",async () => ({epoch:"current"}))
 const list = {form$:{parameters$:{},layout_states_$:{manager$:{capabilities$:session}},lifetime_signal_$:new AbortController().signal},current_data$:{ref$:ref}}
 const inputs = {
@@ -131,6 +240,7 @@ const openFunctions = ["openCurrentDynamicViewRow$", "openPersistentObjectForm$"
 }).join("\n")
 const opened = []
 const openInputs = {...inputs, md_persistent:Document, hasReferenceObjectForm$: type => type.prototype instanceof Document, md_independent_info_register:class {},
+    isRecorderRegister$: type => {assert.equal(type,Receipt); return false},
     persistentEditorParameters$: main$ => ({main$}),
     persistentObjectForm$: () => ({manager$:{run_long_operation_$: load => load()},form$:{open_$: async params => {opened.push(params)}}}),
 }

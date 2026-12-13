@@ -15,7 +15,7 @@ async function install(root, mode) {
     let model = await fs.readFile(file, "utf8");
     const docs = ["prr_document_a", "prr_document_b"];
     const registers = {prr_stock: "md_accumulation_register", prr_sales: "md_turnover_register", prr_prices: "md_info_register"};
-    const members = mode === "triple" ? [...docs, "demo_stock_document"] : docs;
+    const members = mode === "triple" ? [...docs, "demo_purchase_receipt"] : docs;
     const recorder = mode === "single" ? docs[0] : "prr_recorders";
     const fieldType = mode === "single" ? "Ref<prr_document_a>" : "RU<typeof prr_recorders>";
     if (!model.includes("export class prr_recorders ")) {

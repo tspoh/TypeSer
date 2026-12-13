@@ -1,12 +1,14 @@
 import {attr_scalar, md_form, sys_include_in_interface, sys_string} from "src/platform/metadata/metadata";
-import {app_site, demo_link_input, demo_subsystems, trigger} from "../md";
+import {app_site, demo_link_input, demo_request, demo_subsystems, trigger} from "../md";
 import {Decoration} from "src/platform/ui/field/decoration/Decoration";
-import {sys_ui_f_button, sys_ui_f_field_input, sys_ui_f_group_command_bar, sys_ui_f_group_page, sys_ui_f_group_pages, sys_ui_form_command} from "src/platform/ui/model/ui-items";
+import {sys_ui_f_button, sys_ui_f_field_label, sys_ui_f_field_input, sys_ui_f_group_command_bar, sys_ui_f_group_page, sys_ui_f_group_pages, sys_ui_form_command} from "src/platform/ui/model/ui-items";
 import type {FForm, Sys_ui_event} from "src/platform/ui/contracts/types-ui";
 import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "src/platform/types/types";
 import type {Ref} from "src/platform/runtime/impl-ref";
 import {callCustomTrigger$} from "src/platform/runtime/custom-trigger-runtime";
 import {openApplicationSite$} from "src/platform/ui/form/application-site-command";
+import {canCreateInSession$} from "../shared-ui/commerce-format";
+import {TypeCapability} from "src/platform/runtime/live-capabilities";
 import {featureGuide$} from "../shared-ui/feature-guide";
 
 // auto code here:
@@ -37,7 +39,9 @@ function FormJSX(form$: FForm<Form>) {
             proves$: "Expose typed request creation and lookup to an MCP client and make repeated deliveries idempotent.",
             steps$: [
                 "Choose **Read published contracts** and check the tool names.",
-                "Choose **Open integration site** to inspect discovery. On the delivery page, send the same key and title twice with a signed-in account.",
+                canCreateInSession$(form$, demo_request)
+                    ? "Open **Retry a delivery** and send the same key and title twice."
+                    : "Choose **Open integration site** to inspect discovery. See how duplicate keys work on **Retry a delivery**.",
             ],
             excerpt$: "link_mcp",
             contract$: "A delivery key belongs to the acting user. Reusing the key with the same title returns the original request.",
@@ -74,7 +78,11 @@ function McpPage$(form$: FForm<Form>) {
 
 function DeliveryPage$(form$: FForm<Form>) {
     const {createMaterializedItems_$, path_$} = form$
-    const {DeliveryInstructions$, DeliveryFeedback$} = createMaterializedItems_$(Decoration)
+    const {DeliveryInstructions$} = createMaterializedItems_$(sys_ui_f_field_label)
+    const {DeliveryFeedback$} = createMaterializedItems_$(Decoration)
+    if (!canCreateInSession$(form$, demo_request)) return <DeliveryInstructions$ markdown$ title$={
+        "Sending **ABC-1** with the same title twice returns the original request. Changing the title for **ABC-1** causes a conflict. [Run Warehouse locally](https://github.com/tspoh/TypeSer/blob/main/docs/getting-started.md) with request creation access to try this."
+    }/>
     const {DeliveryActions$} = createMaterializedItems_$(sys_ui_f_group_command_bar)
     const {Deliver$} = createMaterializedItems_$(sys_ui_f_button)
     const {Key$, Title$} = createMaterializedItems_$(sys_ui_f_field_input)
@@ -89,7 +97,7 @@ function DeliveryPage$(form$: FForm<Form>) {
         <Key$ title$="External delivery key" data_path$={path_$.external_key$}/>
         <Title$ title$="Request title" data_path$={path_$.title$}/>
         <DeliveryActions$ auto_fill$={false} hide_all_actions$>
-            <Deliver$ command$={sys_ui_form_command.adjust_value$({title$: "Deliver request", action$: deliver$})}/>
+            <Deliver$ command$={sys_ui_form_command.adjust_value$({title$: "Deliver request", required_capability$: {type$: demo_request.code$, mask$: TypeCapability.create}, action$: deliver$})}/>
         </DeliveryActions$>
         <DeliveryFeedback$ />
 

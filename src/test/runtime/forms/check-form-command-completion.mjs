@@ -16,8 +16,9 @@ async function check$() {
     const capabilities$ = fs.readFileSync("src/platform/runtime/live-capabilities.ts", "utf8")
         .replace(/^import .*$/gm, "").replace(/^export /gm, "")
     const actions$ = fs.readFileSync("src/platform/ui/form/standard-object-actions.ts", "utf8")
-    const factory$ = parse(actions$, {sourceType: "module", plugins: ["typescript"]}).program.body
-        .map(node$ => node$.declaration).find(node$ => node$?.id?.name === "standardObjectCommand$")
+    const factories$ = parse(actions$, {sourceType: "module", plugins: ["typescript"]}).program.body
+        .map(node$ => node$.declaration).filter(node$ => ["formCommand$", "standardObjectCommand$"].includes(node$?.id?.name))
+    assert.equal(factories$.length, 2)
     class md_persistent {}
     class md_document extends md_persistent {}
     class md_catalog extends md_persistent {}
@@ -31,7 +32,7 @@ async function check$() {
     vm.runInNewContext(stripTypeScriptTypes(`${shortcuts$}
         ${rules$}
         ${capabilities$}
-        ${actions$.slice(factory$.start, factory$.end)}
+        ${factories$.map(factory$ => actions$.slice(factory$.start, factory$.end)).join("\n")}
         class Subject$ {${source$.slice(persistentCommands$.start, persistentCommands$.end)}
         ${source$.slice(method$.start, method$.end)}}
         exports.Subject$ = Subject$`, {mode: "transform"}), context$)
@@ -55,7 +56,7 @@ async function check$() {
         assert.equal(await refused$, false, "Preserve ordinary acceptance refusal")
     }
     form$.parameters$ = {main$}
-    assert.equal(form$.get_form_extension_commands_$().save_object$, undefined, "No save callback means no standard Save command")
+    assert.equal(form$.get_form_extension_commands_$(), undefined, "No save callback means no standard save or acceptance commands")
     form$.parameters$ = {}
     assert.equal(form$.get_form_extension_commands_$(), undefined, "No main means no standard acceptance command")
     console.log("PASS actual standard OK/Save promise completion, pending validation, refusal and command availability")
@@ -74,8 +75,8 @@ async function check$() {
     assert.equal(buttons$.accept_object$.shortcut$.ctrl$, true)
     assert.deepEqual(await buttons$.accept_object$.action$(), {close$: true, value$: doc$, status$: "post"})
     assert.deepEqual(await buttons$.save_object$.action$(), {close$: false, value$: doc$, status$: undefined})
-    assert.equal(buttons$.reread_object$.action$, undefined)
-    assert.equal(buttons$.cancel_posting$.action$, undefined)
+    assert.equal(buttons$.reread_object$, undefined)
+    assert.equal(buttons$.cancel_posting$, undefined)
     assert.equal(typeof buttons$.copy_object$.action$, "function")
     doc$.ref$ = {}
     doc$.posted$ = true
@@ -90,7 +91,11 @@ async function check$() {
     assert.equal(buttons$.toggle_deletion_mark$.title$, "Unmark for deletion")
     assert.equal(buttons$.delete_object$, undefined)
     form$.Form$.read_only$ = true
+    assert.deepEqual(Object.keys(form$.get_form_extension_commands_$()), ["find_references$", "reread_object$", "copy_object$"],
+        "Read-only records can still be copied with create permission")
+    form$.layout_states_$ = {manager$: {capabilities$: {allows$: requirement$ => !requirement$.mask$}}}
     assert.deepEqual(Object.keys(form$.get_form_extension_commands_$()), ["find_references$", "reread_object$"])
+    delete form$.layout_states_$
     form$.Form$.read_only$ = false
     Document$.fields_$ = {is_deleted$: deletion$}
     assert.equal(form$.get_form_extension_commands_$().accept_object$.title$, "Save and close")

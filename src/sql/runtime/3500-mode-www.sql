@@ -759,7 +759,13 @@ DECLARE
     v_seen_group_paths text[] := '{}';
     v_seen_column_ids text[] := '{}';
     v_row_count integer;
-    v_row_limit CONSTANT integer := 1000;
+    v_row_limit integer := 1000;
+    v_report jsonb := in_json -> '14';
+    v_export boolean := false;
+    v_sums text[] := '{}';
+    v_report_result jsonb;
+    v_report_ctes text;
+    v_report_detail_filter text := 'true';
     v_request_view_id CONSTANT text := a_www_protocol_field_id('view.request.view');
     v_request_columns_id CONSTANT text := a_www_protocol_field_id('view.request.columns');
     v_response_data_id CONSTANT text := a_www_protocol_field_id('view.response.data');
@@ -778,7 +784,8 @@ BEGIN
         (CASE WHEN in_json ? '10' THEN 1 ELSE 0 END) +
         (CASE WHEN in_json ? '11' THEN 1 ELSE 0 END) +
         (CASE WHEN in_json ? '12' THEN 1 ELSE 0 END) +
-        (CASE WHEN in_json ? '13' THEN 1 ELSE 0 END)
+        (CASE WHEN in_json ? '13' THEN 1 ELSE 0 END) +
+        (CASE WHEN in_json ? '14' THEN 1 ELSE 0 END)
        OR jsonb_typeof(in_json -> '3') IS DISTINCT FROM 'object'
        OR jsonb_typeof(in_json -> '4') IS DISTINCT FROM 'object'
        OR jsonb_typeof(in_json -> '5') IS DISTINCT FROM 'object'
@@ -791,6 +798,20 @@ BEGIN
         RETURN;
     END IF;
     v_request_columns := in_json -> v_request_columns_id;
+    IF v_report IS NOT NULL THEN
+        IF in_target_ref IS NOT NULL OR in_json ? '10'
+           OR (in_json ? '7' AND NOT (in_json ? '6' OR in_json -> '7' ? '4'))
+           OR jsonb_typeof(v_report) <> 'array'
+           OR jsonb_array_length(v_report) <> 1 + jsonb_array_length(v_request_columns)
+           OR EXISTS (SELECT FROM jsonb_array_elements(v_report) flag WHERE jsonb_typeof(flag) <> 'boolean') THEN
+            RAISE EXCEPTION 'A flat View report requires an export flag and one SUM flag per column';
+        END IF;
+        v_export := (v_report ->> 0)::boolean;
+        IF v_export AND in_json ?| ARRAY['6','7'] THEN
+            RAISE EXCEPTION 'A full report export cannot specify a window or branch';
+        END IF;
+        IF v_export THEN v_row_limit := 50000; END IF;
+    END IF;
     IF in_json ? '10' AND (in_json -> '10' IS DISTINCT FROM 'true'::jsonb OR
         jsonb_array_length(v_request_columns) <> 0 OR in_json ?| ARRAY['6','7','8']) THEN
         RAISE EXCEPTION 'Characteristic capability request requires an empty projection';
@@ -1431,6 +1452,8 @@ BEGIN
         -- Keep folders for navigation among items. A folders-only chooser filters the folders themselves.
         IF v_is_group_field_name IS NOT NULL AND v_filter_sql <> 'true'
            AND (in_json -> '13' ->> 'folders_and_items') IS DISTINCT FROM 'folders' THEN
+            -- Folders kept solely for navigation must still qualify for the flat report.
+            v_report_detail_filter := v_filter_sql;
             v_filter_sql := format('((r).%I OR (%s))', v_is_group_field_name, v_filter_sql);
         END IF;
     END IF;
@@ -1594,8 +1617,30 @@ BEGIN
         ELSE
             v_column_expr := a_conf_scalar_json_expr(v_column_field_type_id, v_target_expr, v_column_field_typ = 't');
         END IF;
+        -- Only published, resolved numeric paths can participate in a SUM.
+        -- Export aggregates the exact JSON numbers sent to the client in the same statement.
+        IF v_report -> cardinality(v_seen_column_ids) = 'true'::jsonb THEN
+            IF v_column_field_typ = 't' OR NOT EXISTS (
+                SELECT FROM a_type_map WHERE id = v_column_field_type_id AND typ = 'md_number'
+            ) THEN
+                RAISE EXCEPTION 'View SUM requires a numeric scalar';
+            END IF;
+            -- Custom views already carry native values in __base. For a
+            -- standard list project just the measures next to the native keys.
+            IF in_json ? '6' AND v_branch IS NULL AND NOT v_defer_page_payload THEN
+                v_base_payload_sql := v_base_payload_sql || format(', (%s) AS __c%s',
+                    v_field_expr, cardinality(v_seen_column_ids));
+            END IF;
+            v_sums := array_append(v_sums, format('coalesce(sum((%s)::numeric),0)',
+                CASE WHEN v_export THEN format('data_value ->> %s', cardinality(v_seen_column_ids) + 1)
+                     WHEN in_json ? '6' AND v_branch IS NULL THEN format('b.__c%s', cardinality(v_seen_column_ids))
+                     ELSE v_field_expr END));
+        END IF;
         v_projection_select_args := v_projection_select_args ||
             CASE WHEN v_projection_select_args = '' THEN '' ELSE ', ' END || v_column_expr;
+        -- Scalar domains contain no references. Do not copy their JSON into
+        -- the presentation source for every row of a large export.
+        IF v_export AND v_column_field_type_t_typ = 'd' THEN CONTINUE; END IF;
         v_source_select_args := v_source_select_args || format(
             '%sjsonb_build_array(%L, %s, %s)',
             CASE WHEN v_source_select_args = 'jsonb_build_array(' THEN '' ELSE ', ' END,
@@ -1610,6 +1655,17 @@ BEGIN
     v_source_expr := v_source_select_args || ')';
 
     IF v_branch IS NOT NULL THEN
+        IF v_report IS NOT NULL AND in_json ? '6' THEN
+            -- A branch only displays a subset of the qualifying detail rows.
+            -- Share the filtered relation before applying its parent/group scope.
+            v_report_ctes := format(
+                '__report_source AS MATERIALIZED (SELECT r.* FROM %1$s %2$s WHERE %3$s),
+                 __report_totals AS (SELECT jsonb_build_array(count(*), jsonb_build_array(%4$s)) AS totals
+                     FROM __report_source AS r %2$s WHERE %5$s), ',
+                v_source_from_sql, v_plan ->> 'joins', v_filter_sql, array_to_string(v_sums, ', '), v_report_detail_filter);
+            v_source_from_sql := '__report_source AS r';
+            v_filter_sql := 'true';
+        END IF;
         IF v_branch_mode = 1 THEN
             IF v_main_type_id IS NULL OR v_main_ref_field_name IS NULL
                OR NOT v_custom_query AND v_source_relation_oid IS DISTINCT FROM v_main_relation_oid
@@ -2124,15 +2180,17 @@ BEGIN
             ))
             OR (v_branch_mode = 2 AND v_branch_from IS NOT NULL)
             OR v_search_sql <> 'true',
-            CASE WHEN v_defer_page_payload THEN v_base_payload_sql ELSE NULL END,
+            CASE WHEN v_defer_page_payload OR (v_report IS NOT NULL AND v_branch IS NULL) THEN v_base_payload_sql END,
             CASE WHEN v_defer_page_payload THEN coalesce(v_branch_data_expr, v_data_expr) ELSE NULL END,
-            CASE WHEN v_defer_page_payload THEN coalesce(v_branch_source_expr, v_source_expr) ELSE NULL END),
+            CASE WHEN v_defer_page_payload THEN coalesce(v_branch_source_expr, v_source_expr) ELSE NULL END,
+            CASE WHEN v_report IS NOT NULL THEN array_to_string(v_sums, ', ') END, v_report_ctes),
             NULL, current_schema(), v_request_bindings) AS executed;
         IF (v_rows ->> 'invalid')::boolean THEN
             RAISE EXCEPTION 'Dynamic View result contains an invalid or RLS-unavailable row key';
         END IF;
         IF (v_rows ->> 'duplicated')::boolean THEN RAISE EXCEPTION 'Dynamic View result contains a duplicated row key'; END IF;
         v_window_result := v_rows -> 'window';
+        v_report_result := v_rows -> 'report';
         v_retained_rows := coalesce(v_rows -> 'retained', '[]'::jsonb);
         IF v_branch_mode = 2 AND jsonb_array_length(v_group_prefix) > 0 AND
             (v_window_result ->> '1')::integer + v_row_count +
@@ -2140,6 +2198,15 @@ BEGIN
             RAISE EXCEPTION 'Ordinary group prefix is unavailable in the qualifying result';
         END IF;
         v_rows := v_rows -> 'rows';
+    ELSIF v_report IS NOT NULL AND NOT v_export THEN
+        -- Reuse the same FROM, joins, RLS role, bindings and predicates, without
+        -- sorting, building JSON rows or materializing reference presentations.
+        SELECT executed.row_count, executed.rows INTO v_row_count, v_report_result
+        FROM a_execute_rls_list_query(format(
+            'SELECT count(*)::integer, jsonb_build_array(%s) FROM %s %s WHERE %s',
+            array_to_string(v_sums, ', '), v_source_from_sql, v_plan ->> 'joins', v_filter_sql
+        ), NULL, current_schema(), v_request_bindings) AS executed;
+        v_rows := '[]'::jsonb;
     ELSE
     SELECT executed.row_count, executed.rows
       INTO v_row_count, v_rows
@@ -2157,7 +2224,7 @@ BEGIN
              LIMIT %7$s
         )
         SELECT count(*)::integer,
-               CASE WHEN count(*) <= %8$s THEN COALESCE(
+               CASE WHEN count(*) <= %8$s THEN jsonb_build_array(jsonb_build_array(%12$s), COALESCE(
                    jsonb_agg(
                        jsonb_build_object(
                            'key', key_value,
@@ -2168,7 +2235,7 @@ BEGIN
                        ORDER BY sort_position
                    ),
                    '[]'::jsonb
-               ) ELSE NULL END
+               )) ELSE NULL END
           FROM limited_rows
         $sql$,
         v_row_key_expr,
@@ -2181,10 +2248,17 @@ BEGIN
         v_row_limit,
         v_plan ->> 'joins',
         v_filter_sql,
-        v_order_sql
+        v_order_sql,
+        array_to_string(v_sums, ', ')
     ), in_target_ref, current_schema(), v_request_bindings) AS executed;
+    v_report_result := v_rows -> 0;
+    v_rows := v_rows -> 1;
     END IF;
-    IF v_row_count > v_row_limit THEN
+    IF v_export AND v_row_count > v_row_limit THEN
+        call a_log_error(result.msg, result.failed, 'Report exceeds 50,000 rows. Narrow the selection before exporting.');
+        RETURN;
+    END IF;
+    IF v_report IS NULL AND v_row_count > v_row_limit THEN
         call a_log_error(result.msg, result.failed, 'View result exceeds the MVP row limit');
         RETURN;
     END IF;
@@ -2228,6 +2302,10 @@ BEGIN
            )
       INTO out_json
       FROM jsonb_array_elements(COALESCE(v_rows, '[]'::jsonb)) WITH ORDINALITY AS rows(row_value, ordinality);
+    IF v_report IS NOT NULL THEN
+        out_json := out_json || jsonb_build_object('14', CASE WHEN v_window_result IS NOT NULL
+            THEN v_report_result ELSE jsonb_build_array(v_row_count, v_report_result) END);
+    END IF;
     IF v_window_result IS NOT NULL THEN out_json := out_json || jsonb_build_object('3', v_window_result); END IF;
     IF v_branch IS NOT NULL THEN
         out_json := out_json || jsonb_build_object('4', jsonb_build_object(
@@ -2692,6 +2770,66 @@ WHEN OTHERS THEN CALL a_log_error(result.msg,result.failed,SQLERRM);
 END $api$;
 REVOKE ALL ON PROCEDURE a_call_www_edit_lock(a_ctx,a_result,jsonb,jsonb) FROM PUBLIC,r1_runtime;
 
+-- Recalculation rebuilds the entire physical register, including keys outside
+-- the caller's movement filters. It never returns stored rows or key counts.
+CREATE OR REPLACE PROCEDURE a_call_www_register_totals(
+    IN ctx a_ctx, INOUT result a_result, IN request jsonb, INOUT response jsonb
+) LANGUAGE plpgsql AS $totals$
+DECLARE
+    operation text := request->>'action';
+    grants jsonb;
+    available jsonb;
+    selected text[];
+    register_id text;
+BEGIN
+    IF result.failed THEN RETURN; END IF;
+    IF ctx.site IS NULL OR a_reference_admin(ctx) IS NOT TRUE OR a_runtime_write_refusal(ctx) IS NOT NULL THEN
+        CALL a_log_error(result.msg,result.failed,'Recalculating totals requires write access as an administrator');
+        RETURN;
+    END IF;
+    grants := a_capabilities(ctx);
+    IF ((grants->>'system')::int & 8) IS DISTINCT FROM 8 THEN
+        CALL a_log_error(result.msg,result.failed,'Recalculating totals is unavailable');
+        RETURN;
+    END IF;
+
+    SELECT coalesce(jsonb_agg(jsonb_build_object(
+        'id',m.id, 'present',o.use_present,
+        'first',to_char(o.first_period,'YYYY-MM'),
+        'last',to_char(o.last_period,'YYYY-MM'),
+        'through',to_char(o.last_period - interval '1 month','YYYY-MM')
+    ) ORDER BY m.id COLLATE "C"),'[]'::jsonb) INTO available
+    FROM a_register_balance_options o JOIN a_type_map m ON m.id=o.type_id
+    WHERE m.t_typ='t' AND m.typ='md_accumulation_register' AND m.pg_object_kind='table'
+      AND ctx.site=ANY(m.sites) AND o.use_totals AND (o.use_present OR o.last_period IS NOT NULL)
+      AND ((grants->'types'->>(('x'||right(m.id,4))::bit(16)::int)::text)::int & 1)=1;
+
+    IF request='{"action":"list"}'::jsonb THEN
+        response := jsonb_build_object('data',available);
+        RETURN;
+    END IF;
+    IF operation IS DISTINCT FROM 'recalculate' OR jsonb_typeof(request->'registers') IS DISTINCT FROM 'array'
+       OR request - ARRAY['action','registers'] <> '{}'::jsonb THEN
+        CALL a_log_error(result.msg,result.failed,'Invalid register totals request');
+        RETURN;
+    END IF;
+
+    -- Resolve the complete selection before taking any write locks. Matching
+    -- JSON strings also rejects duplicate, missing and non-string identifiers.
+    SELECT array_agg(item.id ORDER BY item.id COLLATE "C") INTO selected
+      FROM jsonb_to_recordset(available) AS item(id text)
+     WHERE (request->'registers') ? item.id;
+    IF selected IS NULL OR cardinality(selected) <> jsonb_array_length(request->'registers') THEN
+        CALL a_log_error(result.msg,result.failed,'Select available accumulation registers with totals enabled');
+        RETURN;
+    END IF;
+    FOREACH register_id IN ARRAY selected LOOP
+        CALL a_recalculate_balance_periods(register_id);
+    END LOOP;
+    response := jsonb_build_object('data',to_jsonb(selected));
+END $totals$;
+REVOKE ALL ON PROCEDURE a_call_www_register_totals(a_ctx,a_result,jsonb,jsonb) FROM PUBLIC,r1_runtime;
+
 CREATE PROCEDURE a_call_www(IN ctx a_ctx, INOUT result a_result, IN in_json jsonb, INOUT out_json jsonb) AS
 $$
 BEGIN
@@ -2713,6 +2851,8 @@ BEGIN
         call a_call_www_info_register(ctx, result, in_json, out_json);
     ELSIF ctx.proc = 'print_template' THEN
         CALL a_call_print_template(ctx, result, in_json, out_json);
+    ELSIF ctx.proc = 'register_totals' THEN
+        CALL a_call_www_register_totals(ctx, result, in_json, out_json);
     ELSIF ctx.proc = 'reference_tools' THEN
         CALL a_call_www_reference_tools(ctx, result, in_json, out_json);
     ELSIF ctx.proc = 'characteristics' THEN

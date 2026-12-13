@@ -43,7 +43,12 @@ let links = 0;
 for (const file of files) {
     let fence = '';
     const relative = path.relative(root, file);
-    for (const [index, line] of readFileSync(file, 'utf8').split(/\r?\n/).entries()) {
+    const text = readFileSync(file, 'utf8').replaceAll('\r\n', '\n');
+    // A replacement can accidentally insert the entire preceding document in the middle of a line.
+    const opening = text.slice(0, 256);
+    if (opening.startsWith('# ') && text.includes(opening, opening.length))
+        errors.push(relative + ' repeats its opening title and text');
+    for (const [index, line] of text.split('\n').entries()) {
         const report = message => errors.push(relative + ':' + (index + 1) + ' ' + message);
         const delimiter = line.match(/^ {0,3}(~{3,}|\x60{3,})/);
         if (delimiter) {

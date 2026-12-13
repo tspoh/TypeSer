@@ -32,7 +32,7 @@ BEGIN
             CALL a_log_error(result.msg, result.failed, 'Choose each group member once from the existing accounts.'); RETURN;
         END IF;
         SELECT (repeat('0', 28) || right(id, 4))::uuid INTO STRICT account FROM a_type_map WHERE type_name = 'app_user' AND t_typ = 't';
-        EXECUTE format('UPDATE %s SET description$ = btrim(description$), account$ = $1', write_ctx.candidate_data_rel) USING account;
+        EXECUTE format('UPDATE %s SET description$ = btrim(description$), account$ = $1, finance$ = coalesce(finance$, false)', write_ctx.candidate_data_rel) USING account;
         RETURN;
     END IF;
     SELECT id INTO account FROM a_auth_user WHERE email = lower(btrim(grant_row.description$)) AND email <> '<undefined>';
@@ -46,6 +46,6 @@ BEGIN
     IF EXISTS (SELECT FROM demo_stock_access WHERE account$ = account AND ref$ <> write_ctx.ref) THEN
         CALL a_log_error(result.msg, result.failed, 'This account already has a warehouse access record.'); RETURN;
     END IF;
-    EXECUTE format('UPDATE %s SET description$ = lower(btrim(description$)), account$ = $1', write_ctx.candidate_data_rel) USING account;
+    EXECUTE format('UPDATE %s SET description$ = lower(btrim(description$)), account$ = $1, finance$ = coalesce(finance$, false)', write_ctx.candidate_data_rel) USING account;
 END;
 $body$ LANGUAGE plpgsql;

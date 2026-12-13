@@ -1,4 +1,4 @@
-import {groupContentStyle$, groupItemStyle$, useGroupContext$} from "src/platform/ui/group/group-usual/group-layout";
+import {groupContentStyle$, groupItemStyle$, tabBodyStyle$, useGroupContext$} from "src/platform/ui/group/group-usual/group-layout";
 import {uiElementExposed$} from "src/platform/ui/contracts/ui-exposure";
 import {type KeyboardEvent, useContext, useEffect, useLayoutEffect, useRef} from "react";
 import type {UiMenuLayoutInteraction$} from "src/platform/ui/contracts/ui-tabs-interaction";
@@ -31,13 +31,8 @@ export function GroupTab({item$}: {item$: sys_ui_f_group_page}) {
         (item$ as typeof item$ & {readonly form$: {refresh_fill_check_balloon_$(): void}}).form$.refresh_fill_check_balloon_$()
     }, [item$, shown$, item$.visible$])
     if (item$.visible$ === false) return null
-    // The page body is the single child of a horizontal flex container inside the tab panel.
-    const bodyStyle$ = groupItemStyle$(item$, {axis$: "horizontal",
-        crossAlign$: item$.vertical_stretch$ === false || item$.height$ > 0 ? "flex-start" : "stretch"}, item$.form$.Form$.scale$)
-    if (item$.horizontal_stretch$ == null && !item$.width$ && !bodyStyle$.marginInlineStart && !bodyStyle$.marginInlineEnd)
-        bodyStyle$.flexGrow = 1
     const style$ = item$.class_name$ ? undefined : {
-        ...bodyStyle$, ...groupContentStyle$(item$, layout$.axis$, "stretch", item$.form$.Form$.scale$),
+        ...tabBodyStyle$(item$, item$.form$.Form$.scale$), ...groupContentStyle$(item$, layout$.axis$, "stretch", item$.form$.Form$.scale$),
         padding: ".5rem", overflowY: item$.vertical_scroll_on_reduce_size$ ? "auto" as const : undefined}
     return <div
         ref={(item$ as typeof item$ & {set_cover_element_$(element$: HTMLElement | null): void}).set_cover_element_$}
@@ -102,7 +97,12 @@ export function GroupTabs({item$}: {item$: sys_ui_f_group_pages}) {
             entries$.current.clear()
         }
     }, [item$])
+    // Initial focus belongs to the form. Only a change of page should
+    // move it into this group, even when several groups mount together.
+    const previousPage$ = useRef(contentPage$)
     useEffect(() => {
+        if (previousPage$.current === contentPage$) return
+        previousPage$.current = contentPage$
         if (!contentPage$ || item$.visible$ === false || item$.effective_visible_page_$() !== contentPage$) return
         const cover$ = (contentPage$ as {coverRef$?: {current: HTMLElement | null}}).coverRef$?.current
         if (cover$ && uiElementExposed$(cover$)) form$.init_focus_$(contentPage$)
@@ -186,6 +186,7 @@ export function GroupTabs({item$}: {item$: sys_ui_f_group_pages}) {
                 else entries$.current.delete(page$)
             } : (page$ as typeof page$ & {set_element_$(element$: HTMLElement | null): void}).set_element_$)}
             closeAction$={page$.closeable$ ? () => closePage$(page$) : undefined}
+            close_owner_$={page$.close_owner_$}
             onClick$={() => void activateTab$(index$)}
         />
     }
@@ -206,6 +207,7 @@ export function GroupTabs({item$}: {item$: sys_ui_f_group_pages}) {
             aria_label$={item$.title$ || (item$.pages_mode$ === sys_ui_pages_mode.only_tabs$ ? "Application sections" : "Pages")}
             class_name$={styles.tabList}
             content_role$="tablist"
+            hide_all_actions$={visiblePages$.length < 2 && !visiblePages$[0]?.only_in_all_actions$}
             all_actions_children$={pageButtons$(true)}
             all_actions_text$={item$.all_actions_text$ ?? `All ${visiblePages$.length} ${visiblePages$.length === 1 ? "tab" : "tabs"}`}
         >{pageButtonsMain$}</CorpMenuLayout>}

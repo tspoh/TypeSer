@@ -25,7 +25,7 @@ function sha1Hex(buf) {
     return createHash('sha1').update(buf).digest('hex');
 }
 
-/** Local HTTP npm registry serving local TypeSer tarballs (including both 2.0.1 and 2.0.2 hosts) and proxying other packages. */
+/** Local HTTP npm registry serving the previous and candidate releases with their exact hosts. */
 async function startLocalNpmRegistry(localTarballs) {
     const packages = new Map();
     const tarballs = new Map();
@@ -145,13 +145,17 @@ async function main() {
     const previousVersion = readTarPackageJson(platformPrevious).version;
     const createPrevious = path.join(path.dirname(platformPrevious), 'create-typeser-' + previousVersion + '.tgz');
     const createCandidate = path.join(releaseDir, 'create-typeser-' + candidateVersion + '.tgz');
-    const host201 = path.join(path.dirname(platformPrevious), 'typeser-java-host-2.0.1.tgz');
-    const host202 = path.join(path.dirname(platformCandidate), 'typeser-java-host-2.0.2.tgz');
-    for (const file of [createPrevious, createCandidate, platformPrevious, platformCandidate, host201, host202]) {
+    const previousHost = readTarPackageJson(platformPrevious).typeserHost;
+    const candidateHost = readTarPackageJson(platformCandidate).typeserHost;
+    assert.equal(candidateHost, readJson(path.join(repoRoot, 'package.json')).typeserHost);
+    assert.notEqual(previousHost, candidateHost, 'Use a baseline that exercises a Java host upgrade');
+    const hostPrevious = path.join(path.dirname(platformPrevious), 'typeser-java-host-' + previousHost + '.tgz');
+    const hostCandidate = path.join(path.dirname(platformCandidate), 'typeser-java-host-' + candidateHost + '.tgz');
+    for (const file of [createPrevious, createCandidate, platformPrevious, platformCandidate, hostPrevious, hostCandidate]) {
         assert.ok(existsSync(file), 'Required local archive missing: ' + file);
     }
-    assert.equal(readTarPackageJson(platformPrevious).typeserHost, '2.0.1');
-    assert.equal(readTarPackageJson(platformCandidate).typeserHost, '2.0.2');
+    assert.equal(readTarPackageJson(hostPrevious).version, previousHost);
+    assert.equal(readTarPackageJson(hostCandidate).version, candidateHost);
 
     const tempBase = realpathSync.native(tmpdir());
     assert.ok(!tempBase.startsWith(repoRoot + path.sep), 'Must run outside platform checkout');
@@ -159,9 +163,9 @@ async function main() {
     const password = randomBytes(16).toString('hex');
 
     // =========================================================================
-    // 1. MCP-R09: Registry install of demo + No and demo + Yes with BOTH 2.0.1 and 2.0.2 hosts published
+    // 1. MCP-R09: Registry install of demo + No and demo + Yes with both hosts available.
     // =========================================================================
-    const registry = await startLocalNpmRegistry([createPrevious, createCandidate, platformPrevious, platformCandidate, host201, host202]);
+    const registry = await startLocalNpmRegistry([createPrevious, createCandidate, platformPrevious, platformCandidate, hostPrevious, hostCandidate]);
     try {
         const regClient = path.join(work, 'registry-client');
         mkdirSync(regClient);
@@ -177,8 +181,8 @@ async function main() {
         assert.match(regNoOut, /First Save to PG committed for demo_typeser\./);
         const regNoPkg = readJson(path.join(regNo, 'package.json'));
         assert.equal(regNoPkg.dependencies.typeser, candidateVersion);
-        assert.equal(regNoPkg.dependencies['@typeser/java-host'], '2.0.2');
-        assert.equal(readJson(path.join(regNo, 'node_modules/@typeser/java-host/package.json')).version, '2.0.2');
+        assert.equal(regNoPkg.dependencies['@typeser/java-host'], candidateHost);
+        assert.equal(readJson(path.join(regNo, 'node_modules/@typeser/java-host/package.json')).version, candidateHost);
         assert.equal(regNoPkg.typeser.mcp, false);
         for (const id of ['@modelcontextprotocol/client', '@modelcontextprotocol/core', '@modelcontextprotocol/ext-apps']) {
             assert.equal(regNoPkg.dependencies[id], undefined, id);
@@ -192,7 +196,7 @@ async function main() {
             assert.equal(mcpRes.status, 503);
             assert.match(await mcpRes.text(), /MCP is disabled for this project\./);
         });
-        console.log('PASS [MCP-R09 No]: Registry install (2.0.1 and 2.0.2 both available) installed @typeser/java-host@2.0.2, completed Save to PG, opened demo app, and returned 503 on demo_typeser.integration.');
+        console.log('PASS [MCP-R09 No]: Registry install (both Java hosts available) installed @typeser/java-host@' + candidateHost + ', completed Save to PG, opened demo app, and returned 503 on demo_typeser.integration.');
 
         // 1b. Demo + Yes from npm registry (WITHOUT --platform!)
         const regYes = path.join(work, 'reg-demo-yes');
@@ -202,8 +206,8 @@ async function main() {
         assert.match(regYesOut, /First Save to PG committed for demo_typeser\./);
         const regYesPkg = readJson(path.join(regYes, 'package.json'));
         assert.equal(regYesPkg.dependencies.typeser, candidateVersion);
-        assert.equal(regYesPkg.dependencies['@typeser/java-host'], '2.0.2');
-        assert.equal(readJson(path.join(regYes, 'node_modules/@typeser/java-host/package.json')).version, '2.0.2');
+        assert.equal(regYesPkg.dependencies['@typeser/java-host'], candidateHost);
+        assert.equal(readJson(path.join(regYes, 'node_modules/@typeser/java-host/package.json')).version, candidateHost);
         assert.equal(regYesPkg.typeser.mcp, true);
         for (const id of ['@modelcontextprotocol/client', '@modelcontextprotocol/core', '@modelcontextprotocol/ext-apps']) {
             assert.ok(regYesPkg.dependencies[id] && existsSync(path.join(regYes, 'node_modules', id)), id);
@@ -216,7 +220,7 @@ async function main() {
             const disc = await fetch(mcpOrigin + '/.well-known/oauth-protected-resource/api/runtime-mcp/open-ai');
             assert.equal(disc.status, 200);
         });
-        console.log('PASS [MCP-R09 Yes]: Registry install (2.0.1 and 2.0.2 both available) installed @typeser/java-host@2.0.2 + 3 MCP packages, completed Save to PG, and opened demo_typeser.integration + discovery.');
+        console.log('PASS [MCP-R09 Yes]: Registry install (both Java hosts available) installed @typeser/java-host@' + candidateHost + ' + 3 MCP packages, completed Save to PG, and opened demo_typeser.integration + discovery.');
 
         // =========================================================================
         // 2. MCP-R12: Upgrade a previously published demo with its legacy registry preserving old typeser-apps.json without mcp flag, then disabling MCP
@@ -241,7 +245,7 @@ async function main() {
         const originalRegistryText = readFileSync(registryPath, 'utf8');
 
         // Build through the saved legacy site path before removing its installed SDK.
-        await runNpm(upgraded, npmExecPath, ['install', '--no-audit', '--no-fund', platformCandidate, host202]);
+        await runNpm(upgraded, npmExecPath, ['install', '--no-audit', '--no-fund', platformCandidate, hostCandidate]);
         await runNpm(upgraded, npmExecPath, ['exec', '--', 'typeser', 'build', 'demo_typeser.integration'],
             {env: {TYPESER_MCP_ENABLED: 'true'}});
         const enabledHtml = readFileSync(path.join(upgraded, 'dist/index.html'), 'utf8');
@@ -296,7 +300,7 @@ async function main() {
             assert.equal(mcpApi.status, 503);
             assert.equal((await mcpApi.json()).error, 'MCP is disabled for this project.');
         });
-        console.log('PASS [MCP-R12]: Upgraded ' + previousVersion + ' demo project -> ' + candidateVersion + ' + @typeser/java-host@2.0.2 preserved user typeser-apps.json without mcp field, built demo_typeser.integration/app/warehouse cleanly with MCP=No and no SDK, and returned 503 on demo_typeser.integration and its API.');
+        console.log('PASS [MCP-R12]: Upgraded ' + previousVersion + ' demo project -> ' + candidateVersion + ' + @typeser/java-host@' + candidateHost + ' preserved user typeser-apps.json without mcp field, built demo_typeser.integration/app/warehouse cleanly with MCP=No and no SDK, and returned 503 on demo_typeser.integration and its API.');
     } finally {
         await registry.close();
         rmSync(work, {recursive: true, force: true});

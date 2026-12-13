@@ -1,27 +1,23 @@
 # TypeSer Philosophy
 
-A team can keep its code, migrations, and tests in Git and still have to decide where a new interface should enforce an existing rule. TypeSer gives developers and coding agents a common application model and a standard path for writing business objects.
-
 <a id="why-a-platform"></a>
 
 ## Why a platform when agents write code?
 
-Your team starts with a form that staff use to submit requests. Five years later, when you add an API to an existing workflow, which rules do you have to implement again?
+Suppose you ask a coding agent to add receipt corrections to a warehouse app. Yesterday’s receipt says ten units arrived, but the warehouse counted eight. What happens to stock if a clerk posts the corrected receipt twice?
 
-In the Requests demo, the integration site’s `create_request` operation accepts a title, sets the initial status to **New**, and calls the same object writer as the staff form.
+The agent writes the same kind of SQL handler used in the Warehouse demo. For each receipt line, it supplies the item, warehouse, and quantity received. TypeSer replaces that receipt’s previous stock movements and commits the corrected document, movements, and balances in one PostgreSQL transaction. The corrected receipt contributes eight units, even if the clerk posts it twice. If a posting fails, the receipt and stock balance keep their last committed values. [Warehouse posting handler](../solutions.demo/demo_typeser/triggers/demo_purchase_receipt$post-on_write.sql)
 
-The existing `BeforeWrite` handler checks edit permission and assigns the current user as the requester when the record is created. When someone reads the list, a PostgreSQL row-level security policy limits the results to that user’s own requests.
-
-The developer or coding agent adding the API defines its inputs and outputs and maps them to the existing object. The ownership and permission checks stay in one place. [Trace a request from the form to PostgreSQL](engineering-tour.md)
+A change to a portal has its own check. If the agent imports a staff-only type through the portal’s generated types, TypeScript reports the missing type. If the agent renames a field while keeping its numeric code, **Save to PG** can identify the existing column and preserve its data. [Site types and permissions](#postgres) · [Renaming a field on live data](#primitives)
 
 <a id="postgres"></a>
 <a id="why-rules-and-permissions-live-in-postgresql"></a>
 
 ## How different interfaces share business rules
 
-The staff site needs a form with a status picker. The integration site needs a callable operation that returns the saved request. The team assigns each form, command, and type to the sites that use it. **Save Sites** generates a TypeScript projection for each site. Each React interface builds its own browser bundle, while the SQL handlers run on the server. [Model and types](architecture.md)
+In the Requests demo, the integration site’s `create_request` operation accepts a title, sets the status to **New**, and calls the same object writer as the staff form. Its `BeforeWrite` handler checks edit permission and assigns the current user as the requester on creation. Adding the API means mapping its inputs and outputs to the existing object. [Trace a request from the form to PostgreSQL](engineering-tour.md)
 
-If the integration site imports a staff-only type through its own projection, TypeScript reports the missing type. Record access is a separate question. Two people can open the same list in the same browser bundle and see different requests because PostgreSQL evaluates the read policy for the current user.
+The team assigns each form, command, and type to the sites that use it. **Save Sites** generates a TypeScript projection for each site. Each React interface builds its own browser bundle. The SQL handlers run on the server, where PostgreSQL applies row-level security. Two staff members can open the same list and each see only their own requests. [Model and types](architecture.md)
 
 <a id="ledger"></a>
 <a id="more-than-crud"></a>
@@ -29,9 +25,9 @@ If the integration site imports a staff-only type through its own projection, Ty
 
 ## Why business applications need more than CRUD
 
-A receipt records what arrived. Posting it also changes what the business has on hand. In the Warehouse demo, the developer defines a stock movement for each receipt line, with an item, a warehouse, and a quantity. Each movement refers back to the document that produced it. The accumulation register maintains balances by item and warehouse.
+The stock report shows a balance for each item and warehouse. To explain how it got there, follow the register movements back to the receipts, issues, and transfers that produced them. A transfer has two movements for the same item. One reduces stock at the source warehouse and the other increases it at the destination.
 
-Suppose a receipt in an open period recorded ten units and the correct quantity was eight. When someone reposts the corrected receipt, the posting handler supplies the new set of movements. TypeSer replaces the receipt’s previous movements and updates the balances in the same PostgreSQL transaction as the document write. The receipt now accounts for eight units. If the write fails, the previous receipt and balances remain in effect. [Registers and queries](registers-and-queries.md)
+To check the correction in a local Warehouse demo, note the stock balance for the item and warehouse on a receipt in an open period. Reduce one line by two units and repost. The balance should fall by two. Repost the same receipt again and check that the balance stays at the corrected value. [Registers and queries](registers-and-queries.md)
 
 <a id="primitives"></a>
 
@@ -57,6 +53,8 @@ The demo’s read policy shows which requests a user can see. To understand why 
 Your application depends on TypeSer. The team needs to learn its metadata conventions, publication workflow, and runtime behavior. A conventional web framework can also share a write handler and use PostgreSQL row-level security. For a small CRUD application with a handful of tables and one interface, that may be the simpler choice.
 
 The trade-off changes when several interfaces depend on the same records, a schema change has to preserve live data, and reports need to explain a balance. Site-specific types, stable field codes, and transactional registers give the team a common way to handle those requirements.
+
+The ERP interface also uses the model. On the Warehouse Items list, select **Ingredient** as the item kind. Its **Shelf life** property becomes available as a column and a filter. Adding another property to that kind makes it available in the same list without a new database column. [Object characteristics](architecture.md#object-characteristics)
 
 <a id="open-source"></a>
 

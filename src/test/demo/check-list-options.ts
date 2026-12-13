@@ -6,7 +6,7 @@ import {ListOptionsDraft$, fieldComparisons$, optionsLiteral$, restoreProtectedL
 import {replaceListGroupingFields$} from "src/platform/query/list-options"
 import {q_appearance, q_comparison, q_field, q_filter, q_filter_items_group_type, q_group, q_group_field, q_settings_item_view_mode} from "src/platform/query/query-metadata"
 import {getRef$, isRef$} from "src/platform/runtime/impl-ref"
-import {configuration, low_stock, demo_attachment, demo_feat_work_entry, demo_stock_document, demo_sku} from "../../../solutions.demo/demo_typeser/md"
+import {configuration, low_stock, demo_attachment, demo_feat_work_entry, demo_purchase_receipt, demo_sku} from "../../../solutions.demo/demo_typeser/md"
 
 export function checkListOptions$(expect$: (condition$: unknown, message$: string) => void) {
     const appearance$ = q_appearance.adjust_value$({}, configuration)
@@ -64,10 +64,10 @@ export function checkListOptions$(expect$: (condition$: unknown, message$: strin
     expect$(Object.keys(fieldOperand$.toJSON("0") as object).join() === "2", "A field-to-field comparison has exactly one right operand")
     const attachment$ = md_dynamic_view.adjust_value$({main_table$: demo_attachment})
     const refs$ = new ListOptionsDraft$(attachment$,new Map())
-    const owner$ = refs$.fields$.filter.find(f$ => f$.types$.includes(demo_stock_document) && f$.types$.includes(demo_sku))!
+    const owner$ = refs$.fields$.filter.find(f$ => f$.types$.includes(demo_purchase_receipt) && f$.types$.includes(demo_sku))!
     const refRow$ = refs$.add$("filter",owner$)!
     if (refRow$.entry$.kind$ !== "condition") throw Error("Expected an owner condition")
-    const skuRef$ = getRef$(demo_sku,1), documentRef$ = getRef$(demo_stock_document,1)
+    const skuRef$ = getRef$(demo_sku,1), documentRef$ = getRef$(demo_purchase_receipt,1)
     refRow$.entry$.comparison$ = q_comparison.in_list$
     refRow$.entry$.values$ = [skuRef$,documentRef$].map(v$ => optionsLiteral$(v$.metadata_$,sys_any_scalar_ref_union.adjust_value$(v$)))
     const union$ = refs$.build$().filter$!

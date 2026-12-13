@@ -1,20 +1,22 @@
 import {attr_dynamic_view, attr_ref, attr_scalar, md_form, sys_bool, sys_include_in_interface} from "typeser";
 import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "typeser/types";
 import type {FForm, Sys_ui_event} from "typeser/ui";
-import {demo_sku, demo_stock_balance_input, demo_stock_quantity, demo_subsystems, demo_warehouse, low_stock, sku_stock_template, trigger, app_user, app_web_socket, configuration, demo_attachment, demo_attachment_file, demo_attachment_name, demo_attachment_owner, demo_feat_capacity, demo_feat_cascade_line, demo_feat_decimal, demo_feat_entry_kind, demo_feat_erp_line, demo_feat_ledger_input, demo_feat_ledger_result, demo_feat_release, demo_feat_service_policy, demo_feat_tariff, demo_feat_time, demo_feat_ui_action, demo_feat_ui_date, demo_feat_ui_hours, demo_feat_ui_inspection, demo_feat_ui_link, demo_feat_ui_month, demo_feat_ui_review, demo_feat_ui_step, demo_feat_work_entry, demo_feat_work_line, demo_feat_workstream, demo_feature_ticket, demo_field_code, demo_field_markdown, demo_field_notes, demo_field_short_text, demo_field_value, demo_link_input, demo_link_result, demo_practice_settings, demo_print_batch, demo_print_document, demo_print_line, demo_print_request, demo_request, demo_request_state, demo_sku_kind, demo_sku_kind_property, demo_sku_minimum, demo_sku_property, demo_sku_property_value, demo_sku_stock, demo_sku_value, demo_stock_access, demo_stock_balance_result, demo_stock_balance_row, demo_stock_document, demo_stock_document$audit, demo_stock_document$expense, demo_stock_document$minimum, demo_stock_document$print, demo_stock_document$receipt, demo_stock_document$transfer, demo_stock_kind, demo_stock_line, demo_stock_pack_input, demo_stock_pack_result, demo_stock_pack_size, demo_uom} from "../md";
+import {demo_sku, demo_stock_balance_input, demo_stock_quantity, demo_subsystems, demo_warehouse, low_stock, sku_stock_template, trigger, app_user, app_web_socket, configuration, demo_attachment, demo_attachment_file, demo_attachment_name, demo_attachment_owner, demo_counterparty, demo_counterparty_balance_input, demo_counterparty_balance_result, demo_debt_kind, demo_doc_valuation_input, demo_doc_valuation_line, demo_doc_valuation_result, demo_expense_category, demo_expenses, demo_expenses_recorder, demo_feat_capacity, demo_feat_cascade_line, demo_feat_decimal, demo_feat_entry_kind, demo_feat_erp_line, demo_feat_ledger_input, demo_feat_ledger_result, demo_feat_release, demo_feat_service_policy, demo_feat_tariff, demo_feat_time, demo_feat_ui_action, demo_feat_ui_date, demo_feat_ui_hours, demo_feat_ui_inspection, demo_feat_ui_link, demo_feat_ui_month, demo_feat_ui_review, demo_feat_ui_step, demo_feat_work_entry, demo_feat_work_line, demo_feat_workstream, demo_feature_ticket, demo_field_code, demo_field_markdown, demo_field_notes, demo_field_short_text, demo_field_value, demo_link_input, demo_link_result, demo_minimum_stock, demo_minimum_stock$minimum, demo_minimum_stock$print, demo_minimum_stock_line, demo_money, demo_payment, demo_payment_kind, demo_percent, demo_practice_settings, demo_price, demo_print_batch, demo_print_document, demo_print_line, demo_print_request, demo_profit_loss_doc, demo_profit_loss_expense, demo_profit_loss_input, demo_profit_loss_result, demo_purchase_receipt, demo_purchase_receipt$print, demo_purchase_receipt$receipt, demo_purchase_receipt_line, demo_request, demo_request_state, demo_sales, demo_sales_invoice, demo_sales_invoice$expense, demo_sales_invoice$print, demo_sales_invoice_line, demo_settlement, demo_settlement_recorder, demo_sku_cost, demo_sku_kind, demo_sku_kind_property, demo_sku_minimum, demo_sku_property, demo_sku_property_value, demo_sku_stock, demo_sku_value, demo_stock_access, demo_stock_balance_result, demo_stock_balance_row, demo_stock_pack_input, demo_stock_pack_result, demo_stock_pack_size, demo_stock_recorder, demo_stock_transfer, demo_stock_transfer$print, demo_stock_transfer$transfer, demo_stock_transfer_line, demo_stock_write_off, demo_stock_write_off$print, demo_stock_write_off$write_off, demo_stock_write_off_line, demo_uom, demo_walkthrough_input, demo_walkthrough_result, demo_warehouse_audit, demo_warehouse_audit$audit, demo_warehouse_audit$print, demo_warehouse_audit_line, demo_warehouse_document_ref} from "../md";
 import type {Ref} from "typeser/ref";
 import {keyNames$} from "typeser/key-names";
 import type {DynamicViewResultRow} from "typeser/query/dynamic-view";
 import {md_dynamic_view, q_dynamic_query_language, dynamicViewFieldPaths$} from "typeser/query/dynamic-view";
 import {sys_ui_f_dynamic_view} from "src/platform/query/dynamic-view-ui";
 import {q_comparison, q_conditional_appearance, q_order, q_sort_direction} from "src/platform/query/query-metadata";
-import {ui_enum_fixing_in_table, ui_enum_table_representation, ui_enum_table_selection_mode, ui_enum_tooltip_representation} from "src/platform/ui/model/ui-enums";
-import {sys_ui_f_button, sys_ui_f_field, sys_ui_f_field_input, sys_ui_f_field_label, sys_ui_f_group_command_bar} from "src/platform/ui/model/ui-items";
+import {ui_enum_table_representation, ui_enum_table_selection_mode, ui_enum_tooltip_representation} from "typeser/ui-enums";
+import {sys_ui_f_button, sys_ui_f_field, sys_ui_f_field_input, sys_ui_f_field_label, sys_ui_f_group_command_bar} from "typeser/ui-items";
 import {Decoration} from "typeser/ui/decoration";
-import {isEmptyRef$, refGuid$} from "typeser/ref";
+import {isEmptyRef$, refGuid$, sameRef$} from "typeser/ref";
 import {printStock$} from "../../../shared-ui/printing/stock-print";
 import {readWarehouseStock$} from "../../../shared-ui/stock/warehouse-stock";
 import {formCommand$, withObjectCommandErrors$} from "typeser/commands";
+import {formatQtyWithUnit$, formatUnitLabel$, isReadOnlySession$} from "../../../shared-ui/commerce-format";
+import {readUrlSearchParams$, resolveSkuFromParam$, resolveWarehouseFromParam$, subscribeRouteSearchParams$} from "../../../shared-ui/report-helpers";
 import styles from "../../../shared-ui/work-features.module.css";
 
 // auto code here:
@@ -24,6 +26,7 @@ function rows$() {
         ref$: "00000000-0000-0000-0000-00020d89ffec",
         main_table$: demo_sku,
         custom_query$: true,
+        full_text_search$: true,
         query_language$: q_dynamic_query_language.onec$,
         data_parameters$: [{name$: "warehouse", value_type$: demo_warehouse}],
         fields$: [{field$: {field$: keyNames$.ref$ as "ref$", logical_id$: 1, use_restriction$: {field$: true, condition$: true, order$: true, group$: true}}}, {field$: {field$: keyNames$.parent$ as "parent$", logical_id$: 2, use_restriction$: {field$: true, condition$: true, order$: true, group$: true}}}, {field$: {field$: keyNames$.is_group$ as "is_group$", logical_id$: 3, use_restriction$: {field$: true, condition$: true, order$: true, group$: true}}}, {field$: {field$: keyNames$.description$ as "description$", logical_id$: 4}}, {field$: {field$: keyNames$.code$ as "code$", logical_id$: 5}}, {field$: {field$: keyNames$.uom$ as "uom$", logical_id$: 6}}, {field$: {field$: keyNames$.quantity$ as "quantity$", logical_id$: 7, title$: "Stock", value_role$: attr_scalar, value_type$: demo_stock_quantity}}, {field$: {field$: keyNames$.is_deleted$ as "is_deleted$", logical_id$: 8, use_restriction$: {field$: true, condition$: true, order$: true, group$: true}}}, {field$: {field$: keyNames$.minimum$ as "minimum$", logical_id$: 9, title$: "Minimum stock", value_role$: attr_scalar, value_type$: demo_stock_quantity}}, {field$: {field$: keyNames$.has_minimum$ as "has_minimum$", logical_id$: 10, title$: "Minimum is set", value_role$: attr_scalar, value_type$: sys_bool}}],
@@ -67,14 +70,39 @@ export class demo_stock_report extends md_form {
 /*MD>>*/
 
 // custom code here:
+function StockHowItWorks$({readOnly$}: {readOnly$: boolean}) {
+    return <details className={styles.howItWorks}>
+        <summary>How it works</summary>
+        <div className={styles.howItWorksBody}>
+            <p>{readOnly$
+                ? "Stock quantities and minimum thresholds come directly from PostgreSQL accumulation and information registers. Highlighted stock values are below the latest posted minimum for the selected warehouse."
+                : "Posting a document updates the stock register for each warehouse and SKU. Double-click a SKU to open its card, or open All actions → Configure list… → Conditional appearance to inspect the low-stock rule."}</p>
+            <pre><code>{`// Register definition (md.tsx)
+demo_sku_stock extends md_accumulation_register {
+    warehouse$: demo_warehouse
+    sku$:       demo_sku
+    quantity$:  demo_stock_quantity
+}
+
+-- Query executed in PostgreSQL (with RLS)
+SELECT s.ref$, s.parent$, s.is_group$, s.description$, s.code$, s.uom$,
+       coalesce(b.quantity$, 0) AS quantity$,
+       coalesce(m.minimum$, 0)  AS minimum$
+FROM demo_sku AS s
+LEFT JOIN demo_sku_stock.balance(, warehouse$ = &warehouse) AS b ON b.sku$ = s.ref$
+LEFT JOIN demo_sku_minimum.slice_last(, warehouse$ = &warehouse) AS m ON m.sku$ = s.ref$`}</code></pre>
+        </div>
+    </details>
+}
+
 function FormJSX(form$: FForm<Form>) {
-    const {Form$, createMaterializedItems_$, path_$, use$} = form$
+    const {Form$, createMaterializedItems_$, createItems_$, path_$, use$} = form$
     const {Warehouse$} = createMaterializedItems_$(sys_ui_f_field_input)
     const {Sku$, Code$, Unit$, Stock$, Minimum$, HasMinimum$} = createMaterializedItems_$(sys_ui_f_field)
     const {Rows$} = createMaterializedItems_$(sys_ui_f_dynamic_view<typeof form$.rows$>)
     const {Print$} = createMaterializedItems_$(sys_ui_f_button)
-    const {Message$} = createMaterializedItems_$(Decoration)
-    const {Guide$} = createMaterializedItems_$(sys_ui_f_field_label)
+    const {Message$, Focus$} = createMaterializedItems_$(Decoration)
+    const {HowItWorks$} = createItems_$(StockHowItWorks$)
     const {Commands$} = createMaterializedItems_$(sys_ui_f_group_command_bar)
     form$.set_main_item_$(Rows$)
     const settings$ = form$.rows$.settings$.firstRow ?? form$.rows$.settings$.addLast({})
@@ -92,17 +120,72 @@ function FormJSX(form$: FForm<Form>) {
         ]},
     } }]})
     settings$.conditional_appearance$.items$.firstRow!.item$.appearance$.set_style$(low_stock)
+    const urlParams$ = readUrlSearchParams$(form$)
+    let focusSkuGuid$: string | null = null
+    const applyFocusSku$ = (params$: URLSearchParams | null) => {
+        const focusSkuParam$ = resolveSkuFromParam$(demo_sku, params$?.get("sku") ?? params$?.get("row") ?? null)
+        focusSkuGuid$ = focusSkuParam$ ? refGuid$(focusSkuParam$) : null
+    }
+    applyFocusSku$(urlParams$)
+    let request$ = 0
+    const showFocus$ = (name$: string | undefined, row$: {
+        quantity$?: number | null; uom$?: Parameters<typeof formatQtyWithUnit$>[1]
+        has_minimum$?: boolean | null; minimum$?: number | null
+    }) => {
+        const qtyLabel$ = formatQtyWithUnit$(row$.quantity$, row$.uom$)
+        const minText$ = row$.has_minimum$ ? ` · Minimum ${formatQtyWithUnit$(row$.minimum$, row$.uom$)}` : ""
+        Focus$.title$ = `${form$.warehouse$.description$ || "Warehouse"} · ${name$ || "SKU"}: ${qtyLabel$}${minText$}`
+        Focus$.visible$ = true
+    }
+    const refreshFocus$ = () => {
+        const revision$ = ++request$
+        Focus$.visible$ = false
+        const warehouse$ = form$.warehouse$
+        const current$ = () => !form$.lifetime_signal_$.aborted && revision$ === request$ && sameRef$(warehouse$, form$.warehouse$)
+        if (isEmptyRef$(warehouse$)) return
+        void readWarehouseStock$(demo_stock_balance_input, trigger.demo_stock_balance$, warehouse$).then(rows$ => {
+            if (!current$()) return
+            const items$ = rows$.filter(r$ => !r$.folder_row$)
+            const match$ = (focusSkuGuid$ ? items$.find(r$ => refGuid$(r$.sku$) === focusSkuGuid$) : null)
+                ?? items$.find(r$ => r$.has_minimum$ && r$.quantity$ < r$.minimum$)
+                ?? items$.find(r$ => r$.quantity$ > 0)
+            if (!match$) {
+                Focus$.visible$ = false
+                return
+            }
+            showFocus$(match$.sku$?.description$, match$)
+        }).catch(() => { if (current$()) Focus$.visible$ = false })
+    }
     const setWarehouse$ = () => {
         const selected$ = !isEmptyRef$(form$.warehouse$)
         form$.rows$.set_parameter$("warehouse",form$.warehouse$)
         Rows$.visible$ = Commands$.visible$ = selected$
         Message$.visible$ = !selected$
+        refreshFocus$()
     }
-    if (isEmptyRef$(form$.warehouse$)) form$.warehouse$ = demo_warehouse.getRef$(refGuid$(demo_warehouse.north$))
+    if (isEmptyRef$(form$.warehouse$)) {
+        const paramWh$ = resolveWarehouseFromParam$(demo_warehouse, urlParams$?.get("warehouse") ?? null)
+        form$.warehouse$ = paramWh$ ?? demo_warehouse.getRef$(refGuid$(demo_warehouse.north$))
+    }
+    const readOnly$ = isReadOnlySession$(form$, demo_sku)
     setWarehouse$()
     use$(path_$.warehouse$)(() => {
         setWarehouse$()
         if (Rows$.visible$) void Rows$.refresh_$()
+    })
+    use$(Rows$.path$.current_row$)(() => {
+        const row$ = Rows$.current_data$
+        if (!row$ || row$.is_group$ || isEmptyRef$(form$.warehouse$)) return
+        // The selected row already contains the quantities for this warehouse.
+        ++request$
+        focusSkuGuid$ = row$.ref$.ref_guid_$
+        showFocus$(row$.description$, row$)
+    })
+    subscribeRouteSearchParams$(form$, nextParams$ => {
+        applyFocusSku$(nextParams$)
+        const nextWh$ = resolveWarehouseFromParam$(demo_warehouse, nextParams$.get("warehouse"))
+        if (nextWh$ && !sameRef$(nextWh$, form$.warehouse$)) form$.warehouse$ = nextWh$
+        else refreshFocus$()
     })
     const print$ = () => withObjectCommandErrors$(form$, async () => {
         const warehouse$ = form$.warehouse$
@@ -116,21 +199,25 @@ function FormJSX(form$: FForm<Form>) {
             extended_tooltip$="Supports multi-word prefix search by warehouse name or document prefix code."
             tooltip_representation$={ui_enum_tooltip_representation.button$}/>
         <Commands$ command_source$={Rows$} auto_fill$><Print$ command$={formCommand$("Print SKU stock", print$)}/></Commands$>
-        <Guide$ markdown$ title$={"Choose a warehouse to see its current stock. Posting a document updates the total for each warehouse and SKU. This list reads those totals through `demo_sku_stock.balance(, warehouse$ = &warehouse)`.\n\nA highlighted **Stock** value is below the latest posted **Minimum stock** for this warehouse. An empty minimum means no limit has been set. Open **All actions → Configure list… → Conditional appearance** to inspect the comparison and its style.\n\nDouble-click a SKU to open its card or use **Create** to add one. **Print SKU stock** includes items in collapsed folders."}/>
+        <Focus$ visible$={false}/>
+        <HowItWorks$ readOnly$={readOnly$}/>
         <Message$ title$="Select a warehouse."/>
         <Rows$ selection_mode$={ui_enum_table_selection_mode.single_row$} title$="SKU stock" data_path$={path_$.rows$} class_name$={styles.entries} representation$={ui_enum_table_representation.tree$} initial_tree_view_level$={form$.parameters$.row_url_$ || form$.parameters$.row$ ? 0 : 1}>
-            <Sku$ title$="SKU" data_path$={Rows$.rowPath_$.description$} fixing_in_table$={ui_enum_fixing_in_table.left$}/>
-            <Stock$ title$="Stock" data_path$={Rows$.rowPath_$.quantity$} mark_negatives$ custom_table_cell$={(use$, row$: DynamicViewResultRow<ReturnType<typeof rows$>>) => {
+            <Sku$ title$="SKU" data_path$={Rows$.rowPath_$.description$} width$={14}/>
+            <Stock$ title$="Stock" data_path$={Rows$.rowPath_$.quantity$} width$={7} mark_negatives$ custom_table_cell$={(use$, row$: DynamicViewResultRow<ReturnType<typeof rows$>>) => {
                 const [folder$, quantity$] = use$(row$.is_group$, row$.quantity$)
                 return folder$ || quantity$ == null ? "" : quantity$.toLocaleString("en-US", {maximumFractionDigits: 3})
             }}/>
+            <Unit$ title$="Unit" data_path$={Rows$.rowPath_$.uom$} width$={9} custom_table_cell$={(use$, row$: DynamicViewResultRow<ReturnType<typeof rows$>>) => {
+                const [folder$, uom$, quantity$] = use$(row$.is_group$, row$.uom$, row$.quantity$)
+                return folder$ ? "" : formatUnitLabel$(uom$, quantity$ ?? 2)
+            }}/>
             <HasMinimum$ visible$={false} use_always$ title$="Minimum is set" data_path$={Rows$.rowPath_$.has_minimum$}/>
-            <Minimum$ title$="Minimum stock" data_path$={Rows$.rowPath_$.minimum$} custom_table_cell$={(use$, row$: DynamicViewResultRow<ReturnType<typeof rows$>>) => {
+            <Minimum$ title$="Minimum stock" data_path$={Rows$.rowPath_$.minimum$} width$={8} custom_table_cell$={(use$, row$: DynamicViewResultRow<ReturnType<typeof rows$>>) => {
                 const [minimum$, set$] = use$(row$.minimum$, row$.has_minimum$)
                 return set$ ? minimum$?.toLocaleString("en-US", {maximumFractionDigits: 3}) : ""
             }}/>
-            <Code$ title$="Code" data_path$={Rows$.rowPath_$.code$}/>
-            <Unit$ title$="Unit of measure" data_path$={Rows$.rowPath_$.uom$}/>
+            <Code$ title$="Code" data_path$={Rows$.rowPath_$.code$} width$={6}/>
         </Rows$>
     </Form$>
 }

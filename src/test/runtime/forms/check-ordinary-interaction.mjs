@@ -23,7 +23,7 @@ async function check$() {
     const subject$ = new Button$()
     subject$[store$] = {}
     subject$.command$ = {metadata_$: {empty_value_$: {}}, action$: () => undefined}
-    subject$.form$ = {Form$: {}, write_capability_$: () => undefined, ui_intent_state_$: {}, render_state_$: {failed$: false}, lifetime_signal_$: new AbortController().signal, layout_states_$: {visible$: true}, execute_command_$: async () => { calls$++ }}
+    subject$.form$ = {Form$: {metadata_$: {commands_$: {}}}, write_capability_$: () => undefined, ui_intent_state_$: {}, render_state_$: {failed$: false}, lifetime_signal_$: new AbortController().signal, layout_states_$: {visible$: true}, execute_command_$: async () => { calls$++ }}
     forms$.add(subject$.form$)
     const signal$ = new AbortController().signal
     assert.equal(await subject$.activate_button_$(signal$), true)
@@ -56,6 +56,13 @@ async function check$() {
     assert.equal(await cancelled$, false); assert.equal(calls$, 1)
     subject$.form$.layout_states_$.active_item$ = undefined
     assert.equal(await menu$.activate_$(signal$), true); assert.equal(calls$, 2)
+    subject$.form$.layout_states_$.active_item$ = {try_deactivate_$: () => false, choice_draft_$: () => ({})}
+    subject$.command$.title$ = "Close form"
+    assert.equal(await subject$.activate_button_$(signal$), false, "A label alone cannot defer a draft")
+    subject$.form$.Form$.metadata_$.commands_$.close_form$ = subject$.command$
+    assert.equal(await subject$.activate_button_$(signal$), true, "The registered Close command reaches the form")
+    assert.equal(calls$, 3)
+    subject$.form$.layout_states_$.active_item$ = undefined
     unmenu$(); assert.equal(registry$.controller$.get_targets_$().length, 0); assert.equal(await menu$.activate_$(signal$), false)
     let unclose$
     const closing$ = createButtonInteraction$(async (signal$, current$) => {

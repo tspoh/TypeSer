@@ -1,95 +1,178 @@
 # Changelog
 
+This changelog covers TypeSer v2 releases. The repository's first commit (`ebc0488`, November 24, 2026) already included the form runtime, dynamic lists and PostgreSQL register queries.
+
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.0.10] · 2026-12-13
+
+### Core
+
+Run **Save to PG** before using word search in a new client. This updates the search routines and publishes the configuration.
+
+#### Added
+
+- Accumulation registers can maintain [monthly balances](docs/registers-and-queries.md#monthly-balances) for historical queries and opening balances under row-level security. Backdated postings, corrections and cancellations update balances in the same transaction.
+- Administrators can [recalculate totals](docs/registers-and-queries.md#recalculate-totals) for selected registers from **Service** or **All functions → Standard**.
+- `create-typeser --setup` configures the JDK, PostgreSQL and dev secrets for a [cloned workspace](docs/getting-started.md#set-up-a-cloned-workspace). It publishes registered dev schemas on new databases and checks existing ones without publishing.
+- Run `docker compose up -d` in a [TypeSer checkout](docs/docker-dev.md#start) to start the Configurator and a writable Warehouse demo.
+- The [release workflow](CONTRIBUTING.md#docker-hub-release) can publish Linux AMD64 and ARM64 images to Docker Hub after a stable GitHub and npm release. The published Compose configuration pins the tested image by digest.
+
+#### Changed
+
+- Dynamic View reads rows and totals from one PostgreSQL snapshot per page, even during concurrent postings. Totals, print and XLSX respect filters, search, report parameters and row-level security.
+- New and copied documents default to midnight on the current local date.
+- [Closing a form with an unfinished selection](docs/commands-and-shortcuts.md) offers **Keep editing** or **Discard changes**, including in table cells and when switching sections. **Undo input** restores just the field.
+- A blocking dialog disables the underlying list's close icon on its tab and in **All tabs**.
+- Open tabs receive [updated URL parameters](docs/reactive-forms.md#route-parameters-and-form-instances) through `RuntimeForm.on_route_parameters_$`.
+- Search shows a flat list of matches in `source_tree` views. Clearing the search restores the tree.
+- Generated forms and collection editors use checkboxes for Booleans, with a third state for nullable fields.
+- Java host 2.0.3 uses Spring Boot 4.2.0, Tomcat 11.0.30 and PostgreSQL JDBC 42.7.15. Application templates use Vite 8.4.2.
+
+#### Fixed
+
+- The Configurator disables Save to TS, Save Sites and Save to PG for configurations loaded from `node_modules`. You can still explore the model and try edits.
+- Navigation updates when permissions change. If the menu fails to rebuild, the last working menu stays visible until the next successful refresh.
+- Production builds preserve ordinary property names when shortening TypeSer fields across JavaScript chunks, including fields used by installed applications.
+- Dynamic View excludes navigation-only folders from filtered totals. Report captions and empty lists ignore inaccessible filters and groups without active, visible conditions.
+- List searches and reference choices match word prefixes even when a Unicode word exceeds the PostgreSQL full-text lexeme limit.
+- Confirming an automatic number change preserves the first edit or pasted text.
+- Mobile dialogs no longer open off-screen.
+- The launcher, Spring MCP resolver and `create-typeser --setup` find `@typeser/java-host` in a parent workspace.
+
+### Demo solution
+
+**Upgrading Warehouse from 2.0.9 requires a [fresh demo schema](docs/warehouse-commerce.md#recreating-the-local-development-schema).** Keep the original database if you need its demo data. Your application schema upgrades separately.
+
+Upgrades from 2.0.7 or 2.0.8 remove obsolete assets only when the full set matches the original paths and hashes. [Check for leftover assets](docs/operations.md#check-obsolete-warehouse-assets) in 2.0.9 builds.
+
+#### Added
+
+- Warehouse tracks moving-average inventory costs and customer and supplier balances. Seven document types cover receipts, sales, transfers, write-offs, inventory counts, minimum stock and payments.
+- Seven reports cover inventory, sales, customer and supplier balances, expenses and profit. The [Warehouse walkthrough](docs/warehouse-commerce.md) traces $300 in sales to $90 in net profit using the January 2025 documents.
+
+#### Changed
+
+- Operators with limited catalog access can edit only private counterparties in their assigned warehouses. Moving a counterparty requires access to both warehouses.
+- Inventory counts use the audit date and recorder to determine stock.
+- **Profit and loss** reads the summary, expense categories and source documents from one snapshot and prints only completed calculations for the selected period and warehouse.
+- Report links retain periods and filters across tabs. Exports include all matching pages.
+- [Item search](docs/warehouse-commerce.md#find-an-item) matches word prefixes and SKU codes.
+
+#### Fixed
+
+- Guests see file names and dates without author columns in document attachments. Editors can see authors in attachment cards even when the posting period is closed.
+- Saving the configuration preserves the administrator's finance permissions.
+- Posting an inventory count protects earlier documents with the same timestamp.
+- **Sales and gross profit** uses the same margin for sorting, filtering, printing and XLSX. The total uses overall gross profit and revenue.
+- Reports handle end-of-day boundaries and zero-value inventory consistently. Totals keep different units separate.
+
 ## [2.0.9] · 2026-12-11
+
+### Core
 
 For a binary upgrade from 2.0.8, install the matching packages with `npm install --save-exact typeser@2.0.9 @typeser/java-host@2.0.2`. Run **Save to PG** for each affected configuration to apply the runtime SQL changes. New projects can use `create-typeser@2.0.9`.
 
-### Forms, tables and navigation
+#### Added
 
-- Editing a table cell clears its linked choices in the current row and respects `DontChange`. Dynamic View list parameters decode serialized references in the configuration that owns the parameter.
-- Acquiring and renewing an edit lock checks the user's edit capability for the type and object. Independent registers also check the row's PostgreSQL update policy. A refused renewal stops the form's heartbeat and leaves the form available for reacquiring the lock.
+- Deletion cascades to descendants, subordinate catalogs and independent register rows linked by `master$` dimensions. A handler veto rolls back the cascade. Load mode deletes only the selected object.
+- Catalogs, documents and characteristic type plans can share a value register through a reference union. Numeric characteristics can enforce narrower limits before rounding.
+- Forms can validate offscreen rows and use `report_table_error_$` to focus the offending cell.
+- In-memory rows support separate draft editors. Tables support column reordering, and editable trees can sort siblings or entire branches.
+- The Configurator previews site navigation and flags missing permissive read policies without changing access.
+- The `a_site_http_route_refusal()` hook can return HTTP 503 before application handlers run.
+- In `typeser dev`, use `r` or `r <site>` to restart all Vite sites or one site while Java keeps running.
 
-- In-memory row types can declare a default editor with `main_object_form$` and scope it with `main_form_sites$`. Add, Edit and Copy open that form on a detached draft. Accept applies the edits and Cancel discards them.
-- Parent forms can validate required cells across an entire editable table, including offscreen rows. Application code can report a cell or cross-row error with `report_table_error_$`. Selecting a message opens the enclosing tab, scrolls to the row and focuses the visible field.
-- Static tables expose **Columns** and **Column order** even when their command bar appears first. Resetting personal settings preserves columns hidden by application code. Editable in-memory trees support ascending and descending sorts on the current column, either among siblings or recursively within branches. Failed sorts preserve the previous order. Tables support column reordering and drag-and-drop. The nullable `change_row_order$` setting lets a form explicitly disable row reordering.
-- Text inputs, textareas and editable content retain their native Enter and Space handling. Object-form routes use the owner type only for persistent objects, so in-memory row editors do not acquire an object URL.
-- Form themes now reach floating windows, dropdown lists, reference pickers, menus and validation balloons through `theme_class_name$` and `OverlayThemeScope$`. The forms guide also documents route parameters, keyed form instances and which styling options retain automatic layout.
-- The Configurator previews a site's Home, subsystems, forms, lists and commands and flags missing permissive read policies. The preview is read-only and runtime access still follows the user's permissions.
+#### Changed
 
-### Metadata, PostgreSQL and deletion
+- Edit locks check type and object permissions on acquisition and renewal. Independent registers also check the row's PostgreSQL update policy.
+- Subordinate catalog records require an owner even during load. Existing items and folders retain their kind.
+- Site publication preserves third-party files and registered JARs. Failed updates restore the previous bundle or retain a recovery backup.
+- The MCP SDK is optional and disabled by default. Use `create-typeser --with-mcp` with or without Warehouse.
+- Java host 2.0.2 supports whole-file form projection. **Save Sites** checks dependencies before writing, and both **Save Sites** and **Save to TS** preserve import aliases and side-effect order.
+- To calculate opening balances, the planner can scan forward or subtract later movements from totals.
+- Batch deletes avoid repeated scans of deep hierarchies.
 
-- `BalanceAndTurnovers` returns no rows for reversed boundaries. Opening balances can use a forward scan or subtract later movements from totals, and the planner distinguishes non-ASCII text prefixes when estimating scan costs.
+#### Fixed
 
-- Catalogs, documents and characteristic type plans can share a characteristic value register through a reference union, or use dedicated registers. Numeric characteristic types can narrow precision, scale and bounds within their base type through `characteristic_number_types$`. Entry and persistence validate the original value before rounding.
-- Reference dimensions of independent information registers can be declared `master$`. Ordinary direct deletion runs the object's deletion checks, cascades through descendants and subordinate catalogs, and removes matching master-register rows through register write handlers. A refusal rolls back the cascade. Load-mode deletion affects only the selected object.
-- Subordinate catalog records require an owner, including during load. An existing hierarchy record keeps its item or folder kind (`is_group$`) even in load mode. Concurrent creation or reassignment of children, master-register writes and recorder movements are coordinated with deletion. Marked-object batches and nested deletion handlers recheck changed records, preserve rollback and avoid repeatedly scanning deep descendant chains.
-- The guides document how to check existing data before narrowing a 15-digit numeric field and how inactive records and missing rows affect `SliceFirst` and `SliceLast` queries.
+- Concurrent child creation, reassignment and register writes now respect cascading deletions and rollback.
+- `BalanceAndTurnovers` returns no rows when the end precedes the start.
+- Cell edits clear linked choices only in the current row and respect `DontChange`.
+- Resetting table settings preserves columns hidden by application code. Failed tree sorts preserve row order.
+- The MCP resolver uses the registered environment's Java modules and matching host.
 
-### Authoring, installation and publication
+### Demo solution
 
-- The MCP resolver uses the registered environment's Java modules and the matching binary host. The explicit environment flag accepts Windows environment-variable casing. Restarting a renamed Vite site updates its displayed name and restart selector.
+#### Added
 
-- **Save to TS** and **Save Sites** reconcile form imports by module, exported name, local alias and type or value use, preserving the order of side-effect imports such as stylesheets. **Save Sites** resolves imports between forms in their site-specific output and reports missing dependencies before writing. The Java 2.0.2 host supports whole-file form projection, including templates containing marker text in a string literal.
-- In `typeser dev`, enter `r` to restart all Vite sites or `r <site>` to restart one while retaining the Java process.
-- `create-typeser` offers the MCP SDK independently of the Warehouse demo. Pass `--with-mcp` to enable it in a noninteractive installation. The default is off. `typeser host dev --dry-run` reports the resolved `mcpEnabled` value. The Java host passes it to PostgreSQL as `typeser.mcp_enabled`. The MCP SQL integration reads it with `a_mcp_enabled()`, and `a_site_http_route_refusal()` can return HTTP 503 before application handlers run. Ordinary sites work without the SDK. Enabled projects can open the request widget.
-- Site publication tracks ownership of files and directories and preserves third-party assets and registered JARs. Sites built by 2.0.7 or 2.0.8 can upgrade their original Warehouse assets even when the new bundle uses different filenames. Modified files remain protected. Failed publication restores the previous bundle or retains the backup with recovery diagnostics.
+- The Warehouse guide follows a receipt through stock balances, the portal and printing.
 
-### Warehouse demo
+#### Changed
 
-- The ERP workspace, portal and integration site now use shared UI modules. The package retains the old integration entry points and assets for projects with a saved site registry.
-- Stock document previews and XLSX output retain each line's unit and distinguish different catalog units with the same printed name. The demo landing page and guide now trace a receipt through stock balances, the warehouse portal and printing with links to the live examples.
+- Upgrades from 2.0.7 and 2.0.8 recognize original Warehouse assets even after filename changes and preserve modified files.
+
+#### Fixed
+
+- Stock document previews and XLSX exports preserve each line's unit, even when different units share a name.
 
 ## [2.0.8] · 2026-12-06
 
-Major ERP platform update expanding metadata modeling, PostgreSQL ledger and virtual register queries, reactive ERP form controls, site-projection validation, and documentation.
+### Core
 
-The binary installation reuses `@typeser/java-host@2.0.1`. The snapshot generator change below applies to hosts built from the 2.0.8 Java sources.
+Binary installations reuse `@typeser/java-host@2.0.1`. The snapshot generator changes require a host built from the 2.0.8 Java sources.
 
-### Added
+#### Added
 
-- **Polymorphic register recorders & register write triggers:** Recorder-owned information, accumulation, and turnover registers now accept a named `md_ref_union` of concrete document types on `recorder$` (validated by `a_register_recorder_value` with full UUID B-tree tie-breaking at equal timestamps) and support `BeforeWrite` / `OnWrite` write triggers (including shared subscriptions across multiple registers) that can adjust candidate movements or reject a posting after inspecting updated balances or slices.
-- **UUID scalar & built-in family reference unions:** Add `sys_uuid` (with empty-UUID checks via `isEmptyUuidValue$`) and configuration-scoped family reference unions `sys_any_document_ref`, `sys_any_catalog_ref`, `sys_any_enum_ref`, and `sys_any_ref`.
-- **Shared document numerators & prefix numbering:** Add `md_document_numerator` and `sys_document_codes_periodicity` (`non_periodical`, `year`, `quarter`, `month`, `day`) backed by transactional numbering tables (`a_object_number`, `a_numerator_map`, `a_number_scope_lock`) and SQL routines (`a_next_object_code`, `a_next_document_number`, `a_prefix_upper_bound`, `a_sync_stored_object_number`, `a_rebuild_object_numbers`) for prefix-scoped auto-numbering and concurrent uniqueness checks.
-- **Write parameters (`params`) & `load_mode`:** Pass optional JSONB `params` and Boolean `load_mode` through `a_call_json_save_obj`, `a_call_save_obj`, `a_call_delete_obj`, `a_call_save_register_set`, `PersistentWriteOptions$` (`RuntimeForm.save_$` / `accept_$`), and all object/register trigger contexts (`a_before_write_ctx`, `a_on_write_ctx`, `a_delete_ctx`, `a_register_before_write_ctx`, `a_register_on_write_ctx`).
-- **Transactional data locks & form edit locks:** Add explicit transactional data locks (`a_call_data_lock`, `a_call_lock_register_dimensions`, `a_lock_written_dimensions`, `a_lock_written_object`) using ordered advisory lock pairs across objects, dimensions, and monthly scopes, plus session-scoped form edit locks (`a_edit_lock`, `a_call_lock_data_for_edit`, `a_call_unlock_data_for_edit`, `a_call_renew_edit_locks`) wired into `RuntimeForm` (`lock_data_for_edit_$`, `unlock_data_for_edit_$`) and `lockDataForEdit_$` / `unlockDataForEdit_$` / `renewEditLocks_$` with periodic renewal and release on dispose.
-- **Interval turnovers & BalanceAndTurnovers virtual tables:** Support `Turnovers(begin, end, periodicity, condition)` and `BalanceAndTurnovers(begin, end, periodicity, method, condition)` in the register query compiler and Dynamic Views with `None`, calendar (`Second` through `Year`, ISO Monday weeks, ten-day and half-year grains), `Recorder`, and `Auto` periodicity, `Records` / `RecordsAndPeriodBoundaries` methods, and `IN` / `NOT IN` list filters.
-- **ERP form controls & rich field presentation:**
-  - Radio and segmented tumbler fields (`sys_ui_f_field_radio`) with explicit `choice_list$`, automatic enum/Boolean options, multi-column layouts, and arrow-key navigation.
-  - Standard reporting period picker (`sys_ui_f_field_period`, `sys_standard_period`, `sys_standard_period_variant`, `resolveStandardPeriod$`, `shiftStandardPeriod$`, `formatStandardPeriod$`) with 30 UTC presets, previous/next stepping, dialog chooser, and open bounds.
-  - Safe `FormattedString$` (`formattedString$`) on `Decoration.formatted_title$` and `FormLabel.formatted_value$` with per-segment font, colors, tooltips, links, click handlers, and `on_url_processing$` interception.
-  - `extended_tooltip$` (inline or `?` popover button), `input_hint$` placeholder, `password_mode$` masking (inputs, labels, and table columns), `mark_negatives$` highlighting (`--ts-negative-color` in inputs, labels, table cells, and footers), `sys_ui_font` styling, and sticky pinned table columns (`fixing_in_table$` `left$` / `right$`) synced across headers, body rows, footers, and column resizes.
-- **Union choice policies & multi-word quick choice:** Support `md_ref_union` and `md_scalar_ref_union` fields in choice parameter editors, runtime resolution, and PostgreSQL choice queries (`a_call_www_choice`) with branch isolation, transitive cascading `Clear` across local rows, root/form fields, owned tables, tree levels, and embedded objects, and multi-word prefix conjunction (up to 20 space-separated words in any order) across `included_in_search_representation$` and representation fields.
-- **Public package export:** Expose `typeser/tree-wrappers` in `package.json` and re-export list/table/tree wrapper types from `typeser/types`.
-- **Warehouse demo & public guides:** Add two new interactive feature pages in `demo_typeser` (**Balance, turnovers & periods** at `/feature-turnovers` and **ERP controls, periods & pinned columns** at `/feature-erp-controls`), move the capacity non-negative balance check into a register `OnWrite` trigger (`demo_feat_capacity$check_balance`), add `docs/metadata-first-guide.md`, and expand the public documentation for virtual register queries, ERP controls, union choices, site projection dependencies, save diagnostics, package entry points, RLS navigation visibility, and `a_auth_user.debug`.
+- Information, accumulation and turnover registers can accept multiple document types as recorders through `md_ref_union`. UUID order breaks ties at equal timestamps.
+- Shared `BeforeWrite` and `OnWrite` subscriptions can adjust movements or reject a posting after checking balances or slices.
+- Transactional locks cover objects, register dimensions and monthly scopes. Forms can acquire session edit locks, renew them automatically and release them on disposal.
+- Documents can share a numbering sequence by prefix and reset it by year, quarter, month or day. Transactional checks enforce uniqueness.
+- Register queries and Dynamic Views support `Turnovers` and `BalanceAndTurnovers` by recorder or calendar period, with optional period boundaries.
+- Object and register writes pass `params` and `load_mode` through to trigger handlers.
+- Choice editors support reference unions. Quick choice matches up to 20 word prefixes in any order.
+- The reporting period picker supports 30 UTC presets, open bounds and navigation between adjacent periods.
+- Forms support radio buttons, segmented controls, formatted labels, masked inputs and columns pinned on either side.
+- The [metadata-first guide](docs/metadata-first-guide.md) shows how to build an application from TypeScript metadata.
 
-### Changed
+#### Changed
 
-- Spreadsheet templates accept 0–15 decimal places in a number format (previously 0–28). Metadata validation rejects `sys_uuid` for the standard `code$` and `description$` fields.
-- Tab groups honor `current_pages_state$` and update the visible pages and their titles as a page's visibility changes.
-- **JS-safe number qualifiers:** Enforce the 15-digit JavaScript safe-integer bound (`MAX_SAFE_NUMBER_DIGITS$`) on `md_number` `digit_count$` and `precision$` across metadata, PostgreSQL domains, and runtime materialization, and widen accumulation register total aggregation casts (`::numeric`) to avoid intermediate domain overflow.
-- **Register query planner & virtual join optimization:** Inline physical-column projections aligned to `pg_attribute.attnum` for compiled `balance` and `turnovers` functions (`a_conf_rewrite_register_function_sql`), choose dated balance execution (`$balance - active tail` vs forward scan) using bounded `SECURITY INVOKER` index-only probes (`a_register_balance_prefer_tail`), leakproof CTE join predicates, InitPlan-lifted `= ANY(...)` list filters, empty positive `IN` short-circuiting, and verified balance-policy projections refreshed on restore (`a_refresh_balance_policy_projection`). Optimize `a_register_virtual_join_plan` to emit plain `=` for proven `NOT NULL` dimensions (or `ARRAY[l] = ARRAY[r]` for nullable dimensions), preserve leading right-key order, and propagate selective join-key filters across `INNER` and `LEFT` joins. Mark `a_current_user_ref()` and `a_real_user_ref()` `PARALLEL SAFE` and `a_register_recorder_value()` `PARALLEL RESTRICTED`.
-- **Lazy Dynamic View loading:** Defer Dynamic View data and characteristic-capability loading while hidden inside an inactive tab page or closed pop-up group, resume automatically when revealed, propagate `AbortSignal` through `fetchPost`, and suppress console noise for aborted requests.
-- **Site projection preflight & save diagnostics:** Validate each site's full dependency graph before clearing or writing `sites/<site>/` files during `save-sites` (emitting `import type` / merged type aliases for type-only references to excluded classes and rejecting missing value dependencies), accept compatible `typeser/tree-wrappers` and `typeser/types` managed imports, and list missing mandatory standard fields or dirty metadata rows when CLI save commands require a clean tree.
-- **Initializer packaging & snapshot tracking:** Copy initializer sources (`bin/*.mjs`, `lib/*.mjs`, `lib/provision-server.sql`) byte-for-byte (`copyFile`) in `scripts/pack-create.mjs` without manual LF/CRLF conversion while keeping the executable LF guard on `bin/create-typeser.mjs`, and include `document-numbering.ts` and `reference-family.ts` in `PgSnapshotText.generatorSources()`.
+- `md_number` limits digit count and precision to 15 across metadata, PostgreSQL and runtime values. Spreadsheet formats now allow up to 15 decimal places, down from 28.
+- Metadata validation rejects `sys_uuid` for standard `code$` and `description$` fields.
+- `save-sites` checks dependencies before clearing or writing a site's files and reports missing value imports.
+- For balances on a given date, the planner chooses between scanning forward and subtracting later movements from totals. Register joins apply selective filters earlier.
+- The snapshot generator now tracks changes to document numbering and reference families.
+- Dynamic Views defer loading data and characteristics until a tab or pop-up becomes visible.
 
-### Fixed
+#### Fixed
 
-- An npm-managed dev session waits for parent-process detection before starting services. It stays running when standard input closes while the npm parent is alive, and detects parent exit on a 250 ms timer, including zombie processes on Linux.
-- Reference pickers resolve negative metadata type codes in the active configuration. Creating a reference from a choice filter converts each initial field value through its declared type.
-- **Concurrent recorder, numbering & register writes:** Prevent races between concurrent document deletion and first register movement insertion via `a_register_recorder_guard`, `a_lock_register_recorder`, and `FOR KEY SHARE` recorder checks (and refuse `BeforeWrite` handlers that leave movements for a deleted recorder), serialize numbering series via `a_lock_number_series_for_handlers` when `BeforeWrite` handlers can mutate numbering scopes, and derive independent info register editor keys through storage codecs so deleted rows keep valid keys.
-- **Auto turnover periodicity with hidden paths:** Resolve `Auto` turnover periodicity in `a_call_www_view_query` after compiling filters, search, ordering, and ordinary grouping paths so hidden period columns are accounted for.
-- **Windows non-admin CI launcher:** Grant the current user access in `TokenDefaultDacl` and `TokenOwner` in `src/test/launcher/run-without-admin.ps1`.
+- Deleting a document concurrently with its first posting no longer leaves orphaned movements.
+- Numbering remains serialized when a `BeforeWrite` handler changes the numbering scope.
+- Accumulation register totals avoid overflow during aggregation.
+- Independent register editors preserve keys when deleting rows.
+- Automatic turnover periods account for hidden period columns used in filters, search, ordering and grouping.
+- Reference pickers resolve negative type codes in the active configuration and convert initial filter values to the declared types.
+- npm-managed dev sessions keep running when standard input closes while the parent npm process is alive.
+
+### Demo solution
+
+#### Added
+
+- Warehouse includes interactive examples for **Balance, turnovers & periods** and **ERP controls, periods & pinned columns**.
+
+#### Changed
+
+- Warehouse checks for negative capacity balances in the register's `OnWrite` trigger.
 
 ## [2.0.7] · 2026-12-03
 
-- Connect local Node.js CLI requests (`save-to-ts`, `save-sites`, `save-to-pg`, `java-refresh`, first-start observation, dev host health checks, and both phases of Vite publication — `GET /api/root/deploy-state` and `POST /api/root/deploy-js`) directly over IPv4 `127.0.0.1` with a non-proxying `node:http` agent that resolves on response headers, safely cancels unneeded or non-OK response streams without masking HTTP status or auth-error headers, releases consumed response buffers promptly, and preserves logical `Host` and `Origin: http://localhost:<port>` headers. This avoids `ETIMEDOUT` / IPv6 mismatches on Windows machines where `autoSelectFamily` stalls on `::1` and prevents `NODE_USE_ENV_PROXY=1` + `NO_PROXY=localhost` from routing local `X-Deploy-Token` or `Cookie` headers through an HTTP proxy.
-- Decode Windows ANSI code page paths in PostgreSQL `postmaster.pid` and compare data directories physically via `realpathSync.native`, fixing managed project PostgreSQL startup and reconnect in directories with non-ASCII characters (such as `Café`).
-- Bind `typeser dev` launched through `npm` (`npm run dev` / `npm exec`) to its launching `npm` session (stdin EOF and ancestor `npm` process lifetime) and host Vite on a TypeSer-owned `http.Server` in `middlewareMode` (with HMR attached to that server) so Vite never installs its own `stdin`/SIGTERM `process.exit()` handlers and never interferes with any plugin's listeners (including `async configResolved()` or early `pre` plugins across `server.restart()`), so terminating `npm` (even during `javaHost: "source"` Maven Wrapper compilation, in Linux containers without `--init`, or with `stdin` redirected to `NUL`) drains live build process-group members without stalling on exited zombies, cleanly shuts down Vite, Java and managed PostgreSQL (`pg_controldata` = `shut down`) and frees the ports for restart, while keeping `q + Enter` and signal handling unchanged for direct CLI runs.
-- Copy selected platform sources and assets byte-for-byte (`copyFile`) in `scripts/pack-release.mjs` without manual LF/CRLF conversion (relying on `.gitattributes` — including `*.webp`, `*.woff`, and `*.woff2` as binary — and a fresh clean checkout of the release commit per `CONTRIBUTING.md`), restrict `.github/workflows/release-draft.yml` and `scripts/prepare-github-release.mjs --apply` to `refs/heads/main`, require a verified Git checkout whose `package.json`, `packages/create-typeser/package.json` and `CHANGELOG.md` match `HEAD` (`TYPESER_RELEASE_TARGET`) before calling GitHub, and keep existing pinned drafts from drifting if `main` advances. Reuses `@typeser/java-host@2.0.1`.
+Reuses `@typeser/java-host@2.0.1`.
+
+- The CLI connects directly to `127.0.0.1` for local requests, avoiding IPv6 timeouts on Windows and keeping deployment tokens and cookies out of HTTP proxies.
+- On Windows, managed PostgreSQL starts and reconnects in directories with non-ASCII names.
+- Stopping an npm-managed dev session shuts down Vite, Java and managed PostgreSQL, freeing their ports for the next run.
+- Release archives preserve file contents byte for byte. GitHub release drafts stay pinned to the verified commit even when `main` advances.
 
 ## [2.0.6] · 2026-12-03
 
@@ -104,9 +187,11 @@ The binary installation reuses `@typeser/java-host@2.0.1`. The snapshot generato
 
 ## [2.0.4] · 2026-12-02
 
-- Inline compiled PostgreSQL `slice_last` and `slice_first` register functions by replacing `to_jsonb`/`jsonb_populate_record` with flat physical-column projections aligned to `pg_attribute.attnum` (skipping `attisdropped` columns and synthesizing `active$` for recorder-bound registers).
-- Optimize PostgreSQL Dynamic View tree windows: skip `__retained` window ranking when the retained key list is empty, defer row JSON and `has_children` evaluation from `__base` to `__page` for custom-query windows, narrow `__base AS MATERIALIZED` to register-backed, source-tree, retained, grouped-header, and search windows so wide-row flat custom queries avoid temporary disk spills, and simplify root `parent$` filters when PostgreSQL's rewritten view tree and validated inheritable `NOT NULL` constraints (`NOT connoinherit`) prove non-nullability.
-- Skip building the full `fixed_settings$` JSON serialization expression in `a_call_www_view_query` when `fixed_settings$` is empty, serializing only non-default `filter$` and `order$` parts. Reuses `@typeser/java-host@2.0.1`.
+Reuses `@typeser/java-host@2.0.1`.
+
+- PostgreSQL can inline `slice_last` and `slice_first` register queries now that they read columns directly without a JSON round trip.
+- Dynamic View defers row serialization and child checks until it selects the requested page of a custom query. Wide, flat queries can avoid spilling to disk.
+- Views skip serialization of empty fixed settings.
 
 ## [2.0.3] · 2026-12-01
 

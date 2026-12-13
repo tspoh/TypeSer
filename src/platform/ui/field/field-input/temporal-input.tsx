@@ -8,6 +8,7 @@ export type TemporalInputProps = Omit<InputHTMLAttributes<HTMLInputElement>, "on
     value$: Date
     edit_text$?: string
     show_picker$: boolean
+    before_edit_$?: (resume$: () => void) => boolean
     input_ref$?: (element$: HTMLInputElement | null) => void
     on_change$: (text$: string) => void
 }
@@ -16,7 +17,7 @@ export function temporalInputValue$(text$: string, type$: typeof md_temporal, pr
     return parseTemporalInput$(text$, type$, previous$)
 }
 
-export function TemporalInput({type$, value$, edit_text$, show_picker$, input_ref$, on_change$, onKeyDown, ...inputProps$}: TemporalInputProps) {
+export function TemporalInput({type$, value$, edit_text$, show_picker$, input_ref$, before_edit_$, on_change$, onKeyDown, ...inputProps$}: TemporalInputProps) {
     const picker$ = useRef<HTMLInputElement>(null)
     const input$ = useRef<HTMLInputElement>(null)
     const kind$ = temporalKind$(type$)
@@ -25,7 +26,14 @@ export function TemporalInput({type$, value$, edit_text$, show_picker$, input_re
     const iso$ = value$.getTime() === type$.empty_value_$!.getTime() ? "" : new Date(value$.getTime()).toISOString()
     const nativeValue$ = !iso$ ? "" : nativeType$ === "time" ? iso$.slice(11, 19) : nativeType$ === "datetime-local" ? iso$.slice(0, -1) : nativeType$ === "month" ? iso$.slice(0, 7) : iso$.slice(0, 10)
     function openPicker$() {
-        if (show_picker$ && !inputProps$.readOnly && !inputProps$.disabled) picker$.current?.showPicker()
+        if (show_picker$ && !inputProps$.readOnly && !inputProps$.disabled && before_edit_$?.(openPicker$) !== false)
+            picker$.current?.showPicker()
+    }
+    function applyDate$(selected$: string) {
+        const isoText$ = !selected$ ? undefined : nativeType$ === "time" ? `0001-01-01T${selected$}Z`
+            : nativeType$ === "datetime-local" ? `${selected$}Z` : nativeType$ === "month" ? `${selected$}-01T00:00:00Z` : `${selected$}T00:00:00Z`
+        on_change$(formatTemporal$(type$.adjust_value$(isoText$), type$, true))
+        input$.current?.focus({preventScroll: true})
     }
     return <>
         <input {...inputProps$} type="text" autoComplete="off"
@@ -46,10 +54,8 @@ export function TemporalInput({type$, value$, edit_text$, show_picker$, input_re
                 value={nativeValue$} step={kind$ !== undefined && kind$ === kinds$?.timestamp$ ? 0.001 : nativeType$ === "time" || nativeType$ === "datetime-local" ? 1 : undefined}
                 onChange={event$ => {
                     const selected$ = event$.currentTarget.value
-                    const isoText$ = !selected$ ? undefined : nativeType$ === "time" ? `0001-01-01T${selected$}Z`
-                        : nativeType$ === "datetime-local" ? `${selected$}Z` : nativeType$ === "month" ? `${selected$}-01T00:00:00Z` : `${selected$}T00:00:00Z`
-                    on_change$(formatTemporal$(type$.adjust_value$(isoText$), type$, true))
-                    input$.current?.focus({preventScroll: true})
+                    if (before_edit_$?.(() => applyDate$(selected$)) === false) event$.currentTarget.value = nativeValue$
+                    else applyDate$(selected$)
                 }}
             />
             <button type="button" tabIndex={-1} className={styles.fieldButton} title={kind$ !== undefined && kind$ === kinds$?.timestamp$ ? "Choose date and time (UTC)" : "Choose date and time"}

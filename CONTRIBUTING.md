@@ -96,12 +96,14 @@ node src/test/postgres/run-demo-postgres-suite.mjs
 
 A contributor works in the public checkout and submits a pull request. A clean clone includes the blank application and the Warehouse demo. Run `npm ci` once to install the workspace links. For browser or configuration TypeScript changes, Vite uses the current sources. Rebuild the Java host after changing Java and the packaged Node tools after changing their implementation. [Application and platform sources](docs/source-authoring.md#three-ways-to-work-with-typeser)
 
-For initializer changes, build its archive with `npm run pack:create`. Build the binary archive with `npm run pack:host`. With a platform archive already in `.local/npm-release/`, `npm run check:create` exercises the consumer's actual `npm create` command and starts a disposable database and application. On Windows the test uses Python 3 (`python` on PATH) to observe visible terminal windows and verify that PostgreSQL workers share the server's console. [Local installation instructions](packages/create-typeser/README.md)
+Run the checks from the Git checkout. Build the platform and initializer archives with `npm run pack:release` and `npm run pack:create`. Place the matching Java host archive beside the platform in `.local/npm-release/` or build it with `npm run pack:host`. Run `npm run check:split-host` to check local, hoisted and missing binary hosts and the source build.
 
-For a release upgrade, pass the **previous initializer and previous platform**, in that order. The example below uses the historical 0.1.x archives. Use the archive names from the release you are upgrading from. The check creates a project with that pair, writes an application record to its PostgreSQL database, installs the current platform, restarts the host and checks the same record after Save to PG.
+Run `npm run check:create` without arguments for a clean installation. It builds the checkout's Node tools and Java host, exercises the consumer's actual `npm create` command and starts a disposable database and application. Make sure Maven is on PATH. On Windows this run uses Python 3 (`python` on PATH) to observe visible terminal windows and verify that PostgreSQL workers share the server's console. [Local installation instructions](packages/create-typeser/README.md)
+
+Run the upgrade check separately with the **previous initializer and previous platform**, in that order. For a previous platform that requires a separate Java host, put its matching host archive beside it too. The check writes an application record before upgrading, reuses the installed host if compatible or installs the required version, then checks the same record after restart and Save to PG. Look for `same PostgreSQL application row after restart and Save to PG` in the output. This example upgrades from 2.0.9.
 
 ```sh
-npm run check:create -- .local/npm-release/create-typeser-0.1.0.tgz .local/npm-release/typeser-0.1.3.tgz
+npm run check:create -- .local/npm-release/create-typeser-2.0.9.tgz .local/npm-release/typeser-2.0.9.tgz
 ```
 
 ### Review and update project dependencies
@@ -150,6 +152,22 @@ Install the platform and its matching binary host tarball in a clean application
 From the fresh checkout, run `npm run check:package -- <previous.tgz> <candidate.tgz>` with the required host archive beside each platform archive. When reviewing an existing candidate, pass the path to the exact tarball proposed for publication. If its source bytes differ because of line endings, rebuild from the fresh checkout and repeat the check on the new tarball. Record the release commit SHA and the SHA-512 of the archive that passed.
 
 Once the owner approves the release, check that the tarball matches the recorded SHA-512 and publish it with `npm publish <candidate.tgz>`. The checkout command `node scripts/typeser.mjs publish <environment> ...` deploys site bundles to a TypeSer application host. [npm publish](https://docs.npmjs.com/cli/v11/commands/npm-publish/) · [Site deployment](docs/operations.md#git-revisions-for-a-site-publication)
+
+### Docker Hub release
+
+The [Docker workflow](.github/workflows/docker-hub.yml) runs when the maintainer publishes a stable GitHub Release in `tspoh/TypeSer`. Publish the npm packages first, then publish the GitHub draft for the same commit on `main`. The workflow checks the current GitHub release, both npm `latest` versions and the exact `@typeser/java-host` pin before building and again before login. A missing package, a stale release or a failed local launch stops the workflow before it writes to Docker Hub. If npm metadata is still propagating, verify the versions and rerun the failed job.
+
+1. Set the Docker Hub namespace in [docker/hub.json](docker/hub.json). Create public repositories named `typeser` for the image and `demo` for the Compose application under that namespace.
+2. In the GitHub repository, create an [environment](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments) called `docker-hub`. Restrict deployment to release tags matching `v*`. Set the environment variable `DOCKERHUB_USERNAME` to the Docker ID used for login and the environment secret `DOCKERHUB_TOKEN` to a [Docker access token](https://docs.docker.com/security/access-tokens/personal-access-tokens/) with read and write access to both repositories. No delete permission is required.
+3. The workflow builds Linux AMD64 and ARM64 images, checks the ARM64 tools and starts the nine sites on AMD64. It publishes the versioned image and a Compose artifact pinned to the multi-platform image digest, reads the artifact back, then updates both `latest` tags.
+4. After the first release, verify the following command on a clean Docker Desktop installation with free ports, replacing `NAMESPACE` with the configured namespace. Open Warehouse and the Configurator as described in the [Docker guide](docs/docker-dev.md).
+5. Once anonymous pulls work, replace `pull_policy: build` in the [checkout Compose file](compose.yaml) with `image: docker.io/NAMESPACE/typeser:latest` and set `verified` in [docker/hub.json](docker/hub.json) to `true`. Remove the preview notices from the [website](solutions.demo/demo_typeser/app/public/landing.html), [README](README.md#quick-start) and [Docker guide](docs/docker-dev.md#start). Repeat the checkout quick start on a clean volume.
+
+```sh
+docker compose -f oci://docker.io/NAMESPACE/demo:latest up -d
+```
+
+To check the Compose configuration locally without credentials or publication, run `node scripts/docker-release.mjs compose | docker compose -f - config`. The generated configuration uses the same ports, volume and health check as the [local build](docker/dev/compose.yaml).
 
 ## Describe a change
 

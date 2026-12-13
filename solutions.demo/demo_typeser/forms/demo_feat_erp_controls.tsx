@@ -1,14 +1,14 @@
-import {attr_ref, attr_ref_union, attr_scalar, attr_table, attr_unknown, md_form, sys_any_catalog_ref, sys_any_document_ref, sys_bool, sys_include_in_interface, sys_string, sys_string100, sys_uuid, value_list_item_any} from "src/platform/metadata/metadata";
-import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "src/platform/types/types";
-import type {FForm, Sys_ui_event} from "src/platform/ui/contracts/types-ui";
-import type {Ref} from "src/platform/runtime/impl-ref";
-import {app_site, demo_feat_decimal, demo_feat_erp_line, demo_sku, demo_stock_kind, demo_subsystems} from "../md";
-import {Decoration} from "src/platform/ui/field/decoration/Decoration";
-import {sys_ui_f_button, sys_ui_f_field, sys_ui_f_field_check_box, sys_ui_f_field_input, sys_ui_f_field_label, sys_ui_f_field_period, sys_ui_f_field_radio, sys_ui_f_group_columns, sys_ui_f_group_page, sys_ui_f_group_pages, sys_ui_f_group_usual, sys_ui_f_table_view, sys_ui_form_command} from "src/platform/ui/model/ui-items";
-import {ui_enum_child_form_items_group, ui_enum_column_edit_mode, ui_enum_fixing_in_table, ui_enum_form_item_title_location, ui_enum_orientation, ui_enum_radio_button_variant, ui_enum_table_selection_mode, ui_enum_tooltip_representation} from "src/platform/ui/model/ui-enums";
-import {attr_table_wrapper} from "src/platform/metadata/tree-wrappers";
+import {attr_ref, attr_ref_union, attr_scalar, attr_table, attr_unknown, md_form, sys_any_catalog_ref, sys_any_document_ref, sys_bool, sys_include_in_interface, sys_string, sys_string100, sys_uuid, value_list_item_any} from "typeser";
+import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "typeser/types";
+import type {FForm, Sys_ui_event} from "typeser/ui";
+import type {Ref} from "typeser/ref";
+import {app_site, demo_feat_decimal, demo_feat_erp_line, demo_payment_kind, demo_sku, demo_subsystems} from "../md";
+import {Decoration} from "typeser/ui/decoration";
+import {sys_ui_f_button, sys_ui_f_field, sys_ui_f_field_check_box, sys_ui_f_field_input, sys_ui_f_field_label, sys_ui_f_field_period, sys_ui_f_field_radio, sys_ui_f_group_columns, sys_ui_f_group_page, sys_ui_f_group_pages, sys_ui_f_group_usual, sys_ui_f_table_view, sys_ui_form_command} from "typeser/ui-items";
+import {ui_enum_child_form_items_group, ui_enum_column_edit_mode, ui_enum_fixing_in_table, ui_enum_form_item_title_location, ui_enum_orientation, ui_enum_radio_button_variant, ui_enum_table_selection_mode, ui_enum_tooltip_representation} from "typeser/ui-enums";
+import {attr_table_wrapper} from "typeser/tree-wrappers";
 import {sys_standard_period, sys_standard_period_variant} from "src/platform/ui/field/field-period/standard-period";
-import {formattedString$} from "src/platform/ui/field/decoration/Decoration";
+import {formattedString$} from "typeser/ui/decoration";
 import {formatStandardPeriod$, resolveStandardPeriod$} from "src/platform/ui/field/field-period/standard-period";
 import {featureGuide$} from "../shared-ui/feature-guide";
 import styles from "../shared-ui/feature-list.module.css";
@@ -18,7 +18,7 @@ import styles from "../shared-ui/feature-list.module.css";
 export type Form = typeof demo_feat_erp_controls
 export class demo_feat_erp_controls extends md_form {
     declare pricing_mode$: string
-    declare doc_kind$: Ref<demo_stock_kind>
+    declare doc_kind$: Ref<demo_payment_kind>
     declare approved$: boolean
     declare period$: unknown
     declare comment$: string
@@ -33,7 +33,7 @@ export class demo_feat_erp_controls extends md_form {
     static spec_$: any = {
         static$: () => ({render_form_$: FormJSX} as const satisfies SpecStatic<Form>),
         staticFieldValues$: () => ({route_path$: "feature-erp-controls", include_in_interface$: sys_include_in_interface.yes$, sub_system$: demo_subsystems.forms$, sites$: [app_site.app$], navigation_text$: "Radio buttons, tumbler switch, standard reporting period, formatted strings, field hints, password mask, negative highlight, pinned columns, UUID and family reference unions", code$: 3500, description$: "ERP controls, periods & pinned columns"} as const satisfies SpecStaticValues<Form>),
-        instanceFields$: () => ({pricing_mode$: {role: attr_scalar, type: sys_string, code$: 1, description$: "Pricing basis"}, doc_kind$: {role: attr_ref, type: demo_stock_kind, code$: 2, description$: "Document kind"}, approved$: {role: attr_scalar, type: sys_bool, code$: 3, description$: "Approved"}, period$: {role: attr_unknown, type: null, code$: 4, description$: "Reporting period"}, comment$: {role: attr_scalar, type: sys_string100, code$: 5, description$: "Dispatch note"}, secret$: {role: attr_scalar, type: sys_string100, code$: 6, description$: "API secret"}, adjustment$: {role: attr_scalar, type: demo_feat_decimal, code$: 7, description$: "Stock variance"}, feedback$: {role: attr_scalar, type: sys_string, code$: 8, description$: "Interactive feedback"}, correlation_id$: {role: attr_scalar, type: sys_uuid, code$: 9, description$: "Correlation UUID"}, any_doc$: {role: attr_ref_union, type: sys_any_document_ref, code$: 10, description$: "Any document"}, any_catalog$: {role: attr_ref_union, type: sys_any_catalog_ref, code$: 11, description$: "Any catalog item"}, lines$: {role: attr_table, type: demo_feat_erp_line, code$: 12, description$: "Variance lines"}} as const satisfies SpecFields<Form>),
+        instanceFields$: () => ({pricing_mode$: {role: attr_scalar, type: sys_string, code$: 1, description$: "Pricing basis"}, doc_kind$: {role: attr_ref, type: demo_payment_kind, code$: 2, description$: "Payment operation"}, approved$: {role: attr_scalar, type: sys_bool, code$: 3, description$: "Approved"}, period$: {role: attr_unknown, type: null, code$: 4, description$: "Reporting period"}, comment$: {role: attr_scalar, type: sys_string100, code$: 5, description$: "Dispatch note"}, secret$: {role: attr_scalar, type: sys_string100, code$: 6, description$: "API secret"}, adjustment$: {role: attr_scalar, type: demo_feat_decimal, code$: 7, description$: "Stock variance"}, feedback$: {role: attr_scalar, type: sys_string, code$: 8, description$: "Interactive feedback"}, correlation_id$: {role: attr_scalar, type: sys_uuid, code$: 9, description$: "Correlation UUID"}, any_doc$: {role: attr_ref_union, type: sys_any_document_ref, code$: 10, description$: "Any document"}, any_catalog$: {role: attr_ref_union, type: sys_any_catalog_ref, code$: 11, description$: "Any catalog item"}, lines$: {role: attr_table, type: demo_feat_erp_line, code$: 12, description$: "Variance lines"}} as const satisfies SpecFields<Form>),
     } as const satisfies MdModelClassSpec<Form>
 }
 /*MD>>*/
@@ -77,7 +77,7 @@ function ControlsPage$(form$: FForm<Form>) {
         {value$: "fifo", presentation$: "FIFO lot"},
     ])
     form$.pricing_mode$ = "net"
-    form$.doc_kind$ = demo_stock_kind.getRef$(demo_stock_kind.receipt$.ref_guid_$)
+    form$.doc_kind$ = demo_payment_kind.getRef$(demo_payment_kind.supplier_payment$.ref_guid_$)
     form$.approved$ = true
     form$.period$ = sys_standard_period.adjust_value$({variant$: sys_standard_period_variant.this_month$})
     const showPeriod$ = () => {
@@ -95,7 +95,7 @@ function ControlsPage$(form$: FForm<Form>) {
         <Pricing$ title$="Pricing basis" choice_list$={pricingChoices$} columns_count$={3} equal_columns_width$
             radio_button_variant$={ui_enum_radio_button_variant.tumbler$} data_path$={path_$.pricing_mode$}/>
         <Row$ group$={ui_enum_child_form_items_group.horizontal_if_possible$}>
-            <DocKind$ title$="Document kind (auto enum)" data_path$={path_$.doc_kind$} columns_count$={2}/>
+            <DocKind$ title$="Payment operation (auto enum)" data_path$={path_$.doc_kind$} columns_count$={2}/>
             <Approved$ title$="Approval (auto Boolean)" orientation$={ui_enum_orientation.vertical$} data_path$={path_$.approved$}/>
             <Locked$ title$="Read-only mirror" data_path$={path_$.approved$} read_only$/>
         </Row$>
@@ -115,18 +115,17 @@ function FormattedPage$(form$: FForm<Form>) {
     form$.secret$ = "demo-token-2026"
     form$.adjustment$ = -12.50
     form$.feedback$ = "Click a colored link above to trigger its handler without navigating away."
+    form$.use$(path_$.feedback$)(() => { LinkStatus$.title$ = form$.feedback$ })
     const parts$ = formattedString$(
         "Document summary: ",
         {text$: "Pricing · Net cost", text_color$: "#1764a5", font$: {bold$: true}, link$: "#pricing", tooltip$: "Inspect pricing terms",
             onClick$: () => {
                 form$.feedback$ = "Selected formatted segment: Pricing · Net cost"
-                LinkStatus$.title$ = form$.feedback$
             }},
         " · ",
         {text$: "Shortage <8 kg>", text_color$: "#c62828", font$: {italic$: true}, link$: "#shortage", tooltip$: "Literal angle brackets are escaped safely",
             onClick$: () => {
                 form$.feedback$ = "Selected formatted segment: Shortage <8 kg> (rendered as literal text)"
-                LinkStatus$.title$ = form$.feedback$
             }},
     )
     const labelParts$ = formattedString$(
@@ -139,7 +138,7 @@ function FormattedPage$(form$: FForm<Form>) {
         <FormattedGuide$ title$="FormattedString renders typed styled runs and individual links safely in Decorations and Labels. Below it, try the inside-title placeholder, password mask, negative highlight and accessible extended tooltips." class_name$={styles.observation}/>
         <Summary$ formatted_title$={parts$} on_url_processing$={event$ => {
             event$.standard_processing$ = false
-            LinkStatus$.title$ = form$.feedback$ + " (" + event$.url$ + ")"
+            form$.feedback$ += " (" + event$.url$ + ")"
         }}/>
         <FormattedLabel$ formatted_value$={labelParts$}/>
         <LinkStatus$ class_name$={styles.output} title$={form$.feedback$}/>

@@ -128,7 +128,8 @@ class PgPublicationSnapshotsTests {
 
         for (var source : List.of("src/platform/query/query-metadata.tsx", "src/java/p/root/CServicePgDba.java",
                 "src/platform/configurator/site-policy.ts", "src/platform/core/format.ts",
-                "src/platform/core/utils.ts", "src/platform/query/dynamic-view-settings-context.ts")) {
+                "src/platform/core/utils.ts", "src/platform/query/dynamic-view.ts",
+                "src/platform/query/dynamic-view-settings-context.ts")) {
             assertThat(PgSnapshotText.generatorSources()).contains(source);
             var before = PgSnapshotText.generatorHash(root);
             Files.writeString(root.resolve(source), "changed owning source: " + source);

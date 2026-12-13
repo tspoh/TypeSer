@@ -195,7 +195,7 @@ async function check$() {
             form$.close$ = () => forms$.delete(form$)
             const state$ = {}, store$ = {}
             const context$ = {exports: {}, Promise, matchesShortcut$, stopEvent$, openShortcut$: {key$: "F4", shift$: true}, selectShortcut$: {key$: "F4"},
-                cell$: undefined, offerIncompleteChoice$: () => false, item$: field$, itemStore$: store$, runtimeItem$: item$, runtimeProps$: state$,
+                cell$: undefined, warning$: undefined, pendingEdit$: {}, offerIncompleteChoice$: () => false, item$: field$, itemStore$: store$, runtimeItem$: item$, runtimeProps$: state$,
                 scalarMounted$: {current: true}, scalarRegistration$: {}, choiceFooterRef$: {}, referenceDialogRevision$: {current: 0}, pointerGesture$: {}, suggestions$: {current: {}},
                 textEditingAllowed$: true, inputProcessing$: false, password$: false, mask$: "", stringMaxLength$: 0, stringType$: undefined,
                 characteristicValue$: true, numberType$: {adjust_value$: text$ => Number(text$)}, temporalType$: undefined,
@@ -298,7 +298,7 @@ async function check$() {
             isReadonlyPersistentReceiver$: () => false, isRef$: value$ => value$ === savedRef$,
             metadataFieldId$: field$ => field$.code$, sys_mime_type: {values_$: {}},
             q_persistent_save_api_req: {fields_$: {object_type$: {code$: 1}, data$: {code$: 2}, views$: {code$: 3}, creation_key$: {code$: 4}, characteristics$: {code$: 5}, params$: {code$: 6}}},
-            configurationRequestContext$: () => ({}), md_catalog: class {}, objectIsFolder$: () => false, fieldAppliesToObject$: () => true,
+            configurationRequestContext$: () => ({}), md_catalog: class {}, md_document: class {}, objectIsFolder$: () => false, fieldAppliesToObject$: () => true,
             ui_enum_form_window_open_lock_mode: {lock_owner$: 1}, ui_enum_form_view_mode: {floating$: 1},
             fetchPost: (url$, request$) => receive$(url$, structuredClone(request$)),
             fetchAny: (url$, request$) => receive$(url$, JSON.parse(request$.body.get("request"))),

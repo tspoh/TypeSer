@@ -57,7 +57,7 @@ export function MaterializedFieldPeriodJSX({item$}: {item$: unknown}) {
         onFocusCapture={() => item.form$.set_active_item_$(item)}>
         {loc$ !== location.none$ && <span>{title$}</span>}
         <span role="group" aria-label={title$} aria-describedby={tip$.id$} className={styles.periodButtons}>
-            <button type="button" ref={item.set_element_$} id={item.html_id$ || undefined} onClick={open$} disabled={disabled$}>{formatStandardPeriod$(value$)}</button>
+            <button type="button" ref={item.set_element_$} id={item.html_id$ || undefined} onClick={open$} disabled={disabled$}>{formatStandardPeriod$(value$, undefined, item.empty_caption$ || undefined)}</button>
             <button type="button" aria-label="Previous period" disabled={disabled$} onClick={() => save$(shiftStandardPeriod$(value$, -1))}>‹</button>
             <button type="button" aria-label="Next period" disabled={disabled$} onClick={() => save$(shiftStandardPeriod$(value$, 1))}>›</button>
             <button type="button" aria-label="Choose period" disabled={disabled$} onClick={open$}>…</button>

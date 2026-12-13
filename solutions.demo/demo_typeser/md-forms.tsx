@@ -1,12 +1,22 @@
 /*<<MD*/
-import {demo_minimum_stock_levels} from "./forms/demo_minimum_stock_levels";
-import {demo_goods_receipts} from "./forms/demo_goods_receipts";
-import {demo_goods_expenses} from "./forms/demo_goods_expenses";
-import {demo_warehouse_transfers} from "./forms/demo_warehouse_transfers";
-import {demo_warehouse_audits} from "./forms/demo_warehouse_audits";
 import {demo_stock_report} from "./forms/demo_stock_report";
+import {demo_inventory_valuation} from "./forms/demo_inventory_valuation";
+import {demo_inventory_movements} from "./forms/demo_inventory_movements";
+import {demo_suppliers} from "./forms/demo_suppliers";
+import {demo_customers} from "./forms/demo_customers";
+import {demo_sales_profit} from "./forms/demo_sales_profit";
+import {demo_customer_balances} from "./forms/demo_customer_balances";
+import {demo_supplier_balances} from "./forms/demo_supplier_balances";
+import {demo_expenses_by_category} from "./forms/demo_expenses_by_category";
+import {demo_profit_loss} from "./forms/demo_profit_loss";
 import {demo_stock_setup} from "./forms/demo_stock_setup";
-import {demo_stock_document$form_object} from "./forms/demo_stock_document$form_object";
+import {demo_purchase_receipt$form_object} from "./forms/demo_purchase_receipt$form_object";
+import {demo_sales_invoice$form_object} from "./forms/demo_sales_invoice$form_object";
+import {demo_stock_transfer$form_object} from "./forms/demo_stock_transfer$form_object";
+import {demo_stock_write_off$form_object} from "./forms/demo_stock_write_off$form_object";
+import {demo_warehouse_audit$form_object} from "./forms/demo_warehouse_audit$form_object";
+import {demo_minimum_stock$form_object} from "./forms/demo_minimum_stock$form_object";
+import {demo_payment$form_object} from "./forms/demo_payment$form_object";
 import {demo_stock_access$form_object} from "./forms/demo_stock_access$form_object";
 import {demo_home} from "./forms/demo_home";
 import {demo_request$form_object} from "./forms/demo_request$form_object";
@@ -36,11 +46,15 @@ import {demo_feat_erp_controls} from "./forms/demo_feat_erp_controls";
 
 export const forms = [
     demo_stock_report,
-    demo_goods_receipts,
-    demo_minimum_stock_levels,
-    demo_goods_expenses,
-    demo_warehouse_transfers,
-    demo_warehouse_audits,
+    demo_inventory_valuation,
+    demo_inventory_movements,
+    demo_suppliers,
+    demo_customers,
+    demo_sales_profit,
+    demo_customer_balances,
+    demo_supplier_balances,
+    demo_expenses_by_category,
+    demo_profit_loss,
     demo_stock_setup,
     demo_feat_index,
     demo_feat_print,
@@ -67,7 +81,13 @@ export const forms = [
     demo_stock_access$form_object,
     demo_request$form_object,
     demo_attachment$form_object,
-    demo_stock_document$form_object,
+    demo_purchase_receipt$form_object,
+    demo_sales_invoice$form_object,
+    demo_stock_transfer$form_object,
+    demo_stock_write_off$form_object,
+    demo_warehouse_audit$form_object,
+    demo_minimum_stock$form_object,
+    demo_payment$form_object,
     demo_feat_work_entry$form_object,
 ] as const
 /*MD>>*/

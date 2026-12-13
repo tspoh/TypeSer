@@ -6,34 +6,35 @@ DO $seed$
 DECLARE
     ctx a_ctx;
     result a_result;
-    document demo_stock_document;
-    item demo_stock_line;
-    qty demo_stock_line[];
+    pr demo_purchase_receipt;
+    pr_line demo_purchase_receipt_line;
+    si demo_sales_invoice;
+    si_line demo_sales_invoice_line;
+    tr demo_stock_transfer;
+    tr_line demo_stock_transfer_line;
+    au demo_warehouse_audit;
+    au_line demo_warehouse_audit_line;
+    wo demo_stock_write_off;
+    wo_line demo_stock_write_off_line;
+    pay demo_payment;
     north uuid := predefined_value_$('demo_warehouse.north$');
     south uuid := predefined_value_$('demo_warehouse.south$');
     oats uuid := predefined_value_$('demo_sku.oats$');
     tea uuid := predefined_value_$('demo_sku.tea$');
-    kind uuid;
-    step integer := 0;
+    meadow uuid := predefined_value_$('demo_counterparty.meadow_foods$');
+    northside uuid := predefined_value_$('demo_counterparty.northside_bakery$');
 BEGIN
     SELECT id INTO STRICT ctx.current_user_ref FROM a_auth_user WHERE dba AND email = '1@localhost';
-    INSERT INTO demo_stock_pack_object(source_key, object_ref)
-    VALUES ('migration:warehouse-visibility-v1', a_uuid_v7('0000')) ON CONFLICT (source_key) DO NOTHING;
-    IF FOUND AND NOT EXISTS (SELECT FROM demo_stock_pack_object WHERE source_key = 'portal/1') THEN
-        UPDATE demo_warehouse SET description$='Operations' WHERE predefined_name$='operations$' AND description$='Distribution';
-        UPDATE demo_warehouse SET public$ = true
-        WHERE NOT public$ AND (predefined_name$ IN ('operations$', 'north$', 'south$')
-            OR ref$ IN (SELECT object_ref FROM demo_stock_pack_object WHERE source_key IN ('warehouse/3','warehouse/4','warehouse/5')));
-        UPDATE demo_stock_access SET all_warehouses$ = true WHERE account$ = ctx.current_user_ref AND NOT all_warehouses$;
+    IF EXISTS (SELECT FROM demo_stock_access WHERE account$ = ctx.current_user_ref) THEN
+        RETURN;
     END IF;
-    -- The administrator's grant is permanent and editable. Its presence marks the atomic initial fill,
-    -- including the first publication of this subsystem into an existing demo database.
-    IF EXISTS (SELECT FROM demo_stock_access WHERE account$ = ctx.current_user_ref) THEN RETURN; END IF;
+
     ctx.real_user_ref := ctx.current_user_ref;
     ctx.site := predefined_value_$('app_site.app$');
     result.failed := false;
-    INSERT INTO demo_stock_access (ref$, version$, description$, account$, catalogs$, documents$, group$, members$, all_warehouses$, warehouses$)
-    SELECT a_uuid_v7(right(id, 4)::a_table_id_domain), 0, '1@localhost', ctx.current_user_ref, true, true, false, '{}', true, '{}'
+
+    INSERT INTO demo_stock_access (ref$, version$, description$, account$, catalogs$, documents$, finance$, group$, members$, all_warehouses$, warehouses$)
+    SELECT a_uuid_v7(right(id, 4)::a_table_id_domain), 0, '1@localhost', ctx.current_user_ref, true, true, true, false, '{}', true, '{}'
     FROM a_type_map WHERE type_name = 'demo_stock_access' AND t_typ = 't';
 
     INSERT INTO demo_sku_value (sku$, property$, value$.n)
@@ -43,74 +44,185 @@ BEGIN
     INSERT INTO demo_sku_value (sku$, property$, value$.b)
     VALUES (tea, predefined_value_$('demo_sku_property.organic$'), true);
 
-    FOREACH kind IN ARRAY ARRAY[predefined_value_$('demo_stock_kind.receipt$')::uuid,
-        predefined_value_$('demo_stock_kind.expense$')::uuid, predefined_value_$('demo_stock_kind.transfer$')::uuid,
-        predefined_value_$('demo_stock_kind.audit$')::uuid] LOOP
-        step := step + 1;
-        document := NULL;
-        document.kind$ := kind;
-        document.date$ := timestamp '2025-01-06 09:00' + (step - 1) * interval '1 day';
-        document.warehouse$ := north;
-        document.destination$ := south;
-        document.posted$ := true;
-        document.is_deleted$ := false;
-        item.sku$ := oats;
-        item.quantity$ := CASE step WHEN 1 THEN 100 WHEN 2 THEN 8 WHEN 3 THEN 20 ELSE 0 END;
-        item.plan$ := CASE WHEN step = 4 THEN 72 ELSE 0 END;
-        item.actual$ := CASE WHEN step = 4 THEN 71 ELSE 0 END;
-        qty := ARRAY[item];
-        IF step = 1 THEN
-            item.sku$ := tea;
-            item.quantity$ := 24;
-            qty := array_append(qty, item);
-        END IF;
-        document.lines$ := qty;
-        CALL a_call_save_obj(ctx, result, document);
-        IF result.failed THEN RAISE EXCEPTION 'Warehouse sample document %: %', step, result.msg; END IF;
-    END LOOP;
+    -- Nine deterministic control operations in January 2025 starting from zero balances.
+    -- Step 1: Purchase receipt NTH000001 at North from Meadow Foods (100 kg oats @ $10, 24 box tea @ $25 -> $1,600).
+    pr := NULL;
+    pr.date$ := timestamp '2025-01-06 09:00';
+    pr.warehouse$ := north;
+    pr.supplier$ := meadow;
+    pr.comment$ := 'Opening pantry delivery from Meadow Foods';
+    pr.posted$ := true;
+    pr.is_deleted$ := false;
+    pr_line := NULL; pr_line.sku$ := oats; pr_line.quantity$ := 100; pr_line.price$ := 10; pr_line.amount$ := 1000;
+    pr.lines$ := ARRAY[pr_line];
+    pr_line := NULL; pr_line.sku$ := tea; pr_line.quantity$ := 24; pr_line.price$ := 25; pr_line.amount$ := 600;
+    pr.lines$ := array_append(pr.lines$, pr_line);
+    CALL a_call_save_obj(ctx, result, pr);
+    IF result.failed THEN RAISE EXCEPTION 'Warehouse walkthrough step 1: %', result.msg; END IF;
+    INSERT INTO demo_stock_pack_object(source_key, object_ref) VALUES ('walkthrough/1', pr.ref$);
+
+    -- Step 2: Sales invoice SI-NTH000001 at North to Northside Bakery (8 kg oats @ $20 -> rev $160, COGS $80, GP $80).
+    si := NULL;
+    si.date$ := timestamp '2025-01-07 09:00';
+    si.warehouse$ := north;
+    si.customer$ := northside;
+    si.comment$ := 'First bakery shipment from North';
+    si.posted$ := true;
+    si.is_deleted$ := false;
+    si_line := NULL; si_line.sku$ := oats; si_line.quantity$ := 8; si_line.price$ := 20; si_line.amount$ := 160;
+    si.lines$ := ARRAY[si_line];
+    CALL a_call_save_obj(ctx, result, si);
+    IF result.failed THEN RAISE EXCEPTION 'Warehouse walkthrough step 2: %', result.msg; END IF;
+    INSERT INTO demo_stock_pack_object(source_key, object_ref) VALUES ('walkthrough/2', si.ref$);
+
+    -- Step 3: Stock transfer TBW000001 North -> South (20 kg oats -> cost $200 moved).
+    tr := NULL;
+    tr.date$ := timestamp '2025-01-08 09:00';
+    tr.warehouse$ := north;
+    tr.destination$ := south;
+    tr.comment$ := 'Replenishment transfer to South warehouse';
+    tr.posted$ := true;
+    tr.is_deleted$ := false;
+    tr_line := NULL; tr_line.sku$ := oats; tr_line.quantity$ := 20;
+    tr.lines$ := ARRAY[tr_line];
+    CALL a_call_save_obj(ctx, result, tr);
+    IF result.failed THEN RAISE EXCEPTION 'Warehouse walkthrough step 3: %', result.msg; END IF;
+    INSERT INTO demo_stock_pack_object(source_key, object_ref) VALUES ('walkthrough/3', tr.ref$);
+
+    -- Step 4: Warehouse audit AU-NTH000001 at North (oats plan 72, fact 71 -> 1 kg shortage, $10 to Inventory shortages).
+    au := NULL;
+    au.date$ := timestamp '2025-01-09 09:00';
+    au.warehouse$ := north;
+    au.comment$ := 'January stock count at North warehouse';
+    au.posted$ := true;
+    au.is_deleted$ := false;
+    au_line := NULL; au_line.sku$ := oats; au_line.plan$ := 72; au_line.actual$ := 71; au_line.surplus_price$ := 0;
+    au.lines$ := ARRAY[au_line];
+    CALL a_call_save_obj(ctx, result, au);
+    IF result.failed THEN RAISE EXCEPTION 'Warehouse walkthrough step 4: %', result.msg; END IF;
+    INSERT INTO demo_stock_pack_object(source_key, object_ref) VALUES ('walkthrough/4', au.ref$);
+
+    -- Step 5: Purchase receipt STH000001 at South from Meadow Foods (10 kg oats @ $16 -> $160; South avg becomes $12/kg).
+    pr := NULL;
+    pr.date$ := timestamp '2025-01-10 10:00';
+    pr.warehouse$ := south;
+    pr.supplier$ := meadow;
+    pr.comment$ := 'Second oats purchase at higher price on South';
+    pr.posted$ := true;
+    pr.is_deleted$ := false;
+    pr_line := NULL; pr_line.sku$ := oats; pr_line.quantity$ := 10; pr_line.price$ := 16; pr_line.amount$ := 160;
+    pr.lines$ := ARRAY[pr_line];
+    CALL a_call_save_obj(ctx, result, pr);
+    IF result.failed THEN RAISE EXCEPTION 'Warehouse walkthrough step 5: %', result.msg; END IF;
+    INSERT INTO demo_stock_pack_object(source_key, object_ref) VALUES ('walkthrough/5', pr.ref$);
+
+    -- Step 6: Sales invoice SI-STH000001 at South to Northside Bakery (7 kg oats @ $20 -> rev $140, COGS $84, GP $56).
+    si := NULL;
+    si.date$ := timestamp '2025-01-11 09:00';
+    si.warehouse$ := south;
+    si.customer$ := northside;
+    si.comment$ := 'Second bakery shipment from South at $12/kg average cost';
+    si.posted$ := true;
+    si.is_deleted$ := false;
+    si_line := NULL; si_line.sku$ := oats; si_line.quantity$ := 7; si_line.price$ := 20; si_line.amount$ := 140;
+    si.lines$ := ARRAY[si_line];
+    CALL a_call_save_obj(ctx, result, si);
+    IF result.failed THEN RAISE EXCEPTION 'Warehouse walkthrough step 6: %', result.msg; END IF;
+    INSERT INTO demo_stock_pack_object(source_key, object_ref) VALUES ('walkthrough/6', si.ref$);
+
+    -- Step 7: Stock write-off WO-STH000001 at South (1 kg Customer samples $12, 2 kg Internal consumption $24).
+    wo := NULL;
+    wo.date$ := timestamp '2025-01-12 09:00';
+    wo.warehouse$ := south;
+    wo.comment$ := 'Bakery samples and internal tasting write-off';
+    wo.posted$ := true;
+    wo.is_deleted$ := false;
+    wo_line := NULL; wo_line.sku$ := oats; wo_line.quantity$ := 1;
+    wo_line.expense_category$ := predefined_value_$('demo_expense_category.customer_samples$');
+    wo.lines$ := ARRAY[wo_line];
+    wo_line := NULL; wo_line.sku$ := oats; wo_line.quantity$ := 2;
+    wo_line.expense_category$ := predefined_value_$('demo_expense_category.internal_consumption$');
+    wo.lines$ := array_append(wo.lines$, wo_line);
+    CALL a_call_save_obj(ctx, result, wo);
+    IF result.failed THEN RAISE EXCEPTION 'Warehouse walkthrough step 7: %', result.msg; END IF;
+    INSERT INTO demo_stock_pack_object(source_key, object_ref) VALUES ('walkthrough/7', wo.ref$);
+
+    -- Step 8: Partial supplier payment PAY000001 to Meadow Foods ($1,000 -> Payable $760).
+    pay := NULL;
+    pay.date$ := timestamp '2025-01-13 09:00';
+    pay.operation$ := predefined_value_$('demo_payment_kind.supplier_payment$');
+    pay.counterparty$ := meadow;
+    pay.amount$ := 1000;
+    pay.comment$ := 'Partial bank transfer to Meadow Foods';
+    pay.posted$ := true;
+    pay.is_deleted$ := false;
+    CALL a_call_save_obj(ctx, result, pay);
+    IF result.failed THEN RAISE EXCEPTION 'Warehouse walkthrough step 8: %', result.msg; END IF;
+    INSERT INTO demo_stock_pack_object(source_key, object_ref) VALUES ('walkthrough/8', pay.ref$);
+
+    -- Step 9: Partial customer payment PAY000002 from Northside Bakery ($200 -> Receivable $100).
+    pay := NULL;
+    pay.date$ := timestamp '2025-01-14 09:00';
+    pay.operation$ := predefined_value_$('demo_payment_kind.customer_payment$');
+    pay.counterparty$ := northside;
+    pay.amount$ := 200;
+    pay.comment$ := 'Partial payment received from Northside Bakery';
+    pay.posted$ := true;
+    pay.is_deleted$ := false;
+    CALL a_call_save_obj(ctx, result, pay);
+    IF result.failed THEN RAISE EXCEPTION 'Warehouse walkthrough step 9: %', result.msg; END IF;
+    INSERT INTO demo_stock_pack_object(source_key, object_ref) VALUES ('walkthrough/9', pay.ref$);
 END;
 $seed$;
 
--- One sample for fresh and existing Warehouses. Keep the bookmark if the user edits or deletes it.
+-- Minimum stock sample for North warehouse (Rolled oats 80 kg, Black tea 24 box).
 DO $minimum_sample$
 DECLARE
     ctx a_ctx;
     result a_result;
-    document demo_stock_document;
-    item demo_stock_line;
+    doc demo_minimum_stock;
+    item demo_minimum_stock_line;
 BEGIN
     IF EXISTS (SELECT FROM demo_stock_pack_object WHERE source_key = 'example:minimum-stock') THEN RETURN; END IF;
     SELECT id INTO STRICT ctx.current_user_ref FROM a_auth_user WHERE dba AND email = '1@localhost';
     ctx.real_user_ref := ctx.current_user_ref;
     ctx.site := predefined_value_$('app_site.app$');
+    ctx.is_debug := true;
+    CALL a_set_user_context(ctx);
     result.failed := false;
-    document.kind$ := predefined_value_$('demo_stock_kind.minimum$');
-    document.date$ := timestamp '2025-01-10 09:00';
-    document.warehouse$ := predefined_value_$('demo_warehouse.north$');
-    document.posted$ := true;
-    document.is_deleted$ := false;
-    item.sku$ := predefined_value_$('demo_sku.oats$');
-    item.quantity$ := 80;
-    document.lines$ := ARRAY[item];
-    item.sku$ := predefined_value_$('demo_sku.tea$');
-    item.quantity$ := 24;
-    document.lines$ := array_append(document.lines$, item);
-    CALL a_call_save_obj(ctx, result, document);
+    doc := NULL;
+    doc.date$ := timestamp '2025-01-10 09:00';
+    doc.warehouse$ := predefined_value_$('demo_warehouse.north$');
+    doc.posted$ := true;
+    doc.is_deleted$ := false;
+    item := NULL; item.sku$ := predefined_value_$('demo_sku.oats$'); item.minimum$ := 80;
+    doc.lines$ := ARRAY[item];
+    item := NULL; item.sku$ := predefined_value_$('demo_sku.tea$'); item.minimum$ := 24;
+    doc.lines$ := array_append(doc.lines$, item);
+    CALL a_call_save_obj(ctx, result, doc);
     IF result.failed THEN RAISE EXCEPTION 'Minimum stock sample: %', result.msg; END IF;
-    INSERT INTO demo_stock_pack_object(source_key,object_ref) VALUES ('example:minimum-stock', document.ref$);
+    INSERT INTO demo_stock_pack_object(source_key, object_ref) VALUES ('example:minimum-stock', doc.ref$);
 END;
 $minimum_sample$;
 
--- Fixed read-only perspectives. Each bookmark survives editing or deleting a sample document.
+-- Fixed read-only perspectives (February 2025, outside the January 2025 control period).
 DO $warehouse_examples$
 DECLARE
     ctx a_ctx;
     result a_result;
-    example record;
     manager record;
     actor uuid;
-    doc demo_stock_document;
-    line demo_stock_line;
+    pr demo_purchase_receipt;
+    pr_line demo_purchase_receipt_line;
+    si demo_sales_invoice;
+    si_line demo_sales_invoice_line;
+    tr demo_stock_transfer;
+    tr_line demo_stock_transfer_line;
+    au demo_warehouse_audit;
+    au_line demo_warehouse_audit_line;
+    mn demo_minimum_stock;
+    mn_line demo_minimum_stock_line;
+    pay demo_payment;
     base_time timestamp;
 BEGIN
     SELECT id INTO STRICT ctx.current_user_ref FROM a_auth_user WHERE email='1@localhost' AND dba;
@@ -127,34 +239,139 @@ BEGIN
         SELECT id INTO STRICT actor FROM a_auth_user WHERE email=manager.email AND dba IS FALSE AND corp IS FALSE AND dev IS FALSE;
         INSERT INTO app_user(ref$,description$,version$) VALUES (actor,manager.label,0) ON CONFLICT (ref$) DO NOTHING;
         IF NOT EXISTS (SELECT FROM demo_stock_access WHERE account$=actor) THEN
-            INSERT INTO demo_stock_access(ref$,version$,description$,account$,group$,members$,catalogs$,documents$,all_warehouses$,warehouses$)
-            SELECT a_uuid_v7(right(id,4)::a_table_id_domain),0,manager.email,actor,false,'{}',false,false,false,
+            INSERT INTO demo_stock_access(ref$,version$,description$,account$,group$,members$,catalogs$,documents$,finance$,all_warehouses$,warehouses$)
+            SELECT a_uuid_v7(right(id,4)::a_table_id_domain),0,manager.email,actor,false,'{}',false,false,false,false,
                    ARRAY[manager.warehouse]
             FROM a_type_map WHERE type_name='demo_stock_access' AND t_typ='t';
         END IF;
     END LOOP;
-    SELECT greatest(timestamp '2025-02-10 09:00',max(date$) + interval '1 day') INTO base_time
-      FROM demo_stock_document WHERE posted$ AND kind$=predefined_value_$('demo_stock_kind.audit$');
-    FOR example IN SELECT * FROM (VALUES
-        (1,predefined_value_$('demo_warehouse.west$'),predefined_value_$('demo_stock_kind.receipt$'),predefined_value_$('demo_sku.oats$'),24),(2,predefined_value_$('demo_warehouse.west$'),predefined_value_$('demo_stock_kind.expense$'),predefined_value_$('demo_sku.oats$'),6),
-        (3,predefined_value_$('demo_warehouse.north$'),predefined_value_$('demo_stock_kind.transfer$'),predefined_value_$('demo_sku.carton$'),4),(4,predefined_value_$('demo_warehouse.west$'),predefined_value_$('demo_stock_kind.minimum$'),predefined_value_$('demo_sku.oats$'),30),
-        (5,predefined_value_$('demo_warehouse.east$'),predefined_value_$('demo_stock_kind.receipt$'),predefined_value_$('demo_sku.tea$'),65),(6,predefined_value_$('demo_warehouse.east$'),predefined_value_$('demo_stock_kind.expense$'),predefined_value_$('demo_sku.tea$'),12),(7,predefined_value_$('demo_warehouse.east$'),predefined_value_$('demo_stock_kind.audit$'),predefined_value_$('demo_sku.tea$'),51)
-    ) AS e(n,warehouse,kind,sku,amount) LOOP
-        IF EXISTS (SELECT FROM demo_stock_pack_object WHERE source_key='portal/'||example.n) THEN CONTINUE; END IF;
-        doc := NULL; line := NULL;
-        doc.warehouse$ := example.warehouse;
-        doc.kind$ := example.kind;
-        doc.date$ := base_time + example.n * interval '1 hour';
-        doc.posted$ := true; doc.is_deleted$ := false;
-        IF example.kind=predefined_value_$('demo_stock_kind.transfer$') THEN doc.destination$ := predefined_value_$('demo_warehouse.west$'); END IF;
-        line.sku$ := example.sku;
-        line.quantity$ := example.amount; line.plan$ := 0; line.actual$ := 0;
-        IF example.kind=predefined_value_$('demo_stock_kind.audit$') THEN line.plan$ := 53; line.actual$ := example.amount; END IF;
-        doc.lines$ := ARRAY[line];
-        CALL a_call_save_obj(ctx,result,doc);
-        IF result.failed THEN RAISE EXCEPTION 'Warehouse portal sample %: %',example.n,result.msg; END IF;
-        INSERT INTO demo_stock_pack_object(source_key,object_ref) VALUES ('portal/'||example.n,doc.ref$);
-    END LOOP;
+
+    SELECT greatest(timestamp '2025-02-10 09:00', coalesce(max(date$) + interval '1 day', timestamp '2025-02-10 09:00'))
+    INTO base_time FROM demo_warehouse_audit WHERE posted$;
+
+    -- Supply 4 cartons on North and pay in full before portal/3 transfers them North -> West.
+    IF NOT EXISTS (SELECT FROM demo_stock_pack_object WHERE source_key='portal/0')
+       AND NOT EXISTS (SELECT FROM demo_stock_pack_object WHERE source_key='portal/3') THEN
+        pr := NULL; pr_line := NULL;
+        pr.warehouse$ := predefined_value_$('demo_warehouse.north$');
+        pr.supplier$ := predefined_value_$('demo_counterparty.packworks_supply$');
+        pr.date$ := base_time - interval '1 hour';
+        pr.comment$ := 'Carton delivery for West cold storage transfer';
+        pr.posted$ := true; pr.is_deleted$ := false;
+        pr_line.sku$ := predefined_value_$('demo_sku.carton$');
+        pr_line.quantity$ := 4; pr_line.price$ := 2; pr_line.amount$ := 8;
+        pr.lines$ := ARRAY[pr_line];
+        CALL a_call_save_obj(ctx, result, pr);
+        IF result.failed THEN RAISE EXCEPTION 'Warehouse portal sample 0: %', result.msg; END IF;
+        INSERT INTO demo_stock_pack_object(source_key, object_ref) VALUES ('portal/0', pr.ref$);
+
+        pay := NULL;
+        pay.date$ := base_time - interval '30 minutes';
+        pay.operation$ := predefined_value_$('demo_payment_kind.supplier_payment$');
+        pay.counterparty$ := predefined_value_$('demo_counterparty.packworks_supply$');
+        pay.amount$ := 8;
+        pay.comment$ := 'Settled carton purchase in full';
+        pay.posted$ := true; pay.is_deleted$ := false;
+        CALL a_call_save_obj(ctx, result, pay);
+        IF result.failed THEN RAISE EXCEPTION 'Warehouse portal sample 0 payment: %', result.msg; END IF;
+        INSERT INTO demo_stock_pack_object(source_key, object_ref) VALUES ('portal/0-pay', pay.ref$);
+    END IF;
+
+    -- portal/1: West purchase receipt (24 oats @ $11)
+    IF NOT EXISTS (SELECT FROM demo_stock_pack_object WHERE source_key='portal/1') THEN
+        pr := NULL; pr_line := NULL;
+        pr.warehouse$ := predefined_value_$('demo_warehouse.west$');
+        pr.supplier$ := predefined_value_$('demo_counterparty.west_supplier$');
+        pr.date$ := base_time + interval '1 hour';
+        pr.posted$ := true; pr.is_deleted$ := false;
+        pr_line.sku$ := predefined_value_$('demo_sku.oats$'); pr_line.quantity$ := 24; pr_line.price$ := 11; pr_line.amount$ := 264;
+        pr.lines$ := ARRAY[pr_line];
+        CALL a_call_save_obj(ctx, result, pr);
+        IF result.failed THEN RAISE EXCEPTION 'Warehouse portal sample 1: %', result.msg; END IF;
+        INSERT INTO demo_stock_pack_object(source_key, object_ref) VALUES ('portal/1', pr.ref$);
+    END IF;
+
+    -- portal/2: West sales invoice (6 oats @ $21)
+    IF NOT EXISTS (SELECT FROM demo_stock_pack_object WHERE source_key='portal/2') THEN
+        si := NULL; si_line := NULL;
+        si.warehouse$ := predefined_value_$('demo_warehouse.west$');
+        si.customer$ := predefined_value_$('demo_counterparty.west_customer$');
+        si.date$ := base_time + interval '2 hours';
+        si.posted$ := true; si.is_deleted$ := false;
+        si_line.sku$ := predefined_value_$('demo_sku.oats$'); si_line.quantity$ := 6; si_line.price$ := 21; si_line.amount$ := 126;
+        si.lines$ := ARRAY[si_line];
+        CALL a_call_save_obj(ctx, result, si);
+        IF result.failed THEN RAISE EXCEPTION 'Warehouse portal sample 2: %', result.msg; END IF;
+        INSERT INTO demo_stock_pack_object(source_key, object_ref) VALUES ('portal/2', si.ref$);
+    END IF;
+
+    -- portal/3: Transfer North -> West (4 cartons)
+    IF NOT EXISTS (SELECT FROM demo_stock_pack_object WHERE source_key='portal/3') THEN
+        tr := NULL; tr_line := NULL;
+        tr.warehouse$ := predefined_value_$('demo_warehouse.north$');
+        tr.destination$ := predefined_value_$('demo_warehouse.west$');
+        tr.date$ := base_time + interval '3 hours';
+        tr.posted$ := true; tr.is_deleted$ := false;
+        tr_line.sku$ := predefined_value_$('demo_sku.carton$'); tr_line.quantity$ := 4;
+        tr.lines$ := ARRAY[tr_line];
+        CALL a_call_save_obj(ctx, result, tr);
+        IF result.failed THEN RAISE EXCEPTION 'Warehouse portal sample 3: %', result.msg; END IF;
+        INSERT INTO demo_stock_pack_object(source_key, object_ref) VALUES ('portal/3', tr.ref$);
+    END IF;
+
+    -- portal/4: West minimum stock (30 oats)
+    IF NOT EXISTS (SELECT FROM demo_stock_pack_object WHERE source_key='portal/4') THEN
+        mn := NULL; mn_line := NULL;
+        mn.warehouse$ := predefined_value_$('demo_warehouse.west$');
+        mn.date$ := base_time + interval '4 hours';
+        mn.posted$ := true; mn.is_deleted$ := false;
+        mn_line.sku$ := predefined_value_$('demo_sku.oats$'); mn_line.minimum$ := 30;
+        mn.lines$ := ARRAY[mn_line];
+        CALL a_call_save_obj(ctx, result, mn);
+        IF result.failed THEN RAISE EXCEPTION 'Warehouse portal sample 4: %', result.msg; END IF;
+        INSERT INTO demo_stock_pack_object(source_key, object_ref) VALUES ('portal/4', mn.ref$);
+    END IF;
+
+    -- portal/5: East purchase receipt (65 tea @ $26)
+    IF NOT EXISTS (SELECT FROM demo_stock_pack_object WHERE source_key='portal/5') THEN
+        pr := NULL; pr_line := NULL;
+        pr.warehouse$ := predefined_value_$('demo_warehouse.east$');
+        pr.supplier$ := predefined_value_$('demo_counterparty.east_supplier$');
+        pr.date$ := base_time + interval '5 hours';
+        pr.posted$ := true; pr.is_deleted$ := false;
+        pr_line.sku$ := predefined_value_$('demo_sku.tea$'); pr_line.quantity$ := 65; pr_line.price$ := 26; pr_line.amount$ := 1690;
+        pr.lines$ := ARRAY[pr_line];
+        CALL a_call_save_obj(ctx, result, pr);
+        IF result.failed THEN RAISE EXCEPTION 'Warehouse portal sample 5: %', result.msg; END IF;
+        INSERT INTO demo_stock_pack_object(source_key, object_ref) VALUES ('portal/5', pr.ref$);
+    END IF;
+
+    -- portal/6: East sales invoice (12 tea @ $42)
+    IF NOT EXISTS (SELECT FROM demo_stock_pack_object WHERE source_key='portal/6') THEN
+        si := NULL; si_line := NULL;
+        si.warehouse$ := predefined_value_$('demo_warehouse.east$');
+        si.customer$ := predefined_value_$('demo_counterparty.east_customer$');
+        si.date$ := base_time + interval '6 hours';
+        si.posted$ := true; si.is_deleted$ := false;
+        si_line.sku$ := predefined_value_$('demo_sku.tea$'); si_line.quantity$ := 12; si_line.price$ := 42; si_line.amount$ := 504;
+        si.lines$ := ARRAY[si_line];
+        CALL a_call_save_obj(ctx, result, si);
+        IF result.failed THEN RAISE EXCEPTION 'Warehouse portal sample 6: %', result.msg; END IF;
+        INSERT INTO demo_stock_pack_object(source_key, object_ref) VALUES ('portal/6', si.ref$);
+    END IF;
+
+    -- portal/7: East audit (51 tea vs plan 53)
+    IF NOT EXISTS (SELECT FROM demo_stock_pack_object WHERE source_key='portal/7') THEN
+        au := NULL; au_line := NULL;
+        au.warehouse$ := predefined_value_$('demo_warehouse.east$');
+        au.date$ := base_time + interval '7 hours';
+        au.posted$ := true; au.is_deleted$ := false;
+        au_line.sku$ := predefined_value_$('demo_sku.tea$'); au_line.plan$ := 53; au_line.actual$ := 51; au_line.surplus_price$ := 0;
+        au.lines$ := ARRAY[au_line];
+        CALL a_call_save_obj(ctx, result, au);
+        IF result.failed THEN RAISE EXCEPTION 'Warehouse portal sample 7: %', result.msg; END IF;
+        INSERT INTO demo_stock_pack_object(source_key, object_ref) VALUES ('portal/7', au.ref$);
+    END IF;
 END;
 $warehouse_examples$;
 
@@ -165,15 +382,11 @@ BEGIN
     SELECT id INTO STRICT actor FROM a_auth_user WHERE dba AND email='1@localhost';
     SELECT right(id,4)::a_table_id_domain INTO STRICT attachment_type FROM a_type_map WHERE type_name='demo_attachment' AND t_typ='t';
     FOR sample IN SELECT * FROM (VALUES
-        ('receipt','NTH000001','North receiving note.pdf','pdf','JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA2MTIgNzkyXSAvUmVzb3VyY2VzIDw8IC9Gb250IDw8IC9GIDQgMCBSID4+ID4+IC9Db250ZW50cyA1IDAgUiA+PgplbmRvYmoKNCAwIG9iago8PCAvVHlwZSAvRm9udCAvU3VidHlwZSAvVHlwZTEgL0Jhc2VGb250IC9IZWx2ZXRpY2EgPj4KZW5kb2JqCjUgMCBvYmoKPDwgL0xlbmd0aCAyMTUgPj4Kc3RyZWFtCkJUIC9GIDIwIFRmIDQ4IDc0MCBUZCAoTm9ydGggd2FyZWhvdXNlIHwgR29vZHMgcmVjZWl2ZWQpIFRqIC9GIDEyIFRmIDAgLTI4IFRkIChSZWNlaXZpbmcgbm90ZSBOVEgwMDAwMDEpIFRqIDAgLTI4IFRkIChSb2xsZWQgb2F0czogMTAwIGtnKSBUaiAwIC0yOCBUZCAoQmxhY2sgdGVhOiAyNCBrZykgVGogMCAtMjggVGQgKFNhbXBsZSByZWNlaXZpbmcgZG9jdW1lbnQpIFRqIEVUCmVuZHN0cmVhbQplbmRvYmoKeHJlZgowIDYKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDA5IDAwMDAwIG4gCjAwMDAwMDAwNTggMDAwMDAgbiAKMDAwMDAwMDExNSAwMDAwMCBuIAowMDAwMDAwMjQwIDAwMDAwIG4gCjAwMDAwMDAzMTAgMDAwMDAgbiAKdHJhaWxlcgo8PCAvU2l6ZSA2IC9Sb290IDEgMCBSID4+CnN0YXJ0eHJlZgo1NzYKJSVFT0YK'),
-        ('audit','NTH000003','North stock count.png','png','iVBORw0KGgoAAAANSUhEUgAAAbgAAACaCAYAAADb2V06AAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsMAAA7DAcdvqGQAABMrSURBVHhe7d07jtzGFoBhb2O8C23ASxjACxhHA3gJEziaYBJvQYkhAQ68BkEYBQK8BQlKDHkDN3LYF2y+qs6LrGaRatX8BD5A3SSLp56HZM+9/uHHVz+dAABozQ/yCwAAWkCCAwA0iQQHAGgSCQ4A0CQSHACgSSQ4AECTSHAAgCaR4AAATSLBAQCaRIIDADSJBAcAaNLGBPfr6Y+vp2H7+/Sb2P/zn/+6+3785a/TP+OpyfbhKbqGs338PTvnt4/yAGvrYkrKFmWcPf2dHCvjErHJ86dz9T6/XX4/fZjPUuepa3pbdp4o09n6dg/qk9VJxl3Sn3M8el/UNqJNz9u/pz9+scuONuu6Fxvq/c+fv+p9lzLb0miP8HirnqVtXz6/1889ff3MYl+XjtWSsVFybMU6o7qKCU4PNGsC5N8729e/Tj971/C25NrrB1zpJNGma2UxyxjS84NrLk5qcX60TWWXTNYgtiy+Lf1ZusjK7/U2l1NS1zrGuGqVuTR2ZSKN2uW8bWr78vm9FH+/+fNpqU5z3KVjtWRslBxbp87YR90EJyaONQHWPdmk++KBPJ9jJYNONKnjsvUkMZjHyAmSxjbvk4vVNFE+/jXFJY9Zilm3R1R/KS7brGtxf8bxmGPGjCv5blrE47L30PeZN/YKJW2Z93s6npJr7d72F8zvTHw929q+to5LqLFaEkvJsdKWc1Fb9QSX3jHqCbAwKM0FeuGc6fWMt8hEA26hbDVJDMnroan88byvf58+yETlxpvHObWDeDJcjFmVH9VfWihbtcfC8WZ/xvHoMZOfky38Kp647PqG66k+usRCW577NR0zC8dXafvS+S3F17Ot7euF+qvjS2IpOVbaci5qq5fgvv47LfTjwFQTwEoGihwg8UBW11Bkeam4bD1JLHpCTjF9/D37d7ZPlimvpRLVuph1+VH9pbhsP8aobHl9+Tmn4+/lr4Fkm3jX2tlYf6utSq1qy9LjZXvIzznd9oXzW4mv51nX14VjtSiWkmOlLeeitnoJLl3Mh0GpJoC7aNtl9hPJuIs0Nv0qbxQNuHVl+xO4N79a7CbaXOb5emKi5cd6ZYjYsmPXxTy3x1x/d7Ne+4Tblv6M+sMYMxO7Hv6rPGer8rQ1GPrWqkexVW1ZevzWti+c30p8PZ/dj3lfF45Vp8xsM151u5s7ji6tM/ZQNcFlAyObEFsWxIWB7A60UTTgFsqeNm8C97J6TnWUE6urs6xbHKNqvzUxq/YomawLZU/blv606xrX2dqfbFUWpnJVf39b1Zalx29t+8L5rcTXWxL3deFYLRobJcdK2+qMuionOPFD+VcvwUWdLweIcY1sAEYT3CovZZWdUK85HMli8+HjUOekvPHp7J+Pf9uLUvrHAs42x27FHLVHVH/JKjsh2+Oi/pSfc9Oi5i4gs/RV1pqy6xraakWcq6xqy9LjZXvIzznd9sZ4iOa3El+vhO5rI7aUHKtFsZQcK205F7XVT3DqHXq3eXeEsrz0rm1cqJ1zkgnuT7BONOCcskdqknjSBNNv6ROavhMteCIbt6VXl257RPWXnLJHqj0Wjl/oT+u1sl5k0+vK5C3LKqnrRmN7O/Uut9CWw/Xmei0cX6Xt7Wv481u6oD9W97Udmy6HBPeS7ZLg8sW225IJkD6tiLvfLBEsLeiyLLlvEg24oOysfG8Cz8IfxmV7pPVO9oWLjrFIqZjN9ojqLwVlZ+Vv6c+0rYJ2yq6f3ECk3yfX7utWUteNhmtXvU76dOS8ws7abPe2d8aDHM/u/LikP9b2tRObOp4E95Ltk+DkBBMTQD/RiC2brP41Ou6EnUQDLi5bTxJfVif12iq5jvt058SvEmAcs26PdHH0tzVle+1R1p/WAik33RbhNUp+O1HJ4zJVf39L6KejfJOxh+3SbZva3h8P0fyeRXPPF9Zp4elyosZqydgoOVbGf1mdsY/dEly+qFsTwB5EelBE1xDlyMks9heXrSZJwL377unfEMT1zditYxZiVu1ht7PctiQ4dd1k020+ypP+tLntIJ5Yxi2L045Bblb/lBljt9qhAjMJRcnUrvf2to/Gw9L87kRzb8FiX0exWWPVbiO5keDasjHBAQBwnUhwAIAmkeAAAE0iwQEAmkSCAwA0iQQHAGgSCQ4A0CQSHACgSSQ4AECTSHAAgCaR4AAATSLBAQCaRIIDADSJBAcAaBIJDgDQpB/+++9/JwAAWkOCAwA0iQQHAGgSCQ4A0CQSHACgSSQ4AECTSHAAgCaR4AAATSLBAQCaRIIDADSJBAcAaBIJDgDQJBIcAKBJJDgAQJM2JrhPp9d3/X+W4ObV0+md2P/5zb3a9+5R/ycNpP74pOzH9/raz0+q7PT7qazg3Gs5Zmyn6Jg1xnIenvW+2NzWnstien96GM6fY7K+26J2eSs9P51u7t6ePsvvAVyNagnOWgQPT3AimZhxXdkxMrlZx6y1Z4K7LCYr+VjfbVG7vGXTuCbBAVetaoKTi4yV4HLR4lSa4Izjp2PuT6+/XOMxc/1v33xy6rVejQRntfXcj2Pca1n9a323Re3ylpHggO9D9QSXTvpDE9yXt6dbtQjPZZzLv7ZjZJ02Lp57JTi7Lp25/0ZTohb7VyW4wte5fTxBecpSvPoa83X6fdYbiLkMXf4l/QigjmoJ7ubu/rwIphP+mhLcOaZrO8ZpC51I1tkrwZn96Lx+zcuw+tf6TieVqSzjhskT1ntVvP41xj7xE5xOblb5AI5TL8E9vlevssyFMWMvdrLsyFS2THhGfFd3TFbffIHUCXBZjQQXmWNKb2ySJ5QkifQxWP1rfLdwMyDLStsuTTh+vcvizeIYYkvLN5+yrTqoV9IAjlQ1wclFiAS3cExW34GxoK61V4JTr9msxVyUI8dDmOCCp6upLDdZGOVJq+O1yx2FCU4cr68F4GiVE1y+WN3e1UlwevExEpq5iM1lrH5teOQxsk5r6h2okeDmayY3K3Kxlm2fGJ+oShKc91pw5N8w2OUp7rkyXvsV5EjG6yV+eZ51XQD7q5/gjEXCn+DR4mSXPZGLlplQRPnXdoz5VLJQ70DdBJcv2FkfmnWzyrH61/hO9qXFvaZRnuSeK+JNb87GG5CkDRYTXGYuOysPwGF2SXDyTtZfuKLFySl7pBZF43iVQK7tmOQpSRxjt0mseoLrJPHM+5K4V/ymlcdkfJeMlzkRyOOMtlr9G9y6eK1X6unTZZjgVN92gnYFsLt9EpxYGI5JcPmClcrOv7JjvNdz8dOBbZcEl77GSxdvp255GVb/Wt/pp36rHby2GoX1XhOv84pRli/j6M/Pn9iy/erJEcARdktw2b6jElzyfb742Od+V8essFeCc5+Aku9H+bWt/rW+66nEYST5/MapSxx+edpSvHlfjIlJ/k4nk1naZjJRk9yAb2djgsM1uTzBAUB7SHANIcEBwIwE1xASHADMSHANIcEBwIwEBwBoEgkOANAkEhwAoEkkOABAk0hwAIAmkeAAAE0iwQEAmkSCAwA0iQQHAGgSCQ4A0CQSHACgSSQ4AECTSHAAgCaR4AAATSLBAQCaRIIDADTp8gT35e3p9tVP5//AZurm1f3p9Rfj+MO9Pz1cHMuWc6/Q85Pqp3NfPb4Xxy7V+9Pp9d11/QdVu//I6+2bT+r7zYbxrco+fx+1UYFzWU+nd/L71Zb6C3jZNiY4Pbm6Befm7u3pszz+cFsm/5Zz91A5HrPvumss3aBcX4J797hTPEOCu5EJyGy7tUQ/fhcJ7ohrAPuonuCuZ0JsiWPLuXuoGU+fpNInk+6mpHuiu318cvo0P3eXhHKRrl22JIjAML4fHu/zJ1133K9BggOOVD/Bqe/7RbF/fSknc//UML4yy18Hzeedz02fCrtr3D2dHob944Lb3c3PZb0VEzOKY+lcaUPc6bXTz8O/Xw/JZi53vlb8dLXS85Oq/+fn932Mqu+kNMH1/5ZllbXjRl1d9npbMLWFlZTscWX2dzJOp2PG840+X7p5cNvXuFb+CnohUZ1jmc/t4/DG3vo6p2OlL0fPPWAv1RNcNwHTAX/+PEy08+vLadLJJ4l+MmWLpzh2+jxMxjSxpNeZPifx+XEsn5vbGneU4JJys0S0sDitJmMXnD6V53d1lW3Wka+n43bcbrff3zppW6SJNGujNf0tx4pMll6fa7LNs/ZdKiu8GejiTuLKjpVjr7TO8dwD9rQxweV3pvoOzZrQ+ROLOZmtfercdNLJSSiPCeKQ+9S5K2KL9qm4owRXEOMl5DWkpf3pnbhapNJEn34XlbeFWJRry9piTuzZ97I/p/OcPpXtIfdb5U2MtlSxpPuTmIck498MyKQVXNeKsbjOXh2BujYmODlw5STqF708AQ7nRHeU5iRIJorcL2ORx0dxLJ4rVI97RfKL4ikRxd4x2yI1LIR398ZxVozWd7V0Zcu2rki2Rfe5a7v0e9lnZ0F/y/aQ++XnKB5ZnnHu/LS0ph/yORI/dcoYoziCuadiAOqql+A6w5+jz3fxwcRSE2FhX/qd2m9dJ/3O2m8dF303UNde2BfFvXZfFE8B+YpLsfo0Mz8VyNeR40J22BNcl6yjumxltMX5KSj9QxzZZ9N5Tp/K9pD75eeM1ZZRYkm+W7qxkaLX49F15L+t84ED1U1w0+8C8wDPFtVs4sjfg9LP+pVJVo6aRMP+4PcfP47lc3Mb4hZJ4JwkvIWheoLLX1mZnD61y5DtoJNe3I7bdGWHddnKbIu+/+Y6LfS37FPZj3K//CyE49Q8t48vfyKziLiKfoNbqnM894A9VU9w0yKQTRDv1cS8T/+uM0/O8770DtSYRJ1uIs2vWORf8EVxLJ0rXRh38if583XWJLi5zMsX9Ty5mtw+HYkkeV6s8uPL2vFSXRx7lJtw2qK/KdELvtnfsk9lP8r98rPBbV/n3OwmKpL8nwF49ZvHTkmdO/HcA/ZyeYIDFsm7fxxu71e5wBUjwaGS5VeWON7ur3KBK0aCQ0Xi1a16VYXDDK8ceXrDS0aCAwA0iQQHAGgSCQ4A0CQSHACgSSQ4AECTSHAAgCaR4AAATSLBAQCaRIIDADSJBAcAaBIJDgDQJBIcAKBJJDgAQJNIcACAJpHgAABNIsEBAJpEggMANIkEBwBoEgkOANAkEhwAoEmXJ7gvb0+3r+5Pr78Y++B4f3oY2+zcfk+nd+qYb6WL7afTj4mHZ3nMAa6uXQLfU6zAC/SdJrgkUah918yL2/v+KH1yu33zaf7u3L/fIMntkjRk+8rPF9ol1hKV6gE0igR3KC9u7/uDOAv15zf3p5vH9/r4PTmxbCPbV36+0C6xlqhUD6BRdRLcMNFfv7mfXm+NTwPvHsWTgZqUn06v7/pzbtLFwi1zfpV245Rz3nf39vQ5Levu6fSQ7s8WbhmT8PyUvbqb6iMXOPl5qP983lvjFaVXnyP1MSw+rXntMLT9w5v+qW9q3+T4ub2NY8M2dMaHxYxPtq/8HJ07lj2fk+0zxujchkY93TYJ6mlcw66X0R7AC1cxwSUT//lpnqTdv9NkIz53CWCc6NkTQ1SmSkj94iAX0XVl6ZhyYvFPz5WLsfic1m36rBKcVZ9vQCzwOtkF7TC299SG/bH557F+w7FJO5373WlTd3woUXyyfa3P3rl9vHPCS44Nx1VJmwT1DK8h6wEgVTHBJRMtW6S6iZ5P5HyxcM4LywzOy+JzyhrvrocFTT9lBlS5yXWjGGUcS8cWihf/MulTp050A9XHxtOL+VkmjI5MGk67yPaOROWoz8G50TXluLq4TYJ6htdYqAfwwlVMcN5C3y++82sVudDMi2n2uiUsM1gQJskxxv45IciYLPPro+wVkiw3WpjCmNbEcLzsyerMaYdw8Zaf5T7xnWoXZ3wY8frxyfaVn4Nzo6f7qP9VPaPPQT3Da1j1ADA6JMGdP3eLRLdYrP3tyyrDm9jyWPldtD9awKbjkoUpKjeKUX63eOyBvDZQdXXaIVy85We5r9Mv8HaCW9kuYXyyHGv8OOfKPlbX9Ppf1jP6LONbe43gPAAHJbjzZL4/3aqFTfxOtfr3LTmx+8VC/d6V/Y4hF6n5jj18PSl+r8t+R0sXZuOJ53ys/L3RbDNZn6P19ZCvON2+kXUJF2/5eeirpKxzu43tJPoqiiETxifbV3wOz+3jlX9Qc/4sx9XFCS6oZ3gNWS8AqYMSnF78Z/3iql4/yTKMxaM7Ry4Y0yse+VeUxrX9mFJ5uQ/PeTLtyhj39X8lmZeX/p5l/xWlV5+j5fXUiT9qh3jxthLcw2Py14RuP3ec8aEsxze3r/9Zn5vHcI7Du3Ey+tRuA+uzU88V15jrASB1eYJrgXpliv3JhR0A9vGiE1z3dMVCezQSHIBjvMwEN/xvvnh6+xZIcACO8TITHACgeSQ4AECTSHAAgCaR4AAATSLBAQCaRIIDADSJBAcAaBIJDgDQJBIcAKBJJDgAQJNIcACAJpHgAABNIsEBAJpEggMANIkEBwBoEgkOANAkEhwAoEkkOABAk0hwAIAmkeAAAE0iwQEAmkSCAwA0iQQHAGjS/wF3HBuheCGFYgAAAABJRU5ErkJggg=='),
-        ('transfer','TBW000002','West transfer manifest.pdf','pdf','JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA2MTIgNzkyXSAvUmVzb3VyY2VzIDw8IC9Gb250IDw8IC9GIDQgMCBSID4+ID4+IC9Db250ZW50cyA1IDAgUiA+PgplbmRvYmoKNCAwIG9iago8PCAvVHlwZSAvRm9udCAvU3VidHlwZSAvVHlwZTEgL0Jhc2VGb250IC9IZWx2ZXRpY2EgPj4KZW5kb2JqCjUgMCBvYmoKPDwgL0xlbmd0aCAyMDkgPj4Kc3RyZWFtCkJUIC9GIDIwIFRmIDQ4IDc0MCBUZCAoV2FyZWhvdXNlIHRyYW5zZmVyIG1hbmlmZXN0KSBUaiAvRiAxMiBUZiAwIC0yOCBUZCAoVHJhbnNmZXIgVEJXMDAwMDAyKSBUaiAwIC0yOCBUZCAoRnJvbTogTm9ydGggd2FyZWhvdXNlKSBUaiAwIC0yOCBUZCAoVG86IFdlc3QgY3Jvc3MtZG9jaykgVGogMCAtMjggVGQgKFNoaXBwaW5nIGNhcnRvbjogNCBwaWVjZXMpIFRqIEVUCmVuZHN0cmVhbQplbmRvYmoKeHJlZgowIDYKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDA5IDAwMDAwIG4gCjAwMDAwMDAwNTggMDAwMDAgbiAKMDAwMDAwMDExNSAwMDAwMCBuIAowMDAwMDAwMjQwIDAwMDAwIG4gCjAwMDAwMDAzMTAgMDAwMDAgbiAKdHJhaWxlcgo8PCAvU2l6ZSA2IC9Sb290IDEgMCBSID4+CnN0YXJ0eHJlZgo1NzAKJSVFT0YK')
-    ) AS f(bookmark,number,name,mime,content) LOOP
-        IF sample.bookmark = 'transfer' THEN
-            SELECT object_ref INTO owner_ref FROM demo_stock_pack_object WHERE source_key = 'portal/3';
-        ELSE
-            SELECT ref$ INTO owner_ref FROM demo_stock_document WHERE code$ = sample.number;
-        END IF;
+        ('receipt','walkthrough/1','North receiving note.pdf','pdf','JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA2MTIgNzkyXSAvUmVzb3VyY2VzIDw8IC9Gb250IDw8IC9GIDQgMCBSID4+ID4+IC9Db250ZW50cyA1IDAgUiA+PgplbmRvYmoKNCAwIG9iago8PCAvVHlwZSAvRm9udCAvU3VidHlwZSAvVHlwZTEgL0Jhc2VGb250IC9IZWx2ZXRpY2EgPj4KZW5kb2JqCjUgMCBvYmoKPDwgL0xlbmd0aCAyMTUgPj4Kc3RyZWFtCkJUIC9GIDIwIFRmIDQ4IDc0MCBUZCAoTm9ydGggd2FyZWhvdXNlIHwgR29vZHMgcmVjZWl2ZWQpIFRqIC9GIDEyIFRmIDAgLTI4IFRkIChSZWNlaXZpbmcgbm90ZSBOVEgwMDAwMDEpIFRqIDAgLTI4IFRkIChSb2xsZWQgb2F0czogMTAwIGtnKSBUaiAwIC0yOCBUZCAoQmxhY2sgdGVhOiAyNCBrZykgVGogMCAtMjggVGQgKFNhbXBsZSByZWNlaXZpbmcgZG9jdW1lbnQpIFRqIEVUCmVuZHN0cmVhbQplbmRvYmoKeHJlZgowIDYKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDA5IDAwMDAwIG4gCjAwMDAwMDAwNTggMDAwMDAgbiAKMDAwMDAwMDExNSAwMDAwMCBuIAowMDAwMDAwMjQwIDAwMDAwIG4gCjAwMDAwMDAzMTAgMDAwMDAgbiAKdHJhaWxlcgo8PCAvU2l6ZSA2IC9Sb290IDEgMCBSID4+CnN0YXJ0eHJlZgo1NzYKJSVFT0YK'),
+        ('audit','walkthrough/4','North stock count.png','png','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'),
+        ('transfer','portal/3','West transfer manifest.pdf','pdf','JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA2MTIgNzkyXSAvUmVzb3VyY2VzIDw8IC9Gb250IDw8IC9GIDQgMCBSID4+ID4+IC9Db250ZW50cyA1IDAgUiA+PgplbmRvYmoKNCAwIG9iago8PCAvVHlwZSAvRm9udCAvU3VidHlwZSAvVHlwZTEgL0Jhc2VGb250IC9IZWx2ZXRpY2EgPj4KZW5kb2JqCjUgMCBvYmoKPDwgL0xlbmd0aCAyMDkgPj4Kc3RyZWFtCkJUIC9GIDIwIFRmIDQ4IDc0MCBUZCAoV2FyZWhvdXNlIHRyYW5zZmVyIG1hbmlmZXN0KSBUaiAvRiAxMiBUZiAwIC0yOCBUZCAoVHJhbnNmZXIgVEJXMDAwMDAyKSBUaiAwIC0yOCBUZCAoRnJvbTogTm9ydGggd2FyZWhvdXNlKSBUaiAwIC0yOCBUZCAoVG86IFdlc3QgY3Jvc3MtZG9jaykgVGogMCAtMjggVGQgKFNoaXBwaW5nIGNhcnRvbjogNCBwaWVjZXMpIFRqIEVUCmVuZHN0cmVhbQplbmRvYmoKeHJlZgowIDYKMDAwMDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDA5IDAwMDAwIG4gCjAwMDAwMDAwNTggMDAwMDAgbiAKMDAwMDAwMDExNSAwMDAwMCBuIAowMDAwMDAwMjQwIDAwMDAwIG4gCjAwMDAwMDAzMTAgMDAwMDAgbiAKdHJhaWxlcgo8PCAvU2l6ZSA2IC9Sb290IDEgMCBSID4+CnN0YXJ0eHJlZgo1NzAKJSVFT0YK')
+    ) AS f(bookmark,source_key,name,mime,content) LOOP
+        SELECT object_ref INTO owner_ref FROM demo_stock_pack_object WHERE source_key = sample.source_key;
         IF owner_ref IS NULL OR EXISTS (SELECT FROM demo_stock_pack_object WHERE source_key='attachment/'||sample.bookmark) THEN CONTINUE; END IF;
         attachment_ref := a_uuid_v7(attachment_type);
         INSERT INTO demo_attachment(ref$,version$,owner$,description$,file_name$,file$,created_by$,updated_by$,created_at$,updated_at$)
@@ -184,7 +397,6 @@ BEGIN
     END LOOP;
 END;
 $attachment_samples$;
-
 
 -- Give the read-only warehouse demo dates on either side of its tariff exercise.
 DO $rates$

@@ -1,3 +1,4 @@
+import {isReadOnlyAccount$} from "../shared-ui/commerce-format";
 import {md_form, sys_include_in_interface} from "src/platform/metadata/metadata";
 import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "src/platform/types/types";
 import type {FForm, Sys_ui_event} from "src/platform/ui/contracts/types-ui";
@@ -33,6 +34,7 @@ function FormJSX(form$: FForm<Form>) {
     const {File$} = createMaterializedItems_$(sys_ui_f_field_blob_file)
     const {Preview$} = createMaterializedItems_$(sys_ui_f_field_blob_picture)
     const {ImageGroup$} = createMaterializedItems_$(sys_ui_f_group_usual)
+    const showAuthors$ = !isReadOnlyAccount$(form$, demo_attachment)
     const syncPreview$ = () => {
         const value$ = form$.file$
         const show$ = (visible$: boolean) => {
@@ -55,9 +57,9 @@ function FormJSX(form$: FForm<Form>) {
         <ImageGroup$ show_title$={false}>
             <Preview$ title$="Image preview" data_path$={path_$.file$} read_only$/>
         </ImageGroup$>
-        <AddedBy$ data_path$={path_$.created_by$} read_only$/>
+        <AddedBy$ visible$={showAuthors$} data_path$={path_$.created_by$} read_only$/>
         <AddedAt$ data_path$={path_$.created_at$} read_only$/>
-        <ChangedBy$ data_path$={path_$.updated_by$} read_only$/>
+        <ChangedBy$ visible$={showAuthors$} data_path$={path_$.updated_by$} read_only$/>
         <ChangedAt$ data_path$={path_$.updated_at$} read_only$/>
     </Form$>
 }

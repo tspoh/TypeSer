@@ -41,18 +41,28 @@ try {
         const installed = digest(platform);
         const command = process.platform === 'win32' ? process.execPath : path.join(app, 'node_modules/.bin/typeser');
         const args = process.platform === 'win32' ? [cli] : [];
-        const dry = JSON.parse(execFileSync(command, [...args, 'host', 'dev', '--dry-run'], {cwd: app, encoding: 'utf8'}));
+        const dryRun = () => JSON.parse(execFileSync(command, [...args, 'host', 'dev', '--dry-run'], {cwd: app, encoding: 'utf8'}));
+        const dry = dryRun();
         assert.equal(dry.mode, mode);
         if (mode === 'binary') {
             assert.ok(existsSync(dry.jar));
-            const host = path.dirname(dry.jar);
-            const parent = path.join(work, 'node_modules/@typeser');
-            mkdirSync(parent, {recursive: true});
-            renameSync(host, path.join(parent, 'java-host'));
+            const host = path.join(app, 'node_modules/@typeser/java-host');
+            assert.equal(dry.jar, path.join(host, 'typeser-host.jar'));
+            const hoisted = path.join(work, 'node_modules/@typeser/java-host');
+            mkdirSync(path.dirname(hoisted), {recursive: true});
+            renameSync(host, hoisted);
+            const parent = dryRun();
+            assert.equal(parent.mode, 'binary');
+            assert.equal(parent.jar, path.join(hoisted, 'typeser-host.jar'));
+            assert.ok(existsSync(parent.jar));
+
+            // A parent node_modules is still on the application's lookup path.
+            const parked = path.join(work, 'uninstalled-host');
+            renameSync(hoisted, parked);
             const {startHost} = await import(pathToFileURL(path.join(platform, 'src/tooling/application/host.mjs')).href);
             const registry = {environments: {dev: {authoringPort: 0}}, applications: {}};
-            await assert.rejects(startHost(app, {}, registry), /npm install --save-exact @typeser\/java-host@/);
-            renameSync(path.join(parent, 'java-host'), host);
+            await assert.rejects(startHost(app, {}, registry), {message: 'Run npm install --save-exact @typeser/java-host@' + dry.typeserHost});
+            renameSync(parked, host);
             // Blank apps, their configurator and auth sites must pre-bundle CommonJS React entries in Vite dev.
             const {typeSerSources, staticFrontPage} = await import(pathToFileURL(path.join(platform, 'src/tooling/package-sources.mjs')).href);
             const appRegistry = JSON.parse(readFileSync(path.join(app, 'typeser-apps.json'), 'utf8'));
@@ -115,7 +125,7 @@ try {
         }
         assert.equal(digest(platform), installed);
     }
-    console.log('PASS: packed binary and source host dry runs, Maven Wrapper extension test, immutable platform.');
+    console.log('PASS: local, hoisted and missing binary host, source host dry run, Maven Wrapper extension test, immutable platform.');
 } finally {
     assert.equal(path.dirname(realpathSync.native(work)), temp);
     rmSync(work, {recursive: true, force: true, maxRetries: 5, retryDelay: 100});

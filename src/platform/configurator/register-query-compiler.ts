@@ -206,13 +206,13 @@ function boundaryPredicate$(period: string, recorder: string, inclusive: string,
 function balanceTailLegs$(atType: string | undefined): Array<{pred: string, gate: string}> {
     const sourcePeriod = `source.${quoteIdentifier$("period$")}`
     const sourceRecorder = `source.${quoteIdentifier$("recorder$")}`
-    if (atType === "sys_timestamp") return [{pred: `${sourcePeriod} >= bs.at_ts AND ${sourcePeriod} <= bs.hi_ts`, gate: "bs.use_tail"}]
+    if (atType === "sys_timestamp") return [{pred: `${sourcePeriod} >= bs.at_ts AND ${sourcePeriod} < bs.hi_ts`, gate: "bs.use_tail"}]
     if (atType === "sys_register_document_position") {
-        return [{pred: `(${sourcePeriod}, ${sourceRecorder}) >= (bs.at_ts, bs.rec_excl) AND (${sourcePeriod}, ${sourceRecorder}) <= (bs.hi_ts, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid)`, gate: "bs.use_tail"}]
+        return [{pred: `(${sourcePeriod}, ${sourceRecorder}) >= (bs.at_ts, bs.rec_excl) AND ${sourcePeriod} < bs.hi_ts`, gate: "bs.use_tail"}]
     }
     return [
-        {pred: `(${sourcePeriod}, ${sourceRecorder}) > (bs.at_ts, bs.rec_incl) AND (${sourcePeriod}, ${sourceRecorder}) <= (bs.hi_ts, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid)`, gate: "bs.use_tail AND bs.is_inc"},
-        {pred: `(${sourcePeriod}, ${sourceRecorder}) >= (bs.at_ts, bs.rec_excl) AND (${sourcePeriod}, ${sourceRecorder}) <= (bs.hi_ts, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid)`, gate: "bs.use_tail AND NOT bs.is_inc"},
+        {pred: `(${sourcePeriod}, ${sourceRecorder}) > (bs.at_ts, bs.rec_incl) AND ${sourcePeriod} < bs.hi_ts`, gate: "bs.use_tail AND bs.is_inc"},
+        {pred: `(${sourcePeriod}, ${sourceRecorder}) >= (bs.at_ts, bs.rec_excl) AND ${sourcePeriod} < bs.hi_ts`, gate: "bs.use_tail AND NOT bs.is_inc"},
     ]
 }
 
@@ -221,13 +221,13 @@ function balanceTailLegs$(atType: string | undefined): Array<{pred: string, gate
 function balanceForwardLegs$(atType: string | undefined): Array<{pred: string, gate: string}> {
     const sourcePeriod = `source.${quoteIdentifier$("period$")}`
     const sourceRecorder = `source.${quoteIdentifier$("recorder$")}`
-    if (atType === "sys_timestamp") return [{pred: `${sourcePeriod} >= bs.lo_ts AND ${sourcePeriod} < bs.at_ts`, gate: "bs.at_ts IS NOT NULL AND NOT bs.use_tail"}]
+    if (atType === "sys_timestamp") return [{pred: `${sourcePeriod} >= bs.lo_ts AND ${sourcePeriod} < bs.at_ts`, gate: "bs.at_ts IS NOT NULL AND bs.use_forward"}]
     if (atType === "sys_register_document_position") {
-        return [{pred: `(${sourcePeriod}, ${sourceRecorder}) >= (bs.lo_ts, '00000000-0000-0000-0000-000000000000'::uuid) AND (${sourcePeriod}, ${sourceRecorder}) < (bs.at_ts, bs.rec_excl)`, gate: "bs.at_ts IS NOT NULL AND NOT bs.use_tail"}]
+        return [{pred: `(${sourcePeriod}, ${sourceRecorder}) >= (bs.lo_ts, '00000000-0000-0000-0000-000000000000'::uuid) AND (${sourcePeriod}, ${sourceRecorder}) < (bs.at_ts, bs.rec_excl)`, gate: "bs.at_ts IS NOT NULL AND bs.use_forward"}]
     }
     return [
-        {pred: `(${sourcePeriod}, ${sourceRecorder}) >= (bs.lo_ts, '00000000-0000-0000-0000-000000000000'::uuid) AND (${sourcePeriod}, ${sourceRecorder}) < (bs.at_ts, bs.rec_excl)`, gate: "bs.at_ts IS NOT NULL AND NOT bs.use_tail AND NOT bs.is_inc"},
-        {pred: `(${sourcePeriod}, ${sourceRecorder}) >= (bs.lo_ts, '00000000-0000-0000-0000-000000000000'::uuid) AND (${sourcePeriod}, ${sourceRecorder}) <= (bs.at_ts, bs.rec_incl)`, gate: "bs.at_ts IS NOT NULL AND NOT bs.use_tail AND bs.is_inc"},
+        {pred: `(${sourcePeriod}, ${sourceRecorder}) >= (bs.lo_ts, '00000000-0000-0000-0000-000000000000'::uuid) AND (${sourcePeriod}, ${sourceRecorder}) < (bs.at_ts, bs.rec_excl)`, gate: "bs.at_ts IS NOT NULL AND bs.use_forward AND NOT bs.is_inc"},
+        {pred: `(${sourcePeriod}, ${sourceRecorder}) >= (bs.lo_ts, '00000000-0000-0000-0000-000000000000'::uuid) AND (${sourcePeriod}, ${sourceRecorder}) <= (bs.at_ts, bs.rec_incl)`, gate: "bs.at_ts IS NOT NULL AND bs.use_forward AND bs.is_inc"},
     ]
 }
 
@@ -829,6 +829,12 @@ function autoFields$(tokens: readonly Token$[], references: ReadonlyMap<number, 
         recorder: star || fields.has("recorder$"), line: star || fields.has("rn$")}
 }
 
+// A physical balance row can survive cancellation with all resources zero.
+// Suppress only that input, keeping the movements for historical balances.
+function storedBalancePredicate$(resources: RegisterQueryType$["attributes"]): string {
+    return resources.map(f => `source.${quoteIdentifier$(f.name)} <> 0`).join(" OR ") || "FALSE"
+}
+
 function turnoverTable$(type: RegisterQueryType$, periodicity: Periodicity$, auto: AutoFields$, boundaries: boolean,
                         balances: boolean, begin: Boundary$, end: Boundary$, condition: string) {
     const q = quoteIdentifier$, source = q(type.name), dims = type.attributes.filter(f => f.kind === "d")
@@ -860,8 +866,21 @@ function turnoverTable$(type: RegisterQueryType$, periodicity: Periodicity$, aut
     })
     const nonzero = (cols: string[]) => cols.map(c => `${c} <> 0`).join(" OR ") || "FALSE"
     const signed = amounts.map(([r,e]) => `(${r} - ${e})`)
-    const lower = boundaryPredicate$(begin.period, begin.recorder, begin.inclusive, "lower")
-    const upper = boundaryPredicate$(end.period, end.recorder, end.inclusive, "upper")
+    // A nullable parameter behind "IS NULL OR ..." prevents a period range
+    // scan. Keep an indexable time bound even for a recorder position, then
+    // apply the precise tuple comparison at the endpoint.
+    const rangeBound = (bound: Boundary$, side: "lower" | "upper") => {
+        if (bound.period === "NULL") return "TRUE"
+        const lower = side === "lower"
+        // Resolve COALESCE outside the protected scan so RLS sees a plain
+        // comparison with a timestamp parameter.
+        const limit = `(SELECT coalesce(${bound.period}::timestamp, '${lower ? "-" : ""}infinity'::timestamp))`
+        const time = `source."period$" ${lower ? ">=" : "<="} ${limit}`
+        if (bound.recorder === "NULL" && bound.inclusive === "TRUE") return `(${time})`
+        return `(${time} AND ${boundaryPredicate$(bound.period, bound.recorder, bound.inclusive, side)})`
+    }
+    const lower = rangeBound(begin, "lower")
+    const upper = rangeBound(end, "upper")
     const from = ` FROM ${source} AS source WHERE source."active$" AND (${condition})`
     const groupBy = (keys: string[]) => keys.length ? " GROUP BY " + keys.join(", ") : ""
     const movement = [...dimCols, (onlyRecorder ? `min(${periodExpr})` : periodExpr) + " AS bucket", ...splitColumn('source."period$"'),
@@ -884,11 +903,19 @@ function turnoverTable$(type: RegisterQueryType$, periodicity: Periodicity$, aut
         const totals = q(type.name + "$balance")
         const registerOid = quoteLiteral$(source) + "::regclass", totalsOid = quoteLiteral$(totals) + "::regclass"
         // The opening balance ends immediately before the lower movement boundary.
-        ctes.push(`eligibility AS MATERIALIZED (SELECT CASE WHEN ${begin.period} IS NOT NULL AND a_register_balance_totals_eligible(${registerOid}, ${totalsOid}) THEN a_register_balance_prefer_tail(${registerOid}, ${totalsOid}, ${begin.period}, ${begin.recorder}::uuid, NOT ${begin.inclusive}) ELSE FALSE END AS ok)`)
+        ctes.push(`opening_period AS MATERIALIZED (SELECT * FROM a_register_balance_period(${registerOid}, ${totalsOid}, ` +
+            `(${begin.period})::timestamp, ${begin.recorder}::uuid, NOT ${begin.inclusive}) WHERE ${begin.period} IS NOT NULL)`)
         const opening = (exprs: string[]) => [...dimCols, ...exprs.map((v,i) => v + " AS o" + i)].join(", ")
-        const gate = "(SELECT ok FROM eligibility)"
         const dimGroup = groupBy(dimKeys)
-        ctes.push(`opening_parts AS (SELECT ${opening(signed.map(sum))}${from} AND ${begin.period} IS NOT NULL AND NOT ${gate} AND NOT ${lower}${dimGroup} UNION ALL SELECT ${opening(resources.map(f => "source." + q(f.name)))} FROM ${totals} AS source WHERE source."period$" = timestamp '3999-11-01' AND (${condition}) AND ${begin.period} IS NOT NULL AND ${gate} UNION ALL SELECT ${opening(signed.map(v => "-" + sum(v)))}${from} AND ${begin.period} IS NOT NULL AND ${gate} AND ${lower}${dimGroup})`)
+        ctes.push(`opening_parts AS (SELECT ${opening(signed.map(sum))}${from} AND (SELECT use_forward FROM opening_period) ` +
+            `AND source."period$" >= (SELECT lo_ts FROM opening_period) AND source."period$" <= (SELECT at_ts FROM opening_period) ` +
+            `AND NOT ${lower}${dimGroup} UNION ALL ` +
+            `SELECT ${opening(resources.map(f => "source." + q(f.name)))} FROM ${totals} AS source ` +
+            `WHERE (SELECT anchor IS NOT NULL FROM opening_period) AND source."period$" = (SELECT anchor FROM opening_period) ` +
+            `AND (${storedBalancePredicate$(resources)}) AND (${condition}) UNION ALL ` +
+            `SELECT ${opening(signed.map(v => "-" + sum(v)))}${from} AND (SELECT use_tail FROM opening_period) ` +
+            `AND ${lower} AND source."period$" < (SELECT hi_ts FROM opening_period)${dimGroup})`)
+
         const openSums = resources.map((_,i) => `sum(o${i})`)
         ctes.push(`opening AS (SELECT ${[...dimKeys,...openSums.map((v,i) => v + " AS o" + i)].join(", ")} FROM opening_parts${dimGroup} HAVING ${nonzero(openSums)})`)
         const point = (alias: string, time: string, bucket: string) => [...dimKeys.map(k => alias + "." + k),
@@ -1021,157 +1048,70 @@ function registerFunctionSql$(functionName: string, sourceType: RegisterQueryTyp
         const bucket = periodicity === "none" || periodicity === "auto" || periodicity === "recorder"
             ? `COALESCE(${begin.period}, ${end.period}, timestamp '0001-01-01')`
             : calendarBucket$(periodicity, 'source."period$"', begin.period)
-        const balanceBoundary = operation === "balance" ? boundaryParts$(atArg, atType, false, recorderType) : undefined
-        const periodValue = operation === "balance"
-            ? (atArg ? `COALESCE(${balanceBoundary!.period}, timestamp '3999-11-01')` : `timestamp '3999-11-01'`)
-            : bucket
         // Project typed columns directly (no per-row jsonb_populate_record). Save to PG
         // rewrites /*result_columns*/ in physical pg_attribute.attnum order of resultType.
         const resultColumns = resultType.attributes.map(field => `result_rows.${quoteIdentifier$(field.name)}`).join(", ")
         const projectResult = (innerSql: string) =>
             `SELECT /*result_columns*/ ${resultColumns} /*end_result_columns*/ FROM (${innerSql}) AS result_rows`
-        const directFields = resultType.attributes.map(field => {
-            const col = quoteIdentifier$(field.name)
-            if (field.name === "period$") return `(${periodValue})::${domainSql$(field)} AS ${col}`
-            if (field.kind === "d") return `source.${col} AS ${col}`
-            if (field.kind === "r") {
-                const quantity = `source.${col}::numeric`
-                const aggregate = operation === "balance"
-                    ? `sum(CASE WHEN source.${quoteIdentifier$("is_debit$")} THEN ${quantity} ELSE -(${quantity}) END)`
-                    : `sum(source.${col})`
-                return `${aggregate}::${domainSql$(field)} AS ${col}`
-            }
-            throw new Error(`Unsupported result field ${resultType.name}.${field.name}`)
-        })
-        const nonzero = resources.map(field => operation === "balance"
-            ? `sum(CASE WHEN source.${quoteIdentifier$("is_debit$")} THEN source.${quoteIdentifier$(field.name)}::numeric ELSE -(source.${quoteIdentifier$(field.name)}::numeric) END) <> 0`
-            : `sum(source.${quoteIdentifier$(field.name)}) <> 0`)
-        const groups = operation === "turnovers" && periodicity !== "none" ? [bucket, ...dimensions] : dimensions
         if (operation === "balance") {
-            const eligible = `a_register_balance_totals_eligible(${quoteLiteral$(source)}::regclass, ${quoteLiteral$(result)}::regclass)`
-            // Decide once for this register call. Every data branch keeps the caller's RLS.
-            const gate = "(SELECT use_totals FROM balance_source)"
-            if (!atArg) {
-                const fallbackGate = filterOpenExpr
-                    ? "(SELECT filter_open AND NOT use_totals FROM balance_source)"
-                    : `NOT ${gate}`
-                const totalsGate = filterOpenExpr
-                    ? "(SELECT filter_open AND use_totals FROM balance_source)"
-                    : gate
-                const fallbackBody = projectResult(
-                    `SELECT ${directFields.join(", ")} FROM ${source} AS source ` +
-                    `WHERE ${predicates.join(" AND ")} AND ${fallbackGate}` +
-                    (groups.length ? ` GROUP BY ${groups.join(", ")}` : "") +
-                    (nonzero.length ? ` HAVING ${nonzero.join(" OR ")}` : "")
-                )
-                const cteSelect = filterOpenExpr
-                    ? `SELECT (${filterOpenExpr}) AS filter_open, CASE WHEN ${filterOpenExpr} THEN ${eligible} ELSE FALSE END AS use_totals`
-                    : `SELECT ${eligible} AS use_totals`
-                body = `WITH balance_source AS MATERIALIZED (${cteSelect}) ` +
-                    `SELECT source.* FROM ${result} AS source WHERE ${totalsGate} ` +
-                    `AND source."period$" = timestamp '3999-11-01' AND (${condition}) UNION ALL ${fallbackBody}`
-            } else {
-                const tailGate = filterOpenExpr
-                    ? "(SELECT filter_open AND use_tail FROM balance_source)"
-                    : "(SELECT use_tail FROM balance_source)"
-                const rawAt = atType === "sys_timestamp" ? atArg : `(${atArg}).${quoteIdentifier$("period$")}`
-                const rawRec = atType === "sys_timestamp"
-                    ? "NULL::uuid"
-                    : atType === "sys_register_document_position"
-                        ? `CASE WHEN ${rawAt} IS NULL THEN NULL::uuid ELSE a_register_recorder_value((${atArg}).${quoteIdentifier$("recorder$")}::uuid, NULL::${recorderType}, TRUE)::uuid END`
-                        : `a_register_recorder_value((${atArg}).${quoteIdentifier$("recorder$")}::uuid, NULL::${recorderType}, FALSE)::uuid`
-                const rawInc = atType === "sys_register_boundary"
-                    ? `COALESCE((${atArg}).${quoteIdentifier$("inclusive$")}, FALSE)`
-                    : "FALSE"
-                const tailSpecs = balanceTailLegs$(atType)
-                const forwardSpecs = balanceForwardLegs$(atType)
-                const totalsCols = [
-                    ...dims.map((field, i) => `source.${quoteIdentifier$(field.name)} AS d${i}`),
-                    ...resources.map((field, i) => `source.${quoteIdentifier$(field.name)}::numeric AS r${i}`),
-                ]
-                const tailCols = [
-                    ...dims.map((field, i) => `source.${quoteIdentifier$(field.name)} AS d${i}`),
-                    ...resources.map((field, i) => `(CASE WHEN source.${quoteIdentifier$("is_debit$")} THEN -(source.${quoteIdentifier$(field.name)}::numeric) ELSE source.${quoteIdentifier$(field.name)}::numeric END) AS r${i}`),
-                ]
-                const partDims = dims.map((_, i) => `parts.d${i}`)
-                const partFields = resultType.attributes.map(field => {
-                    const col = quoteIdentifier$(field.name)
-                    if (field.name === "period$") return `(SELECT coalesce(at_ts, timestamp '3999-11-01')::${domainSql$(field)} FROM balance_source) AS ${col}`
-                    const dimIdx = dims.findIndex(d => d.name === field.name)
-                    if (dimIdx >= 0) return `parts.d${dimIdx} AS ${col}`
-                    const resIdx = resources.findIndex(r => r.name === field.name)
-                    if (resIdx >= 0) return `sum(parts.r${resIdx})::${domainSql$(field)} AS ${col}`
-                    throw new Error(`Unsupported result field ${resultType.name}.${field.name}`)
+            const types = `${quoteLiteral$(source)}::regclass, ${quoteLiteral$(result)}::regclass`
+            const at = atArg && atType !== "sys_timestamp" ? `(${atArg})."period$"` : atArg || "NULL::timestamp"
+            const rec = !atArg || atType === "sys_timestamp" ? "NULL::uuid"
+                : atType === "sys_register_document_position"
+                    ? `CASE WHEN ${at} IS NULL AND (${atArg})."recorder$" IS NULL THEN NULL::uuid ELSE a_register_recorder_value((${atArg})."recorder$"::uuid, NULL::${recorderType}, TRUE)::uuid END`
+                    : `a_register_recorder_value((${atArg})."recorder$"::uuid, NULL::${recorderType}, FALSE)::uuid`
+            const inc = atType === "sys_register_boundary" ? `COALESCE((${atArg})."inclusive$", FALSE)` : "FALSE"
+            const period = `coalesce((SELECT at_ts FROM balance_source), timestamp '3999-11-01')`
+            const direct = resultType.attributes.map(f => f.name === "period$"
+                ? `${period}::${domainSql$(f)} AS "period$"`
+                : `source.${quoteIdentifier$(f.name)}`)
+            const aggregate = resultType.attributes.map(f => {
+                const col = quoteIdentifier$(f.name)
+                if (f.name === "period$") return `${period}::${domainSql$(f)} AS ${col}`
+                if (f.kind === "d") return `parts.${col}`
+                return `sum(parts.${col})::${domainSql$(f)} AS ${col}`
+            })
+            const totalColumns = [...dims, ...resources].map(f => `source.${quoteIdentifier$(f.name)}`)
+            const movement = (reverse: boolean, pred: string, gate: string) => {
+                const amounts = resources.map(f => {
+                    const val = `source.${quoteIdentifier$(f.name)}::numeric`
+                    return reverse ? `CASE WHEN source."is_debit$" THEN -(${val}) ELSE ${val} END`
+                        : `CASE WHEN source."is_debit$" THEN ${val} ELSE -(${val}) END`
                 })
-                const datedDirectFields = resultType.attributes.map(field => {
-                    const col = quoteIdentifier$(field.name)
-                    if (field.name === "period$") return `(SELECT coalesce(at_ts, timestamp '3999-11-01')::${domainSql$(field)} FROM balance_source) AS ${col}`
-                    if (field.kind === "d") return `source.${col} AS ${col}`
-                    if (field.kind === "r") {
-                        return `sum(CASE WHEN source.${quoteIdentifier$("is_debit$")} THEN source.${col}::numeric ELSE -(source.${col}::numeric) END)::${domainSql$(field)} AS ${col}`
-                    }
-                    throw new Error(`Unsupported result field ${resultType.name}.${field.name}`)
-                })
-                const partNonzero = resources.map((_, i) => `sum(parts.r${i}) <> 0`)
-                const openSuffix = filterOpenExpr ? " AND bs.filter_open" : ""
-                const tailLegs = tailSpecs.map(spec =>
-                    `SELECT ${tailCols.join(", ")} FROM balance_source AS bs ` +
-                    `JOIN ${source} AS source ON source."active$" AND (${condition}) AND (${spec.pred}) ` +
-                    `WHERE ${spec.gate}${openSuffix}`
-                )
-                const datedTotalsBody = projectResult(
-                    `SELECT ${partFields.join(", ")} FROM (` +
-                    `SELECT ${totalsCols.join(", ")} FROM ${result} AS source ` +
-                    `WHERE ${tailGate} AND source."period$" = timestamp '3999-11-01' AND (${condition}) ` +
-                    `UNION ALL ${tailLegs.join(" UNION ALL ")}) AS parts` +
-                    (partDims.length ? ` GROUP BY ${partDims.join(", ")}` : "") +
-                    (partNonzero.length ? ` HAVING ${partNonzero.join(" OR ")}` : "")
-                )
-                const datedForwardBodies = forwardSpecs.map(spec => projectResult(
-                    `SELECT ${datedDirectFields.join(", ")} FROM balance_source AS bs ` +
-                    `JOIN ${source} AS source ON source."active$" AND (${condition}) AND (${spec.pred}) ` +
-                    `WHERE ${spec.gate}${openSuffix}` +
-                    (groups.length ? ` GROUP BY ${groups.join(", ")}` : "") +
-                    (nonzero.length ? ` HAVING ${nonzero.join(" OR ")}` : "")
-                ))
-                const undatedFallbackCond = filterOpenExpr
-                    ? "(SELECT filter_open AND at_ts IS NULL AND NOT use_totals FROM balance_source)"
-                    : "(SELECT at_ts IS NULL AND NOT use_totals FROM balance_source)"
-                const undatedFallbackBody = projectResult(
-                    `SELECT ${datedDirectFields.join(", ")} FROM ${source} AS source ` +
-                    `WHERE source."active$" AND (${condition}) AND ${undatedFallbackCond}` +
-                    (groups.length ? ` GROUP BY ${groups.join(", ")}` : "") +
-                    (nonzero.length ? ` HAVING ${nonzero.join(" OR ")}` : "")
-                )
-                const eligibleSelect = filterOpenExpr
-                    ? `SELECT (${filterOpenExpr}) AS filter_open, CASE WHEN ${filterOpenExpr} THEN ${eligible} ELSE FALSE END AS use_totals, ` +
-                      `(${rawAt})::timestamp without time zone AS at_ts, (${rawRec}) AS at_rec, (${rawInc})::boolean AS is_inc`
-                    : `SELECT ${eligible} AS use_totals, (${rawAt})::timestamp without time zone AS at_ts, ` +
-                      `(${rawRec}) AS at_rec, (${rawInc})::boolean AS is_inc`
-                const preferWhen = filterOpenExpr ? "e.filter_open AND e.use_totals AND e.at_ts IS NOT NULL" : "e.use_totals AND e.at_ts IS NOT NULL"
-                const sourceSelect = (filterOpenExpr ? "e.filter_open, " : "") +
-                    `e.use_totals, ` +
-                    `CASE WHEN ${preferWhen} THEN a_register_balance_prefer_tail(${quoteLiteral$(source)}::regclass, ${quoteLiteral$(result)}::regclass, e.at_ts, e.at_rec, e.is_inc) ELSE FALSE END AS use_tail, ` +
-                    `e.at_ts, ` +
-                    `'-infinity'::timestamp without time zone AS lo_ts, ` +
-                    `'infinity'::timestamp without time zone AS hi_ts, ` +
-                    `COALESCE(e.at_rec, '00000000-0000-0000-0000-000000000000'::uuid) AS rec_excl, ` +
-                    `COALESCE(e.at_rec, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid) AS rec_incl, ` +
-                    `e.is_inc`
-                const directTotalsGate = filterOpenExpr
-                    ? "(SELECT filter_open AND use_totals AND at_ts IS NULL FROM balance_source)"
-                    : "(SELECT use_totals AND at_ts IS NULL FROM balance_source)"
-                // Materialize eligibility and decoded plain boundary values first so
-                // a_register_balance_totals_eligible runs strictly once, prefer_tail runs
-                // at most once (and 0 times when a mandatory positive IN list is empty),
-                // and every movement scan joins plain leakproof columns.
-                body = `WITH balance_eligible AS MATERIALIZED (${eligibleSelect}), ` +
-                    `balance_source AS MATERIALIZED (SELECT ${sourceSelect} FROM balance_eligible AS e) ` +
-                    `SELECT source.* FROM ${result} AS source WHERE ${directTotalsGate} ` +
-                    `AND source."period$" = timestamp '3999-11-01' AND (${condition}) ` +
-                    `UNION ALL ${datedTotalsBody} UNION ALL ${datedForwardBodies.join(" UNION ALL ")} UNION ALL ${undatedFallbackBody}`
+                return `SELECT ${[...dimensions, ...amounts].join(", ")} FROM balance_source AS bs JOIN ${source} AS source ` +
+                    `ON source."active$" AND (${condition}) AND (${pred}) WHERE (SELECT ${gate} FROM balance_source AS bs)`
             }
+            const storedWhere = `source."period$" = (SELECT anchor FROM balance_source) AND (${storedBalancePredicate$(resources)}) AND (${condition})`
+            const parts = [
+                `SELECT ${totalColumns.join(", ")} FROM ${result} AS source WHERE ${storedWhere} ` +
+                    `AND (SELECT anchor IS NOT NULL AND (use_tail OR use_forward) FROM balance_source)`,
+                movement(false, 'source."period$" >= bs.lo_ts', 'bs.use_forward AND bs.at_ts IS NULL'),
+            ]
+            if (atArg) {
+                for (const spec of balanceTailLegs$(atType)) parts.push(movement(true, spec.pred, spec.gate))
+                for (const spec of balanceForwardLegs$(atType)) parts.push(movement(false, spec.pred, spec.gate))
+            }
+            const group = dims.map(f => `parts.${quoteIdentifier$(f.name)}`)
+            const having = resources.map(f => `sum(parts.${quoteIdentifier$(f.name)}) <> 0`)
+            // One window per call. A contradictory list filter never invokes the selector.
+            body = `WITH balance_eligible AS MATERIALIZED (SELECT (${at})::timestamp AS at_ts, (${rec}) AS rec, ${inc} AS inc` +
+                (filterOpenExpr ? ` WHERE ${filterOpenExpr}` : "") + `), balance_source AS MATERIALIZED (` +
+                `SELECT bp.* FROM balance_eligible e CROSS JOIN LATERAL a_register_balance_period(${types}, e.at_ts, e.rec, e.inc) bp) ` +
+                projectResult(`SELECT ${direct.join(", ")} FROM ${result} AS source WHERE ${storedWhere} ` +
+                    `AND (SELECT NOT use_tail AND NOT use_forward FROM balance_source)`) +
+                ` UNION ALL ` + projectResult(`SELECT ${aggregate.join(", ")} FROM (${parts.join(" UNION ALL ")}) parts` +
+                    (group.length ? ` GROUP BY ${group.join(", ")}` : "") + ` HAVING ${having.join(" OR ")}`)
+
         } else {
+            const directFields = resultType.attributes.map(field => {
+                const col = quoteIdentifier$(field.name)
+                if (field.name === "period$") return `(${bucket})::${domainSql$(field)} AS ${col}`
+                if (field.kind === "d") return `source.${col} AS ${col}`
+                if (field.kind === "r") return `sum(source.${col})::${domainSql$(field)} AS ${col}`
+                throw new Error(`Unsupported result field ${resultType.name}.${field.name}`)
+            })
+            const nonzero = resources.map(field => `sum(source.${quoteIdentifier$(field.name)}) <> 0`)
+            const groups = periodicity !== "none" ? [bucket, ...dimensions] : dimensions
             body = projectResult(
                 `SELECT ${directFields.join(", ")} FROM ${source} AS source ` +
                 `WHERE ${predicates.join(" AND ")}` +

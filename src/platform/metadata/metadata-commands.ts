@@ -39,5 +39,5 @@ export function sortTreeRecursiveDescending$({command_source$}: TreeCommandEvent
 }
 
 export function closeForm$({command_source$}: {command_source$: unknown}) {
-    return (command_source$ as UiCommandRuntimeItem).form$?.request_close_$()
+    return (command_source$ as UiCommandRuntimeItem).form$?.request_close_$(undefined, {confirm_choice_draft$: true})
 }

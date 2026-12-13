@@ -14,16 +14,54 @@
     height: 11rem;
 }
 
-.stockLineArea {
-    display: flex;
-    flex-direction: column;
-    flex: 1 1 auto;
-    min-height: 12rem;
-}
-
 .documentHeader {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
     gap: .4rem 1.25rem;
     align-items: start;
+}
+
+.documentHeader > * {
+    min-width: 0;
+    max-width: 100%;
+}
+
+.howItWorks {
+    margin-block: .25rem .45rem;
+    border: var(--v-border);
+    border-radius: .4rem;
+    padding: .35rem .65rem;
+    background: var(--v-bg);
+}
+
+.howItWorks summary {
+    cursor: pointer;
+    font-weight: 500;
+    user-select: none;
+}
+
+.howItWorksBody {
+    margin-block-start: .5rem;
+    display: grid;
+    gap: .45rem;
+}
+
+.howItWorksBody p {
+    margin: 0;
+    line-height: 1.45;
+}
+
+.howItWorksBody pre {
+    margin: 0;
+    padding: .6rem .75rem;
+    border-radius: .35rem;
+    border: var(--v-border);
+    overflow-x: auto;
+    font-size: .86em;
+    line-height: 1.45;
+}
+
+/* The modal body scrolls when the header and a readable line grid cannot both fit. */
+@media (max-width: 48rem), (max-height: 46rem) {
+    .documentLines { min-block-size: 15rem; }
 }

@@ -12,8 +12,8 @@ assert.equal(user.configuration_schema, "dev_p1")
 assert.equal(user.email, "1@localhost")
 headers.Cookie = auth.headers.getSetCookie().map(value => value.split(";")[0]).find(value => value.startsWith("R1_SESSION_"))
 assert.ok(headers.Cookie)
-async function choices(type, text, parameters = [], error) {
-    const reply = await (await post("runtime/choice", {type: type.toString(16).padStart(4, "0"), text, parameters})).json()
+async function choices(type, text, parameters = [], error, options = {}) {
+    const reply = await (await post("runtime/choice", {type: type.toString(16).padStart(4, "0"), text, parameters, ...options})).json()
     if (error) {
         assert.notEqual(reply.ok, 1)
         assert.match(JSON.stringify(reply.msg ?? reply.er), error)
@@ -30,12 +30,24 @@ try {
     assert.equal(north["4"], undefined, "The search-only article stays out of the projection")
     for (const text of ["болт ART-42", "art-42  бол"]) assert.deepEqual(await choices(dependent, text), [north])
     assert.deepEqual(await choices(dependent, "South ART-42"), [])
+    const words = {word_search: true}
+    for (const text of ["М8", "Болт М8", "м8 бол", "м8 ART-42"]) {
+        assert.ok((await choices(dependent, text, [], undefined, words)).some(row => row["-1"] === north["-1"]), text)
+    }
+    assert.deepEqual(await choices(dependent, "М8 ART-42 missing-word", [], undefined, words), [])
+    for (const text of ["€".repeat(682), "€".repeat(682) + "x", "😀".repeat(600), "€".repeat(400) + " " + "€".repeat(400)]) {
+        assert.deepEqual(await choices(dependent, text, [], undefined, words), [])
+    }
+    await choices(dependent, " ", [], /Word search requires/, words)
+    await choices(dependent, "М8", [], /Word search requires/, {word_search: "true"})
     const catalog = filter(scenario, 11, -2106, [0, north["-1"]])
     const mixed = filter(scenario, 12, -57, [3, "art-42"])
     const other = filter(dependent, -1, dependent, [0, north["-1"]])
     const sample = await choices(scenario, "ERP", [catalog, mixed, other])
     assert.ok(sample.some(row => row["-2"] === "ERP choice sample"), "Reference domain, composite literal and unrelated branch")
     assert.deepEqual(await choices(dependent, "ART-42", [catalog, mixed, other]), [north])
+    const phrase = await choices(scenario, "ERP choice sample", [catalog, mixed, other], undefined, words)
+    assert.ok(phrase.some(row => row["-2"] === "ERP choice sample"))
     assert.deepEqual(await choices(scenario, "ERP", [catalog, filter(scenario, 12, -57, [2, 42])]), [])
     await choices(dependent, "x ".repeat(21), [], /20 words/)
     await choices(dependent, "", [filter(scenario, 11, -2106, [3, "bad"])], /incompatible/i)

@@ -2,7 +2,7 @@ import {fieldAppliesToObject$, objectIsFolder$} from "src/platform/metadata/hier
 import {keyNames$} from "src/platform/core/key-names"
 import {STORE_PATH} from "src/platform/core/constants"
 import {valuesIncludingInherited} from "src/platform/core/helpers"
-import {attr_standard, md_boolean, md_catalog, md_characteristic_type_plan, md_document, md_persistent, type Md_root} from "src/platform/metadata/metadata"
+import {documentDay$, attr_standard, md_boolean, md_catalog, md_characteristic_type_plan, md_document, md_persistent, type Md_root} from "src/platform/metadata/metadata"
 import {BlobValue$} from "src/platform/runtime/impl-blob"
 import {isRef$, type Ref} from "src/platform/runtime/impl-ref"
 
@@ -72,7 +72,7 @@ export async function copyPersistentDraft$(source$: md_persistent) {
     if (fields$.is_deleted$ instanceof attr_standard) Reflect.set(copy$, keyNames$.is_deleted$, false)
     const posting$ = postingField$(source$.metadata_$)
     if (posting$) Reflect.set(copy$, posting$.name$, false)
-    if (source$ instanceof md_document && fields$.date$ instanceof attr_standard) Reflect.set(copy$, keyNames$.date$, new Date())
+    if (source$ instanceof md_document && fields$.date$ instanceof attr_standard) Reflect.set(copy$, keyNames$.date$, documentDay$())
     for (const field$ of valuesIncludingInherited(fields$)) {
         if (!fieldAppliesToObject$(field$, source$.metadata_$, objectIsFolder$(source$))) {
             delete store$[field$.name$]

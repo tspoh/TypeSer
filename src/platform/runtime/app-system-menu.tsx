@@ -40,14 +40,15 @@ export type AppManagerSystemMenuOptions = {
 }
 
 export function systemMenuSections$(options$: boolean | AppManagerSystemMenuOptions | undefined,
-    admin$: boolean, tabs$: boolean, registered$: {find$: boolean, delete$: boolean, explorer$: boolean, about$: boolean}) {
+    admin$: boolean, tabs$: boolean, registered$: {find$: boolean, delete$: boolean, totals$: boolean, explorer$: boolean, about$: boolean}) {
     const enabled$ = !!options$
     const sections$ = typeof options$ === "object" ? options$ : {}
     const service$ = enabled$ && sections$.service$ !== false
     return {links$: enabled$ && sections$.links$ !== false, windows$: enabled$ && tabs$ && sections$.windows$ !== false,
         settings$: enabled$ && sections$.settings$ !== false, about$: enabled$ && registered$.about$ && sections$.about$ !== false,
         explorer$: enabled$ && registered$.explorer$ && sections$.all_functions$ !== false,
-        find$: service$ && registered$.find$, delete$: service$ && admin$ && registered$.delete$}
+        find$: service$ && registered$.find$, delete$: service$ && admin$ && registered$.delete$,
+        totals$: service$ && admin$ && registered$.totals$}
 }
 
 type MenuContext$ = {
@@ -142,7 +143,7 @@ function MenuContents$({ctx$, extras$}: {ctx$: MenuContext$,
         {sections$.links$ && <CorpButton label$="Copy link" shortcut$={{key$: "F11", ctrl$: true}}
             intent_form_$={manager$} onClick$={() => void withObjectCommandErrors$(manager$, manager$.copy_system_link_$!)}/>}
         {sections$.explorer$ && action$("All functions…", () => typeAllows$(manager$,{system$: SystemCapability.allFunctions}) && forms$.sys_ui_all_functions.open_$(referenceWindow$(manager$)))}
-        {(sections$.find$ || sections$.delete$ || service$.length > 0) && <CorpSubMenu label$="Service">
+        {(sections$.find$ || sections$.delete$ || sections$.totals$ || service$.length > 0) && <CorpSubMenu label$="Service">
             {service$.map(command$ => <CorpButton key={command$.code$} label$={commandTitle$(command$)} tooltip$={command$.tooltip$}
                 shortcut$={command$.shortcut$ ? parseShortcut$(command$.shortcut$) : undefined}
                 picture$={command$.picture$} intent_form_$={manager$} disabled={!commandAvailable$(command$, context$, [])}
@@ -154,6 +155,7 @@ function MenuContents$({ctx$, extras$}: {ctx$: MenuContext$,
                 return forms$.sys_ui_find_references.open_$({...referenceWindow$(manager$), target$: ref$?.ref_guid_$,
                     target_label$: ref$ ? String(ref$) : undefined})
             })}
+            {sections$.totals$ && action$("Recalculate totals…", () => forms$.sys_ui_recalculate_totals.openFor_$(manager$,manager$))}
         </CorpSubMenu>}
         {sections$.windows$ && tabs$.length > 1 && <CorpSubMenu label$="Windows">
             {action$("Close active tab", () => close$(active$ ? [active$] : []), !active$ || ctx$.root$(active$))}
@@ -167,8 +169,7 @@ function MenuContents$({ctx$, extras$}: {ctx$: MenuContext$,
                 {action$("Light", () => setDark$(false), false, !dark$)}
                 {action$("Dark", () => setDark$(true), false, dark$)}
             </CorpSubMenu>}
-            {action$(manager$.nav_tree_open$ ? "Hide navigation panel" : "Show navigation panel",
-                () => { manager$.nav_tree_open$ = !manager$.nav_tree_open$ })}
+            {action$(manager$.nav_tree_visible$ ? "Hide navigation panel" : "Show navigation panel", manager$.toggle_navigation_$)}
             {action$("Reset saved list settings", async () => {
                 const init$ = manager$.parameters$.application_context$.init$
                 resetBrowserListSettingsScope$({configuration$: init$.configuration_schema, site$: init$.site_ref, real_user$: init$.real_user_ref})
@@ -191,6 +192,7 @@ function liveSections$(manager$: Manager$) {
     return systemMenuSections$(options$, !!manager$.capabilities$ || manager$.parameters$.application_context$.init$.reference_admin === true,
         manager$.parameters$.show_form_tabs$ !== false, {find$: !!forms$.sys_ui_find_references && typeAllows$(manager$,{system$: SystemCapability.findReferences}),
             delete$: !!forms$.sys_ui_delete_marked_objects && typeAllows$(manager$,{system$: SystemCapability.deleteMarked}),
+            totals$: !!forms$.sys_ui_recalculate_totals?.available_$(manager$),
             explorer$: !!forms$.sys_ui_all_functions && typeAllows$(manager$,{system$: SystemCapability.allFunctions}), about$: !!forms$.sys_ui_about})
 }
 

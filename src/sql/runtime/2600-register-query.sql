@@ -1005,6 +1005,13 @@ DECLARE
     roles_sql text;
     policy_name text;
 BEGIN
+    -- Bind durable options to the metadata identity, not to a table OID
+    -- that can change during publication. Existing balances start current-only.
+    DELETE FROM a_register_balance_options o WHERE NOT EXISTS (
+        SELECT FROM a_type_map m WHERE m.id=o.type_id AND m.t_typ='t' AND m.typ='md_accumulation_register');
+    INSERT INTO a_register_balance_options(type_id)
+        SELECT id FROM a_type_map WHERE t_typ='t' AND typ='md_accumulation_register' AND id ~ '^1[0-9a-f]{4}$'
+        ON CONFLICT DO NOTHING;
     FOR owner IN SELECT main.class_oid AS main_oid, totals.class_oid AS totals_oid,
         main_rel.relforcerowsecurity = totals_rel.relforcerowsecurity AS force_matches,
         totals.type_name AS totals_name FROM a_type_map main JOIN a_type_map totals
@@ -1102,746 +1109,98 @@ GRANT EXECUTE ON FUNCTION a_register_balance_policy_projectable(oid), a_register
 GRANT EXECUTE ON FUNCTION a_register_balance_totals_eligible(oid,oid) TO r1_runtime;
 GRANT EXECUTE ON PROCEDURE a_call_conf_publish_balance_policies(), a_refresh_balance_policy_projection() TO CURRENT_USER;
 
--- Decide whether a dated balance should compute `$balance - active tail` (true)
--- or scan forward movements up to the boundary (false).
--- Runs strictly as SECURITY INVOKER over caller-visible rows only (preserving
--- RLS isolation and requiring zero pg_statistic or superuser privileges):
---   1. Stage 1 uses bounded ordered subqueries (without EXISTS or inner "active$")
---      so PostgreSQL always uses ri_*_period_rec and never scans thousands of
---      inactive rows or history ahead of the boundary.
---   2. Stage 2 (recorder boundaries, single-timestamp batches, or boundaries saturated
---      at in_at where both sides >= 257) runs a bounded Index Only Scan race up to 4097
---      rows, estimates saturated side lengths across all three index coordinates
---      (period$, recorder$, rn$) â€” including one bounded jump beyond a single saturated
---      document/timestamp when earlier/later history exists â€” and compares
---      (estimated visible totals + tail) vs forward work with strictly bounded cost
---      and full RLS isolation.
+-- This function exposes only calculation limits. Never expose the dirty
+-- movement month, movements or totals through the definer's privileges.
+CREATE OR REPLACE FUNCTION a_register_balance_limits(in_register_oid oid,
+    OUT first_period timestamp, OUT last_period timestamp, OUT use_present boolean)
+LANGUAGE plpgsql STABLE SECURITY DEFINER PARALLEL RESTRICTED AS $limits$
+DECLARE enabled boolean;
+BEGIN
+    IF (current_setting('role')='r1_runtime' OR session_user='r1_runtime')
+        AND NOT has_table_privilege('r1_runtime',in_register_oid,'SELECT') THEN
+        RAISE EXCEPTION 'Register is unavailable' USING ERRCODE='insufficient_privilege';
+    END IF;
+    SELECT o.first_period,o.last_period,o.use_present,o.use_totals
+      INTO STRICT first_period,last_period,use_present,enabled
+      FROM a_type_map t JOIN a_register_balance_options o ON o.type_id=t.id
+     WHERE t.class_oid=in_register_oid AND t.t_typ='t' AND t.typ='md_accumulation_register';
+    IF NOT enabled THEN RAISE EXCEPTION 'Use of totals disabled'; END IF;
+END $limits$;
+DO $$ BEGIN
+    EXECUTE format('ALTER FUNCTION %I.a_register_balance_limits(oid) SET search_path = pg_catalog, %I, pg_temp',
+        current_schema(),current_schema());
+END $$;
+
 DROP FUNCTION IF EXISTS a_register_balance_prefer_tail(oid, oid, timestamp without time zone) CASCADE;
 DROP FUNCTION IF EXISTS a_register_balance_prefer_tail(oid, oid, timestamp without time zone, uuid, boolean) CASCADE;
-CREATE FUNCTION a_register_balance_prefer_tail(
-    in_register_oid oid,
-    in_totals_oid oid,
-    in_at timestamp without time zone,
-    in_recorder uuid DEFAULT NULL,
-    in_inclusive boolean DEFAULT false
-) RETURNS boolean AS $$
+-- Selection depends only on settings, policy equivalence and the boundary.
+-- Keep the physical anchor distinct from the requested return timestamp.
+CREATE OR REPLACE FUNCTION a_register_balance_period(
+    in_register_oid oid, in_totals_oid oid, in_at timestamp, in_at_recorder uuid, in_inclusive boolean,
+    OUT anchor timestamp, OUT use_tail boolean, OUT use_forward boolean,
+    OUT lo_ts timestamp, OUT hi_ts timestamp, OUT at_ts timestamp, OUT at_rec uuid,
+    OUT rec_excl uuid, OUT rec_incl uuid, OUT is_inc boolean
+) LANGUAGE plpgsql STABLE SECURITY INVOKER PARALLEL RESTRICTED AS $period$
 DECLARE
-    v_schema text;
-    v_main_name text;
-    v_totals_name text;
-    v_inc boolean := coalesce(in_inclusive, false);
-    v_fwd_cond text;
-    v_tail_cond text;
-    v_tail_has1 integer;
-    v_fwd_has1 integer;
-    v_fwd_scanned integer;
-    v_fwd_active integer;
-    v_fwd_min_p1 timestamp without time zone;
-    v_tail_limit integer;
-    v_tail_scanned integer;
-    v_tail_active integer;
-    v_tail_max_p1 timestamp without time zone;
-    v_tot_cnt integer;
-    v_min_period timestamp without time zone;
-    v_min_rec uuid;
-    v_min_rn bigint;
-    v_max_period timestamp without time zone;
-    v_max_rec uuid;
-    v_max_rn bigint;
-    v_span double precision;
-    v_frac double precision;
-    -- Stage 2 probe state (reused across pass 1 and optional pass 2 beyond a single doc/timestamp)
-    v_pass integer;
-    v_probe_cond text;
-    v_probe_at timestamp without time zone;
-    v_probe_rec uuid;
-    v_cnt integer;
-    v_edge_p timestamp without time zone;
-    v_edge_rec uuid;
-    v_edge_rn bigint;
-    v_other_p timestamp without time zone;
-    v_other_cnt integer;
-    v_edge_p_cnt integer;
-    v_edge_p_other_rec uuid;
-    v_edge_r_cnt integer;
-    v_edge_r_other_rn bigint;
-    v_ep_ext_rec uuid;
-    v_ep_ext_rn bigint;
-    v_er_ext_rn bigint;
-    v_seg_est numeric;
-    v_fwd_cnt2 integer;
-    v_tail_cnt2 integer;
-    v_min_num numeric;
-    v_max_num numeric;
-    v_edge_num numeric;
-    v_near_num numeric;
-    v_d_uuid numeric;
-    v_dt double precision;
-    v_rem double precision;
-    v_est_fwd numeric;
-    v_est_tail numeric;
-    v_hex text;
-    -- Totals cost estimation state
-    v_tot_budget numeric;
-    v_tot_limit integer;
-    v_est_tot numeric;
-    v_pk_cols text[];
-    v_pk_base_types text[];
-    v_pk_dom_types text[];
-    v_pk_asc text;
-    v_pk_desc text;
-    v_dim1_col text;
-    v_dim2_col text;
-    v_b_min_d1 text;
-    v_b_edge_d1 text;
-    v_b_max_d1 text;
-    v_b_min_d2 text;
-    v_b_edge_d2 text;
-    v_b_max_d2 text;
-    -- A zero digit marks end of text. Each Unicode code point uses the next digit.
-    v_text_radix CONSTANT numeric := 1114113;
-    v_b_min_num numeric;
-    v_b_edge_num numeric;
-    v_b_max_num numeric;
-    v_b_type text;
-    v_s_min text;
-    v_s_edge text;
-    v_s_max text;
-    v_pref_len integer;
-    v_ci integer;
-    v_est_d1_rows numeric;
-    v_d1_hops integer;
-    v_cur_d1 text;
-    v_next_d1 text;
+    limits record;
+    candidate timestamp;
+    present CONSTANT timestamp := timestamp '3999-11-01';
 BEGIN
-    IF in_at IS NULL THEN
-        RETURN false;
+    IF in_at_recorder IS NOT NULL AND in_at IS NULL THEN
+        RAISE EXCEPTION 'Balance document position requires a period';
     END IF;
-    SELECT ns.nspname, main_rel.relname, totals_rel.relname
-      INTO v_schema, v_main_name, v_totals_name
-      FROM pg_catalog.pg_class main_rel
-      JOIN pg_catalog.pg_namespace ns ON ns.oid = main_rel.relnamespace
-      JOIN pg_catalog.pg_class totals_rel
-        ON totals_rel.oid = in_totals_oid
-       AND totals_rel.relnamespace = main_rel.relnamespace
-       AND totals_rel.relkind IN ('r', 'p')
-       AND totals_rel.relname = main_rel.relname || '$balance'
-     WHERE main_rel.oid = in_register_oid
-       AND main_rel.relkind IN ('r', 'p')
-       AND EXISTS (
-           SELECT 1 FROM pg_catalog.pg_attribute a
-            WHERE a.attrelid = main_rel.oid AND a.attname = 'period$' AND a.attnum > 0 AND NOT a.attisdropped
-       )
-       AND EXISTS (
-           SELECT 1 FROM pg_catalog.pg_attribute a
-            WHERE a.attrelid = main_rel.oid AND a.attname = 'recorder$' AND a.attnum > 0 AND NOT a.attisdropped
-       )
-       AND EXISTS (
-           SELECT 1 FROM pg_catalog.pg_attribute a
-            WHERE a.attrelid = main_rel.oid AND a.attname = 'rn$' AND a.attnum > 0 AND NOT a.attisdropped
-       )
-       AND EXISTS (
-           SELECT 1 FROM pg_catalog.pg_attribute a
-            WHERE a.attrelid = main_rel.oid AND a.attname = 'active$' AND a.attnum > 0 AND NOT a.attisdropped
-       )
-       AND EXISTS (
-           SELECT 1 FROM pg_catalog.pg_attribute a
-            WHERE a.attrelid = totals_rel.oid AND a.attname = 'period$' AND a.attnum > 0 AND NOT a.attisdropped
-       );
-    IF NOT FOUND THEN
-        RETURN false;
-    END IF;
-
-    IF in_recorder IS NULL THEN
-        IF v_inc THEN
-            v_fwd_cond := '"period$" <= $1';
-            v_tail_cond := '"period$" > $1';
-        ELSE
-            v_fwd_cond := '"period$" < $1';
-            v_tail_cond := '"period$" >= $1';
+    SELECT * INTO STRICT limits FROM a_register_balance_limits(in_register_oid);
+    IF a_register_balance_totals_eligible(in_register_oid,in_totals_oid) THEN
+        candidate := date_trunc('month',in_at);
+        IF in_at <> candidate OR in_at_recorder IS NOT NULL OR in_inclusive THEN
+            candidate := candidate + interval '1 month';
         END IF;
+        IF candidate <= limits.last_period THEN
+            IF limits.first_period IS NULL OR candidate >= limits.first_period THEN
+                anchor := candidate;
+            END IF;
+        ELSIF limits.use_present THEN
+            anchor := present;
+        ELSE
+            anchor := limits.last_period;
+        END IF;
+    END IF;
+    at_ts := in_at;
+    at_rec := in_at_recorder;
+    is_inc := in_inclusive;
+    rec_excl := coalesce(at_rec,'00000000-0000-0000-0000-000000000000'::uuid);
+    rec_incl := coalesce(at_rec,'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid);
+    -- Current balances cover the full T2 timestamp domain, including years
+    -- beyond the physical current-balance marker.
+    lo_ts := coalesce(anchor,'-infinity');
+    hi_ts := CASE WHEN anchor=present THEN 'infinity'::timestamp ELSE anchor END;
+    use_tail := false;
+    use_forward := false;
+    IF at_ts IS NULL THEN
+        use_forward := anchor IS DISTINCT FROM present;
+    ELSIF anchor IS NULL THEN
+        use_forward := true;
+    ELSIF anchor <> present AND at_rec IS NULL AND
+        (CASE WHEN is_inc THEN at_ts + interval '1 millisecond' ELSE at_ts END) = anchor THEN
+        RETURN;
+    ELSIF anchor=present OR at_ts < anchor THEN
+        use_tail := true;
     ELSE
-        IF v_inc THEN
-            v_fwd_cond := '("period$", "recorder$") <= ($1, $2)';
-            v_tail_cond := '("period$", "recorder$") > ($1, $2)';
-        ELSE
-            v_fwd_cond := '("period$", "recorder$") < ($1, $2)';
-            v_tail_cond := '("period$", "recorder$") >= ($1, $2)';
-        END IF;
+        use_forward := true;
     END IF;
+END $period$;
+DO $$ BEGIN
+    EXECUTE format('ALTER FUNCTION %I.a_register_balance_period(oid,oid,timestamp,uuid,boolean) SET search_path = pg_catalog, %I, pg_temp',
+        current_schema(),current_schema());
+END $$;
+REVOKE ALL ON FUNCTION a_register_balance_limits(oid),
+    a_register_balance_period(oid,oid,timestamp,uuid,boolean) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION a_register_balance_limits(oid),
+    a_register_balance_period(oid,oid,timestamp,uuid,boolean) TO r1_runtime;
 
-    -- Stage 0: O(1) index check for an empty tail (end-of-history balance such as Q2 V6).
-    -- When no visible rows follow the boundary, historical balance equals current totals and
-    -- visible totals have at most as many rows as visible active forward movements.
-    EXECUTE format(
-        'SELECT count(*) FROM (SELECT 1 FROM %1$I.%2$I WHERE %3$s ORDER BY "period$" ASC, "recorder$" ASC, "rn$" ASC LIMIT 1) AS t0',
-        v_schema, v_main_name, v_tail_cond
-    ) INTO v_tail_has1 USING in_at, in_recorder;
+-- Resolve the period inside the statement. A prepared query sees the
+-- settings, totals and movements of a single snapshot.
 
-    IF v_tail_has1 = 0 THEN
-        EXECUTE format(
-            'SELECT count(*) FROM (SELECT 1 FROM %1$I.%2$I WHERE %3$s ORDER BY "period$" DESC, "recorder$" DESC, "rn$" DESC LIMIT 1) AS f0',
-            v_schema, v_main_name, v_fwd_cond
-        ) INTO v_fwd_has1 USING in_at, in_recorder;
-        RETURN v_fwd_has1 > 0;
-    END IF;
-
-    -- Stage 1: Bounded index-ordered probes on caller-visible rows without EXISTS or inner "active$"
-    -- so PostgreSQL always uses ri_*_period_rec and stops hard at the probe limit.
-    EXECUTE format(
-        'SELECT count(*), count(*) FILTER (WHERE "active$"), min("period$") FROM (' ||
-        'SELECT "active$", "period$" FROM %1$I.%2$I WHERE %3$s ORDER BY "period$" DESC, "recorder$" DESC, "rn$" DESC LIMIT 257' ||
-        ') AS f',
-        v_schema, v_main_name, v_fwd_cond
-    ) INTO v_fwd_scanned, v_fwd_active, v_fwd_min_p1 USING in_at, in_recorder;
-
-    IF v_fwd_scanned = 0 OR (v_fwd_scanned < 257 AND v_fwd_active = 0) THEN
-        RETURN false;
-    END IF;
-
-    -- Stage 0 already proved tail has >= 1 visible row; a 1-row forward prefix cannot beat it.
-    IF v_fwd_scanned = 1 THEN
-        RETURN false;
-    END IF;
-
-    -- Cap tail probe to v_fwd_scanned when the forward prefix is already short (< 257).
-    v_tail_limit := CASE WHEN v_fwd_scanned < 257 THEN v_fwd_scanned ELSE 257 END;
-    EXECUTE format(
-        'SELECT count(*), count(*) FILTER (WHERE "active$"), max("period$") FROM (' ||
-        'SELECT "active$", "period$" FROM %1$I.%2$I WHERE %3$s ORDER BY "period$" ASC, "recorder$" ASC, "rn$" ASC LIMIT %4$s' ||
-        ') AS t',
-        v_schema, v_main_name, v_tail_cond, v_tail_limit
-    ) INTO v_tail_scanned, v_tail_active, v_tail_max_p1 USING in_at, in_recorder;
-
-    IF v_fwd_scanned < 257 THEN
-        IF v_tail_scanned >= v_fwd_scanned THEN
-            RETURN false;
-        END IF;
-        EXECUTE format(
-            'SELECT count(*) FROM (SELECT 1 FROM %1$I.%2$I WHERE "period$" = timestamp ''3999-11-01'' LIMIT %3$s) AS b',
-            v_schema, v_totals_name, v_fwd_scanned - v_tail_scanned
-        ) INTO v_tot_cnt;
-        RETURN (v_tot_cnt + v_tail_scanned) < v_fwd_scanned;
-    END IF;
-
-    IF v_tail_scanned < 257 THEN
-        RETURN true;
-    END IF;
-
-    -- Both sides have >= 257 visible rows: fetch caller-visible index extremes via O(1) index-only probes.
-    EXECUTE format(
-        'SELECT f.p, f.r, f.rn, l.p, l.r, l.rn FROM ' ||
-        '(SELECT "period$" AS p, "recorder$"::uuid AS r, "rn$"::bigint AS rn FROM %1$I.%2$I ORDER BY "period$" ASC, "recorder$" ASC, "rn$" ASC LIMIT 1) f, ' ||
-        '(SELECT "period$" AS p, "recorder$"::uuid AS r, "rn$"::bigint AS rn FROM %1$I.%2$I ORDER BY "period$" DESC, "recorder$" DESC, "rn$" DESC LIMIT 1) l',
-        v_schema, v_main_name
-    ) INTO v_min_period, v_min_rec, v_min_rn, v_max_period, v_max_rec, v_max_rn;
-
-    IF v_min_period IS NULL OR v_max_period IS NULL THEN
-        RETURN false;
-    END IF;
-
-    -- Fast path for pure timestamp boundaries inside multi-period histories where neither side
-    -- stayed saturated at in_at across the 257-row probe.
-    IF in_recorder IS NULL AND v_min_period < v_max_period
-       AND v_fwd_min_p1 < in_at AND v_tail_max_p1 > in_at THEN
-        v_span := extract(epoch FROM (v_max_period - v_min_period));
-        v_frac := CASE WHEN v_span > 0 THEN extract(epoch FROM (in_at - v_min_period)) / v_span ELSE 0.5 END;
-        RETURN v_frac > 0.65;
-    END IF;
-
-    -- Stage 2 (forward): Bounded index-only probe up to 4097 rows, plus at most one jump beyond
-    -- a single saturated document or timestamp when earlier visible history exists.
-    v_probe_cond := v_fwd_cond;
-    v_probe_at := in_at;
-    v_probe_rec := in_recorder;
-    v_est_fwd := 0;
-    v_fwd_cnt2 := 0;
-
-    FOR v_pass IN 1..2 LOOP
-        EXECUTE format(
-            'WITH f AS MATERIALIZED (' ||
-            'SELECT "period$" AS p, "recorder$"::uuid AS r, "rn$"::bigint AS rn ' ||
-            'FROM %1$I.%2$I WHERE %3$s ORDER BY "period$" DESC, "recorder$" DESC, "rn$" DESC LIMIT 4097' ||
-            '), edge AS (' ||
-            'SELECT p, r, rn FROM f OFFSET 4096 LIMIT 1' ||
-            ') ' ||
-            'SELECT count(f.p)::integer, e.p, e.r, e.rn, ' ||
-            'max(f.p) FILTER (WHERE f.p < $1), ' ||
-            'count(f.p) FILTER (WHERE f.p < $1)::integer, ' ||
-            'count(f.p) FILTER (WHERE f.p = e.p)::integer, ' ||
-            'max(f.r::text) FILTER (WHERE f.p = e.p)::uuid, ' ||
-            'count(f.p) FILTER (WHERE f.p = e.p AND f.r = e.r)::integer, ' ||
-            'max(f.rn) FILTER (WHERE f.p = e.p AND f.r = e.r) ' ||
-            'FROM (SELECT 1) _ LEFT JOIN edge e ON true LEFT JOIN f ON true ' ||
-            'GROUP BY e.p, e.r, e.rn',
-            v_schema, v_main_name, v_probe_cond
-        ) INTO v_cnt, v_edge_p, v_edge_rec, v_edge_rn,
-               v_other_p, v_other_cnt,
-               v_edge_p_cnt, v_edge_p_other_rec,
-               v_edge_r_cnt, v_edge_r_other_rn
-          USING v_probe_at, v_probe_rec;
-
-        IF v_pass = 1 THEN
-            v_fwd_cnt2 := v_cnt;
-            IF v_fwd_cnt2 < 4097 THEN
-                EXECUTE format(
-                    'SELECT count(*) FROM (' ||
-                    'SELECT 1 FROM %1$I.%2$I WHERE %3$s ORDER BY "period$" ASC, "recorder$" ASC, "rn$" ASC LIMIT %4$s' ||
-                    ') AS t',
-                    v_schema, v_main_name, v_tail_cond, v_fwd_cnt2
-                ) INTO v_tail_cnt2 USING in_at, in_recorder;
-                IF v_tail_cnt2 >= v_fwd_cnt2 THEN
-                    RETURN false;
-                END IF;
-                EXECUTE format(
-                    'SELECT count(*) FROM (SELECT 1 FROM %1$I.%2$I WHERE "period$" = timestamp ''3999-11-01'' LIMIT %3$s) AS b',
-                    v_schema, v_totals_name, v_fwd_cnt2 - v_tail_cnt2
-                ) INTO v_tot_cnt;
-                RETURN (v_tot_cnt + v_tail_cnt2) < v_fwd_cnt2;
-            END IF;
-        ELSIF v_cnt < 4097 THEN
-            v_est_fwd := v_est_fwd + v_cnt::numeric;
-            EXIT;
-        END IF;
-
-        v_seg_est := 4097.0;
-        IF v_edge_p < v_probe_at AND v_edge_p > v_min_period
-           AND v_other_p IS NOT NULL AND v_other_p > v_edge_p THEN
-            v_dt := extract(epoch FROM (v_other_p - v_edge_p));
-            v_rem := extract(epoch FROM (v_edge_p - v_min_period));
-            IF v_dt > 0 AND v_rem > 0 THEN
-                v_seg_est := 4097.0 + greatest(coalesce(v_other_cnt, 1), 1)::numeric * (v_rem / v_dt)::numeric;
-            END IF;
-            v_est_fwd := v_est_fwd + v_seg_est;
-            EXIT;
-        END IF;
-
-        IF v_edge_p = v_min_period THEN
-            v_ep_ext_rec := v_min_rec;
-            v_ep_ext_rn := v_min_rn;
-        ELSE
-            EXECUTE format(
-                'SELECT "recorder$"::uuid, "rn$"::bigint FROM %1$I.%2$I WHERE "period$" = $1 ORDER BY "period$" ASC, "recorder$" ASC, "rn$" ASC LIMIT 1',
-                v_schema, v_main_name
-            ) INTO v_ep_ext_rec, v_ep_ext_rn USING v_edge_p;
-        END IF;
-
-        IF v_ep_ext_rec IS NOT NULL AND v_edge_p_other_rec IS NOT NULL
-           AND v_edge_p_other_rec > v_edge_rec AND v_edge_rec > v_ep_ext_rec THEN
-            v_hex := replace(v_ep_ext_rec::text, '-', '');
-            v_min_num := (('x' || substr(v_hex, 1, 15))::bit(60)::bigint::numeric * 295147905179352825856.0)
-                + (('x' || substr(v_hex, 16, 15))::bit(60)::bigint::numeric * 256.0)
-                + ('x' || substr(v_hex, 31, 2))::bit(8)::integer::numeric;
-            v_hex := replace(v_edge_rec::text, '-', '');
-            v_edge_num := (('x' || substr(v_hex, 1, 15))::bit(60)::bigint::numeric * 295147905179352825856.0)
-                + (('x' || substr(v_hex, 16, 15))::bit(60)::bigint::numeric * 256.0)
-                + ('x' || substr(v_hex, 31, 2))::bit(8)::integer::numeric;
-            v_hex := replace(v_edge_p_other_rec::text, '-', '');
-            v_near_num := (('x' || substr(v_hex, 1, 15))::bit(60)::bigint::numeric * 295147905179352825856.0)
-                + (('x' || substr(v_hex, 16, 15))::bit(60)::bigint::numeric * 256.0)
-                + ('x' || substr(v_hex, 31, 2))::bit(8)::integer::numeric;
-            v_d_uuid := greatest(v_near_num - v_edge_num, 0);
-            IF v_d_uuid > 0 THEN
-                v_seg_est := 4097.0 + greatest(coalesce(v_edge_p_cnt, 1), 1)::numeric
-                    * (greatest(v_edge_num - v_min_num, 0) / v_d_uuid);
-            END IF;
-        ELSIF v_edge_r_other_rn IS NOT NULL AND v_edge_r_other_rn > v_edge_rn THEN
-            IF v_edge_p = v_min_period AND v_edge_rec = v_min_rec THEN
-                v_er_ext_rn := v_min_rn;
-            ELSE
-                EXECUTE format(
-                    'SELECT "rn$"::bigint FROM %1$I.%2$I WHERE "period$" = $1 AND "recorder$" = $2 ORDER BY "period$" ASC, "recorder$" ASC, "rn$" ASC LIMIT 1',
-                    v_schema, v_main_name
-                ) INTO v_er_ext_rn USING v_edge_p, v_edge_rec;
-            END IF;
-            IF v_er_ext_rn IS NOT NULL AND v_edge_rn > v_er_ext_rn THEN
-                v_seg_est := 4097.0 + greatest(coalesce(v_edge_r_cnt, 1), 1)::numeric
-                    * ((v_edge_rn::numeric - v_er_ext_rn::numeric) / greatest(v_edge_r_other_rn::numeric - v_edge_rn::numeric, 1));
-            END IF;
-        END IF;
-
-        v_est_fwd := v_est_fwd + v_seg_est;
-
-        -- If pass 1 was absorbed by a single document or single timestamp while earlier visible
-        -- history still exists, jump strictly before that document/timestamp on pass 2.
-        IF v_pass = 1 THEN
-            IF v_edge_p_other_rec = v_edge_rec
-               AND (v_edge_p > v_min_period OR (v_edge_p = v_min_period AND v_edge_rec > v_min_rec)) THEN
-                v_probe_cond := '("period$", "recorder$") < ($1, $2)';
-                v_probe_at := v_edge_p;
-                v_probe_rec := v_edge_rec;
-            ELSIF v_edge_p > v_min_period THEN
-                v_probe_cond := '"period$" < $1';
-                v_probe_at := v_edge_p;
-                v_probe_rec := NULL;
-            ELSE
-                EXIT;
-            END IF;
-        END IF;
-    END LOOP;
-
-    -- Stage 2 (tail): Bounded index-only probe up to 4097 rows, plus symmetric jump if absorbed
-    -- by a single document or timestamp while later visible history exists.
-    v_probe_cond := v_tail_cond;
-    v_probe_at := in_at;
-    v_probe_rec := in_recorder;
-    v_est_tail := 0;
-    v_tail_cnt2 := 0;
-
-    FOR v_pass IN 1..2 LOOP
-        EXECUTE format(
-            'WITH t AS MATERIALIZED (' ||
-            'SELECT "period$" AS p, "recorder$"::uuid AS r, "rn$"::bigint AS rn ' ||
-            'FROM %1$I.%2$I WHERE %3$s ORDER BY "period$" ASC, "recorder$" ASC, "rn$" ASC LIMIT 4097' ||
-            '), edge AS (' ||
-            'SELECT p, r, rn FROM t OFFSET 4096 LIMIT 1' ||
-            ') ' ||
-            'SELECT count(t.p)::integer, e.p, e.r, e.rn, ' ||
-            'min(t.p) FILTER (WHERE t.p > $1), ' ||
-            'count(t.p) FILTER (WHERE t.p > $1)::integer, ' ||
-            'count(t.p) FILTER (WHERE t.p = e.p)::integer, ' ||
-            'min(t.r::text) FILTER (WHERE t.p = e.p)::uuid, ' ||
-            'count(t.p) FILTER (WHERE t.p = e.p AND t.r = e.r)::integer, ' ||
-            'min(t.rn) FILTER (WHERE t.p = e.p AND t.r = e.r) ' ||
-            'FROM (SELECT 1) _ LEFT JOIN edge e ON true LEFT JOIN t ON true ' ||
-            'GROUP BY e.p, e.r, e.rn',
-            v_schema, v_main_name, v_probe_cond
-        ) INTO v_cnt, v_edge_p, v_edge_rec, v_edge_rn,
-               v_other_p, v_other_cnt,
-               v_edge_p_cnt, v_edge_p_other_rec,
-               v_edge_r_cnt, v_edge_r_other_rn
-          USING v_probe_at, v_probe_rec;
-
-        IF v_pass = 1 THEN
-            v_tail_cnt2 := v_cnt;
-            IF v_tail_cnt2 < 4097 THEN
-                v_est_tail := v_tail_cnt2::numeric;
-                EXIT;
-            END IF;
-        ELSIF v_cnt < 4097 THEN
-            v_est_tail := v_est_tail + v_cnt::numeric;
-            EXIT;
-        END IF;
-
-        v_seg_est := 4097.0;
-        IF v_edge_p > v_probe_at AND v_edge_p < v_max_period
-           AND v_other_p IS NOT NULL AND v_other_p < v_edge_p THEN
-            v_dt := extract(epoch FROM (v_edge_p - v_other_p));
-            v_rem := extract(epoch FROM (v_max_period - v_edge_p));
-            IF v_dt > 0 AND v_rem > 0 THEN
-                v_seg_est := 4097.0 + greatest(coalesce(v_other_cnt, 1), 1)::numeric * (v_rem / v_dt)::numeric;
-            END IF;
-            v_est_tail := v_est_tail + v_seg_est;
-            EXIT;
-        END IF;
-
-        IF v_edge_p = v_max_period THEN
-            v_ep_ext_rec := v_max_rec;
-            v_ep_ext_rn := v_max_rn;
-        ELSE
-            EXECUTE format(
-                'SELECT "recorder$"::uuid, "rn$"::bigint FROM %1$I.%2$I WHERE "period$" = $1 ORDER BY "period$" DESC, "recorder$" DESC, "rn$" DESC LIMIT 1',
-                v_schema, v_main_name
-            ) INTO v_ep_ext_rec, v_ep_ext_rn USING v_edge_p;
-        END IF;
-
-        IF v_ep_ext_rec IS NOT NULL AND v_edge_p_other_rec IS NOT NULL
-           AND v_edge_rec > v_edge_p_other_rec AND v_ep_ext_rec > v_edge_rec THEN
-            v_hex := replace(v_ep_ext_rec::text, '-', '');
-            v_max_num := (('x' || substr(v_hex, 1, 15))::bit(60)::bigint::numeric * 295147905179352825856.0)
-                + (('x' || substr(v_hex, 16, 15))::bit(60)::bigint::numeric * 256.0)
-                + ('x' || substr(v_hex, 31, 2))::bit(8)::integer::numeric;
-            v_hex := replace(v_edge_rec::text, '-', '');
-            v_edge_num := (('x' || substr(v_hex, 1, 15))::bit(60)::bigint::numeric * 295147905179352825856.0)
-                + (('x' || substr(v_hex, 16, 15))::bit(60)::bigint::numeric * 256.0)
-                + ('x' || substr(v_hex, 31, 2))::bit(8)::integer::numeric;
-            v_hex := replace(v_edge_p_other_rec::text, '-', '');
-            v_near_num := (('x' || substr(v_hex, 1, 15))::bit(60)::bigint::numeric * 295147905179352825856.0)
-                + (('x' || substr(v_hex, 16, 15))::bit(60)::bigint::numeric * 256.0)
-                + ('x' || substr(v_hex, 31, 2))::bit(8)::integer::numeric;
-            v_d_uuid := greatest(v_edge_num - v_near_num, 0);
-            IF v_d_uuid > 0 THEN
-                v_seg_est := 4097.0 + greatest(coalesce(v_edge_p_cnt, 1), 1)::numeric
-                    * (greatest(v_max_num - v_edge_num, 0) / v_d_uuid);
-            END IF;
-        ELSIF v_edge_r_other_rn IS NOT NULL AND v_edge_rn > v_edge_r_other_rn THEN
-            IF v_edge_p = v_max_period AND v_edge_rec = v_max_rec THEN
-                v_er_ext_rn := v_max_rn;
-            ELSE
-                EXECUTE format(
-                    'SELECT "rn$"::bigint FROM %1$I.%2$I WHERE "period$" = $1 AND "recorder$" = $2 ORDER BY "period$" DESC, "recorder$" DESC, "rn$" DESC LIMIT 1',
-                    v_schema, v_main_name
-                ) INTO v_er_ext_rn USING v_edge_p, v_edge_rec;
-            END IF;
-            IF v_er_ext_rn IS NOT NULL AND v_er_ext_rn > v_edge_rn THEN
-                v_seg_est := 4097.0 + greatest(coalesce(v_edge_r_cnt, 1), 1)::numeric
-                    * ((v_er_ext_rn::numeric - v_edge_rn::numeric) / greatest(v_edge_rn::numeric - v_edge_r_other_rn::numeric, 1));
-            END IF;
-        END IF;
-
-        v_est_tail := v_est_tail + v_seg_est;
-
-        IF v_pass = 1 THEN
-            IF v_edge_p_other_rec = v_edge_rec
-               AND (v_edge_p < v_max_period OR (v_edge_p = v_max_period AND v_edge_rec < v_max_rec)) THEN
-                v_probe_cond := '("period$", "recorder$") > ($1, $2)';
-                v_probe_at := v_edge_p;
-                v_probe_rec := v_edge_rec;
-            ELSIF v_edge_p < v_max_period THEN
-                v_probe_cond := '"period$" > $1';
-                v_probe_at := v_edge_p;
-                v_probe_rec := NULL;
-            ELSE
-                EXIT;
-            END IF;
-        END IF;
-    END LOOP;
-
-    -- Stage 3: Account for caller-visible totals scan cost (estimated totals + tail < forward)
-    -- with strictly bounded O(1) probes over $balance.
-    -- Keep budget arithmetic in numeric and narrow to integer ONLY after capping at 4097.
-    IF v_est_tail >= v_est_fwd THEN
-        RETURN false;
-    END IF;
-    v_tot_budget := floor(v_est_fwd - v_est_tail);
-    IF v_tot_budget <= 0 THEN
-        RETURN false;
-    END IF;
-
-    IF v_tot_budget <= 4097 THEN
-        v_tot_limit := v_tot_budget::integer;
-        EXECUTE format(
-            'SELECT count(*) FROM (SELECT 1 FROM %1$I.%2$I WHERE "period$" = timestamp ''3999-11-01'' LIMIT %3$s) AS b',
-            v_schema, v_totals_name, v_tot_limit
-        ) INTO v_tot_cnt;
-        RETURN v_tot_cnt < v_tot_limit;
-    END IF;
-
-    -- Budget > 4097: run one PK-ordered bounded Index Only Scan (LIMIT 4097) on $balance;
-    -- if < 4097 rows exist, exact count fits within budget; if saturated at 4097, estimate
-    -- total visible $balance rows via PK key-range density (or bounded skip-scan on dim1).
-    SELECT array_agg(a.attname ORDER BY k.ord),
-           array_agg(pg_catalog.format_type(coalesce(nullif(t.typbasetype, 0), a.atttypid), NULL) ORDER BY k.ord),
-           array_agg(quote_ident(tn.nspname) || '.' || quote_ident(t.typname) ORDER BY k.ord)
-      INTO v_pk_cols, v_pk_base_types, v_pk_dom_types
-      FROM pg_catalog.pg_index i
-      CROSS JOIN LATERAL unnest(i.indkey::smallint[]) WITH ORDINALITY AS k(attnum, ord)
-      JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
-      JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
-      JOIN pg_catalog.pg_namespace tn ON tn.oid = t.typnamespace
-     WHERE i.indrelid = in_totals_oid
-       AND i.indisprimary
-       AND a.attname <> 'period$';
-
-    IF v_pk_cols IS NULL OR cardinality(v_pk_cols) = 0 THEN
-        EXECUTE format(
-            'SELECT count(*) FROM (SELECT 1 FROM %1$I.%2$I WHERE "period$" = timestamp ''3999-11-01'' LIMIT 4097) AS b',
-            v_schema, v_totals_name
-        ) INTO v_tot_cnt;
-        IF v_tot_cnt < 4097 THEN
-            RETURN true;
-        END IF;
-        RETURN (v_est_fwd / (v_est_fwd + v_est_tail)) > 0.65;
-    END IF;
-
-    SELECT string_agg('b.' || quote_ident(c) || ' ASC', ', '),
-           string_agg('b.' || quote_ident(c) || ' DESC', ', ')
-      INTO v_pk_asc, v_pk_desc
-      FROM unnest(v_pk_cols) AS c;
-    v_dim1_col := quote_ident(v_pk_cols[1]);
-
-    IF cardinality(v_pk_cols) = 1 THEN
-        EXECUTE format(
-            'WITH b0 AS MATERIALIZED (' ||
-            'SELECT b.%3$s AS d1 FROM %1$I.%2$I AS b WHERE b."period$" = timestamp ''3999-11-01'' ORDER BY b."period$" ASC, %4$s LIMIT 4097' ||
-            ') ' ||
-            'SELECT (SELECT count(*)::integer FROM b0), f1.d1::text, f2.d1::text ' ||
-            'FROM (SELECT 1) _ ' ||
-            'LEFT JOIN (SELECT d1 FROM b0 LIMIT 1) f1 ON true ' ||
-            'LEFT JOIN (SELECT d1 FROM b0 OFFSET 4096 LIMIT 1) f2 ON true',
-            v_schema, v_totals_name, v_dim1_col, v_pk_asc
-        ) INTO v_tot_cnt, v_b_min_d1, v_b_edge_d1;
-    ELSE
-        v_dim2_col := quote_ident(v_pk_cols[2]);
-        EXECUTE format(
-            'WITH b0 AS MATERIALIZED (' ||
-            'SELECT b.%3$s AS d1, b.%4$s AS d2 FROM %1$I.%2$I AS b WHERE b."period$" = timestamp ''3999-11-01'' ORDER BY b."period$" ASC, %5$s LIMIT 4097' ||
-            ') ' ||
-            'SELECT (SELECT count(*)::integer FROM b0), f1.d1::text, f2.d1::text, f1.d2::text, f2.d2::text ' ||
-            'FROM (SELECT 1) _ ' ||
-            'LEFT JOIN (SELECT d1, d2 FROM b0 LIMIT 1) f1 ON true ' ||
-            'LEFT JOIN (SELECT d1, d2 FROM b0 OFFSET 4096 LIMIT 1) f2 ON true',
-            v_schema, v_totals_name, v_dim1_col, v_dim2_col, v_pk_asc
-        ) INTO v_tot_cnt, v_b_min_d1, v_b_edge_d1, v_b_min_d2, v_b_edge_d2;
-    END IF;
-
-    IF v_tot_cnt < 4097 THEN
-        RETURN true;
-    END IF;
-
-    -- Fetch global max dim1 on current totals in O(1) via PK index-only scan.
-    EXECUTE format(
-        'SELECT b.%3$s::text AS val FROM %1$I.%2$I AS b WHERE b."period$" = timestamp ''3999-11-01'' ORDER BY b."period$" DESC, %4$s LIMIT 1',
-        v_schema, v_totals_name, v_dim1_col, v_pk_desc
-    ) INTO v_b_max_d1;
-
-    v_est_tot := NULL;
-    IF v_b_min_d1 IS NOT NULL AND v_b_edge_d1 IS NOT NULL AND v_b_max_d1 IS NOT NULL
-       AND v_b_edge_d1 <> v_b_min_d1 THEN
-        v_b_type := v_pk_base_types[1];
-        v_s_min := v_b_min_d1; v_s_edge := v_b_edge_d1; v_s_max := v_b_max_d1;
-        IF v_b_type = 'uuid' THEN
-            v_hex := replace(v_s_min, '-', '');
-            v_b_min_num := (('x' || substr(v_hex, 1, 15))::bit(60)::bigint::numeric * 295147905179352825856.0)
-                + (('x' || substr(v_hex, 16, 15))::bit(60)::bigint::numeric * 256.0)
-                + ('x' || substr(v_hex, 31, 2))::bit(8)::integer::numeric;
-            v_hex := replace(v_s_edge, '-', '');
-            v_b_edge_num := (('x' || substr(v_hex, 1, 15))::bit(60)::bigint::numeric * 295147905179352825856.0)
-                + (('x' || substr(v_hex, 16, 15))::bit(60)::bigint::numeric * 256.0)
-                + ('x' || substr(v_hex, 31, 2))::bit(8)::integer::numeric;
-            v_hex := replace(v_s_max, '-', '');
-            v_b_max_num := (('x' || substr(v_hex, 1, 15))::bit(60)::bigint::numeric * 295147905179352825856.0)
-                + (('x' || substr(v_hex, 16, 15))::bit(60)::bigint::numeric * 256.0)
-                + ('x' || substr(v_hex, 31, 2))::bit(8)::integer::numeric;
-        ELSIF v_b_type IN ('smallint', 'integer', 'bigint', 'numeric', 'real', 'double precision') THEN
-            IF v_s_min NOT IN ('NaN', 'Infinity', '-Infinity')
-               AND v_s_edge NOT IN ('NaN', 'Infinity', '-Infinity')
-               AND v_s_max NOT IN ('NaN', 'Infinity', '-Infinity') THEN
-                v_b_min_num := v_s_min::numeric;
-                v_b_edge_num := v_s_edge::numeric;
-                v_b_max_num := v_s_max::numeric;
-            END IF;
-        ELSIF v_b_type IN ('text', 'character varying', 'character') THEN
-            v_pref_len := 0;
-            WHILE v_pref_len < least(length(v_s_min), length(v_s_edge), length(v_s_max))
-              AND substr(v_s_min, v_pref_len + 1, 1) = substr(v_s_edge, v_pref_len + 1, 1)
-              AND substr(v_s_min, v_pref_len + 1, 1) = substr(v_s_max, v_pref_len + 1, 1) LOOP
-                v_pref_len := v_pref_len + 1;
-            END LOOP;
-            v_s_min := substr(v_s_min, v_pref_len + 1);
-            v_s_edge := substr(v_s_edge, v_pref_len + 1);
-            v_s_max := substr(v_s_max, v_pref_len + 1);
-            IF length(v_s_min) = length(v_s_edge) AND length(v_s_min) = length(v_s_max)
-               AND v_s_min ~ '^[0-9]+$' AND v_s_edge ~ '^[0-9]+$' AND v_s_max ~ '^[0-9]+$' THEN
-                v_b_min_num := v_s_min::numeric;
-                v_b_edge_num := v_s_edge::numeric;
-                v_b_max_num := v_s_max::numeric;
-            ELSE
-                v_b_min_num := 0; v_b_edge_num := 0; v_b_max_num := 0;
-                FOR v_ci IN 1..8 LOOP
-                    v_b_min_num := v_b_min_num * v_text_radix + CASE WHEN v_ci <= length(v_s_min) THEN ascii(substr(v_s_min, v_ci, 1)) + 1 ELSE 0 END;
-                    v_b_edge_num := v_b_edge_num * v_text_radix + CASE WHEN v_ci <= length(v_s_edge) THEN ascii(substr(v_s_edge, v_ci, 1)) + 1 ELSE 0 END;
-                    v_b_max_num := v_b_max_num * v_text_radix + CASE WHEN v_ci <= length(v_s_max) THEN ascii(substr(v_s_max, v_ci, 1)) + 1 ELSE 0 END;
-                END LOOP;
-            END IF;
-        END IF;
-        IF v_b_min_num IS NOT NULL AND v_b_edge_num IS NOT NULL AND v_b_max_num IS NOT NULL
-           AND v_b_edge_num > v_b_min_num AND v_b_max_num >= v_b_edge_num THEN
-            v_est_tot := least(
-                greatest(4097.0 * ((v_b_max_num - v_b_min_num) / (v_b_edge_num - v_b_min_num)), 4097.0),
-                v_est_fwd + v_est_tail
-            );
-        END IF;
-    ELSIF v_b_min_d1 IS NOT NULL AND v_b_edge_d1 = v_b_min_d1 AND cardinality(v_pk_cols) >= 2 THEN
-        -- All 4097 rows stayed inside one leading dim1:
-        -- estimate dim2 density inside that dim1, then count distinct dim1 values via bounded skip-scan.
-        v_est_d1_rows := 4097.0;
-        EXECUTE format(
-            'SELECT b.%4$s::text AS val FROM %1$I.%2$I AS b WHERE b."period$" = timestamp ''3999-11-01'' AND b.%3$s = $1::%5$s ORDER BY b."period$" DESC, b.%3$s DESC, b.%4$s DESC LIMIT 1',
-            v_schema, v_totals_name, v_dim1_col, v_dim2_col,
-            CASE WHEN v_pk_base_types[1] IN ('uuid', 'smallint', 'integer', 'bigint', 'numeric', 'real', 'double precision', 'text', 'character varying', 'character')
-                 THEN v_pk_base_types[1] ELSE v_pk_dom_types[1] END
-        ) INTO v_b_max_d2 USING v_b_edge_d1;
-        IF v_b_min_d2 IS NOT NULL AND v_b_edge_d2 IS NOT NULL AND v_b_max_d2 IS NOT NULL
-           AND v_b_edge_d2 <> v_b_min_d2 THEN
-            v_b_type := v_pk_base_types[2];
-            v_s_min := v_b_min_d2; v_s_edge := v_b_edge_d2; v_s_max := v_b_max_d2;
-            v_b_min_num := NULL; v_b_edge_num := NULL; v_b_max_num := NULL;
-            IF v_b_type = 'uuid' THEN
-                v_hex := replace(v_s_min, '-', '');
-                v_b_min_num := (('x' || substr(v_hex, 1, 15))::bit(60)::bigint::numeric * 295147905179352825856.0)
-                    + (('x' || substr(v_hex, 16, 15))::bit(60)::bigint::numeric * 256.0)
-                    + ('x' || substr(v_hex, 31, 2))::bit(8)::integer::numeric;
-                v_hex := replace(v_s_edge, '-', '');
-                v_b_edge_num := (('x' || substr(v_hex, 1, 15))::bit(60)::bigint::numeric * 295147905179352825856.0)
-                    + (('x' || substr(v_hex, 16, 15))::bit(60)::bigint::numeric * 256.0)
-                    + ('x' || substr(v_hex, 31, 2))::bit(8)::integer::numeric;
-                v_hex := replace(v_s_max, '-', '');
-                v_b_max_num := (('x' || substr(v_hex, 1, 15))::bit(60)::bigint::numeric * 295147905179352825856.0)
-                    + (('x' || substr(v_hex, 16, 15))::bit(60)::bigint::numeric * 256.0)
-                    + ('x' || substr(v_hex, 31, 2))::bit(8)::integer::numeric;
-            ELSIF v_b_type IN ('smallint', 'integer', 'bigint', 'numeric', 'real', 'double precision') THEN
-                IF v_s_min NOT IN ('NaN', 'Infinity', '-Infinity')
-                   AND v_s_edge NOT IN ('NaN', 'Infinity', '-Infinity')
-                   AND v_s_max NOT IN ('NaN', 'Infinity', '-Infinity') THEN
-                    v_b_min_num := v_s_min::numeric;
-                    v_b_edge_num := v_s_edge::numeric;
-                    v_b_max_num := v_s_max::numeric;
-                END IF;
-            ELSIF v_b_type IN ('text', 'character varying', 'character') THEN
-                v_pref_len := 0;
-                WHILE v_pref_len < least(length(v_s_min), length(v_s_edge), length(v_s_max))
-                  AND substr(v_s_min, v_pref_len + 1, 1) = substr(v_s_edge, v_pref_len + 1, 1)
-                  AND substr(v_s_min, v_pref_len + 1, 1) = substr(v_s_max, v_pref_len + 1, 1) LOOP
-                    v_pref_len := v_pref_len + 1;
-                END LOOP;
-                v_s_min := substr(v_s_min, v_pref_len + 1);
-                v_s_edge := substr(v_s_edge, v_pref_len + 1);
-                v_s_max := substr(v_s_max, v_pref_len + 1);
-                IF length(v_s_min) = length(v_s_edge) AND length(v_s_min) = length(v_s_max)
-                   AND v_s_min ~ '^[0-9]+$' AND v_s_edge ~ '^[0-9]+$' AND v_s_max ~ '^[0-9]+$' THEN
-                    v_b_min_num := v_s_min::numeric;
-                    v_b_edge_num := v_s_edge::numeric;
-                    v_b_max_num := v_s_max::numeric;
-                ELSE
-                    v_b_min_num := 0; v_b_edge_num := 0; v_b_max_num := 0;
-                    FOR v_ci IN 1..8 LOOP
-                        v_b_min_num := v_b_min_num * v_text_radix + CASE WHEN v_ci <= length(v_s_min) THEN ascii(substr(v_s_min, v_ci, 1)) + 1 ELSE 0 END;
-                        v_b_edge_num := v_b_edge_num * v_text_radix + CASE WHEN v_ci <= length(v_s_edge) THEN ascii(substr(v_s_edge, v_ci, 1)) + 1 ELSE 0 END;
-                        v_b_max_num := v_b_max_num * v_text_radix + CASE WHEN v_ci <= length(v_s_max) THEN ascii(substr(v_s_max, v_ci, 1)) + 1 ELSE 0 END;
-                    END LOOP;
-                END IF;
-            END IF;
-            IF v_b_min_num IS NOT NULL AND v_b_edge_num IS NOT NULL AND v_b_max_num IS NOT NULL
-               AND v_b_edge_num > v_b_min_num AND v_b_max_num >= v_b_edge_num THEN
-                v_est_d1_rows := greatest(4097.0 * ((v_b_max_num - v_b_min_num) / (v_b_edge_num - v_b_min_num)), 4097.0);
-            END IF;
-        END IF;
-
-        v_d1_hops := 1;
-        v_cur_d1 := v_b_edge_d1;
-        IF v_b_max_d1 IS NOT NULL AND v_b_max_d1 <> v_cur_d1 THEN
-            WHILE v_d1_hops < 16 LOOP
-                EXECUTE format(
-                    'SELECT b.%3$s::text AS val FROM %1$I.%2$I AS b WHERE b."period$" = timestamp ''3999-11-01'' AND b.%3$s > $1::%4$s ORDER BY b."period$" ASC, b.%3$s ASC LIMIT 1',
-                    v_schema, v_totals_name, v_dim1_col,
-                    CASE WHEN v_pk_base_types[1] IN ('uuid', 'smallint', 'integer', 'bigint', 'numeric', 'real', 'double precision', 'text', 'character varying', 'character')
-                         THEN v_pk_base_types[1] ELSE v_pk_dom_types[1] END
-                ) INTO v_next_d1 USING v_cur_d1;
-                EXIT WHEN v_next_d1 IS NULL;
-                v_d1_hops := v_d1_hops + 1;
-                v_cur_d1 := v_next_d1;
-            END LOOP;
-        END IF;
-        v_est_tot := least(v_est_d1_rows * v_d1_hops::numeric, v_est_fwd + v_est_tail);
-    END IF;
-
-    IF v_est_tot IS NOT NULL THEN
-        RETURN (v_est_tot + v_est_tail) < v_est_fwd;
-    END IF;
-    RETURN (v_est_fwd / (v_est_fwd + v_est_tail)) > 0.65;
-END;
-$$ LANGUAGE plpgsql STABLE SECURITY INVOKER PARALLEL RESTRICTED;
-DO $path$ BEGIN
-    EXECUTE format('ALTER FUNCTION %1$I.a_register_balance_prefer_tail(oid,oid,timestamp without time zone,uuid,boolean) SET search_path = pg_catalog, %1$I, pg_temp', current_schema());
-END $path$;
-REVOKE ALL ON FUNCTION a_register_balance_prefer_tail(oid,oid,timestamp without time zone,uuid,boolean) FROM PUBLIC, r1_runtime;
-GRANT EXECUTE ON FUNCTION a_register_balance_prefer_tail(oid,oid,timestamp without time zone,uuid,boolean) TO CURRENT_USER, r1_runtime;
-
--- Current balances use maintained totals directly when policy projection is equivalent.
--- Dated balances with equivalent policy projection compute current totals minus active
--- post-boundary movements using indexable period/(period, recorder) bounds without OR.
--- Non-projectable policies retain RLS-visible movement aggregation.
 -- Its values are all in $2; the field map and register identity are
 -- resolved under platform authority before the SELECT runs as r1_runtime.
 DROP FUNCTION IF EXISTS a_register_balance_relational_plan(text, timestamp without time zone, uuid, boolean, jsonb) CASCADE;
@@ -1864,14 +1223,15 @@ DECLARE
     period_field record;
     recorder_field record;
     filter_entry record;
-    dimensions_sql text[] := '{}';
+    exact_fields text[] := '{}';
     parts_dimensions_sql text[] := '{}';
     row_values_sql text[] := '{}';
     totals_cols_sql text[] := '{}';
     tail_cols_sql text[] := '{}';
-    predicates_sql text[] := '{}';
+    forward_cols text[] := '{}';
     filter_predicates_sql text[] := '{}';
     nonzero_sql text[] := '{}';
+    stored_nonzero text[] := '{}';
     value_sql text;
     value_text text;
     filter_bindings jsonb := '{}'::jsonb;
@@ -1880,10 +1240,8 @@ DECLARE
     recorder_bind_sql text;
     tail_predicate_sql text;
     totals_where_sql text;
-    tail_where_sql text;
-    totals_eligible boolean;
-    use_totals boolean;
-    use_totals_tail boolean;
+    movement_filter text;
+    forward_predicate text;
     filter_pred text;
     filter_contradiction boolean := false;
 BEGIN
@@ -1967,140 +1325,82 @@ BEGIN
         RETURN;
     END IF;
 
-    totals_eligible := a_register_balance_totals_eligible(register_type.class_oid, balance_type.class_oid);
-    use_totals := in_at IS NULL AND totals_eligible;
-    use_totals_tail := in_at IS NOT NULL AND totals_eligible
-        AND a_register_balance_prefer_tail(
-            register_type.class_oid, balance_type.class_oid,
-            in_at, in_at_recorder, in_inclusive
-        );
-    -- For dated balances, decode boundary binds once in a MATERIALIZED 1-row CTE exposing plain
-    -- leakproof timestamp/uuid columns so PostgreSQL always pushes bounds into ri_*_period_rec
-    -- Index Cond under RLS (even on single-timestamp batches).
     period_bind_sql := format('(%s ->> ''at'')::%I.%I', bind_root_sql, current_schema(), period_field.field_type_name);
     recorder_bind_sql := format('(%s ->> ''recorder'')::%I.%I', bind_root_sql, current_schema(), recorder_field.field_type_name);
-
-    FOR field IN SELECT * FROM a_type_field_map
-        WHERE owner_id = balance_type.id ORDER BY attnum
-    LOOP
-        IF field.field_name = 'period$' THEN
-            IF in_at IS NOT NULL THEN
-                row_values_sql := row_values_sql || format(
-                    '(SELECT bp.at_ts::%I.%I FROM balance_param AS bp)',
-                    current_schema(), field.field_type_name
-                );
+    FOR field IN SELECT * FROM a_type_field_map WHERE owner_id=balance_type.id ORDER BY attnum LOOP
+        IF field.field_name='period$' THEN
+            value_sql := format('(SELECT coalesce(at_ts,timestamp ''3999-11-01'')::%I.%I FROM balance_param)',
+                current_schema(),field.field_type_name);
+            row_values_sql := row_values_sql || value_sql;
+            exact_fields := exact_fields || value_sql;
+        ELSIF field.field_typ IN ('d','r') THEN
+            value_sql := format('source.%I',field.field_name);
+            exact_fields := exact_fields || value_sql;
+            totals_cols_sql := totals_cols_sql || value_sql;
+            IF field.field_typ='d' THEN
+                parts_dimensions_sql := parts_dimensions_sql || format('parts.%I',field.field_name);
+                row_values_sql := row_values_sql || format('parts.%I',field.field_name);
+                tail_cols_sql := tail_cols_sql || value_sql;
+                forward_cols := forward_cols || value_sql;
             ELSE
-                row_values_sql := row_values_sql || format(
-                    'coalesce((SELECT %s), timestamp ''3999-11-01'')::%I.%I',
-                    period_bind_sql, current_schema(), field.field_type_name
-                );
-            END IF;
-        ELSIF field.field_typ = 'd' THEN
-            dimensions_sql := dimensions_sql || format('source.%I', field.field_name);
-            parts_dimensions_sql := parts_dimensions_sql || format('parts.%I', field.field_name);
-            IF use_totals_tail THEN
-                row_values_sql := row_values_sql || format('parts.%I', field.field_name);
-                totals_cols_sql := totals_cols_sql || format('source.%1$I AS %1$I', field.field_name);
-                tail_cols_sql := tail_cols_sql || format('source.%1$I AS %1$I', field.field_name);
-            ELSE
-                row_values_sql := row_values_sql || format('source.%I', field.field_name);
-            END IF;
-        ELSIF field.field_typ = 'r' THEN
-            IF use_totals THEN
-                row_values_sql := row_values_sql || format('source.%I', field.field_name);
-                CONTINUE;
-            END IF;
-            IF use_totals_tail THEN
-                totals_cols_sql := totals_cols_sql || format('source.%1$I::numeric AS %1$I', field.field_name);
                 tail_cols_sql := tail_cols_sql || format(
-                    '(CASE WHEN source.%1$I THEN -(source.%2$I::numeric) ELSE source.%2$I::numeric END) AS %2$I',
-                    'is_debit$', field.field_name
-                );
-                row_values_sql := row_values_sql || format(
-                    'sum(parts.%1$I)::%2$I.%3$I',
-                    field.field_name, current_schema(), field.field_type_name
-                );
-                nonzero_sql := nonzero_sql || format('sum(parts.%I) <> 0', field.field_name);
-                CONTINUE;
+                    'CASE WHEN source."is_debit$" THEN -(%1$s::numeric) ELSE %1$s::numeric END',value_sql);
+                forward_cols := forward_cols || format(
+                    'CASE WHEN source."is_debit$" THEN %1$s::numeric ELSE -(%1$s::numeric) END',value_sql);
+                row_values_sql := row_values_sql || format('sum(parts.%I)::%I.%I',
+                    field.field_name,current_schema(),field.field_type_name);
+                nonzero_sql := nonzero_sql || format('sum(parts.%I) <> 0',field.field_name);
+                stored_nonzero := stored_nonzero || format('source.%I <> 0',field.field_name);
             END IF;
-            row_values_sql := row_values_sql || format(
-                'sum(CASE WHEN source.%1$I THEN source.%2$I::numeric ELSE -(source.%2$I::numeric) END)::%3$I.%4$I',
-                'is_debit$', field.field_name, current_schema(), field.field_type_name
-            );
-            nonzero_sql := nonzero_sql || format(
-                'sum(CASE WHEN source.%1$I THEN source.%2$I::numeric ELSE -(source.%2$I::numeric) END) <> 0',
-                'is_debit$', field.field_name
-            );
         ELSE
-            RAISE EXCEPTION 'Balance output contains an unsupported field %', field.field_name;
+            RAISE EXCEPTION 'Balance output contains an unsupported field %',field.field_name;
         END IF;
     END LOOP;
 
-    IF use_totals_tail THEN
-        totals_where_sql := array_to_string(
-            ARRAY[format('source.%I = timestamp ''3999-11-01''', 'period$')] || filter_predicates_sql,
-            ' AND '
-        );
-        tail_predicate_sql := CASE WHEN in_at_recorder IS NULL THEN format(
-            'source.%1$I %2$s bp.at_ts AND source.%1$I <= bp.hi_ts', period_field.field_name,
-            CASE WHEN in_inclusive THEN '>' ELSE '>=' END
-        ) ELSE format(
-            '(source.%1$I, source.%2$I) %3$s (bp.at_ts, bp.at_rec) AND (source.%1$I, source.%2$I) <= (bp.hi_ts, ''ffffffff-ffff-ffff-ffff-ffffffffffff''::uuid)',
-            period_field.field_name, recorder_field.field_name,
-            CASE WHEN in_inclusive THEN '>' ELSE '>=' END
-        ) END;
-        tail_where_sql := array_to_string(
-            ARRAY[format('source.%I', 'active$')] || filter_predicates_sql || ARRAY[tail_predicate_sql],
-            ' AND '
-        );
-        out_sql := format(
-            'WITH balance_param AS MATERIALIZED (SELECT (%11$s)::timestamp without time zone AS at_ts, ''infinity''::timestamp without time zone AS hi_ts%12$s) ' ||
-            'SELECT ROW(%1$s)::%2$I.%3$I AS record_value FROM (' ||
-            'SELECT %4$s FROM %2$I.%3$I AS source WHERE %5$s ' ||
-            'UNION ALL ' ||
-            'SELECT %6$s FROM balance_param AS bp JOIN %2$I.%7$I AS source ON %8$s' ||
-            ') AS parts%9$s%10$s',
-            array_to_string(row_values_sql, ', '), current_schema(), balance_type.type_name,
-            array_to_string(totals_cols_sql, ', '), totals_where_sql,
-            array_to_string(tail_cols_sql, ', '), register_type.type_name, tail_where_sql,
-            CASE WHEN cardinality(parts_dimensions_sql) = 0 THEN '' ELSE ' GROUP BY ' || array_to_string(parts_dimensions_sql, ', ') END,
-            CASE WHEN cardinality(nonzero_sql) = 0 THEN '' ELSE ' HAVING ' || array_to_string(nonzero_sql, ' OR ') END,
-            period_bind_sql,
-            CASE WHEN in_at_recorder IS NULL THEN '' ELSE format(', (%s)::uuid AS at_rec', recorder_bind_sql) END
-        );
-    ELSIF in_at IS NOT NULL THEN
-        predicates_sql := ARRAY[format('source.%I', 'active$')] || filter_predicates_sql || ARRAY[
-            CASE WHEN in_at_recorder IS NULL THEN format(
-                'source.%1$I >= bp.lo_ts AND source.%1$I %2$s bp.at_ts', period_field.field_name,
-                CASE WHEN in_inclusive THEN '<=' ELSE '<' END
-            ) ELSE format(
-                '(source.%1$I, source.%2$I) >= (bp.lo_ts, ''00000000-0000-0000-0000-000000000000''::uuid) AND (source.%1$I, source.%2$I) %3$s (bp.at_ts, bp.at_rec)',
-                period_field.field_name, recorder_field.field_name,
-                CASE WHEN in_inclusive THEN '<=' ELSE '<' END
-            ) END
-        ];
-        out_sql := format(
-            'WITH balance_param AS MATERIALIZED (SELECT ''-infinity''::timestamp without time zone AS lo_ts, (%8$s)::timestamp without time zone AS at_ts%9$s) ' ||
-            'SELECT ROW(%1$s)::%2$I.%3$I AS record_value FROM balance_param AS bp JOIN %2$I.%4$I AS source ON %5$s%6$s%7$s',
-            array_to_string(row_values_sql, ', '), current_schema(), balance_type.type_name,
-            register_type.type_name, array_to_string(predicates_sql, ' AND '),
-            CASE WHEN cardinality(dimensions_sql) = 0 THEN '' ELSE ' GROUP BY ' || array_to_string(dimensions_sql, ', ') END,
-            CASE WHEN cardinality(nonzero_sql) = 0 THEN '' ELSE ' HAVING ' || array_to_string(nonzero_sql, ' OR ') END,
-            period_bind_sql,
-            CASE WHEN in_at_recorder IS NULL THEN '' ELSE format(', (%s)::uuid AS at_rec', recorder_bind_sql) END
-        );
+    -- Keep the timestamp and recorder comparisons indexable under RLS.
+    -- The reverse and forward arms are mutually exclusive. Exact openings
+    -- bypass both movement arms and the aggregate.
+    IF in_at_recorder IS NULL THEN
+        tail_predicate_sql := format('source."period$" %s bp.at_ts AND source."period$" < bp.hi_ts',
+            CASE WHEN in_inclusive THEN '>' ELSE '>=' END);
+        forward_predicate := 'source."period$" >= bp.lo_ts' ||
+            CASE WHEN in_at IS NULL THEN '' ELSE format(' AND source."period$" %s bp.at_ts',
+                CASE WHEN in_inclusive THEN '<=' ELSE '<' END) END;
     ELSE
-        predicates_sql := (CASE WHEN use_totals THEN
-            ARRAY[format('source.%I = timestamp ''3999-11-01''', 'period$')]
-            ELSE ARRAY[format('source.%I', 'active$')] END) || filter_predicates_sql;
-        out_sql := format(
-            'SELECT ROW(%1$s)::%2$I.%3$I AS record_value FROM %2$I.%4$I AS source WHERE %5$s%6$s%7$s',
-            array_to_string(row_values_sql, ', '), current_schema(), balance_type.type_name,
-            CASE WHEN use_totals THEN balance_type.type_name ELSE register_type.type_name END, array_to_string(predicates_sql, ' AND '),
-            CASE WHEN use_totals OR cardinality(dimensions_sql) = 0 THEN '' ELSE ' GROUP BY ' || array_to_string(dimensions_sql, ', ') END,
-            CASE WHEN cardinality(nonzero_sql) = 0 THEN '' ELSE ' HAVING ' || array_to_string(nonzero_sql, ' OR ') END
-        );
+        tail_predicate_sql := format(
+            '(source."period$",source."recorder$") %s (bp.at_ts,bp.at_rec) AND source."period$" < bp.hi_ts',
+            CASE WHEN in_inclusive THEN '>' ELSE '>=' END);
+        forward_predicate := format(
+            'source."period$" >= bp.lo_ts AND (source."period$",source."recorder$") %s (bp.at_ts,bp.at_rec)',
+            CASE WHEN in_inclusive THEN '<=' ELSE '<' END);
     END IF;
+    -- Physical zeros can survive cancellation until the next rebuild. Filter
+    -- only the stored input. Movements can still yield a nonzero balance.
+    totals_where_sql := array_to_string(ARRAY['source."period$" = (SELECT anchor FROM balance_param)',
+        '(' || array_to_string(stored_nonzero, ' OR ') || ')']
+        || filter_predicates_sql, ' AND ');
+    movement_filter := array_to_string(ARRAY['source."active$"'] || filter_predicates_sql,' AND ');
+    out_sql := format(
+        'WITH balance_param AS MATERIALIZED (SELECT * FROM %1$I.a_register_balance_period('
+        '%2$L::regclass,%3$L::regclass,(%4$s)::timestamp,(%5$s)::uuid,%6$L::boolean)) '
+        'SELECT ROW(%7$s)::%1$I.%8$I AS record_value FROM %1$I.%8$I source WHERE %9$s '
+        'AND (SELECT NOT use_tail AND NOT use_forward FROM balance_param) '
+        'UNION ALL SELECT ROW(%10$s)::%1$I.%8$I AS record_value FROM ('
+        'SELECT %11$s FROM %1$I.%8$I source WHERE %9$s '
+        'AND (SELECT anchor IS NOT NULL AND (use_tail OR use_forward) FROM balance_param) '
+        'UNION ALL SELECT %12$s FROM balance_param bp JOIN %1$I.%13$I source ON %14$s AND %15$s '
+        'WHERE (SELECT use_tail FROM balance_param) '
+        'UNION ALL SELECT %16$s FROM balance_param bp JOIN %1$I.%13$I source ON %14$s AND %17$s '
+        'WHERE (SELECT use_forward FROM balance_param)) parts%18$s HAVING %19$s',
+        current_schema(),format('%I.%I',current_schema(),register_type.type_name),
+        format('%I.%I',current_schema(),balance_type.type_name),
+        period_bind_sql,recorder_bind_sql,in_inclusive,array_to_string(exact_fields,', '),balance_type.type_name,
+        totals_where_sql,array_to_string(row_values_sql,', '),array_to_string(totals_cols_sql,', '),
+        array_to_string(tail_cols_sql,', '),register_type.type_name,movement_filter,tail_predicate_sql,
+        array_to_string(forward_cols,', '),forward_predicate,
+        CASE WHEN cardinality(parts_dimensions_sql)=0 THEN '' ELSE ' GROUP BY '||array_to_string(parts_dimensions_sql,', ') END,
+        array_to_string(nonzero_sql,' OR '));
+
     out_bindings := jsonb_build_object(
         'at', in_at::text, 'recorder', in_at_recorder::text, 'filter', filter_bindings
     );

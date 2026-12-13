@@ -106,6 +106,7 @@ import {MaterializedTreeJSX} from "src/platform/ui/tree/tree"
 import type {TreeWindowController$} from "src/platform/ui/tree/tree-window-contract"
 import {doQueryBox$, sys_ui_default_list} from "src/platform/ui/form/system-forms"
 import {
+    autoDynamicViewGuid$,
     md_dynamic_view,
     q_dynamic_list_key_type,
     q_dynamic_view_effective_mode,
@@ -129,7 +130,7 @@ import {
 import {qFieldKey$, qFieldPathIds$, qFieldQueryPath$, assertDynamicViewSettings$, dynamicViewFieldOrderable$, dynamicViewSourceParent$, effectiveDynamicViewGrouping$, effectiveDynamicViewMode$, effectiveDynamicViewSelection$, projectDynamicViewSettings$, type DynamicViewEffectiveField$} from "src/platform/query/dynamic-view-settings-context"
 import {notifyChanged$, type DataChange$} from "src/platform/runtime/data-change-notification"
 import {independentRegisterKeyFromDynamicView$, type InformationRegisterRecordManager$} from "src/platform/runtime/independent-info-register-runtime"
-import {q_comparison, q_conditional_appearance, q_settings_item_view_mode, q_available_field, q_field, q_filter, q_filter_item, q_group_field, q_order, q_order_item, q_parameter_value, q_register_turnover_periodicity, q_setting_structure_item_collection, q_settings, q_sort_direction} from "src/platform/query/query-metadata"
+import {q_comparison, q_conditional_appearance, q_settings_item_view_mode, q_available_field, q_field, q_filter, type q_filter$items, q_filter_item, q_group_field, q_order, q_order_item, q_parameter_value, q_register_turnover_periodicity, q_setting_structure_item_collection, q_settings, q_sort_direction} from "src/platform/query/query-metadata"
 import type {BrowserListGroupingState$, BrowserListQueryOverride$} from "src/platform/ui/form/form-browser-settings"
 import type {Sys_ui_operation_message} from "src/platform/ui/contracts/types-ui-events"
 import {decodeOperationMessages$, operationErrorMessages$, operationResponseError$} from "src/platform/runtime/operation-messages"
@@ -713,10 +714,140 @@ function reconcileDynamicViewRows$(
 }
 
 export type Sys_ui_f_dynamic_view = typeof sys_ui_f_dynamic_view
+export interface DynamicViewTotals$ {
+    count$: number
+    sums$: readonly number[]
+    selection$: string
+}
+
+export interface DynamicViewReport$ extends DynamicViewTotals$ {
+    columns$: readonly {name$: DynamicViewEffectiveField$["name$"], title$: string, sum$?: number}[]
+    rows$: readonly (string | number)[][]
+}
+
 export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynamic_view<Record<never, never>>>
     extends sys_ui_f_tree_view<DataPath$> {
+    /** On a new grouping, show its top level without seeking the previously selected leaf. */
+    declare start_grouping_at_root_$?: boolean
     private declare required_filter_$?: Readonly<Record<string, unknown>>
     private declare selection_query_$?: string
+    private declare report_binding_$?: {
+        measures$: () => readonly unknown[]
+        update$: (result$: DynamicViewTotals$ | "loading" | "failed") => void
+    }
+
+    /** Bind before first load. Every accepted window owns its totals. */
+    bind_report_$(measures$: () => readonly unknown[], update$: (result$: DynamicViewTotals$ | "loading" | "failed") => void) {
+        if (this.report_binding_$) throw new Error("Dynamic View already has a report")
+        this.report_binding_$ = {measures$, update$}
+        return async () => {
+            const revision$ = this.search_load_revision_$
+            const result$ = await this.export_report_$()
+            if (revision$ !== this.search_load_revision_$ || !result$) throw new Error("The selection changed. Run the report again.")
+            return result$
+        }
+    }
+
+    private report_measures_$() {
+        return this.report_binding_$!.measures$().map(path$ => {
+            const parts$ = (path$ as {[PROXY_PATH]?: readonly string[]})?.[PROXY_PATH]
+            const field$ = parts$?.length === 2 && parts$[0] in {row$: 1}
+                ? this.display_fields_$().find(field$ => field$.name$ === parts$[1]) : undefined
+            if (!field$) throw new Error("Invalid Dynamic View measure")
+            return field$
+        })
+    }
+
+    private report_projection_$(fields$: readonly DynamicViewEffectiveField$[]) {
+        const indexes$ = this.report_measures_$().map(measure$ => {
+            const index$ = fields$.findIndex(field$ => field$.name$ === measure$.name$)
+            if (index$ < 0) throw new Error("Missing Dynamic View measure")
+            return index$
+        })
+        return {indexes$, flags$: fields$.map((_, index$) => indexes$.includes(index$))}
+    }
+
+    private take_report_$(body$: Record<string, unknown>, fields$: readonly DynamicViewEffectiveField$[]) {
+        const {indexes$, flags$} = this.report_projection_$(fields$)
+        const report$ = body$[q_dynamic_view_api_res.fields_$.report$.code$]
+        delete body$[q_dynamic_view_api_res.fields_$.report$.code$]
+        if (!Array.isArray(report$) || report$.length !== 2 || !Number.isSafeInteger(report$[0]) || report$[0] < 0 ||
+            !Array.isArray(report$[1]) || report$[1].length !== flags$.filter(Boolean).length || !report$[1].every(Number.isFinite))
+            throw new Error("Invalid View report totals")
+        let next$ = 0
+        const columns$ = fields$.map((field$, index$) => ({
+            name$: field$.name$, title$: field$.title$, sum$: flags$[index$] ? report$[1][next$++] as number : undefined,
+        }))
+        return {count$: report$[0] as number, sums$: indexes$.map(index$ => columns$[index$].sum$!), columns$}
+    }
+
+    // Both the report and the empty list describe only filters the user can see.
+    private active_filter_rows_$() {
+        const filter$ = this.data_path$?.settings$?.firstRow?.filter$
+        if (!filter$ || listSettingLocked$(filter$.view_mode$)) return []
+        function active$(row$: Row<q_filter$items>): boolean {
+            const {filter_item$: item$, filter_item_group$: group$} = row$[STORE_PATH]
+            const node$ = item$ ?? group$
+            if (!node$?.use$ || listSettingLocked$(node$.view_mode$)) return false
+            if (item$) return true
+            for (const child$ of row$.children) if (active$(child$)) return true
+            return false
+        }
+        return [...filter$.items$].filter(active$)
+    }
+
+    private report_caption_$() {
+        const fields$ = this.automatic_group_columns_$()
+        const search$ = this.search_state_$.applied$
+        const filters$ = this.active_filter_rows_$()
+        const grouped$ = filters$.some(row$ => row$[STORE_PATH].filter_item_group$)
+        const filterLabel$ = grouped$ ? "List filter group" : filters$.map(row$ => {
+            const item$ = row$[STORE_PATH].filter_item$!
+            if (item$.presentation$) return item$.presentation$
+            const field$ = fields$.find(field$ => qFieldKey$(field$.available_field$.field$) === qFieldKey$(item$.left_value$))
+            const value$ = item$[STORE_PATH].right_value$?.value$
+            if (!field$ || value$ == null || dynamicViewFilterFields$(item$).length > 1) return "List filter applied"
+            const operator$ = item$.comparison_type$.ref_guid_$ === q_comparison.equal$.ref_guid_$ ? "=" : item$.comparison_type$.description$
+            return field$.title$ + " " + operator$ + " " + dynamicViewValueText$(value$, field$)
+        }).join(" · ")
+        return [filterLabel$, search$.text$ ? "Search: " + search$.text$ :
+                search$.conditions$.length ? "Search conditions applied" : ""].filter(Boolean).join(" · ")
+    }
+
+    private async export_report_$(): Promise<DynamicViewReport$ | undefined> {
+        const request$ = this.request_payload_$
+        const signature$ = JSON.stringify(request$)
+        const fields$ = [...this.automatic_group_columns_$()]
+        for (const measure$ of this.report_measures_$()) {
+            if (!fields$.some(field$ => field$.name$ === measure$.name$)) fields$.push(measure$)
+        }
+        const {flags$} = this.report_projection_$(fields$)
+        const mainTable$ = this.data_path$.main_table$
+        const owner$ = mainTable$ && metadataTypeRoot$(mainTable$).prototype instanceof md_metadata ? mainTable$ : this.form$.form_class_$
+        const response$ = await fetchPost<Record<string, unknown>>("runtime/view", {
+            ...request$,
+            [q_dynamic_view_api_req.fields_$.columns$.code$]: fields$.map(field$ => qFieldQueryPath$(field$.available_field$.field$)),
+            [q_dynamic_view_api_req.fields_$.report$.code$]: [true, ...flags$],
+        }, configurationRequestContext$(owner$), this.form$.lifetime_signal_$)
+        if (this.window_disposed_$ || this.form$.lifetime_signal_$.aborted || signature$ !== JSON.stringify(this.request_payload_$)) return
+        if (response$.ok !== 1) throw operationResponseError$(response$, "View report failed")
+        const {ok: _ok$, msg: _msg$, configuration_version: _version$, ...body$} = response$
+        const totals$ = this.take_report_$(body$, fields$)
+        const rowKey$ = mainTable$ ? !(mainTable$.prototype instanceof md_persistent)
+            : this.data_path$.key_type$?.ref_guid_$ === q_dynamic_list_key_type.row_key$.ref$.ref_guid_$
+        const {data$, refs$} = decodeDynamicViewResponse$(body$, mainTable$, fields$, rowKey$)
+        if (data$.length !== totals$.count$) throw new Error("Incomplete View report")
+        const root$ = metadataTypeRoot$(owner$)
+        const presentations$ = prepareReferencePresentations$(refs$, root$, "Dynamic View report")
+        const rows$ = prepareDynamicViewRows$(data$, fields$, presentations$.refs_by_guid$, "Dynamic View report", root$,
+            !!mainTable$ && mainTable$.prototype instanceof md_persistent)
+        applyPreparedReferencePresentations$(presentations$)
+        return {
+            ...totals$, selection$: this.report_caption_$(),
+            rows$: rows$.map(row$ => row$.values$.map((value$, index$) => typeof value$ === "number" ? value$ :
+                dynamicViewValueText$(value$, fields$[index$]))),
+        }
+    }
 
     get object_forms_read_only_$(): boolean {
         return !!(this.rows_read_only_$ || this.form$.Form$.read_only$ || this.form$.parameters$.read_only$)
@@ -1143,7 +1274,8 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
                 overrides$.appearance$?.user_setting_id$ === sys_ui_list_options.defaultAppearanceId$,
                 () => {if (settings$.conditional_appearance$.user_setting_id$) settings$.conditional_appearance$ =
                     q_conditional_appearance.adjust_value$(this.browser_default_appearance_$?.toJSON("0") as any, this.settings_resolution_root_$())})
-        apply$(overrides$.filter$, settings$.filter$, q_filter,
+        // A stored browser preference cannot unlock a form-owned filter.
+        if (!listSettingLocked$(settings$.filter$?.view_mode$)) apply$(overrides$.filter$, settings$.filter$, q_filter,
             value$ => {
                 this.repair_browser_filter_$(value$ as q_filter)
                 restoreProtectedListFilters$(value$ as q_filter, settings$.filter$)
@@ -1636,8 +1768,10 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
     }
     get search_error_$() { return this.search_messages_$.map(message$ => message$.text$).join("\n") }
     get search_loading_$() { return this.load_state_$ === "loading" }
-    get search_empty_$() { return this.load_state_$ === "ready" && !this.source_$?.firstRow &&
-        (!!this.search_state_$.applied$.text$ || !!this.search_state_$.applied$.conditions$.length) }
+    get list_empty_$() { return this.load_state_$ === "ready" && !this.source_$?.firstRow }
+    get search_empty_$() {
+        return this.list_empty_$ && (this.has_active_search_$() || this.active_filter_rows_$().length > 0)
+    }
 
     get search_fields_$(): readonly DynamicSearchField$[] {
         if (this.search_enabled$ === false) return []
@@ -1767,7 +1901,11 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
             if (nonempty$ && (!field$ || !type$ || !searchFieldTypes$(field$).includes(type$))) throw new Error("Choose a concrete search value type")
             const value$ = nonempty$ ? parseSearchValue$(text$, type$!) : null
             const typed$ = !!type$ && !(type$.prototype instanceof md_persistent) && (!(type$.prototype instanceof md_string) || field$?.value_type$.prototype instanceof md_union)
+            const main$ = this.data_path$?.main_table$
+            const wordSearch$ = nonempty$ && type$?.prototype instanceof md_string && isSubtype$(main$, md_persistent) &&
+                main$.word_search_$ && this.data_path$.ref$.ref_guid_$ === autoDynamicViewGuid$(main$)
             const next$ = q_search.adjust_value$({...(nonempty$ ? {field$: state$.selected$, text$: text$, quick_value$: typed$ ? value$ : null,
+                ...wordSearch$ ? {word_search$: true} : {},
                 ...(value$ instanceof Date ? {temporal_mode$: (type$ as typeof md_temporal).mode$.id$} : {})} : {}),
                 conditions$: [...state$.applied$.conditions$.iterate()].map(condition$ => condition$.as_input_$())})
             if (JSON.stringify(next$.toJSON("0")) !== JSON.stringify(state$.applied$.toJSON("0"))) state$.applied$ = next$
@@ -1905,7 +2043,7 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
         const key$ = qFieldKey$(condition$.field$)
         const conditions$: q_search_condition[] = [...state$.applied$.conditions$.iterate()].filter(item$ => qFieldKey$(item$.field$) !== key$)
         conditions$.push(condition$)
-        state$.applied$ = q_search.adjust_value$({field$: state$.applied$.field$, text$: state$.applied$.text$, quick_value$: state$.applied$.quick_value$, temporal_mode$: state$.applied$.temporal_mode$, conditions$: conditions$.map(condition$ => condition$.as_input_$())})
+        state$.applied$ = q_search.adjust_value$({field$: state$.applied$.field$, text$: state$.applied$.text$, word_search$: state$.applied$.word_search$, quick_value$: state$.applied$.quick_value$, temporal_mode$: state$.applied$.temporal_mode$, conditions$: conditions$.map(condition$ => condition$.as_input_$())})
         const history$ = [...state$.history$.iterate()]
         const signature$ = JSON.stringify(condition$.toJSON("0"))
         const fieldHistory$ = history$.filter(item$ => qFieldKey$(item$.field$) === key$ && JSON.stringify(item$.toJSON("0")) !== signature$)
@@ -1915,7 +2053,7 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
 
     remove_search_condition_$(condition$: q_search_condition) {
         const applied$ = this.search_state_$.applied$
-        this.search_state_$.applied$ = q_search.adjust_value$({field$: applied$.field$, text$: applied$.text$, quick_value$: applied$.quick_value$, temporal_mode$: applied$.temporal_mode$,
+        this.search_state_$.applied$ = q_search.adjust_value$({field$: applied$.field$, text$: applied$.text$, word_search$: applied$.word_search$, quick_value$: applied$.quick_value$, temporal_mode$: applied$.temporal_mode$,
             conditions$: [...applied$.conditions$.iterate()].filter(item$ => qFieldKey$(item$.field$) !== qFieldKey$(condition$.field$)).map(condition$ => condition$.as_input_$())})
     }
 
@@ -2205,6 +2343,10 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
                 if (field$) combined$.set(field$.path$.join("/"), field$)
             }
         }
+        // SUM needs its typed field even when the corresponding column is hidden.
+        if (this.report_binding_$) for (const field$ of this.report_measures_$()) {
+            combined$.set(qFieldKey$(field$.available_field$.field$), field$)
+        }
         return this.request_fields_$ = [...combined$.values()]
     }
 
@@ -2301,7 +2443,8 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
             if (!existing$) {
                 column$.parent$ = this as unknown as NonNullable<typeof column$.parent$>
                 column$.settings_identity$ = characteristic$ ? `field:${pathName$}` : `field:${field$.persistent_path$.join(".")}`
-                if ((characteristic$ && !this.characteristic_kind_scope_$) || field$.name$ in {is_group$: 1, parent$: 1, presentation: 1} ||
+                if (field$.source_field$ && this.data_path$.main_table$?.default_hidden_list_fields_$?.().includes(field$.source_field$) ||
+                    (characteristic$ && !this.characteristic_kind_scope_$) || field$.name$ in {is_group$: 1, parent$: 1, presentation: 1} ||
                     field$.value_role$ === attr_collection || field$.value_role$.prototype instanceof attr_collection) column$.visible$ = false
             }
             column$.title$ = field$.title$
@@ -2332,9 +2475,15 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
         this.load_state_$ ??= "idle"
     }
 
+    private has_active_search_$(search$ = this.search_state_$?.applied$) {
+        if (!search$) return false
+        return !!(search$.text$?.trim() || [...search$.conditions$.iterate()].length)
+    }
+
     private branch_execution_$() {
         const mode$ = effectiveDynamicViewMode$(this.data_path$, this.representation$)
         if (mode$ === q_dynamic_view_effective_mode.flat$) return
+        if (mode$ === q_dynamic_view_effective_mode.source_tree$ && this.has_active_search_$()) return
         return {mode$: mode$ === q_dynamic_view_effective_mode.source_tree$ ? 1 as const : 2 as const,
             levels$: effectiveDynamicViewGrouping$(this.data_path$).map(level$ => level$.path$)}
     }
@@ -2389,8 +2538,11 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
                 throw new Error("Accepted appearance needs an unrequested field")
             const mode$ = effectiveDynamicViewMode$(candidate$, this.representation$)
             const levels$ = effectiveDynamicViewGrouping$(candidate$).map(level$ => level$.path$)
-            const execution$ = mode$ === q_dynamic_view_effective_mode.flat$ ? undefined :
+            const activeSearch$ = this.has_active_search_$(searchCandidate$ ?? this.search_state_$?.applied$)
+            const execution$ = mode$ === q_dynamic_view_effective_mode.flat$ ||
+                (mode$ === q_dynamic_view_effective_mode.source_tree$ && activeSearch$) ? undefined :
                 {mode$: mode$ === q_dynamic_view_effective_mode.source_tree$ ? 1 as const : 2 as const, levels$}
+            const report$ = this.report_binding_$ && this.take_report_$(body$, fields$)
             const refs$ = body$[q_dynamic_view_api_res.fields_$.refs$.code$]
             if (!Array.isArray(refs$)) throw new Error("Accepted View references are missing")
             const presentations$ = prepareReferencePresentations$(refs$ as Q_dynamic_view_api_ref[], root$, "View text")
@@ -2405,7 +2557,7 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
                 const prepared$ = prepareDynamicViewRows$(realRows$, fields$, presentations$.refs_by_guid$, "View text", root$, !!main$ && main$.prototype instanceof md_persistent)
                 let index$ = 0
                 const nodes$ = decoded$.rows$.map(node$ => {
-                    const row$: dynamic_view_stub_row = {group_caption$: node$.payload$.kind$ === 2 ? node$.payload$.caption$ ?? "" : undefined}
+                    const row$: dynamic_view_stub_row = {group_caption$: node$.payload$.kind$ === 2 ? node$.payload$.caption$?.trim() ? node$.payload$.caption$ : "(Empty)" : undefined}
                     if (node$.payload$.kind$ === 1) {
                         const detail$ = prepared$[index$++]
                         fields$.forEach((field$, index$) => row$[field$.name$ as DollarKey] = detail$.values$[index$])
@@ -2433,7 +2585,8 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
                 reconcileDynamicViewRows$(stagedSource$, prepared$, fields$, new Map(), keys$)
                 ids$ = [...stagedSource$.iterate()].map(row$ => row$.id)
                 start$ = Number(raw$["1"]); total$ = start$ + prepared$.length + Number(raw$["2"])
-                if (!Number.isSafeInteger(total$) || total$ > 2147483647) throw new Error("Invalid accepted View range")
+                if (!Number.isSafeInteger(total$) || total$ > 2147483647 || report$ && report$.count$ !== total$)
+                    throw new Error("Invalid accepted View range")
             }
             const rowsByGuid$ = execution$ ? undefined : dynamicViewSourceRows$(stagedSource$, keys$)
             const messages$ = decodeOperationMessages$(response$)
@@ -2460,6 +2613,7 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
             this.search_load_revision_$ = revision$ + 1; this.window_dirty_$ = false; this.window_scroll_target_$ = 0; this.window_view_top_$ = 0
             this.appearance_plan_$ = appearance$; delete this.appearance_columns_$; delete this.load_error_$; delete this.window_failed_top_$
             this.load_messages_$ = messages$; this.load_state_$ = "ready"
+            if (report$) this.report_binding_$!.update$({...report$, selection$: this.report_caption_$()})
             this.text_applied_query_signature_$ = JSON.stringify([this.request_payload_$, settings$.toJSON("0")])
             this.save_browser_settings_$?.(); this.update_$()
             return result$
@@ -2500,6 +2654,7 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
         delete this.window_failed_top_$
         this.cancel_window_timer_$()
         this.reconcile_selection_query_$()
+        this.report_binding_$?.update$("loading")
         const branch$ = this.branch_execution_$()
         delete this.branch_initial_revision_$
         if (branch$) {
@@ -2580,6 +2735,7 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
             this.load_state_$ = "error"
             delete this.window_navigation_index_$
             this.load_error_$ = error$
+            this.report_binding_$?.update$("failed")
             this.window_failed_top_$ = Math.floor(this.window_view_top_$ ?? 0)
             throw error$
         }).finally(() => {
@@ -2607,8 +2763,10 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
         delete this.request_fields_$
         delete this.appearance_plan_$
         delete this.appearance_columns_$
-        if (this.branch_tree_$ && this.branch_structure_signature_$ ===
-            JSON.stringify([this.branch_execution_$(), this.initial_tree_view_level$ ?? 0]) &&
+        const branch$ = this.branch_tree_$ || this.start_grouping_at_root_$ ? this.branch_execution_$() : undefined
+        const sameStructure$ = this.branch_tree_$ && this.branch_structure_signature_$ ===
+            JSON.stringify([branch$, this.initial_tree_view_level$ ?? 0])
+        if (sameStructure$ &&
             this.branch_query_signature_$ === this.qualifying_query_signature_$()) {
             const revision$ = this.search_load_revision_$
             const operation$ = this.queue_branch_reconciliation_$(async () => {
@@ -2622,6 +2780,11 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
                 } else invalidateUI()
             })
             return operation$
+        }
+        if (this.start_grouping_at_root_$ && branch$?.mode$ === 2 && !sameStructure$ && !pendingSeek$) {
+            delete this.last_detail_key_$
+            this.window_scroll_target_$ = this.window_view_top_$ = 0
+            return this.load_$()
         }
         // A changed qualifying query can remove an old group prefix or source parent.
         // Reopen from the selected complete key and its currently qualified ancestors,
@@ -2682,6 +2845,9 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
         if (Array.isArray(rules$) && rules$.length === 0) delete order$[itemsKey$]
         const scope$ = hierarchyChoiceWire$(this.reference_choice_$ ?? {})
         return {
+            ...this.report_binding_$ ? {
+                [q_dynamic_view_api_req.fields_$.report$.code$]: [false, ...this.report_projection_$(fields$).flags$],
+            } : {},
             ...Object.keys(scope$).length ? {[q_dynamic_view_api_req.fields_$.folder_choice$.code$]: scope$} : {},
             [String(q_dynamic_view_api_req.fields_$.view$.code$)]:
                 q_dynamic_view_api_req.fields_$.view$.valueToJSON$(dynamicView$.ref$, "0"),
@@ -3078,6 +3244,7 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
             return this.request_branch_window_$(intent$, revision$,
                 {scope$: placement$.scope$, position$: placement$.position$, size$: placement$.size$}, undefined, publish$)
         }
+        const report$ = this.report_binding_$ && this.take_report_$(body$, fields$)
         const decoded$ = decodeDynamicViewBranchWindow$(body$, {mode$: execution$.mode$, scope$: scopeValue$,
             levels$: execution$.levels$, projection_count$: fields$.length, max_rows$: window$.size$,
             snapshot$: `branch-response-${++this.branch_response_sequence_$!}`,
@@ -3110,7 +3277,7 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
         let detailIndex$ = 0
         const preparedNodes$ = decodedNodes$.map(node$ => {
             const rowData$: dynamic_view_stub_row = {group_caption$: node$.payload$.kind$ === 2
-                ? node$.payload$.caption$ ?? "" : undefined}
+                ? node$.payload$.caption$?.trim() ? node$.payload$.caption$ : "(Empty)" : undefined}
             if (node$.payload$.kind$ === 1) {
                 const prepared$ = preparedDetails$[detailIndex$++]
                 fields$.forEach((field$, index$) => { rowData$[field$.name$ as DollarKey] = prepared$.values$[index$] })
@@ -3127,6 +3294,7 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
         if (supplied$?.validate_only$) return
         applyPreparedReferencePresentations$(presentations$)
         if (!tree$.replace_window_$(preparedWindow$, generation$)) return
+        if (report$) this.report_binding_$!.update$({...report$, selection$: this.report_caption_$()})
         for (const node$ of preparedNodes$) {
             if (!node$.children_scope$) continue
             const key$ = node$.payload$.key$
@@ -3235,6 +3403,7 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
             const messages$ = decodeOperationMessages$(response$)
                 .filter(message$ => message$.level$ === "error" || message$.level$ === "warning")
             const {ok: _ok$, msg: _msg$, configuration_version: _version$, ...body$} = response$
+            const report$ = this.report_binding_$ && this.take_report_$(body$, fields$)
             const info$ = body$[q_dynamic_view_api_res.fields_$.window$.code$]
             delete body$[q_dynamic_view_api_res.fields_$.window$.code$]
             if (!info$ || typeof info$ !== "object" || Array.isArray(info$)) throw new Error("View window boundaries are missing")
@@ -3253,7 +3422,8 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
             if (!Number.isSafeInteger(total$) || total$ > 2147483647 || decoded$.data$.length > window$.size$ ||
                 infoValue$.anchor_position$ >= total$ || decoded$.data$.some(row$ => row$[0] !== 0))
                 throw new Error("Invalid flat View window range")
-            return {...decoded$, info$: infoValue$, total$, messages$}
+            if (report$ && report$.count$ !== total$) throw new Error("View window and report counts disagree")
+            return {...decoded$, info$: infoValue$, total$, messages$, report$}
         }
         const response$ = await read$(window$, anchor$ !== undefined ? start$ : undefined)
         if (!response$) return
@@ -3280,6 +3450,9 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
         // excludes a missing anchor even when the fallback window has other rows.
         if (pin$ && pinKey$ !== undefined && anchor$ !== undefined && !anchorFound$ &&
             JSON.stringify(pinKey$) === JSON.stringify(anchor$)) pin$ = undefined
+        // Never merge a separately re-read row into a report snapshot.
+        if (this.report_binding_$ && intent$.kind$ === "refresh" && !data$.some(row$ => JSON.stringify(row$[1]) === JSON.stringify(pinKey$)))
+            pin$ = undefined
         if (pin$ && pinKey$ !== undefined && intent$.kind$ === "refresh" &&
             !data$.some(row$ => JSON.stringify(row$[1]) === JSON.stringify(pinKey$))) {
             pinResponse$ = await read$(q_window_request.adjust_value$({mode$: q_window_mode.around$, anchor$: pinKey$, size$: 1}))
@@ -3301,6 +3474,7 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
         this.window_rows_$ = preparedRows$.map(row$ => this.window_rows_by_guid_$!.get(row$.identity$)!.id)
         this.window_start_value_$ = info$.before$
         this.window_total_value_$ = total$
+        if (response$.report$) this.report_binding_$!.update$({...response$.report$, selection$: this.report_caption_$()})
         this.window_dirty_$ = false
         delete this.window_failed_top_$
         if (this.current_row$ && ![...source$.iterate(true)].includes(this.current_row$ as unknown as Row<dynamic_view_stub_row>)) this.current_row$ = undefined

@@ -8,7 +8,7 @@ A TypeSer configuration starts with one `md_metadata` root. Its `children$` list
 | --- | --- | --- |
 | A named scalar with editing or storage rules | `md_string`, `md_number` or `md_temporal` | `demo_field_short_text` limits input to 12 characters |
 | A persistent object with its own identity | `md_catalog` | `demo_warehouse` and `demo_sku` |
-| A closed set of named options | `md_enum` | `demo_stock_kind` distinguishes receipts, expenses, transfers, audits and minimum stock levels |
+| A closed set of named options | `md_enum` | `demo_payment_kind` distinguishes customer payments and supplier payments |
 | A typed message or operation input | `md_memory_object` | `mcp_create_request_input` carries a request title |
 | A value identified by dimensions, optionally with calendar history | `md_independent_info_register` | `demo_sku_value` stores one value per SKU and property. The daily `demo_feat_tariff` stores a rate per warehouse and day. A calendar register adds `period$` to its key and supports first and last slices at a given time. |
 | A field that can hold one of several value types | A named union, such as `md_scalar_ref_union` | `demo_field_value` admits string, integer and Boolean values |
@@ -19,14 +19,14 @@ Use `md_document` for a business document. For rows stored inside the parent obj
 
 TypeSer groups an `md_memory_object` in the Configurator tree by its class name:
 
-- **Owner-scoped row types (`<owner>$<child>`):** Name a memory object used only inside one owner — such as a document's tabular section (`goods_receipt$lines`, `demo_stock_document$lines`) or a nested row type within that owner's scope — with the `<owner>$` prefix. It appears under that owner's **Memory Objects** node.
+- **Owner-scoped row types (`<owner>$<child>`):** Name a memory object used only inside one owner — such as a document's tabular section (`goods_receipt$lines`) or a nested row type within that owner's scope — with the `<owner>$` prefix. It appears under that owner's **Memory Objects** node.
 - **Top-level shared Memory Objects:** Keep a memory object shared across multiple owners or used as a standalone DTO (such as a `CustomTrigger` input or output) at the configuration root without an owner prefix.
 - **Multiple nested tables under one owner:** When one document owns several related table sections or nested row types (for example, header → lines → sub-lines), each row type belongs to the same owner scope (`<document>$…`). Grouping several row types under one document is owner scoping, not a recursive tree.
 - **Preserving identities on rename:** Renaming a memory object class to move it into or out of an owner scope preserves the class's numeric metadata `code$` and the codes of all its fields.
 
 ## Read a field declaration
 
-The warehouse document declares `warehouse$: Ref<demo_warehouse>`. Its `spec_$.instanceFields$` entry gives the field the role `attr_ref`, the target class and a stable field code. The picker returns a warehouse reference. The document's write handler checks the chosen warehouse and the document date before accepting a change. [Warehouse model](../solutions.demo/demo_typeser/md.tsx) · [Document write rule](../solutions.demo/demo_typeser/triggers/demo_stock_document$prepare-before_write.sql)
+The purchase receipt document declares `warehouse$: Ref<demo_warehouse>`. Its `spec_$.instanceFields$` entry gives the field the role `attr_ref`, the target class and a stable field code. The picker returns a warehouse reference. The document's write handler checks the chosen warehouse and the document date before accepting a change. [Warehouse model](../solutions.demo/demo_typeser/md.tsx) · [Document write rule](../solutions.demo/demo_typeser/triggers/demo_purchase_receipt$prepare-before_write.sql)
 
 Use `attr_scalar` for a scalar field, `attr_ref` for a typed reference and `attr_standard` when configuring a platform field such as `description$`, `owner$` or `parent$`. `owner$` identifies the owning record. `parent$` expresses hierarchy within it. A reference carries a stable identity even when its caption changes.
 

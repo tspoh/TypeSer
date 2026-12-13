@@ -1,6 +1,6 @@
 # Reactive forms
 
-A warehouse document form edits a draft. Its `parameters$.main$` identifies the document. Bind materialized fields to typed paths on that draft. The field metadata supplies the editor and the warehouse picker. [Warehouse document form](../solutions.demo/demo_typeser/forms/demo_stock_document$form_object.tsx)
+A warehouse document form edits a draft. Its `parameters$.main$` identifies the document. Bind materialized fields to typed paths on that draft. The field metadata supplies the editor and the warehouse picker. [Purchase receipt form](../solutions.demo/demo_typeser/forms/demo_purchase_receipt$form_object.tsx)
 
 This shortened form exposes two fields used in the document.
 
@@ -72,7 +72,13 @@ Two hooks control how one form class handles multiple contexts and URL query par
 - **`AppManagerParameters.route_parameters_$(class$, url$)`:** Supply this callback when configuring the application shell (`app_manager`). Whenever a navigation route or Home resolves to `class$`, the shell calls `route_parameters_$(class$, url$)` with the parsed `URL` and merges the returned object into the opened form's `parameters$` before built-in route keys (`tab_index_$`, `row_url_$`, `open_row_$`, `new_row_$`) are added.
 - **`unique$` on `Sys_ui_form_parameters`:** Controls form-instance deduplication for non-`lock_owner$` forms. With `unique$: false` (the default), opening the same form class under the same `owner$` activates the existing instance. With `unique$: true`, every open creates a separate instance. Passing any other key (such as a record reference, string key or metadata class token, compared with `Object.is`) maintains one reusable instance per `(form_class_$, owner$, unique$)` tuple, and `reinitialize_$()` preserves the previous `unique$` unless overridden.
 
-**URL synchronization boundaries:** The application shell automatically synchronizes only four form-local query parameters with browser history — `row`, `open`, `new` and `tab` — alongside the application-wide `by_user` context. Navigating to a different pathname clears `row`, `open` and `tab` while keeping other search parameters from the source URL unless overridden by the target URL. Arbitrary custom query parameters are **not** tracked per tab across tab switching or browser Back/Forward; if a form needs custom query parameters kept in sync with internal state, read them in `route_parameters_$` (paired with `unique$` when multiple contexts can stay open together) and manage any custom history updates explicitly.
+The application shell synchronizes `row`, `open`, `new` and `tab` with browser history for the active form. The `by_user` context applies across the application. A direct link such as `/stock-write-offs?new` opens the creation form. Links in the standard navigation menu carry only the destination path and any active `by_user`. Choosing another list does not repeat the creation request or copy the development login token, filters or fragment. The destination can still publish its own selected row or tab.
+
+For a setting that should follow same-tab menu navigation, pass its query key in `app_manager.Launcher$({navigation_query_keys$: ["units"]})`. The manager reads the current value at click time. Copying the link or opening it in another tab uses the plain menu address.
+
+On desktop, the standard navigation panel starts in automatic mode (`nav_tree_open$ = null`). It stays hidden on the site's Home form and opens on other forms. Using the header toggle or **Settings** fixes the panel open or closed across pages and workspace tabs until the application reloads. The compact menu closes after a menu selection and leaves the desktop choice intact.
+
+Other router links keep their existing query context by default. When the pathname changes, `Link$` drops the source `row`, `open` and `tab` and honors parameters supplied by the destination. For custom per-form state, read query values in `route_parameters_$` and manage history updates explicitly. Use `unique$` when multiple contexts can stay open together.
 
 ## Styling forms, themes and portaled overlays
 
@@ -93,6 +99,8 @@ Setting `class_name$` intentionally hands layout geometry to custom CSS on sever
 - **`sys_ui_f_group_usual.class_name$`:** Opts the group out of `group-layout.ts` grid/stretch placement and renders a plain wrapper `<div>`.
 - **`sys_ui_f_button.class_name$`:** Omits default button geometry, font metrics and the standard `.formButton` styling.
 - **`sys_ui_f_table_view.class_name$`:** Omits automatic cover sizing, natural-size measurement (`data-natural-size`) and single-column `horizontal_stretch$`.
+
+By default, an explanatory label wraps within a managed column without widening the whole window. In a CSS layout or a group sized to its contents, labels and links contribute their natural width so the group can fit the text. A wrapping row can move a link to the next line as a unit. An automatically sized tab body fits its panel and scrolls internally when a control needs more room.
 
 ### Propagating theme scopes to portaled overlays
 
@@ -134,6 +142,12 @@ TypeSer defines its base palette and focus/elevation tokens in [common-preload.c
 
 **Compatibility rules:** Keep `light-dark()` pairs aligned with `color-scheme` on your theme container so portaled controls match light and dark modes automatically. Never override `box-sizing`, virtualized row `position`/`transform` or native top-layer `<dialog>` stacking inside custom theme scopes; customize table and overlay surfaces through the tokens above.
 
+## Boolean fields in generated forms
+
+Declare a flag with `type: sys_bool`, as in the Warehouse catalog's `public$` field. Generated object forms, row editors and collection columns use a checkbox for `md_boolean` and its subtypes. A `sys_bool_null` field adds an indeterminate state for `null`. A numeric type with `mode$: sys_number_mode.checkbox$` uses 0, 1 and 2 for unchecked, checked and indeterminate. Mixed unions keep their type selector even when the current value is Boolean.
+
+In a custom form, use `sys_ui_f_field_check_box` for a checkbox and set `three_state$` for nullable values. You can still select `sys_ui_f_field_input` or `sys_ui_f_field_radio` explicitly. [Warehouse access form](../solutions.demo/demo_typeser/forms/demo_stock_access$form_object.tsx)
+
 ## Add fields selected at runtime
 
 The SKU catalog's characteristic binding uses its item kind to select property definitions. Switch between Rolled oats and Black tea to compare the resulting editors and values. An authored object form can embed them with `objectCharacteristicItems$(form$, form$.parameters$.object_characteristics_$)`. Saving the object and its edited property values uses one transaction. [Definition and storage](architecture.md#object-characteristics) · [Live exercise source](../solutions.demo/demo_typeser/forms/demo_feat_characteristics.tsx)
@@ -148,7 +162,7 @@ A reference or scalar/reference union can declare fixed choice parameters and li
 
 Interactive changes apply `Clear` transitively within an occurrence. Changes to a root or form field also clear linked fields in owned tables, all tree levels and embedded objects. Each row has a separate Local scope. A modal row editor reads local values from its draft and reads header and form filters from the owning form. Use `DontChange` to keep an existing selection while updating its filter.
 
-Set `included_in_search_representation$` on a scalar field to support input by article, barcode or another identifier. Quick choice matches up to 20 space-separated prefixes. Every word must match the beginning of a searchable field, in any order. For example, `North ART-42` can match a description and an article on the same record. The dropdown and Enter accept the returned reference using its usual presentation.
+Set `included_in_search_representation$` on a scalar field to support input by article, barcode or another identifier. Quick choice matches up to 20 space-separated prefixes in any order. Each prefix normally matches the beginning of a searchable field. With `word_search_$: true` it can match the beginning of any word in that field. Spaces separate words and punctuation stays literal. For example, `North ART-42` can match a description and an article on the same record. The dropdown and Enter accept the returned reference using its usual presentation.
 
 ### Radio fields, reporting periods and formatted captions
 

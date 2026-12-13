@@ -142,8 +142,26 @@ function beforeOptionalMcp(payload) {
     return result;
 }
 
+// Validate the published search flag and dispatcher entry before comparing pre-word-search captures.
+function beforeWordSearch(payload) {
+    const result = structuredClone(payload);
+    const search = result.types.find(type => type.new_name === 'q_search');
+    assert.equal(search?.id, '1fa80');
+    assert.equal(search.typ, 'md_memory_object');
+    assert.deepEqual(search.attributes.slice(5), [{typ: 'a', id: 6, new_name: 'word_search$', new_type: '1ffda',
+        included_in_representation: false, indexing: 'Auto', included_in_search_representation: null}]);
+    search.attributes.pop();
+    result.trigger_dispatch_sql = jsonDispatch(result.trigger_dispatch_sql, 'owner_id,field_id', labels => {
+        assert.deepEqual(labels[search.id][6], {title: 'word_search$', type: 'Boolean'}, 'a_view_field_metadata');
+        delete labels[search.id][6];
+        return labels;
+    });
+    return result;
+}
+
 // Verify the two new scalar contracts before comparing the historical publication payloads.
 export function beforeSafeNumbersAndUuid(payload) {
+    payload = beforeWordSearch(payload);
     payload = beforeOptionalMcp(beforeMasterDimensions(beforeRegisterVirtualTables(beforeReferenceFamilies(payload))));
     // Confirm current numbering metadata before reconstructing the captured pre-numerator payload.
     assert.deepEqual(payload.numerators, []);
@@ -333,13 +351,18 @@ REVOKE ALL ON FUNCTION ${schema}.a_characteristic_binding(text,text) FROM PUBLIC
     return result;
 }
 
-function jsonDispatch(sql, keys, replace) {
+export function readJsonDispatch(sql, keys) {
     const suffix = `'::jsonb #> ARRAY[${keys}];`;
     const matches = [...sql.matchAll(/SELECT '((?:''|[^'])*)'::jsonb #> ARRAY\[[a-z_,]+\];/g)]
         .filter(match => match[0].endsWith(suffix));
     assert.equal(matches.length, 1, keys);
     const [literal, value] = matches[0];
-    const replacement = replace(JSON.parse(value.replaceAll("''", "'")));
+    return {literal, suffix, data: JSON.parse(value.replaceAll("''", "'"))};
+}
+
+function jsonDispatch(sql, keys, replace) {
+    const {literal, suffix, data} = readJsonDispatch(sql, keys);
+    const replacement = replace(data);
     return sql.replace(literal, "SELECT '" + JSON.stringify(replacement).replaceAll("'", "''") + suffix);
 }
 

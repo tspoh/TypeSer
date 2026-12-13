@@ -553,13 +553,13 @@ try {
         await s1.query("BEGIN;")
         const docRef1 = await s1.query(`
             DO $$
-            DECLARE actor a_ctx := pg_temp.conc_actor(); r a_result; doc_row demo_stock_document;
+            DECLARE actor a_ctx := pg_temp.conc_actor(); r a_result; doc_row demo_purchase_receipt;
             BEGIN
-                SELECT d.* INTO STRICT doc_row FROM demo_stock_document d JOIN demo_stock_kind k ON k.ref$ = d.kind$
-                 WHERE k.predefined_name$ = 'receipt$' AND cardinality(d.lines$) > 0 LIMIT 1;
+                SELECT d.* INTO STRICT doc_row FROM demo_purchase_receipt d
+                 WHERE cardinality(d.lines$) > 0 LIMIT 1;
                 doc_row.ref$ := NULL; doc_row.version$ := 0; doc_row.code$ := NULL; doc_row.predefined_name$ := NULL;
                 doc_row.posted$ := true; doc_row.is_deleted$ := false;
-                SELECT greatest(localtimestamp, max(date$) + interval '1 day') INTO doc_row.date$ FROM demo_stock_document;
+                SELECT greatest(localtimestamp, max(date$) + interval '1 day') INTO doc_row.date$ FROM demo_purchase_receipt;
                 r.failed := false;
                 CALL a_call_save_obj(actor, r, doc_row);
                 ASSERT NOT r.failed, r.msg::text;
@@ -574,9 +574,9 @@ try {
         await s2.query(`
             BEGIN;
             DO $$
-            DECLARE actor a_ctx := pg_temp.conc_actor(); r a_result; doc_row demo_stock_document; removed boolean;
+            DECLARE actor a_ctx := pg_temp.conc_actor(); r a_result; doc_row demo_purchase_receipt; removed boolean;
             BEGIN
-                SELECT * INTO STRICT doc_row FROM demo_stock_document WHERE ref$ = '${docRef1}';
+                SELECT * INTO STRICT doc_row FROM demo_purchase_receipt WHERE ref$ = '${docRef1}';
                 doc_row.posted$ := false;
                 r.failed := false;
                 CALL a_call_save_obj(actor, r, doc_row);
@@ -587,7 +587,7 @@ try {
             END $$;
             COMMIT;
         `)
-        assert.equal(await observer.query(`SELECT EXISTS (SELECT FROM demo_stock_document WHERE ref$ = '${docRef1}');`), "f")
+        assert.equal(await observer.query(`SELECT EXISTS (SELECT FROM demo_purchase_receipt WHERE ref$ = '${docRef1}');`), "f")
         assert.equal(await observer.query(`SELECT count(*) FROM demo_sku_stock WHERE recorder$ = '${docRef1}';`), "0")
         assert.equal(await observer.query(balSql), baseBal)
 
@@ -620,12 +620,12 @@ try {
         for (const mode of ["append", "replace"]) {
             const docRef2 = await s1.query(`
                 DO $$
-                DECLARE actor a_ctx := pg_temp.conc_actor(); r a_result; doc_row demo_stock_document;
+                DECLARE actor a_ctx := pg_temp.conc_actor(); r a_result; doc_row demo_purchase_receipt;
                 BEGIN
-                    SELECT d.* INTO STRICT doc_row FROM demo_stock_document d LIMIT 1;
+                    SELECT d.* INTO STRICT doc_row FROM demo_purchase_receipt d LIMIT 1;
                     doc_row.ref$ := NULL; doc_row.version$ := 0; doc_row.code$ := NULL; doc_row.predefined_name$ := NULL;
                     doc_row.posted$ := false; doc_row.is_deleted$ := false;
-                    SELECT greatest(localtimestamp, max(date$) + interval '1 day') INTO doc_row.date$ FROM demo_stock_document;
+                    SELECT greatest(localtimestamp, max(date$) + interval '1 day') INTO doc_row.date$ FROM demo_purchase_receipt;
                     r.failed := false;
                     CALL a_call_save_obj(actor, r, doc_row);
                     ASSERT NOT r.failed, r.msg::text;
@@ -637,9 +637,9 @@ try {
             await s1.query(`
                 BEGIN;
                 DO $$
-                DECLARE actor a_ctx := pg_temp.conc_actor(); r a_result; doc_row demo_stock_document; removed boolean;
+                DECLARE actor a_ctx := pg_temp.conc_actor(); r a_result; doc_row demo_purchase_receipt; removed boolean;
                 BEGIN
-                    SELECT * INTO STRICT doc_row FROM demo_stock_document WHERE ref$ = '${docRef2}';
+                    SELECT * INTO STRICT doc_row FROM demo_purchase_receipt WHERE ref$ = '${docRef2}';
                     r.failed := false;
                     CALL a_call_delete_obj(actor, r, doc_row, removed);
                     ASSERT NOT r.failed AND removed, r.msg::text;
@@ -1064,7 +1064,7 @@ ROLLBACK;
     }
     for (const id of cleanup.docs) {
         await cleanupStep(`delete doc ${id}`, () =>
-            observer.query(`DELETE FROM demo_sku_stock WHERE recorder$ = '${id}'; DELETE FROM demo_stock_document WHERE ref$ = '${id}';`))
+            observer.query(`DELETE FROM demo_sku_stock WHERE recorder$ = '${id}'; DELETE FROM demo_purchase_receipt WHERE ref$ = '${id}';`))
     }
     for (const id of cleanup.warehouses) {
         await cleanupStep(`delete warehouse ${id}`, () =>

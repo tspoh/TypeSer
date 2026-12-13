@@ -3,7 +3,7 @@ import path from "node:path"
 import {fileURLToPath} from "node:url"
 import vm from "node:vm"
 import {build} from "vite"
-import {runtimeBuild} from "../../tooling/package-sources.mjs"
+import {runtimeBuild, runtimePropertyNames} from "../../tooling/package-sources.mjs"
 import {createFixtureBrowserContext} from "../fixtures/browser-context.mjs"
 
 const root = fileURLToPath(new URL("../../../",import.meta.url))
@@ -32,7 +32,7 @@ const source = modules.map((module,index)=>"import * as group"+index+" from 'src
 async function readCaptions(development) {
     const output = await build({
         root,configFile:false,envFile:false,logLevel:"error",
-        plugins:[{name:"enum-consumer", resolveId:id=>path.normalize(id)===path.normalize(entry)?entry:null, load:id=>path.normalize(id)===path.normalize(entry)?source:null}],
+        plugins:[runtimePropertyNames(),{name:"enum-consumer", resolveId:id=>path.normalize(id)===path.normalize(entry)?entry:null, load:id=>path.normalize(id)===path.normalize(entry)?source:null}],
         resolve:{alias:{src:path.join(root,"src"),"solutions.demo":path.join(root,"solutions.demo")}},
         define:{__IS_DEV__:development?"1":"0",__DEV_TOKEN__:'""',"process.env.NODE_ENV":'"production"'},
         build:{write:false,minify:development?false:"terser",terserOptions:runtimeBuild().terserOptions,target:"esnext",

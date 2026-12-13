@@ -1,18 +1,21 @@
 import {attr_dynamic_view, attr_scalar, md_form, sys_include_in_interface, sys_integer, sys_string} from "src/platform/metadata/metadata";
 import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "src/platform/types/types";
 import type {FForm, Sys_ui_event} from "src/platform/ui/contracts/types-ui";
-import {app_site, demo_stock_document, demo_subsystems, demo_warehouse} from "../md";
+import {app_site, demo_purchase_receipt, demo_subsystems, demo_warehouse} from "../md";
 import {keyNames$} from "src/platform/core/key-names";
 import type {DynamicViewResultRow} from "src/platform/query/dynamic-view";
 import {md_dynamic_view, q_dynamic_list_key_type} from "src/platform/query/dynamic-view";
 import {sys_ui_f_dynamic_view} from "src/platform/query/dynamic-view-ui";
 import {Decoration} from "src/platform/ui/field/decoration/Decoration";
-import {sys_ui_f_button, sys_ui_f_field, sys_ui_f_group_command_bar, sys_ui_f_group_page, sys_ui_f_group_pages} from "src/platform/ui/model/ui-items";
+import {sys_ui_f_button, sys_ui_f_field_label, sys_ui_f_field, sys_ui_f_group_command_bar, sys_ui_f_group_page, sys_ui_f_group_pages} from "src/platform/ui/model/ui-items";
 import type {Ref} from "src/platform/runtime/impl-ref";
 import {ui_enum_row_actions_show_type, ui_enum_table_representation} from "src/platform/ui/model/ui-enums";
 import {featureGuide$} from "../shared-ui/feature-guide";
 import {recordView$} from "../shared-ui/record-view";
 import styles from "../shared-ui/feature-list.module.css";
+
+import {isReadOnlySession$} from "../shared-ui/commerce-format";
+import {TypeCapability, typeAllows$} from "src/platform/runtime/live-capabilities";
 
 // auto code here:
 /*<<MD*/
@@ -28,7 +31,7 @@ function rows$() {
         ...__IS_DEV__?{
             query_text$: /* language=SQL */
             `SELECT p.ref$ AS warehouse$, count(i.ref$)::sys_integer AS count$
-FROM demo_warehouse AS p LEFT JOIN demo_stock_document AS i ON i.warehouse$ = p.ref$
+FROM demo_warehouse AS p LEFT JOIN demo_purchase_receipt AS i ON i.warehouse$ = p.ref$
 WHERE NOT p.is_group$
 GROUP BY p.ref$`
         }:undefined,
@@ -110,7 +113,7 @@ function FormJSX(form$: FForm<Form>) {
 
 function DashboardPage$(form$: FForm<Form>) {
     const {createMaterializedItems_$} = form$
-    const {Guide$} = createMaterializedItems_$(Decoration)
+    const {Guide$} = createMaterializedItems_$(sys_ui_f_field_label)
     const {Grid$} = createMaterializedItems_$(sys_ui_f_dynamic_view<md_dynamic_view<DynamicViewResultRow<ReturnType<typeof rows$>>>>)
     const {Commands$} = createMaterializedItems_$(sys_ui_f_group_command_bar)
     const {RefreshTotals$} = createMaterializedItems_$(sys_ui_f_button)
@@ -118,12 +121,15 @@ function DashboardPage$(form$: FForm<Form>) {
     const {Documents$} = createMaterializedItems_$(sys_ui_f_dynamic_view)
     const bind$ = () => {
         const warehouse$ = demo_warehouse.getRef$(Grid$.current_data$?.warehouse$?.ref_guid_$)
-        Documents$.data_path$ = recordView$(demo_stock_document, {field$: demo_stock_document.fields_$.warehouse$, ref$: warehouse$})
+        Documents$.data_path$ = recordView$(demo_purchase_receipt, {field$: demo_purchase_receipt.fields_$.warehouse$, ref$: warehouse$})
         if (Documents$.source_$) void Documents$.refresh_$()
     }
     bind$()
     form$.use$(Grid$.path$.current_row$)(bind$)
-    return <><Guide$ title$="Select North or South warehouse in the totals. Compare its count with the document list below. Open a document, save a change, and refresh the totals." class_name$={styles.exercise}/>
+    const editable$ = !isReadOnlySession$(form$) && typeAllows$(form$, {type$: demo_purchase_receipt.code$, mask$: TypeCapability.edit})
+    return <><Guide$ markdown$ title$={editable$
+        ? "Select North or South and compare its count with the list. Open an editable receipt, save a change and refresh the totals."
+        : "Select North, then South. Compare the document counts and open a receipt to check its warehouse. [Run Warehouse locally](https://github.com/tspoh/TypeSer/blob/main/docs/getting-started.md) to edit receipts."} class_name$={styles.exercise}/>
         <Grid$ data_path$={form$.path_$.rows$} automatic_object_commands$={false} class_name$={styles.totals} read_only$ row_actions_show_type$={ui_enum_row_actions_show_type.dont_show$}><Commands$ auto_fill$={false} command_source$={Grid$}><RefreshTotals$ standard_command_key$={keyNames$.refresh$} command_source$={Grid$}/></Commands$>
             <WarehouseColumn$ data_path$={Grid$.rowPath_$.warehouse$} title$="Warehouse"/>
             <CountColumn$ data_path$={Grid$.rowPath_$.count$} title$="Documents"/>

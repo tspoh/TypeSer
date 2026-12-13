@@ -168,6 +168,11 @@ export function buildReleaseDraft({root, repository = 'tspoh/TypeSer', targetCom
     const prerelease = version.includes('-');
     const createVersion = createManifestText !== null ? JSON.parse(createManifestText).version : null;
     const {notes, previousVersion} = extractChangelogSection(changelog, version);
+    if (requireCleanGitCommit && !prerelease) {
+        if (!notes) throw new Error(`CHANGELOG.md needs release notes under ## [${version}] before creating the draft.`);
+        if (/^\s*[-*]\s+\[(?:In progress|Pending review|Blocked)\]/im.test(notes))
+            throw new Error(`CHANGELOG.md contains unfinished entries under ## [${version}].`);
+    }
 
     const sections = [];
     sections.push(

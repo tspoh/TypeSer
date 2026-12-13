@@ -5,7 +5,8 @@ interface QRLibrary {
 
 export async function loadQR(): Promise<QRLibrary> {
     try {
-        const {default: library} = await import("qrcode" as string)
+        // The spreadsheet already renders its own SVG and PNG from the matrix.
+        const {default: library} = await import("qrcode/lib/core/qrcode.js" as string)
         if (typeof library?.create === "function") return library
     } catch (cause) {
         throw new Error("Install the optional 'qrcode' package to render QR codes in spreadsheet documents.", {cause})

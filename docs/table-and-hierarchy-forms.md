@@ -2,7 +2,7 @@
 
 ## Edit table rows and show totals
 
-The Warehouse document form binds its table to the document's typed line collection. A column can display text in the footer or subscribe to a form data path. `totals_$` exposes a sum for each numeric field. Adding, removing or changing a line updates the total, including values changed by form code. The footer shares the columns' widths and stays visible during scrolling. [Warehouse document source](../solutions.demo/demo_typeser/forms/demo_stock_document$form_object.tsx)
+The Purchase receipt form binds its table to the document's typed line collection. A column can display text in the footer or subscribe to a form data path. `totals_$` exposes a sum for each numeric field. Adding, removing or changing a line updates the total, including values changed by form code. The footer shares the columns' widths and stays visible during scrolling. [Purchase receipt source](../solutions.demo/demo_typeser/forms/demo_purchase_receipt$form_object.tsx)
 
 ```tsx
 import {ui_enum_column_edit_mode} from "typeser/ui-enums"

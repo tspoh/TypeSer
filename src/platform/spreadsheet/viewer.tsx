@@ -119,7 +119,7 @@ export function SpreadsheetViewer({doc,debug=false,readOnly=true,onDetail,openRe
                     {doc.drawings.filter(i=>i.anchor.top_row===row.r&&i.anchor.left_col===c.c).map(i=><SheetDrawing key={i.id} item={i}/>)}
                 </td>})}</tr>)}</tbody></table>})}</div>)}</div></div>
         </div>
-        <output className={styles.status}>Count: {numericCount} · Sum: {sum.toLocaleString('en-US',{maximumFractionDigits:8})} · ~{pageStarts.size+1} pages · {Math.round(printScale(doc)*100)}%</output>
+        <output className={styles.status}>{numericCount > 0 && <>Selection · Count: {numericCount} · Sum: {sum.toLocaleString('en-US',{maximumFractionDigits:8})} · </>}~{pageStarts.size+1} {pageStarts.size ? 'pages' : 'page'} · {Math.round(printScale(doc)*100)}%</output>
     </div>
 }
 

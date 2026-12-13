@@ -190,7 +190,12 @@
     line-height: 1;
 }
 
-.closeAction:hover {
+.closeAction[aria-disabled="true"] {
+    opacity: 0.35;
+    cursor: not-allowed;
+}
+
+.closeAction:not([aria-disabled="true"]):hover {
     color: light-dark(#7c1010, #ffb4b4);
     background: light-dark(#f2caca, #642929);
 }

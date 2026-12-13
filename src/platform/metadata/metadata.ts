@@ -253,6 +253,7 @@ export const registerType = (Class: Md_root, spec: any): any => {
 export type Md_object = typeof md_object
 export class md_object extends md_root {
     declare static readonly navigation_text$: string
+    declare static readonly default_hidden_list_fields_$?: () => readonly attr_field[]
     declare readonly [STORE_PATH]: Partial<this>
     declare static readonly render$: typeof AbstractMoJSX
     declare static readonly to_string$: ((value$: md_object) => string) | undefined
@@ -713,6 +714,10 @@ export class md_persistent extends md_object_with_empty {
     declare static readonly list_row_height$: number
     /** Initial grouping for the automatic list. Choice forms keep their own presentation. */
     declare static readonly default_list_group_fields_$?: () => readonly attr_field[]
+    declare static readonly default_list_guide_$?: () => {title$: string, link$?: string}
+    /** Match word prefixes in ordinary list and reference input searches. */
+    declare static readonly word_search_$?: boolean
+    declare static readonly choice_empty_hint_$?: string
     declare readonly description$?: string
     declare readonly ref_guid_$: Guid
     declare readonly ref$: this
@@ -750,6 +755,14 @@ export class md_persistent extends md_object_with_empty {
             const defaultValue$ = field$.default_value$
             if (defaultValue$ == null) continue
             ;(object$ as unknown as Record<string, unknown>)[field$.name$] = defaultValue$
+        }
+        const date$ = this.fields_$.date$
+        if (date$ instanceof attr_standard && object$ instanceof md_document) {
+            const value$: unknown = Reflect.get(object$, date$.name$)
+            const empty$ = date$.value_type$?.empty_value_$
+            if (value$ == null || value$ instanceof Date && empty$ instanceof Date && value$.getTime() === empty$.getTime()) {
+                Reflect.set(object$, date$.name$, documentDay$())
+            }
         }
         return object$
     }
@@ -880,6 +893,11 @@ export class md_catalog extends md_persistent {
         } as const satisfies SpecStaticFields<Md_catalog>),
         instanceFields$: () => ({predefined_name$: {role: attr_scalar, type: sys_pg_name_dollar}} as const satisfies SpecFields<Md_catalog>),
     } as const satisfies MdModelClassSpec<Md_catalog>)
+}
+
+/** Document dates store the user's local calendar components in UTC. */
+export function documentDay$(now$ = new Date()) {
+    return new Date(Date.UTC(now$.getFullYear(), now$.getMonth(), now$.getDate()))
 }
 
 export type Md_document = typeof md_document

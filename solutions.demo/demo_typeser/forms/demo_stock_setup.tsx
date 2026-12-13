@@ -9,7 +9,6 @@ import {formCommand$} from "typeser/commands";
 import {callCustomTrigger$} from "src/platform/runtime/custom-trigger-runtime";
 import {operationResponseError$} from "src/platform/runtime/operation-messages";
 
-
 // auto code here:
 /*<<MD*/
 export type Form = typeof demo_stock_setup
@@ -17,7 +16,7 @@ export class demo_stock_setup extends md_form {
     declare static readonly render_form_$: typeof FormJSX
     static spec_$: any = {
         static$: () => ({render_form_$: FormJSX} as const satisfies SpecStatic<Form>),
-        staticFieldValues$: () => ({route_path$: "warehouse-setup", include_in_interface$: sys_include_in_interface.yes$, sub_system$: demo_subsystems.warehouse$, sites$: [app_site.app$], navigation_text$: "Resumable batch RPC, 3,600 SKUs, 16,300 documents, advisory locks", code$: 3471, description$: "Initial setup"} as const satisfies SpecStaticValues<Form>),
+        staticFieldValues$: () => ({route_path$: "warehouse-setup", include_in_interface$: sys_include_in_interface.yes$, sub_system$: demo_subsystems.warehouse$, sites$: [app_site.app$], navigation_text$: "Resumable batch RPC, 3,600 SKUs, counterparties, trading cycles, payments, advisory locks", code$: 3471, description$: "Initial setup"} as const satisfies SpecStaticValues<Form>),
     } as const satisfies MdModelClassSpec<Form>
 }
 /*MD>>*/
@@ -35,8 +34,8 @@ function FormJSX(form$: FForm<Form>) {
     let progress$: demo_stock_pack_result | undefined
 
     const complete$ = (large$: boolean) => !!progress$ && (large$
-        ? progress$.large_kinds$ === 20 && progress$.documents$ >= 10000 && progress$.minimum_documents$ >= 6300
-        : progress$.small_kinds$ === 20 && progress$.documents$ >= 40 && progress$.minimum_documents$ >= 105)
+        ? progress$.large_kinds$ === 20 && progress$.counterparties$ >= 66 && progress$.documents$ >= 10000 && progress$.minimum_documents$ >= 6300
+        : progress$.small_kinds$ === 20 && progress$.counterparties$ >= 66 && progress$.documents$ >= 40 && progress$.minimum_documents$ >= 105)
     const render$ = () => {
         Small$.enabled$ = !busy$ && !!progress$?.can_load$ && progress$.large_kinds$ === 0 && !complete$(false)
         Large$.enabled$ = !busy$ && !!progress$?.can_load$ && !complete$(true)
@@ -46,8 +45,10 @@ function FormJSX(form$: FForm<Form>) {
         Refresh$.enabled$ = !busy$
         if (!progress$) return
         const skus$ = 3 * progress$.small_kinds$ + 177 * progress$.large_kinds$
-        Status$.title$ = `**Loaded from packs**  \n${skus$.toLocaleString("en-US")} SKUs · ${progress$.documents$.toLocaleString("en-US")} movement documents · ${progress$.minimum_documents$.toLocaleString("en-US")} minimum stock documents`
-        Access$.title$ = progress$.can_load$ ? "" : "Loading requires catalog and document edit rights for all warehouses."
+        Status$.title$ = `**Loaded from packs**  \n${skus$.toLocaleString("en-US")} SKUs · ${progress$.counterparties$.toLocaleString("en-US")} counterparties · ${progress$.documents$.toLocaleString("en-US")} trading & stock documents · ${progress$.payments$.toLocaleString("en-US")} payments · ${progress$.minimum_documents$.toLocaleString("en-US")} minimum stock documents`
+        const start$ = progress$.start_date$
+        if (start$) Status$.title$ += `\n\nPack start date **${start$}** · [Sales and gross profit for ${start$.slice(0, 7)}](/sales-profit?period=${start$.slice(0, 7)})`
+        Access$.title$ = progress$.can_load$ ? "" : "Loading requires catalog, document, and finance edit rights for all warehouses."
     }
     const run$ = async (size$?: demo_stock_pack_size, restart$ = false) => {
         if (busy$) return
@@ -80,14 +81,13 @@ function FormJSX(form$: FForm<Form>) {
     void run$()
     return <Form$>
         <Guide$ markdown$ title$={[
-            "## Load a warehouse pack",
-            "**Small pack** · 20 kinds, 60 SKUs, 40 movement documents across five public warehouses and 105 minimum stock documents.",
-            "**Large pack** · 3,600 SKUs, 10,000 movement documents and 6,300 minimum stock documents. Each has 5–10 lines.",
-            "[Minimum stock levels](/minimum-stock-levels) covers 75% of pack SKUs at each of seven warehouses over three reviews. Zero means purchase on demand. A blank means no threshold.",
-            "**Rebuild pack minimums** reposts the generated documents and replaces edits to their thresholds.",
-            "Audits close earlier movement dates. Select a pack to resume or upgrade.",
-            "Define a characteristic in [Item properties](/item-properties), assign it in [Properties by item kind](/item-kind-properties), then enter the value on the SKU.",
-            "[Browse items](/items) · [Open SKU stock](/sku-stock) · [View stock movements](/stock-movements)",
+            "## Load a warehouse & trading pack",
+            "**Small pack** · 20 kinds, 60 SKUs, 66 counterparties (suppliers, customers, and dual-role), 40 posted trading documents (purchase receipts, transfers, sales invoices, write-offs, and audits), matching payments, and 105 minimum stock documents.",
+            "**Large pack** · 3,600 SKUs, 66 counterparties, 10,000 trading documents, payments, and 6,300 minimum stock documents.",
+            "The first load starts on March 1, 2025 or the day after the latest existing stock document, whichever is later. Further loads use the saved start date.",
+            "Generated pack operations never touch the January 2025 control scenario (North/South Rolled oats, Black tea, Meadow Foods, Northside Bakery), so all walkthrough figures stay reproducible.",
+            "[Minimum stock levels](/minimum-stock-levels) covers 75% of pack SKUs at each of seven warehouses over three reviews. **Rebuild pack minimums** reposts the generated threshold documents.",
+            "[Browse items](/items) · [Open SKU stock](/sku-stock) · [Inventory valuation](/inventory-valuation) · [Profit and loss](/profit-and-loss)",
         ].join("\n\n")}/>
         <Status$ markdown$/>
         <Actions$ auto_fill$={false} hide_all_actions$>

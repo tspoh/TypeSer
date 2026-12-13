@@ -7,6 +7,8 @@ DO $setup$
 DECLARE
     actor a_ctx;
     view_sql text;
+    stock record;
+    minimums record;
 BEGIN
     SELECT id INTO STRICT actor.current_user_ref FROM a_auth_user WHERE email='1@localhost' AND dba;
     actor.real_user_ref := actor.current_user_ref;
@@ -29,8 +31,16 @@ BEGIN
     PERFORM set_config('typeser_test.stock_source',view_sql,true);
     PERFORM set_config('typeser_test.folder',(SELECT object_ref::text FROM demo_stock_pack_object WHERE source_key='section/1'),true);
     PERFORM set_config('typeser_test.family',(SELECT object_ref::text FROM demo_stock_pack_object WHERE source_key='family/1/1'),true);
-    PERFORM set_config('typeser_test.cards',split_part(pg_get_functiondef('event_demo_warehouse_overview(a_ctx,demo_stock_balance_input,a_result)'::regprocedure),'$cards$',2),true);
-    PERFORM set_config('typeser_test.kind',(SELECT ref$::text FROM demo_stock_kind WHERE predefined_name$='minimum$'),true);
+    SELECT * INTO STRICT stock FROM a_register_balance_relational_plan(
+        (SELECT id FROM a_type_map WHERE class_oid='demo_sku_stock$balance'::regclass AND t_typ='t'),
+        NULL::timestamp,NULL::uuid,true,'{}'::jsonb,'stock');
+    SELECT * INTO STRICT minimums FROM a_register_slice_relational_plan(
+        (SELECT id FROM a_type_map WHERE class_oid='demo_sku_minimum'::regclass AND t_typ='t'),
+        'last',NULL::timestamp,NULL::uuid,NULL::bigint,true,'{}'::jsonb,'minimums');
+    PERFORM set_config('typeser_test.cards', format(split_part(pg_get_functiondef(
+        'event_demo_warehouse_overview(a_ctx,demo_stock_balance_input,a_result)'::regprocedure),'$cards$',2),
+        stock.out_sql,minimums.out_sql),true);
+    PERFORM set_config('typeser_test.card_args',(stock.out_bindings || minimums.out_bindings)::text,true);
     PERFORM set_config('typeser_test.sku',(SELECT ref$::text FROM demo_sku WHERE predefined_name$='oats$'),true);
     PERFORM set_config('typeser_test.sparse',(SELECT ref$::text FROM demo_warehouse WHERE predefined_name$='west$'),true);
     PERFORM set_config('typeser_test.warehouse',(SELECT ref$::text FROM demo_warehouse WHERE predefined_name$='north$'),true);
@@ -97,11 +107,12 @@ BEGIN
         SELECT FROM jsonb_path_query(plan,'strict $.** ? (exists(@."Index Name"))') n WHERE (n->>'Actual Loops')::numeric>0
     ) THEN RAISE EXCEPTION 'A single current minimum must use an index'; END IF;
     RAISE NOTICE 'Minimum lookup: % ms',plan#>>'{0,Execution Time}';
-    EXECUTE 'EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON) SELECT code$,date$,warehouse$ FROM demo_stock_document
-        WHERE kind$=$1 ORDER BY date$ DESC,ref$ LIMIT 50' INTO plan USING current_setting('typeser_test.kind')::uuid;
+    EXECUTE 'EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON) SELECT code$,date$,warehouse$ FROM demo_minimum_stock
+        ORDER BY date$ DESC,ref$ LIMIT 50' INTO plan;
     IF (plan#>>'{0,Plan,Actual Rows}')::numeric <> 50 THEN RAISE EXCEPTION 'Incomplete minimum journal page'; END IF;
     RAISE NOTICE 'Minimum journal: 50 rows, % ms',plan#>>'{0,Execution Time}';
-    EXECUTE 'EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON) '||current_setting('typeser_test.cards') INTO plan;
+    EXECUTE 'EXPLAIN (ANALYZE, BUFFERS, TIMING OFF, FORMAT JSON) '||current_setting('typeser_test.cards')
+        INTO plan USING NULL::uuid,current_setting('typeser_test.card_args')::jsonb;
     IF NOT EXISTS (SELECT FROM jsonb_path_query(plan,'strict $.** ? (@."Relation Name" == "demo_sku_minimum$slice_last")') n
         WHERE (n->>'Actual Rows')::numeric > 18000 AND (n->>'Actual Loops')::numeric=1)
     THEN RAISE EXCEPTION 'Portal cards must aggregate the populated latest slice once'; END IF;

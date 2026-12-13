@@ -10,7 +10,7 @@ async function check$() {
     const source$ = fs.readFileSync("src/platform/ui/field/field-input/FieldInputJSX.tsx", "utf8")
     const ast$ = parse(source$, {sourceType: "module", plugins: ["typescript", "jsx"]})
     const renderer$ = ast$.program.body.find(node$ => node$.declaration?.id?.name === "FieldInputJSX").declaration
-    const names$ = ["clearEditText$", "editTextChange$", "finishDraftCommit$", "commitDraft$", "inputKeyDown$"]
+    const names$ = ["clearEditText$", "editTextChange$", "beginEdit$", "confirmEdit$", "finishDraftCommit$", "commitDraft$", "inputKeyDown$"]
     const methods$ = renderer$.body.body.filter(node$ => names$.includes(node$.id?.name))
     assert.equal(methods$.length, names$.length)
     const helpers$ = ["src/platform/ui/contracts/ui-exposure.ts", "src/platform/ui/contracts/ui-interaction.ts", "src/platform/ui/common/scalar-input-interaction.ts", "src/platform/ui/field/field-input/string-input-mask.ts"]
@@ -37,7 +37,34 @@ async function check$() {
     }
     vm.runInNewContext(stripTypeScriptTypes(`${helpers$}\n${methods$.map(node$ => source$.slice(node$.start, node$.end)).join("\n")}\nexports = {editTextChange$, commitDraft$, inputKeyDown$, createScalarInputInteraction$}`), context$)
     const {editTextChange$, commitDraft$, createScalarInputInteraction$} = context$.exports
+    let answer$, selection$, calls$ = 0
+    Object.assign(context$, {
+        caption$: "Document number", warning$: "Replace?", pendingEdit$: {}, approved$: {current: false},
+        beforeSelection$: {current: [1, 4]}, dataPathValue$: "before", disabled$: false, readOnly$: false,
+        nativeInputElement$: () => element$, fieldCurrent$: () => true, focusInput$() {}, flushSync: fn$ => fn$(),
+    })
+    element$.selectionStart = 2
+    element$.setSelectionRange = (a$, b$) => { selection$ = [a$, b$] }
+    context$.runtimeItem$.form$.item_read_only_$ = () => false
+    context$.runtimeItem$.form$.confirm_edit_$ = () => new Promise(resolve$ => { answer$ = resolve$ })
+    context$.itemStore$.on_edit_text_change$ = () => calls$++
+    editTextChange$("bXe")
+    assert.equal(context$.runtimeProps$.state_edit_text$, undefined)
+    assert.equal(calls$, 0)
+    answer$(false)
+    await new Promise(resolve$ => setImmediate(resolve$))
+    assert.deepEqual(selection$, [1, 4])
+    assert.equal(context$.runtimeProps$.state_edit_text$, undefined)
+    editTextChange$("bXe")
+    answer$(true)
+    await new Promise(resolve$ => setImmediate(resolve$))
+    assert.deepEqual(selection$, [2, 2])
+    assert.equal(context$.runtimeProps$.state_edit_text$, "bXe")
+    assert.equal(calls$, 1)
+    assert.equal(context$.item$.data_path$, "before")
     editTextChange$("abcdef"); assert.equal(context$.runtimeProps$.state_edit_text$, "abcde")
+    assert.equal(calls$, 2)
+    context$.warning$ = undefined
     context$.itemStore$.on_text_edit_end$ = event$ => { event$.standard_processing$ = false }
     assert.equal(commitDraft$(), false); assert.equal(context$.item$.data_path$, "before"); assert.equal(changes$, 0)
     context$.itemStore$.on_text_edit_end$ = undefined

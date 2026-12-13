@@ -5,6 +5,8 @@ import type {Ref} from "src/platform/runtime/impl-ref";
 import {app_site, demo_feat_decimal, demo_feat_entry_kind, demo_feat_ledger_input, demo_feat_tariff, demo_feat_ui_date, demo_feat_work_entry, demo_subsystems, demo_warehouse, trigger} from "../md";
 import {workFeature$} from "../shared-ui/work-features";
 
+import {canCreateInSession$} from "../shared-ui/commerce-format";
+
 // auto code here:
 /*<<MD*/
 export type Form = typeof demo_feat_work_turnovers
@@ -27,5 +29,5 @@ export class demo_feat_work_turnovers extends md_form {
 // custom code here:
 function FormJSX(form$: FForm<Form>) {
     return workFeature$(form$, demo_warehouse, demo_feat_work_entry, demo_feat_entry_kind, demo_feat_ledger_input,
-        trigger.demo_feat_work_summary$, demo_feat_tariff)
+        trigger.demo_feat_work_summary$, demo_feat_tariff, canCreateInSession$(form$, demo_feat_work_entry))
 }

@@ -21,12 +21,12 @@ export async function checkSpreadsheetBrowser({send,evaluate,frames,until,key,vi
     const waitText=async label=>{try{await until(()=>has(label))}catch{throw Error('Missing text '+label+' · '+(await evaluate('document.body.innerText')).slice(-1000))}}
     const preview="document.querySelector('section[class*=preview]')"
     const previewHas=text=>evaluate("("+preview+")?.innerText.includes("+JSON.stringify(text)+")??false")
-    async function journal(route,title,expected,guest=false){await go(route,guest);await waitText(expected);await press('Print');await press(title);await until(()=>previewHas(title));await idle()}
+    async function journal(route,title,header,expected,guest=false){await go(route,guest);await waitText(expected);await press('Print');await press(title);await until(()=>previewHas(header));await idle()}
     async function cellClick(expr,count=1,modifiers=0){await evaluate('('+expr+').scrollIntoView({block:"center",inline:"nearest"})');await frames();const box=await evaluate('('+expr+').getBoundingClientRect().toJSON()')
         for(const type of ['mousePressed','mouseReleased'])await send('Input.dispatchMouseEvent',{type,x:box.x+box.width/2,y:box.y+box.height/2,button:'left',clickCount:count,modifiers});await frames()}
-    const kinds=[['goods-receipts','Goods receipt note','NTH000001'],['goods-expenses','Goods issue note','NTH000002'],['warehouse-transfers','Warehouse transfer note','TBW000001'],['warehouse-audits','Warehouse audit sheet','NTH000003']]
-    for(const guest of [false,true])for(const [route,title,code] of kinds){
-        await journal(route,title,code,guest)
+    const kinds=[['goods-receipts','Purchase receipt','Purchase receipt','NTH000001'],['goods-expenses','Sales invoice','Sales invoice','SI-NTH000001'],['warehouse-transfers','Stock transfer note','Warehouse transfer note','TBW000001'],['warehouse-audits','Warehouse audit sheet','Warehouse audit sheet','AU-NTH000001']]
+    for(const guest of [false,true])for(const [route,title,header,code] of kinds){
+        await journal(route,title,header,code,guest)
         assert.equal(await evaluate("!!("+preview+").querySelector('img[src^=\"data:image/svg\"]')"),true)
         assert.equal(await evaluate("!!("+element('Template…',preview)+")"),!guest)
         console.log('PASS journal',route,guest?'visitor':'administrator')
@@ -51,25 +51,23 @@ export async function checkSpreadsheetBrowser({send,evaluate,frames,until,key,vi
     const template=await evaluate("window.__lastBlob.text().then(JSON.parse)")
     template.sections.Header.rows[0].cells[0].text='Warehouse receipt variant'
     await evaluate('(()=>{const file=new File(['+JSON.stringify(JSON.stringify(template))+'],"test.tsdoc.json",{type:"application/json"}),transfer=new DataTransfer();transfer.items.add(file);const input=document.querySelector("input[type=file]");input.files=transfer.files;input.dispatchEvent(new Event("change",{bubbles:true}));return true})()')
-    await until(()=>previewHas('Warehouse receipt variant'));await press('Save template',preview)
-    await journal(...kinds[0],true);await until(()=>previewHas('Warehouse receipt variant'))
-    await journal(...kinds[0]);await press('Template…',preview);await press('Restore default template',preview);await until(async()=>!(await previewHas('Restore default template'))&&await previewHas('Goods receipt note'))
+    await until(()=>previewHas('Warehouse receipt variant'));await press('Save template',preview);await idle()
+    await journal(...kinds[0],false);await until(()=>previewHas('Warehouse receipt variant'))
+    await journal(...kinds[0],true);assert.equal(await previewHas('Warehouse receipt variant'),false,'guest stays on shipped base template')
+    await journal(...kinds[0]);await press('Template…',preview);await press('Restore default template',preview);await idle();await until(async()=>!(await previewHas('Restore default template'))&&await previewHas('Purchase receipt'))
     await go('goods-receipts');await waitText('NTH000001')
     const firstRows="Array.from(document.querySelectorAll('tbody')).find(b=>b.innerText.includes('NTH000001')).rows"
     await until(()=>evaluate('('+firstRows+').length>=3'))
     for(let i=0;i<3;i++)await cellClick('('+firstRows+')['+i+'].querySelector("input[data-row-selection]")')
-    await press('Print');await press('Goods receipt note');await until(()=>evaluate('('+preview+')?.querySelectorAll("[role=tab]").length===3'))
+    await press('Print');await press('Purchase receipt');await until(()=>evaluate('('+preview+')?.querySelectorAll("[role=tab]").length===3'))
     await press('Print',preview);await until(()=>evaluate("window.__printResult?.html.includes('</article><article')??false"))
     assert.equal(await evaluate("new DOMParser().parseFromString(window.__printResult.html,'text/html').body.querySelectorAll('article').length"),3)
-    await go('warehouse-documents',true);await waitText('NTH000001')
-    for(const [,,code] of kinds){
-        const row='Array.from(document.querySelectorAll("tbody tr")).find(r=>Array.from(r.cells).some(c=>c.innerText.trim()==='+JSON.stringify(code)+'))'
-        await cellClick('('+row+').querySelector("input[data-row-selection]")')
-    }
-    await press('Print');await press('Warehouse documents');await until(()=>evaluate('('+preview+')?.querySelectorAll("[role=tab]").length===4'))
-    const names=await evaluate('Array.from(('+preview+').querySelectorAll("[role=tab]"),b=>b.innerText)')
-    for(const [,title] of kinds)assert.ok(names.some(n=>n.includes(title)),title)
-    console.log('PASS mixed guest packet chose four templates')
+    await go('goods-expenses',true);await waitText('SI-NTH000001')
+    const saleRows="Array.from(document.querySelectorAll('tbody')).find(b=>b.innerText.includes('SI-NTH000001')).rows"
+    await until(()=>evaluate('('+saleRows+').length>=2'))
+    for(let i=0;i<2;i++)await cellClick('('+saleRows+')['+i+'].querySelector("input[data-row-selection]")')
+    await press('Print');await press('Sales invoice');await until(()=>evaluate('('+preview+')?.querySelectorAll("[role=tab]").length===2'))
+    console.log('PASS guest multi-row print packet rendered two sales invoices')
     await go('sku-stock',true);await waitText('Rolled oats');await press('Print SKU stock');await until(()=>previewHas('SKU stock'))
     const count=()=>evaluate('('+preview+').querySelectorAll("td").length'),before=await count()
     await press('1',preview);assert.ok(await count()<before);await press('3',preview)

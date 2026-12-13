@@ -192,16 +192,16 @@ export async function checkStandardWorkspace({send,evaluate,until,errors,onNetwo
         throw new Error(label + " did not finish opening: " + JSON.stringify(state) + " " + errors.join(", "), {cause:error})
     })
     if (devLogin) {
-        await send("Page.navigate",{url:new URL("/",origin).href})
-        await until(()=>evaluate("!!document.querySelector('.comparison-card tbody tr')"))
-        for (const [width, tableBorder, rowBorder] of [[390,"0px","1px"],[1440,"1px","0px"]]) {
+        await send("Page.navigate",{url:new URL("/landing.html",origin).href})
+        await until(()=>evaluate("!!document.querySelector('.type-map.sites-table tbody tr') && !!document.querySelector('.stock-ledger tbody tr')"))
+        for (const [width, tableDisplay] of [[390,"block"],[1440,"table"]]) {
             await viewport(width,900)
-            const borders = await evaluate("['.comparison-card','.comparison-card tbody tr'].map(s=>getComputedStyle(document.querySelector(s)).borderLeftWidth)")
-            assert.deepEqual(borders,[tableBorder,rowBorder],"comparison borders at "+width)
+            const display = await evaluate("getComputedStyle(document.querySelector('.type-map.sites-table')).display")
+            assert.equal(display,tableDisplay,"sites table layout at "+width)
         }
     }
     await send("Page.navigate",{url:path("/home")})
-    await until(()=>evaluate("document.body.innerText.includes('Compare warehouse access')"))
+    await until(()=>evaluate("document.body.innerText.includes('One model, three sites')"))
     if (devLogin) {
         const accountButton = "[...document.querySelectorAll('button')].find(b=>b.title.includes('1@localhost'))"
         await until(()=>evaluate("!!("+accountButton+")"))
@@ -224,7 +224,7 @@ export async function checkStandardWorkspace({send,evaluate,until,errors,onNetwo
     await send("Page.navigate",{url:path("/goods-receipts")})
     await waitForScreen("Goods receipts","[...document.querySelectorAll('td')].some(td=>/^[A-Z]+[0-9]{5,}$/.test(td.innerText.trim()))")
     await click("Print")
-    await click("Goods receipt note")
+    await click("Purchase receipt")
     await click("Download")
     published?.expectModules("list-options-form", "reference-panels", "preview")
     await downloadWorkbook({send,until,profile},click)
@@ -329,7 +329,7 @@ export async function checkStockOpening({send,evaluate,until,errors,onNetwork},o
     console.log("Minimum stock levels opening",Math.round(performance.now()-journalStart)+" ms to visible documents")
     if (loadedPack) {
         await send("Page.navigate",{url:new URL("/warehouse-setup?token=1",origin).href})
-        await until(()=>evaluate("document.body.innerText.includes('3,600 SKUs · 10,000 movement documents · 6,300 minimum stock documents')"))
+        await until(()=>evaluate("/3,600 SKUs · 66 counterparties · 10,000 trading & stock documents · [\\d,]+ payments · 6,300 minimum stock documents/.test(document.body.innerText)"))
         const buttons=await evaluate(`Object.fromEntries([...document.querySelectorAll('button')].map(b=>[b.innerText.trim(), b.disabled]))`)
         assert.equal(buttons["Load small pack"],true)
         assert.equal(buttons["Load large pack"],true)

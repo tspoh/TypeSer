@@ -44,7 +44,7 @@ function createFakePlatformArchive(sandbox, {version = '2.9.0', supportsOptional
         private: true,
         scripts: {dev: 'vite', build: 'vite build', typecheck: 'tsc --noEmit'},
         dependencies: {typeser: version},
-        devDependencies: {vite: '8.3.5'},
+        devDependencies: {vite: platformPkg.devDependencies.vite},
     }, null, 2));
     writeFileSync(path.join(emptyTemplate, 'tsconfig.json'), JSON.stringify({include: ['app', 'dba', 'forms']}));
     writeFileSync(path.join(emptyTemplate, 'md.tsx'), '// Blank application\n');

@@ -5,7 +5,7 @@ import {createInterface} from 'node:readline';
 import {setTimeout as delay} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 import {build} from 'vite';
-import {staticFrontPage, typeSerSources} from '../package-sources.mjs';
+import {configuratorSourceDefines, staticFrontPage, typeSerSources} from '../package-sources.mjs';
 import {devClassSourcePlugin} from '../../../dist/vite-class-source.mjs';
 import {settings, startDatabase, stopDatabase} from './database.mjs';
 import {buildScratchDirectory, publishStagedDist} from './dist-publication.mjs';
@@ -310,7 +310,11 @@ function resolveRestartTargets(siteEntries, query) {
 export async function developApplication(project) {
     const root = realpathSync.native(project);
     const plan = settings(root);
-    if (!plan.ready) throw new Error('Finish npm create typeser for this directory before running the development application.');
+    if (!plan.ready) {
+        throw new Error(plan.attached
+            ? 'Local setup in .local/create-typeser.json did not finish. Inspect .local before running the development application (--setup skips setup when .local already exists).'
+            : 'Finish npm create typeser for this directory before running the development application.');
+    }
     const registry = registryFor(root);
     const platformRoot = realpathSync.native(fileURLToPath(new URL('../../../', import.meta.url)));
     const siteEntries = [];
@@ -341,6 +345,7 @@ export async function developApplication(project) {
         const server = await startOwnedViteServer({...config, plugins: [...config.plugins, locations.plugin],
             css: {modules: {generateScopedName: locations.generateScopedName}},
             define: {...config.define, __IS_DEV__: 1, __DEV_TOKEN__: JSON.stringify(token),
+                ...(app.requestMode === 'dba' && configuratorSourceDefines(currentRegistry.schemas[app.schema].sourcePath)),
                 'import.meta.env.TYPESER_ENVIRONMENT': '"dev"',
                 'import.meta.env.TYPESER_PACKAGE_IMPORTS': '"true"'},
             server: {fs: {allow: [root],

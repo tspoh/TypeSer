@@ -28,8 +28,9 @@ async function check$() {
     const renderer$ = transformSync("tree.tsx", treeSource$, {jsx: {runtime: "classic", pragma: "createElement"}})
     assert.deepEqual(renderer$.errors, [])
     Object.assign(context$, {createElement, TreeTableRow: () => null, useState: () => [0, () => {}], useEffect() {}, useLayoutEffect() {}})
-    const view$ = extract$("src/platform/query/dynamic-view-ui.tsx", "sys_ui_f_dynamic_view", ["window_acquire_$", "window_acquisition_index_$", "window_settle_$", "window_generation_$", "settings_resolution_root_$", "apply_browser_query_settings_$", "window_total_$", "window_start_$", "window_length_$", "window_scroll_$", "window_take_scroll_$", "window_row_id_$", "window_viewport_$", "window_needs_load_$", "cancel_window_timer_$", "drain_window_$", "request_window_$"])
+    const view$ = extract$("src/platform/query/dynamic-view-ui.tsx", "sys_ui_f_dynamic_view", ["window_acquire_$", "window_acquisition_index_$", "window_settle_$", "window_generation_$", "settings_resolution_root_$", "apply_browser_query_settings_$", "window_total_$", "window_start_$", "window_length_$", "window_scroll_$", "window_take_scroll_$", "window_row_id_$", "window_viewport_$", "window_needs_load_$", "cancel_window_timer_$", "drain_window_$", "request_window_$", "refresh_$", "list_empty_$", "active_filter_rows_$", "search_empty_$"])
     context$.metadataResolutionRoot$ = (path$, type$) => { assert.equal(type$, path$.metadata_$); return type$ }
+    context$.listSettingLocked$ = mode$ => { assert.equal(mode$, undefined); return false }
     context$.q_filter = {adjust_value$: (value$ = {}) => value$}
     context$.q_order = {adjust_value$: value$ => value$}
     context$.sys_ui_list_options = {defaultFilterId$: "list-options-filter", defaultAppearanceId$: "list-options-appearance"}
@@ -230,7 +231,7 @@ async function check$() {
         const restored$ = new sys_ui_f_dynamic_view(), loaded$ = new Map()
         let releaseRead$, readCount$ = 0, loadedTop$
         const readGate$ = new Promise(resolve$ => { releaseRead$ = resolve$ })
-        Object.assign(restored$, {search_load_revision_$: 1, window_total_value_$: 1000000,
+        Object.assign(restored$, {form$: {lifetime_signal_$: new AbortController().signal}, search_load_revision_$: 1, window_total_value_$: 1000000,
             window_view_top_$: 54, window_screen_$: 30, window_rows_$: Array.from({length: 120}, (_, index$) => index$ + 55),
             window_start_value_$: 54, load_state_$: "ready", acquisition_visible_$: () => true,
             update_$() {}, update_search_additions_$() {},
@@ -271,6 +272,58 @@ async function check$() {
         groupRegistration$.dispose_$()
         restored$.cancel_window_timer_$()
     }
+    const grouped$ = new sys_ui_f_dynamic_view()
+    const branch$ = {mode$: 2, levels$: [[1]]}
+    Object.assign(grouped$, {acquisition_allowed_$: () => true, current_key_$: () => "old-leaf",
+        load_$: async (key$, seek$) => seek$?.key$ ?? key$, branch_execution_$: () => branch$, window_view_top_$: 54,
+        branch_structure_signature_$: JSON.stringify([branch$, 0]), last_detail_key_$: "old-leaf"})
+    assert.equal(await grouped$.refresh_$(), "old-leaf", "Ordinary lists preserve the selected item")
+    grouped$.start_grouping_at_root_$ = true
+    assert.equal(await grouped$.refresh_$(), undefined, "Grouping a flat list does not expand an old item even on the second switch")
+    assert.equal(grouped$.last_detail_key_$, undefined)
+    assert.equal(grouped$.window_scroll_target_$, 0)
+    assert.equal(await grouped$.refresh_$({kind$: "seek", key$: "explicit"}), "explicit", "Explicit seeks remain on the ordinary load path")
+    grouped$.branch_tree_$ = {}
+    grouped$.qualifying_query_signature_$ = () => "changed"
+    assert.equal(await grouped$.refresh_$(), "old-leaf", "Changing a filter keeps the key for an existing grouping")
+    const empty$ = new sys_ui_f_dynamic_view()
+    Object.assign(empty$, {load_state_$: "loading", source_$: {}, has_active_search_$: () => false})
+    assert.equal(empty$.list_empty_$, false)
+    empty$.load_state_$ = "ready"
+    assert.equal(empty$.list_empty_$, true)
+    assert.equal(empty$.search_empty_$, false)
+    {
+        const store$ = context$.STORE_PATH = Symbol()
+        const locked$ = context$.listSettingLocked$
+        context$.listSettingLocked$ = mode$ => mode$ === "locked"
+        const leaf$ = {use$: true}
+        const group$ = {use$: false}
+        const branch$ = {[store$]: {filter_item_group$: group$}, children: [
+            {[store$]: {filter_item$: leaf$}},
+        ]}
+        const filter$ = {items$: [{[store$]: {filter_item_group$: {use$: true}}, children: [branch$]}]}
+        empty$.data_path$ = {settings$: {firstRow: {filter$}}}
+        assert.equal(empty$.search_empty_$, false, "A disabled ancestor hides its conditions")
+        group$.use$ = true
+        assert.equal(empty$.search_empty_$, true, "An active nested condition filters the list")
+        group$.view_mode$ = "locked"
+        assert.equal(empty$.search_empty_$, false, "A locked ancestor hides its conditions")
+        group$.view_mode$ = undefined
+        leaf$.view_mode$ = "locked"
+        assert.equal(empty$.search_empty_$, false, "A locked leaf is not a user filter")
+        leaf$.view_mode$ = undefined
+        filter$.view_mode$ = "locked"
+        assert.equal(empty$.search_empty_$, false, "A locked root hides the entire filter")
+        filter$.view_mode$ = undefined
+        branch$.children = []
+        assert.equal(empty$.search_empty_$, false, "An empty group does not filter the list")
+        context$.listSettingLocked$ = locked$
+    }
+    empty$.has_active_search_$ = () => true
+    assert.equal(empty$.search_empty_$, true)
+    empty$.source_$.firstRow = {}
+    assert.equal(empty$.list_empty_$, false)
+    assert.equal(empty$.search_empty_$, false)
     const fixedFilter$ = {items$: [{direction$: "receipt"}]}, fixedOrder$ = {items$: [{date$: "ascending"}]}
     const settings$ = {filter$: fixedFilter$, order$: fixedOrder$}
     viewInstance$.data_path$ = {metadata_$: {}, settings$: {firstRow: settings$}}

@@ -1,12 +1,11 @@
 import {md_form, sys_include_in_interface} from "typeser";
 import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "typeser/types";
 import type {FForm, Sys_ui_event} from "typeser/ui";
-import {app_site, demo_feature_ticket, demo_link_input, demo_practice_settings, demo_sku, demo_subsystems, demo_warehouse, trigger} from "../md";
+import {app_site, demo_feature_ticket, demo_link_input, demo_sku, demo_subsystems, demo_warehouse, trigger} from "../md";
 import type {Ref} from "typeser/ref";
 import {Decoration} from "typeser/ui/decoration";
 import {sys_ui_f_button, sys_ui_form_command} from "src/platform/ui/model/ui-items";
-import {predefinedGuid$} from "src/platform/configurator/guid"
-import {findReferencesForm$, referenceWindow$, openSettingsRecord$} from "src/platform/ui/form/reference-tools";
+import {findReferencesForm$, referenceWindow$} from "src/platform/ui/form/reference-tools";
 import {SystemCapability, TypeCapability} from "src/platform/runtime/live-capabilities";
 import {formCommand$, withObjectCommandErrors$} from "typeser/commands"
 import styles from "../shared-ui/feature-list.module.css"
@@ -32,7 +31,7 @@ export class demo_feat_indexing extends md_form {
 // custom code here:
 function FormJSX(form$: FForm<Form>) {
     const {Form$, createMaterializedItems_$} = form$
-    const {Guide$, Result$, ConflictResult$, EditLockResult$} = createMaterializedItems_$(Decoration)
+    const {Guide$, Result$, SettingsResult$, ConflictResult$, EditLockResult$} = createMaterializedItems_$(Decoration)
     const {Inspect$, Settings$, References$, Marked$, Conflict$, EditLock$} = createMaterializedItems_$(sys_ui_f_button)
     let ticket$: Ref<demo_feature_ticket> | undefined
     const ensureTicket$ = async () => {
@@ -50,6 +49,18 @@ function FormJSX(form$: FForm<Form>) {
         const details$ = reply$.ok ? reply$.data.message$ : reply$.messages$.map(message$ => message$.text$).join("\n")
         Result$.title$ = "configuration_version   " + JSON.stringify(formApplicationContext$(form$)?.init$.configuration_version) + "\n\n" + details$
     }
+    const readSettings$ = () => withObjectCommandErrors$(form$, async () => {
+        SettingsResult$.title$ = "Reading practice settings…"
+        try {
+            const reply$ = await callCustomTrigger$(trigger.feature_contracts$, demo_link_input.adjust_value$({key$: "settings"}))
+            if (form$.lifetime_signal_$.aborted) return
+            SettingsResult$.title$ = reply$.ok ? reply$.data.message$
+                : reply$.messages$.map(message$ => message$.text$).join("\n") || "Practice settings are unavailable for this account."
+        } catch (error$) {
+            if (!form$.lifetime_signal_$.aborted) SettingsResult$.title$ = "Could not read practice settings."
+            throw error$
+        }
+    }, "Read practice settings")
     const compete$ = () => withObjectCommandErrors$(form$, async () => {
         await ensureTicket$()
         if (!ticket$) throw new Error("The practice ticket is unavailable.")
@@ -100,7 +111,7 @@ function FormJSX(form$: FForm<Form>) {
             proves$: "Inspect the physical storage behind an SKU, reproduce a stale-version write conflict and exercise pessimistic LockDataForEdit.",
             steps$: [
                 "Choose **Inspect PostgreSQL** and compare the reference domains, index names and lookup plan.",
-                "Open **Practice settings**. With create and edit access, choose **Test version conflict** and **Test edit lock**.",
+                "Choose **Open practice settings** to compare the work day and planning horizon. With create and edit access, choose **Test version conflict** and **Test edit lock**.",
             ],
             excerpt$: "indexing",
             contract$: "The database checks the saved version on update and tracks per-form edit locks in a_edit_lock with automatic session cleanup.",
@@ -108,7 +119,8 @@ function FormJSX(form$: FForm<Form>) {
         <Guide$ title$="Inspect the physical SKU columns and the query plan chosen by PostgreSQL. The version and edit-lock exercises create a practice ticket at North and verify concurrent writes and exclusive form locks."/>
         <Inspect$ command$={formCommand$("Inspect PostgreSQL", inspect$)}/>
         <Result$ class_name$={styles.output}/>
-        <Settings$ command$={formCommand$("Open practice settings", () => openSettingsRecord$(form$, demo_practice_settings, predefinedGuid$(1, demo_practice_settings.code$)))}/>
+        <Settings$ command$={formCommand$("Open practice settings", readSettings$)}/>
+        <SettingsResult$ class_name$={styles.output}/>
         <Conflict$ command$={sys_ui_form_command.adjust_value$({title$: "Test version conflict", required_capability$: {type$: demo_feature_ticket.code$, mask$: TypeCapability.create | TypeCapability.edit}, action$: compete$})}/>
         <ConflictResult$ class_name$={styles.output}/>
         <EditLock$ command$={sys_ui_form_command.adjust_value$({title$: "Test edit lock", required_capability$: {type$: demo_feature_ticket.code$, mask$: TypeCapability.create | TypeCapability.edit}, action$: testEditLock$})}/>

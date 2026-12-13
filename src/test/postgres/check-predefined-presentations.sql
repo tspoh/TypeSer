@@ -31,7 +31,7 @@ BEGIN
     -- Simulate a previously published table-backed definition at the same stable form field ID.
     UPDATE md_dynamic_view SET custom_query$ = false, query_text$ = '-- former definition'
      WHERE ref$ = '00000000-0000-0000-0000-000109cbffec';
-    UPDATE demo_stock_kind SET description$ = 'Old enum caption' WHERE predefined_name$ = 'receipt$';
+    UPDATE demo_payment_kind SET description$ = 'Old enum caption' WHERE predefined_name$ = 'customer_payment$';
     SELECT ord::int - 1, node->'predefined_values'->0 INTO STRICT warehouse_index, seed
       FROM jsonb_array_elements(payload->'types') WITH ORDINALITY rows(node, ord)
      WHERE node->>'new_name' = 'demo_warehouse' AND node->>'t_typ' = 't';
@@ -46,7 +46,7 @@ BEGIN
     ASSERT EXISTS (SELECT FROM demo_sku_property WHERE predefined_name$ = 'shelf_life$' AND description$ = 'Shelf life in storage' AND version$ = 12);
     ASSERT EXISTS (SELECT FROM md_dynamic_view WHERE ref$ = '00000000-0000-0000-0000-000109cbffec'
         AND custom_query$ AND query_text$ LIKE '%FROM demo_sku s%' AND main_table$ = right((SELECT id FROM a_type_map WHERE type_name = 'demo_sku' AND t_typ = 't'), 4));
-    ASSERT EXISTS (SELECT FROM demo_stock_kind WHERE predefined_name$ = 'receipt$' AND description$ = 'Goods receipt');
+    ASSERT EXISTS (SELECT FROM demo_payment_kind WHERE predefined_name$ = 'customer_payment$' AND description$ = 'Customer payment');
 
     -- The exact request made by a cold field must return only the allowed projection.
     CREATE POLICY enum_test_read ON demo_warehouse FOR SELECT TO r1_runtime USING (true);

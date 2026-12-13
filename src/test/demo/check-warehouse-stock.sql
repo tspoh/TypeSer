@@ -30,17 +30,16 @@ DECLARE
     carton uuid;
     tea uuid;
     oats uuid;
-    audit_kind uuid;
-    receipt_kind uuid;
-    expense_kind uuid;
-    transfer_kind uuid;
     baseline numeric;
     other_baseline numeric;
-    receipt demo_stock_document;
-    transfer_doc demo_stock_document;
-    audit_doc demo_stock_document;
-    expense demo_stock_document;
-    line demo_stock_line;
+    receipt demo_purchase_receipt;
+    pr_line demo_purchase_receipt_line;
+    transfer_doc demo_stock_transfer;
+    tr_line demo_stock_transfer_line;
+    audit_doc demo_warehouse_audit;
+    au_line demo_warehouse_audit_line;
+    expense demo_sales_invoice;
+    si_line demo_sales_invoice_line;
     first_code text;
     administrator uuid;
     clerk uuid := a_uuid_v7('0001');
@@ -69,16 +68,13 @@ BEGIN
     SELECT ref$ INTO STRICT carton FROM demo_sku WHERE predefined_name$ = 'carton$';
     SELECT ref$ INTO STRICT tea FROM demo_sku WHERE predefined_name$ = 'tea$';
     SELECT ref$ INTO STRICT oats FROM demo_sku WHERE predefined_name$ = 'oats$';
-    SELECT ref$ INTO STRICT receipt_kind FROM demo_stock_kind WHERE predefined_name$ = 'receipt$';
-    SELECT ref$ INTO STRICT expense_kind FROM demo_stock_kind WHERE predefined_name$ = 'expense$';
-    SELECT ref$ INTO STRICT transfer_kind FROM demo_stock_kind WHERE predefined_name$ = 'transfer$';
-    SELECT ref$ INTO STRICT audit_kind FROM demo_stock_kind WHERE predefined_name$ = 'audit$';
     baseline := pg_temp.stock_at(ctx, north, carton);
     other_baseline := pg_temp.stock_at(ctx, south, carton);
 
-    line.sku$ := carton; line.quantity$ := 10.125; line.plan$ := 0; line.actual$ := 0;
-    receipt.kind$ := receipt_kind; receipt.date$ := timestamp '2040-01-01 09:00'; receipt.warehouse$ := north;
-    receipt.posted$ := false; receipt.is_deleted$ := false; receipt.lines$ := ARRAY[line];
+    pr_line := NULL; pr_line.sku$ := carton; pr_line.quantity$ := 10.125; pr_line.price$ := 2; pr_line.amount$ := 20.25;
+    receipt := NULL; receipt.date$ := timestamp '2040-01-01 09:00'; receipt.warehouse$ := north;
+    receipt.supplier$ := (SELECT ref$ FROM demo_counterparty WHERE predefined_name$ = 'meadow_foods$');
+    receipt.posted$ := false; receipt.is_deleted$ := false; receipt.lines$ := ARRAY[pr_line];
     CALL a_call_save_obj(ctx, result, receipt);
     IF result.failed OR receipt.code$ !~ '^NTH[0-9]{6}$' OR EXISTS (SELECT FROM demo_sku_stock WHERE recorder$ = receipt.ref$)
         THEN RAISE EXCEPTION 'Draft receipt and prefix: %', result.msg; END IF;
@@ -86,14 +82,15 @@ BEGIN
     receipt.posted$ := true;
     CALL a_call_save_obj(ctx, result, receipt);
     IF result.failed OR pg_temp.stock_at(ctx, north, carton) <> baseline + 10.125 THEN RAISE EXCEPTION 'Receipt: %', result.msg; END IF;
-    line.quantity$ := 12.125; receipt.lines$ := ARRAY[line];
+    pr_line.quantity$ := 12.125; pr_line.amount$ := 24.25; receipt.lines$ := ARRAY[pr_line];
     CALL a_call_save_obj(ctx, result, receipt);
     IF result.failed OR receipt.code$ <> first_code OR pg_temp.stock_at(ctx, north, carton) <> baseline + 12.125
         OR (SELECT count(*) FROM demo_sku_stock WHERE recorder$ = receipt.ref$) <> 1 THEN RAISE EXCEPTION 'Repost must replace movements'; END IF;
 
-    transfer_doc := receipt; transfer_doc.ref$ := NULL; transfer_doc.code$ := NULL; transfer_doc.version$ := 0;
-    transfer_doc.kind$ := transfer_kind; transfer_doc.date$ := receipt.date$ + interval '1 hour'; transfer_doc.destination$ := south;
-    line.quantity$ := 3.125; transfer_doc.lines$ := ARRAY[line];
+    transfer_doc := NULL; transfer_doc.date$ := receipt.date$ + interval '1 hour';
+    transfer_doc.warehouse$ := north; transfer_doc.destination$ := south;
+    transfer_doc.posted$ := true; transfer_doc.is_deleted$ := false;
+    tr_line := NULL; tr_line.sku$ := carton; tr_line.quantity$ := 3.125; transfer_doc.lines$ := ARRAY[tr_line];
     CALL a_call_save_obj(ctx, result, transfer_doc);
     IF result.failed OR transfer_doc.code$ !~ '^TBW[0-9]{6}$' OR pg_temp.stock_at(ctx, north, carton) <> baseline + 9
         OR pg_temp.stock_at(ctx, south, carton) <> other_baseline + 3.125 THEN RAISE EXCEPTION 'Two-sided transfer: %', result.msg; END IF;
@@ -106,15 +103,22 @@ BEGIN
     IF result.failed OR pg_temp.stock_at(ctx, south, carton) <> other_baseline OR pg_temp.stock_at(ctx, north, carton) <> baseline + 12.125
         THEN RAISE EXCEPTION 'Unposting must clear both sides: %', result.msg; END IF;
 
-    expense := receipt; expense.ref$ := NULL; expense.code$ := NULL; expense.version$ := 0; expense.kind$ := expense_kind;
-    expense.date$ := receipt.date$ + interval '2 hours'; line.quantity$ := 13; expense.lines$ := ARRAY[line];
+    expense := NULL; expense.date$ := receipt.date$ + interval '2 hours'; expense.warehouse$ := north;
+    expense.customer$ := (SELECT ref$ FROM demo_counterparty WHERE predefined_name$ = 'northside_bakery$');
+    expense.posted$ := true; expense.is_deleted$ := false;
+    si_line := NULL; si_line.sku$ := carton; si_line.quantity$ := 13; si_line.price$ := 4; si_line.amount$ := 52;
+    expense.lines$ := ARRAY[si_line];
     CALL a_call_save_obj(ctx, result, expense);
-    IF result.failed OR pg_temp.stock_at(ctx, north, carton) <> baseline - 0.875 THEN RAISE EXCEPTION 'Expense and negative stock: %', result.msg; END IF;
-    audit_doc := expense; audit_doc.ref$ := NULL; audit_doc.code$ := NULL; audit_doc.version$ := 0; audit_doc.kind$ := audit_kind;
-    audit_doc.date$ := receipt.date$ + interval '3 hours'; line.plan$ := pg_temp.stock_at(ctx, north, carton);
-    line.actual$ := 4; audit_doc.lines$ := ARRAY[line];
+    IF NOT result.failed OR pg_temp.stock_at(ctx, north, carton) <> baseline + 12.125 THEN RAISE EXCEPTION 'Negative stock must be rejected'; END IF;
+    result.failed := false; result.msg := '{}'; si_line.quantity$ := 5; si_line.amount$ := 20; expense.lines$ := ARRAY[si_line];
+    CALL a_call_save_obj(ctx, result, expense);
+    IF result.failed OR pg_temp.stock_at(ctx, north, carton) <> baseline + 7.125 THEN RAISE EXCEPTION 'Sales invoice within stock: %', result.msg; END IF;
+    audit_doc := NULL; audit_doc.date$ := receipt.date$ + interval '3 hours'; audit_doc.warehouse$ := north;
+    audit_doc.posted$ := true; audit_doc.is_deleted$ := false;
+    au_line := NULL; au_line.sku$ := carton; au_line.plan$ := pg_temp.stock_at(ctx, north, carton);
+    au_line.actual$ := 4; au_line.surplus_price$ := 0; audit_doc.lines$ := ARRAY[au_line];
     CALL a_call_save_obj(ctx, result, audit_doc);
-    IF result.failed OR pg_temp.stock_at(ctx, north, carton) <> 4 OR pg_temp.stock_at(ctx, north, carton, audit_doc.ref$) <> line.plan$
+    IF result.failed OR pg_temp.stock_at(ctx, north, carton) <> 4 OR pg_temp.stock_at(ctx, north, carton, audit_doc.ref$) <> au_line.plan$
         THEN RAISE EXCEPTION 'Audit variance or plan refill: %', result.msg; END IF;
     expense.posted$ := false;
     CALL a_call_save_obj(ctx, result, expense);
@@ -122,7 +126,7 @@ BEGIN
     result.failed := false; result.msg := '{}';
     audit_doc.is_deleted$ := true;
     CALL a_call_save_obj(ctx, result, audit_doc);
-    IF result.failed OR audit_doc.posted$ OR pg_temp.stock_at(ctx, north, carton) <> line.plan$ THEN RAISE EXCEPTION 'Marking audit: %', result.msg; END IF;
+    IF result.failed OR audit_doc.posted$ OR pg_temp.stock_at(ctx, north, carton) <> au_line.plan$ THEN RAISE EXCEPTION 'Marking audit: %', result.msg; END IF;
 
     INSERT INTO a_auth_user(id, email, name_from_vendor, version) VALUES (clerk, 'stock-clerk@example.test', 'Warehouse clerk', 0);
     grant_row.description$ := 'stock-clerk@example.test'; grant_row.catalogs$ := true; grant_row.documents$ := false;

@@ -7,16 +7,21 @@ async function checkReferenceInput() {
     const parser = require('@babel/parser');
     const {transformWithOxc} = require('vite');
     const path = require('node:path');
+    const {errorMessage$, listen$, stopEvent$} = await import('../../../platform/core/utils.ts');
+    const {effectiveFormScalePercent$} = await import('../../../platform/ui/form/form-width-units.ts');
     const source = fs.readFileSync(path.resolve(__dirname, '../../../platform/ui/field/field-input/FieldInputJSX.tsx'), 'utf8');
     const parsed = parser.parse(source, {sourceType: 'module', plugins: ['typescript', 'jsx']});
     const component = parsed.program.body.find(node => node.type === 'ExportNamedDeclaration' && node.declaration?.id?.name === 'FieldInputJSX')?.declaration;
     assert.ok(component?.body, 'Production field component must exist');
-    const names = ['editableReferenceCurrent$', 'createChoiceAllowed$', 'referenceDialog$', 'commitSelectedValue$', 'commitChoice$', 'clearEditText$', 'closeDropList$', 'cancelChoice$', 'inputKeyDown$', 'inputBlur$', 'dropList$', 'scrollActiveIntoView$', 'syncActiveScroll$', 'readViewport$'];
+    const names = ['editableReferenceCurrent$', 'createChoiceAllowed$', 'referenceDialog$', 'commitSelectedValue$', 'commitChoice$', 'showChoiceValidation$', 'clearEditText$', 'closeDropList$', 'cancelChoice$', 'inputKeyDown$', 'inputBlur$', 'dropList$', 'scrollActiveIntoView$', 'syncActiveScroll$', 'readViewport$'];
     const functions = names.map(name => {
         const declaration = component.body.body.find(node => node.type === 'FunctionDeclaration' && node.id?.name === name);
         assert.ok(declaration, `Production handler ${name} must exist`);
         return source.slice(declaration.start, declaration.end);
     }).join('\n');
+    const draftHandler = component.body.body.find(node => node.type === 'ExpressionStatement' &&
+        node.expression.left?.object?.name === 'runtimeItem$' && node.expression.left.property.name === 'choice_draft_$');
+    assert.ok(draftHandler, 'Production close-draft handler must exist');
     const panelEffect = component.body.body.find(node => node.type === 'ExpressionStatement' && node.expression.callee?.name === 'useLayoutEffect' &&
         node.expression.arguments[1]?.elements?.some(element => element?.name === 'mobilePanelOpen$'))?.expression.arguments[0];
     assert.ok(panelEffect, 'Production modal lifecycle must exist');
@@ -30,27 +35,33 @@ async function checkReferenceInput() {
     assert.ok(scrollEffect && scrollEffect.start > panelEffect.start, 'Reveal must run after native dialog showModal layout effect');
     const scrollLayout = `function commitScrollLayout$() { return (${source.slice(scrollEffect.start, scrollEffect.end)})(); }`;
     const shortcuts = fs.readFileSync(path.resolve(__dirname, '../../../platform/ui/common/shortcut.ts'), 'utf8').replace(/^export /gm, '');
-    const executable = (await transformWithOxc(shortcuts + '\n' + functions + '\n' + setup + '\n' + acquisition + '\n' + scrollLayout, 'handlers.tsx', {jsx: {runtime: 'classic'}})).code;
+    const executable = (await transformWithOxc(shortcuts + '\n' + functions + '\n' + source.slice(draftHandler.start, draftHandler.end) + '\n' + setup + '\n' + acquisition + '\n' + scrollLayout, 'handlers.tsx', {jsx: {runtime: 'classic'}})).code;
     function host(overrides = {}) {
         const state = {state_edit_text$: 'mouse', state_drop_list_open$: 1, state_drop_list_mode$: 'value', state_drop_list_id$: 'choices', state_drop_list_active_index$: 0};
         const previous = {ref_guid_$: 'previous'};
         const next = {ref_guid_$: 'next'};
         const calls = {changes: 0, focused: 0, selected: 0, prevented: 0, timers: [], departures: []};
-        const anchor = {getBoundingClientRect: () => ({left: 370, right: 450, top: 460, bottom: 500, width: 80}), focus: () => calls.focused++};
+        const anchor = {isConnected: true, getBoundingClientRect: () => ({left: 370, right: 450, top: 460, bottom: 500, width: 80}), focus: () => calls.focused++};
         const context = {
+            errorMessage$, listen$, stopEvent$,
+            effectiveFormScalePercent$, formScale$: undefined,
+            overlayThemeClass$: undefined, mergeThemeClassNames$: (...names) => names.filter(Boolean).join(' '),
+            pendingEdit$: {current: undefined}, mask$: '',
+            enumChoice$: false, sys_event_log_entry: class {}, referenceDialogPending$: {current: false},
             cell$: undefined, referenceDialogRevision$: {current: 0}, referenceField$: false, listChoiceButton$: overrides.referenceField$ === true, choiceFooterRef$: {current: null}, selectShortcut$: {key$: "F4"}, openShortcut$: {key$: "F4", shift$: true}, offerIncompleteChoice$: () => false,
-            runtimeProps$: state, item$: {data_path$: previous}, readOnly$: false, inputProcessing$: false, Error,
+            caption$: 'Service', dataPathValue$: previous, selectionRequired$: true, disabled$: false,
+            runtimeProps$: state, item$: {data_path$: previous}, password$: false, readOnly$: false, inputProcessing$: false, Error,
             choiceSnapshotCurrent$: () => true,
             notifyChange$: () => calls.changes++, rerenderItem$: () => {}, focusInput$: () => calls.focused++,
             suggestions$: {current: {}}, pointerGesture$: {current: undefined}, popupRef$: {current: null}, optionRefs$: {current: new Map()}, activeScrollRef$: {current: undefined},
             scalarMounted$: {current: true},
-            runtimeItem$: {elementRef$: {current: anchor}, coverRef$: {current: anchor}, form$: {
+            runtimeItem$: {elementRef$: {current: anchor}, coverRef$: {current: anchor}, form$: {layout_states_$: {},
                 lifetime_signal_$: new AbortController().signal,
                 field_enter_$() {}, track_input_departure_$: (_item, pending) => calls.departures.push(pending),
             }},
             flushSync: callback => callback(), requestAnimationFrame: callback => { callback(); return 1; },
             setTimeout: callback => { calls.timers.push(callback); return 1; }, clearTimeout: () => {},
-            visible$: true, dropListOpen$: true, serverChoice$: true, choiceType$: {}, suggestionText$: 'mouse', quickChoice$: false,
+            visible$: true, dropListAvailable$: true, dropListOpen$: true, serverChoice$: true, choiceType$: {}, suggestionText$: 'mouse', quickChoice$: false,
             suggestionAnchor$: undefined, folderScope$: () => ({}), choiceSignature$: 'context', choiceOccurrence$: {}, choiceSnapshot$: {parameters$: [], wire$: {}},
             getReferenceChoices$: async () => ({apply$: () => [next], more$: false}),
             mobileChoiceAvailable$: false, mobilePanelOpen$: false,
@@ -81,6 +92,20 @@ async function checkReferenceInput() {
     }
     let passed = 0;
     async function check(name, run) { await run(); passed++; console.log(`PASS ${name}`); }
+    await check('item hints stay out of folder-only choices', () => {
+        const folders$ = {};
+        const h = host({referenceField$: true, notFound$: true, visibleRows$: [], startChoice$: () => {},
+            choiceType$: {choice_empty_hint_$: 'Try a SKU'}, ui_enum_folders_and_items: {folders$},
+            choiceLifetime$: new AbortController().signal, unionType$: undefined,
+            TypeCapability: {create: 2}, typeAllows$: (_, request) => !request.mask$});
+        h.context.runtimeItem$.form$.item_read_only_$ = () => false;
+        h.context.dataPathValue$ = h.previous;
+        const hints = () => nodes(h.context.dropList$()).filter(node => node.props.children.includes('Try a SKU'));
+        assert.equal(hints().length, 1);
+        h.context.folderScope$ = () => ({choice_folders_and_items$: folders$});
+        assert.equal(hints().length, 0);
+        assert.ok(nodes(h.context.dropList$()).some(node => node.props.children.includes('"mouse" is not found.')));
+    });
     await check('predictive keyboard composition searches without Go and never commits', async () => {
         const h = host();
         h.context.suggestions$.current.composing$ = true;
@@ -312,6 +337,121 @@ async function checkReferenceInput() {
         await h.calls.timers[0]();
         assert.equal(h.context.item$.data_path$, h.next);
     });
+    await check('closing the owner suspends a pending blur without committing a choice', () => {
+        const h = host({referenceField$: true, commitDraft$: () => assert.fail('Unexpected commit')})
+        const item = h.context.runtimeItem$
+        h.context.document.activeElement = {}
+        h.context.inputBlur$({currentTarget: item.elementRef$.current})
+        const draft = item.choice_draft_$()
+        assert.equal(draft.caption$, 'Service')
+        draft.suspend_$()
+        h.calls.timers[0]()
+        h.context.inputBlur$({currentTarget: item.elementRef$.current})
+        assert.equal(h.calls.timers.length, 1)
+        assert.equal(h.state.state_drop_list_open$, undefined)
+        assert.equal(h.calls.focused, 0)
+        assert.equal(h.context.item$.data_path$, h.previous)
+        assert.equal(h.state.state_edit_text$, 'mouse')
+        draft.resume_$()
+        assert.equal(h.calls.focused, 1)
+        const hidden = item.choice_draft_$()
+        assert.ok(hidden.current_$())
+        h.context.item$.data_path$ = h.next
+        assert.equal(hidden.current_$(), false)
+        hidden.resume_$()
+        assert.equal(h.calls.focused, 1)
+    })
+    await check('list and enum drafts use the same discard question as references', () => {
+        for (const flags of [{listChoiceMode$: true}, {enumChoice$: true}]) {
+            const h = host(flags)
+            const draft = h.context.runtimeItem$.choice_draft_$()
+            draft.suspend_$()
+            h.context.showChoiceValidation$()
+            assert.equal(h.state.state_drop_list_open$, undefined)
+            assert.equal(h.state.state_validation_error$, undefined)
+            draft.resume_$()
+            assert.equal(h.state.state_edit_text$, 'mouse')
+            assert.equal(h.calls.focused, 1)
+            assert.equal(h.calls.changes, 0)
+        }
+        assert.equal(host().context.runtimeItem$.choice_draft_$(), undefined)
+    })
+    await check('a row draft belongs only to its active form, session, editor, column and attached row', () => {
+        const rowSource = fs.readFileSync(path.resolve(__dirname, '../../../platform/ui/tree/table-row-edit.tsx'), 'utf8')
+        const predicate = rowSource.match(/current_\$: (editor\$ => [\s\S]*?),\s*key_\$:/)?.[1]
+        assert.ok(predicate, 'Inline editor must check ownership')
+        const cell$ = {}, column$ = {}, row$ = {id: 8}
+        const h = host({referenceField$: true, cell$})
+        const item$ = h.context.runtimeItem$
+        const session$ = {control$: cell$, row$, field$: {item$: column$}}
+        const edit$ = {session$}
+        const t$ = {form$: item$.form$, item$: {current_item$: column$}, currentRow$: row$,
+            data_path$: {getById: id => id === row$.id ? row$ : undefined}}
+        cell$.current_$ = vm.runInNewContext(predicate, {item$, column$, row$, cell$, session$, edit$, t$})
+        const draft = item$.choice_draft_$()
+        assert.ok(draft.current_$())
+        assert.equal(cell$.current_$({...item$}), false)
+        for (const [part, key, replacement] of [[t$, 'form$', {}], [edit$, 'session$', {...session$}],
+            [session$, 'control$', {}], [session$, 'row$', {...row$}], [session$.field$, 'item$', {}],
+            [t$.item$, 'current_item$', {}], [t$, 'currentRow$', {...row$}], [t$.data_path$, 'getById', () => ({...row$})]]) {
+            const old = part[key]
+            part[key] = replacement
+            assert.equal(draft.current_$(), false, key)
+            assert.equal(item$.choice_draft_$(), undefined, key)
+            draft.resume_$()
+            h.context.showChoiceValidation$()
+            assert.equal(h.state.state_validation_error$, undefined)
+            assert.equal(h.calls.focused, 0)
+            part[key] = old
+        }
+        assert.ok(draft.current_$())
+    })
+    await check('a delayed SKU result cannot apply after close or row replacement', async () => {
+        for (const close of [true, false]) {
+            let current = true, resolve, applied = 0
+            const h = host({referenceField$: true, cell$: {current_$: () => current},
+                getReferenceChoices$: () => new Promise(done => { resolve = done })})
+            const cleanup = h.context.setupSuggestions$()
+            h.calls.timers[0]()
+            await new Promise(done => setImmediate(done))
+            const draft = h.context.runtimeItem$.choice_draft_$()
+            if (close) draft.suspend_$()
+            else current = false
+            resolve({apply$: () => { applied++; return [h.next] }, more$: false})
+            await new Promise(done => setImmediate(done))
+            assert.equal(applied, 0)
+            assert.equal(h.context.item$.data_path$, h.previous)
+            assert.equal(h.state.state_edit_text$, 'mouse')
+            if (close) assert.equal(h.state.state_drop_list_open$, undefined)
+            cleanup()
+        }
+    })
+    await check('draft handling excludes stale rows, custom validation, composition, pending edits and read-only fields', () => {
+        for (const overrides of [{cell$: {current_$: () => false}}, {readOnly$: true}, {selectionRequired$: false},
+            {suggestions$: {current: {composing$: true}}}, {pendingEdit$: {current: Symbol()}},
+            {itemStore$: {on_text_edit_end$: () => false}}, {referenceDialogPending$: {current: true}}]) {
+            assert.equal(host({referenceField$: true, ...overrides}).context.runtimeItem$.choice_draft_$(), undefined)
+        }
+        const h = host({referenceField$: true})
+        for (const key of ['state_choice_processing$', 'state_text_edit_end_processing$', 'state_choice_panel$']) {
+            h.state[key] = 1
+            assert.equal(h.context.runtimeItem$.choice_draft_$(), undefined)
+            delete h.state[key]
+        }
+        h.state.state_edit_text$ = ''
+        assert.equal(h.context.runtimeItem$.choice_draft_$(), undefined)
+    })
+    await check('Undo input restores the existing reference without changing the model', () => {
+        const h = host({referenceField$: true, validationOpen$: true})
+        const undo = nodes(h.context.dropList$()).find(node => node.props.children.includes('Undo input'))
+        assert.ok(undo)
+        undo.props.onClick()
+        assert.equal(h.context.item$.data_path$, h.previous)
+        assert.equal(h.state.state_edit_text$, undefined)
+        assert.equal(h.state.state_drop_list_open$, undefined)
+        assert.equal(h.calls.changes, 0)
+        assert.equal(h.calls.focused, 1)
+    })
     await check('Cancel discards only draft, retaining committed reference', () => {
         const h = host();
         h.state.state_choice_panel$ = 1;

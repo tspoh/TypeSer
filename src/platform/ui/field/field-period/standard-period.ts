@@ -168,9 +168,9 @@ function periodAtId$(id$: number, anchor_date$: Date | null = null) {
     return sys_standard_period.adjust_value$({variant$, anchor_date$})
 }
 
-export function formatStandardPeriod$(period$: Period$, now$ = new Date()): string {
+export function formatStandardPeriod$(period$: Period$, now$ = new Date(), emptyLabel$ = "Empty period"): string {
     const {start_date$: start$, end_date$: end$} = resolveStandardPeriod$(period$, now$)
-    if (!start$ && !end$) return "Empty period"
+    if (!start$ && !end$) return emptyLabel$
     if (start$ && end$) {
         const year$ = start$.getUTCFullYear(), month$ = start$.getUTCMonth()
         for (const unit$ of ["year", "half_year", "quarter", "month"] as const) {

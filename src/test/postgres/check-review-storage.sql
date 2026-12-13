@@ -160,7 +160,7 @@ BEGIN
     SELECT r.quantity$ INTO STRICT planned FROM unnest(data.rows$) r WHERE r.sku$=item;
     ASSERT planned=quantity-(SELECT sum(CASE WHEN is_debit$ THEN quantity$ ELSE -quantity$ END) FROM demo_sku_stock
         WHERE active$ AND period$=first_date AND sku$=item AND warehouse$=request.warehouse$ AND recorder$=request.audit$);
-    SELECT ARRAY[d.ref$] INTO STRICT print_request.documents$ FROM demo_stock_document d WHERE cardinality(d.lines$)>0 LIMIT 1;
+    SELECT ARRAY[d.ref$::demo_warehouse_document_ref] INTO STRICT print_request.documents$ FROM demo_purchase_receipt d WHERE cardinality(d.lines$)>0 LIMIT 1;
     CALL event_demo_stock_print(actor,print_request,res,printed);
     ASSERT NOT res.failed AND cardinality(printed.documents$)=1;
     CREATE POLICY rev_visible_print_units ON demo_uom AS RESTRICTIVE FOR SELECT TO r1_runtime USING (description$='No fixture unit');
@@ -250,7 +250,7 @@ BEGIN
     reply:=NULL;
     CALL a_call_print_template(ctx,res,jsonb_build_object('action','read','code',template_code),reply);
     ASSERT res.failed AND reply IS NULL,'An ownerless template requires an explicit site policy';
-    UPDATE a_print_template_site SET owner_code=(SELECT ('x'||right(id,4))::bit(16)::int FROM a_type_map WHERE type_name='demo_stock_kind')
+    UPDATE a_print_template_site SET owner_code=(SELECT ('x'||right(id,4))::bit(16)::int FROM a_type_map WHERE type_name='demo_payment_kind')
         WHERE site=ctx.site AND code=template_code;
     res.failed:=false;
     CALL a_call_print_template(ctx,res,jsonb_build_object('action','read','code',template_code),reply);

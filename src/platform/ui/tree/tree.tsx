@@ -2993,9 +2993,10 @@ function TreeRenderer<DataPath$>({item$, props$}: {
             </table>
           </div>
           {tableH.searchRows$?.rows$.length === 0 && <span className={styles.statusOverlay} role="status">No results</span>}
-          {statusAddition$ && statusAddition$.visible$ !== false &&
-            (item$.search_controller_$?.search_loading_$ || item$.search_controller_$?.search_empty_$) &&
-            <span className={styles.statusOverlay} role="status">{item$.search_controller_$?.search_loading_$ ? "Loading data..." : "No results"}</span>}
+          {statusAddition$?.visible$ !== false && item$.search_controller_$ &&
+            (statusAddition$ && item$.search_controller_$.search_loading_$ || item$.search_controller_$.list_empty_$ || item$.search_controller_$.search_empty_$) &&
+            <span className={styles.statusOverlay} role="status">{item$.search_controller_$.search_loading_$ ? "Loading data..."
+                : item$.search_controller_$.search_empty_$ ? "No results" : "No records to show"}</span>}
         </div>
         {item$.show_pager$ !== false && (item$.window_controller_$ || !viewport$.atStart$ || !viewport$.atEnd$) && <div className={styles.pager} role="group" aria-label="Page navigation">
             {([["first", "First page", "⤒"], ["up", "Page up", "▲"], ["down", "Page down", "▼"], ["last", "Last page", "⤓"]] as const)

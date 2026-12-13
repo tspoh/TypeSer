@@ -116,15 +116,15 @@ async function checkRecorderTriggers(commitWhileBlocked) {
 try {
     await Promise.all(connections.map(c => c.sql(setup)));
     for (let i=0; i<3; i++) {
-        const id = await observer.sql("SELECT a_uuid_v7(right(id,4)) FROM a_type_map WHERE type_name='demo_stock_document' AND t_typ='t';");
+        const id = await observer.sql("SELECT a_uuid_v7(right(id,4)) FROM a_type_map WHERE type_name='demo_purchase_receipt' AND t_typ='t';");
         assert.match(id, /^[a-f0-9-]{36}$/);
         recorders.push(id);
     }
     const [a,b,c] = recorders;
-    await observer.sql(`INSERT INTO demo_stock_document
+    await observer.sql(`INSERT INTO demo_purchase_receipt
         SELECT (jsonb_populate_record(d.row, jsonb_build_object('ref$', t.id, 'code$', 'RCONC-' || t.ord,
             'predefined_name$', NULL, 'posted$', false, 'is_deleted$', false, 'version$', 0))).*
-        FROM (SELECT d AS row FROM demo_stock_document d LIMIT 1) d
+        FROM (SELECT d AS row FROM demo_purchase_receipt d LIMIT 1) d
         CROSS JOIN unnest(ARRAY[${recorders.map(id=>`'${id}'`).join(',')}]::uuid[]) WITH ORDINALITY AS t(id, ord);`);
     const firstPid = Number(await first.sql('SELECT pg_backend_pid();'));
     const secondPid = Number(await second.sql('SELECT pg_backend_pid();'));
@@ -163,7 +163,7 @@ try {
     try {
         for (const id of recorders) await observer.sql(`CALL pg_temp.post_pair('${id}','north$',false,NULL);`);
         if (recorders.length) {
-            await observer.sql(`DELETE FROM demo_stock_document WHERE "ref$" IN (${recorders.map(id=>`'${id}'`).join(',')});`);
+            await observer.sql(`DELETE FROM demo_purchase_receipt WHERE "ref$" IN (${recorders.map(id=>`'${id}'`).join(',')});`);
         }
     } finally { observer.close(); }
 }

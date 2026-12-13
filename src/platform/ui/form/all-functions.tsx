@@ -92,12 +92,19 @@ export class sys_ui_all_functions extends md_form {
             const services$ = [
                 {form$: standard$.sys_ui_find_references, system$: SystemCapability.findReferences},
                 {form$: standard$.sys_ui_delete_marked_objects, system$: SystemCapability.deleteMarked},
+                {form$: standard$.sys_ui_recalculate_totals, system$: SystemCapability.recalculateTotals},
             ].filter(service$ => service$.form$ && typeAllows$(form$,service$) &&
+                (service$.system$ !== SystemCapability.recalculateTotals || standard$.sys_ui_recalculate_totals.available_$(manager$)) &&
                 (service$.system$ !== SystemCapability.deleteMarked || manager$.capabilities$ || init$.reference_admin === true))
             if (services$.length) {
                 const group$ = form$.entries$.addLast({caption$: "Standard", search_text$: "Standard"})
                 for (const service$ of services$) group$.children.addLast({caption$: service$.form$.description$, search_text$: service$.form$.description$,
-                    launch$: async () => {if (permitted$() && typeAllows$(form$,service$)) return service$.form$.open_$(referenceWindow$(form$))}})
+                    launch$: async () => {
+                        if (!permitted$() || !typeAllows$(form$,service$)) return
+                        if (service$.system$ === SystemCapability.recalculateTotals)
+                            return standard$.sys_ui_recalculate_totals.openFor_$(form$,manager$)
+                        return service$.form$.open_$(referenceWindow$(form$))
+                    }})
             }
         }
         fill$()

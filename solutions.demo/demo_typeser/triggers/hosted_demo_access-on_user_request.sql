@@ -17,6 +17,7 @@ BEGIN
         OR (ctx.proc = 'web_socket' AND ctx.dispatch_target IN ('web_socket.open', 'web_socket.poll'))
         OR (ctx.proc = 'custom_trigger' AND ctx.dispatch_target IN (
             'event_feature_contracts', 'event_demo_feat_work_summary', 'event_demo_stock_balance', 'event_demo_warehouse_overview', 'event_demo_stock_print', 'event_demo_stock_pack_status',
+            'event_demo_stock_document_valuation', 'event_demo_counterparty_balance', 'event_demo_profit_loss_report', 'event_demo_walkthrough_links',
             'event_mcp' -- The MCP adapter checks the individual tool after decoding the request.
         )) THEN
         RETURN;

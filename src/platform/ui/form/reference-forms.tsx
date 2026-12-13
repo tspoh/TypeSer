@@ -6,8 +6,11 @@ import {SystemCapability, typeAllows$} from "src/platform/runtime/live-capabilit
 import {lazy, Suspense, type ComponentProps} from "react"
 import type {DeletionToolbar} from "./reference-panels"
 
-const FindPanel = lazy(async () => ({default: (await import("./reference-panels")).FindReferencesPanel}))
-const DeletePanel = lazy(async () => ({default: (await import("./reference-panels")).DeletionPanel}))
+export function loadReferencePanels$() {
+    return import("./reference-panels")
+}
+const FindPanel = lazy(async () => ({default: (await loadReferencePanels$()).FindReferencesPanel}))
+const DeletePanel = lazy(async () => ({default: (await loadReferencePanels$()).DeletionPanel}))
 
 function FindReferencesPanel(props: ComponentProps<typeof FindPanel>) {
     return <Suspense fallback={<p role="status">Loading references…</p>}><FindPanel {...props}/></Suspense>

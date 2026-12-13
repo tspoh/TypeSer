@@ -46,10 +46,10 @@ function FormJSX(form$: FForm<Form>) {
     form$.on_dispose_$(() => google$.dispose_$())
     Grid$.source_$ = source$
     Grid$.provider_$ = async () => gridProvider$()
-    Grid$.dependencies_$ = [Selected$]
+    Grid$.selection_path_$ = path_$.selection$
     Google$.source_$ = source$
     Google$.provider_$ = () => google$.provider_$()
-    Google$.dependencies_$ = [Selected$]
+    Google$.selection_path_$ = path_$.selection$
     Google$.visible$ = false
     const enable$ = () => {
         if (!form$.browser_key$.trim()) { Feedback$.title$ = "Enter the restricted browser key first."; return }

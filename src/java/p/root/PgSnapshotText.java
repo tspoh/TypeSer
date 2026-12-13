@@ -86,7 +86,7 @@ final class PgSnapshotText {
                 "src/platform/configurator/api-settings.ts",
                 "src/platform/configurator/site-policy.ts",
                 "src/platform/core/utils.ts", "src/platform/core/format.ts",
-                "src/platform/query/dynamic-view-settings-context.ts",
+                "src/platform/query/dynamic-view.ts", "src/platform/query/dynamic-view-settings-context.ts",
                 "src/platform/metadata/metadata.ts", "src/platform/metadata/hierarchy.ts", "src/platform/metadata/api-contract.ts",
                 "src/platform/metadata/api-service.ts", "src/platform/metadata/independent-info-register.ts",
                 "src/platform/metadata/recorder-register.ts", "src/platform/runtime/reference-presentation-policy.ts",

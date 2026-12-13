@@ -17,6 +17,29 @@ RETURNS uuid[] LANGUAGE sql STABLE SECURITY DEFINER AS $scope$
     ) SELECT ARRAY(SELECT ref::uuid FROM branch);
 $scope$;
 
+CREATE OR REPLACE FUNCTION demo_granted_finance_warehouse_nodes(subject uuid)
+RETURNS uuid[] LANGUAGE sql STABLE SECURITY DEFINER AS $scope$
+    WITH RECURSIVE grants AS MATERIALIZED (
+        SELECT all_warehouses$, warehouses$ FROM demo_stock_access g
+        WHERE ((NOT g.group$ AND g.account$ = subject) OR (g.group$ AND subject = ANY(g.members$)))
+          AND g.finance$
+    ), branch(ref) AS (
+        SELECT w.ref$ FROM demo_warehouse w WHERE EXISTS (
+            SELECT FROM grants g WHERE g.all_warehouses$ OR w.ref$ = ANY(g.warehouses$))
+        UNION
+        SELECT w.ref$ FROM demo_warehouse w JOIN branch b ON w.parent$ = b.ref
+    ) SELECT ARRAY(SELECT ref::uuid FROM branch);
+$scope$;
+
+CREATE OR REPLACE FUNCTION demo_has_all_finance_for(subject uuid) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER AS $scope$
+    SELECT EXISTS (
+        SELECT FROM demo_stock_access g
+        WHERE g.finance$ AND g.all_warehouses$
+          AND ((NOT g.group$ AND g.account$ = subject) OR (g.group$ AND subject = ANY(g.members$)))
+    );
+$scope$;
+
 CREATE OR REPLACE FUNCTION demo_writable_warehouses() RETURNS uuid[]
 LANGUAGE sql STABLE SECURITY DEFINER AS $scope$
     SELECT ARRAY(SELECT w.ref$::uuid FROM demo_warehouse w
@@ -57,6 +80,127 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER AS $scope$
     SELECT warehouse_ref = ANY(demo_visible_warehouse_nodes());
 $scope$;
 
+-- Financial records on public demo warehouses are readable for the public walkthrough.
+-- Private warehouses require an explicit finance$ grant covering that warehouse.
+CREATE OR REPLACE FUNCTION demo_finance_warehouse_visible_for(warehouse_ref uuid, subject uuid)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER AS $scope$
+    SELECT EXISTS (
+        SELECT FROM demo_warehouse w
+        WHERE w.ref$ = warehouse_ref AND NOT w.is_group$
+          AND (w.public$ OR w.ref$::uuid = ANY(demo_granted_finance_warehouse_nodes(subject)))
+    );
+$scope$;
+
+CREATE OR REPLACE FUNCTION demo_finance_warehouse_visible(warehouse_ref uuid)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER AS $scope$
+    SELECT demo_finance_warehouse_visible_for(warehouse_ref, a_current_user_ref());
+$scope$;
+
+CREATE OR REPLACE FUNCTION demo_visible_finance_warehouses() RETURNS uuid[]
+LANGUAGE sql STABLE SECURITY DEFINER AS $scope$
+    SELECT ARRAY(SELECT w.ref$::uuid FROM demo_warehouse w
+        WHERE NOT w.is_group$ AND (w.public$ OR w.ref$::uuid = ANY((SELECT demo_granted_finance_warehouse_nodes(a_current_user_ref()))::uuid[])));
+$scope$;
+
+CREATE OR REPLACE FUNCTION demo_visible_counterparties() RETURNS uuid[]
+LANGUAGE sql STABLE SECURITY DEFINER AS $scope$
+    SELECT ARRAY(SELECT c.ref$::uuid FROM demo_counterparty c
+        WHERE c.public$
+           OR demo_has_all_finance_for(a_current_user_ref())
+           OR (c.scope_warehouse$ IS NOT NULL
+               AND left(replace(c.scope_warehouse$::text, '-', ''), 28) <> repeat('0', 28)
+               AND c.scope_warehouse$::uuid = ANY((SELECT demo_granted_warehouse_nodes(a_current_user_ref(), NULL))::uuid[])));
+$scope$;
+
+CREATE OR REPLACE FUNCTION demo_visible_finance_counterparties() RETURNS uuid[]
+LANGUAGE sql STABLE SECURITY DEFINER AS $scope$
+    SELECT ARRAY(SELECT c.ref$::uuid FROM demo_counterparty c
+        WHERE c.public$
+           OR demo_has_all_finance_for(a_current_user_ref())
+           OR (c.scope_warehouse$ IS NOT NULL
+               AND left(replace(c.scope_warehouse$::text, '-', ''), 28) <> repeat('0', 28)
+               AND c.scope_warehouse$::uuid = ANY((SELECT demo_granted_finance_warehouse_nodes(a_current_user_ref()))::uuid[])));
+$scope$;
+
+-- Counterparties: public counterparties are readable to everyone; private counterparties follow
+-- their scoped warehouse (or require unrestricted all-warehouse finance access).
+CREATE OR REPLACE FUNCTION demo_counterparty_visible_for(cp_ref uuid, subject uuid)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER AS $scope$
+    SELECT EXISTS (
+        SELECT FROM demo_counterparty c
+        WHERE c.ref$ = cp_ref
+          AND (
+              c.public$
+              OR demo_has_all_finance_for(subject)
+              OR (
+                  c.scope_warehouse$ IS NOT NULL
+                  AND left(replace(c.scope_warehouse$::text, '-', ''), 28) <> repeat('0', 28)
+                  AND c.scope_warehouse$::uuid = ANY(demo_granted_warehouse_nodes(subject, NULL))
+              )
+          )
+    );
+$scope$;
+
+CREATE OR REPLACE FUNCTION demo_counterparty_visible(cp_ref uuid)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER AS $scope$
+    SELECT demo_counterparty_visible_for(cp_ref, a_current_user_ref());
+$scope$;
+
+CREATE OR REPLACE FUNCTION demo_finance_counterparty_visible_for(cp_ref uuid, subject uuid)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER AS $scope$
+    SELECT EXISTS (
+        SELECT FROM demo_counterparty c
+        WHERE c.ref$ = cp_ref
+          AND (
+              c.public$
+              OR demo_has_all_finance_for(subject)
+              OR (
+                  c.scope_warehouse$ IS NOT NULL
+                  AND left(replace(c.scope_warehouse$::text, '-', ''), 28) <> repeat('0', 28)
+                  AND c.scope_warehouse$::uuid = ANY(demo_granted_finance_warehouse_nodes(subject))
+              )
+          )
+    );
+$scope$;
+
+CREATE OR REPLACE FUNCTION demo_finance_counterparty_visible(cp_ref uuid)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER AS $scope$
+    SELECT demo_finance_counterparty_visible_for(cp_ref, a_current_user_ref());
+$scope$;
+
+CREATE OR REPLACE FUNCTION demo_can_edit_finance(user_ref uuid)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER AS $access$
+    SELECT EXISTS (
+        SELECT FROM demo_stock_access g
+        WHERE ((NOT g.group$ AND g.account$ = user_ref) OR (g.group$ AND user_ref = ANY(g.members$)))
+          AND g.documents$ AND g.finance$
+    );
+$access$;
+
+CREATE OR REPLACE FUNCTION demo_finance_counterparty_writable(subject uuid, cp_ref uuid)
+RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER AS $scope$
+    SELECT EXISTS (
+        SELECT FROM demo_counterparty c
+        WHERE c.ref$ = cp_ref AND NOT c.is_deleted$
+          AND (
+              (c.public$ AND demo_can_edit_finance(subject))
+              OR (
+                  EXISTS (
+                      SELECT FROM demo_stock_access g
+                      WHERE ((NOT g.group$ AND g.account$ = subject) OR (g.group$ AND subject = ANY(g.members$)))
+                        AND g.documents$ AND g.finance$ AND g.all_warehouses$
+                  )
+              )
+              OR (
+                  c.scope_warehouse$ IS NOT NULL
+                  AND left(replace(c.scope_warehouse$::text, '-', ''), 28) <> repeat('0', 28)
+                  AND c.scope_warehouse$::uuid = ANY(demo_granted_warehouse_nodes(subject, true))
+                  AND c.scope_warehouse$::uuid = ANY(demo_granted_finance_warehouse_nodes(subject))
+              )
+          )
+    );
+$scope$;
+
 CREATE OR REPLACE FUNCTION demo_is_warehouse_perspective(subject uuid) RETURNS boolean LANGUAGE sql STABLE AS $scope$
     SELECT EXISTS (SELECT FROM a_auth_user WHERE id = subject
         AND email IN ('warehouse.west@demo.typeser.com','warehouse.east@demo.typeser.com'));
@@ -81,18 +225,57 @@ $scope$;
 DO $bind$
 DECLARE signature text;
 BEGIN
-    FOREACH signature IN ARRAY ARRAY['demo_granted_warehouse_nodes(uuid,boolean)', 'demo_writable_warehouses()', 'demo_stock_access_admin()', 'demo_visible_warehouses_for(uuid)', 'demo_visible_warehouses()',
-        'demo_visible_warehouse_nodes_for(uuid)', 'demo_visible_warehouse_nodes()', 'demo_warehouse_visible_for(uuid,uuid)',
-        'demo_warehouse_visible(uuid)', 'demo_is_warehouse_perspective(uuid)', 'demo_workspace_member(uuid)', 'demo_workspace_member()']
+    FOREACH signature IN ARRAY ARRAY[
+        'demo_granted_warehouse_nodes(uuid,boolean)',
+        'demo_granted_finance_warehouse_nodes(uuid)',
+        'demo_has_all_finance_for(uuid)',
+        'demo_writable_warehouses()',
+        'demo_stock_access_admin()',
+        'demo_visible_warehouses_for(uuid)',
+        'demo_visible_warehouses()',
+        'demo_visible_warehouse_nodes_for(uuid)',
+        'demo_visible_warehouse_nodes()',
+        'demo_warehouse_visible_for(uuid,uuid)',
+        'demo_warehouse_visible(uuid)',
+        'demo_finance_warehouse_visible_for(uuid,uuid)',
+        'demo_finance_warehouse_visible(uuid)',
+        'demo_visible_finance_warehouses()',
+        'demo_counterparty_visible_for(uuid,uuid)',
+        'demo_counterparty_visible(uuid)',
+        'demo_visible_counterparties()',
+        'demo_finance_counterparty_visible_for(uuid,uuid)',
+        'demo_finance_counterparty_visible(uuid)',
+        'demo_visible_finance_counterparties()',
+        'demo_can_edit_finance(uuid)',
+        'demo_finance_counterparty_writable(uuid,uuid)',
+        'demo_is_warehouse_perspective(uuid)',
+        'demo_workspace_member(uuid)',
+        'demo_workspace_member()'
+    ]
     LOOP
         EXECUTE format('ALTER FUNCTION %I.%s SET search_path = pg_catalog, %I, pg_temp',current_schema(),signature,current_schema());
     END LOOP;
 END;
 $bind$;
-REVOKE ALL ON FUNCTION demo_writable_warehouses(), demo_granted_warehouse_nodes(uuid,boolean), demo_stock_access_admin(), demo_visible_warehouses_for(uuid),demo_visible_warehouse_nodes_for(uuid),demo_warehouse_visible_for(uuid,uuid),
-    demo_is_warehouse_perspective(uuid),demo_workspace_member(uuid),demo_workspace_member(),demo_warehouse_visible(uuid),
-    demo_visible_warehouse_nodes(),demo_visible_warehouses() FROM PUBLIC, r1_runtime;
-GRANT EXECUTE ON FUNCTION demo_writable_warehouses(),demo_visible_warehouses(),demo_visible_warehouse_nodes(),demo_warehouse_visible(uuid),demo_workspace_member(),demo_stock_access_admin() TO r1_runtime;
+REVOKE ALL ON FUNCTION
+    demo_writable_warehouses(), demo_granted_warehouse_nodes(uuid,boolean), demo_granted_finance_warehouse_nodes(uuid),
+    demo_has_all_finance_for(uuid), demo_stock_access_admin(), demo_visible_warehouses_for(uuid),
+    demo_visible_warehouse_nodes_for(uuid), demo_warehouse_visible_for(uuid,uuid),
+    demo_finance_warehouse_visible_for(uuid,uuid), demo_counterparty_visible_for(uuid,uuid),
+    demo_finance_counterparty_visible_for(uuid,uuid), demo_can_edit_finance(uuid),
+    demo_finance_counterparty_writable(uuid,uuid),
+    demo_is_warehouse_perspective(uuid), demo_workspace_member(uuid), demo_workspace_member(),
+    demo_warehouse_visible(uuid), demo_visible_warehouse_nodes(), demo_visible_warehouses(),
+    demo_finance_warehouse_visible(uuid), demo_visible_finance_warehouses(),
+    demo_counterparty_visible(uuid), demo_visible_counterparties(),
+    demo_finance_counterparty_visible(uuid), demo_visible_finance_counterparties()
+    FROM PUBLIC, r1_runtime;
+GRANT EXECUTE ON FUNCTION
+    demo_writable_warehouses(), demo_visible_warehouses(), demo_visible_warehouse_nodes(),
+    demo_visible_finance_warehouses(), demo_visible_counterparties(), demo_visible_finance_counterparties(),
+    demo_warehouse_visible(uuid), demo_finance_warehouse_visible(uuid),
+    demo_counterparty_visible(uuid), demo_finance_counterparty_visible(uuid),
+    demo_workspace_member(), demo_stock_access_admin() TO r1_runtime;
 
 CREATE OR REPLACE FUNCTION demo_stock_can_edit(user_ref uuid, documents_requested boolean)
 RETURNS boolean LANGUAGE sql STABLE AS $access$
@@ -103,34 +286,489 @@ RETURNS boolean LANGUAGE sql STABLE AS $access$
     );
 $access$;
 
+-- Check each distinct reference once under the runtime role. The caller still
+-- enforces the original order of SKU, quantity and price checks on each line.
+CREATE OR REPLACE FUNCTION demo_stock_first_invalid_sku(skus uuid[])
+RETURNS integer LANGUAGE sql AS $check$
+    SELECT a_execute_rls_register_array_query($visible$
+        WITH requested AS (
+            SELECT sku, min(ordinality) AS first_line
+            FROM unnest($1::uuid[]) WITH ORDINALITY AS list(sku, ordinality)
+            GROUP BY sku
+        )
+        SELECT min(first_line) FROM requested r
+        WHERE NOT EXISTS (SELECT FROM demo_sku s WHERE s.ref$ = r.sku AND NOT s.is_group$)
+    $visible$, current_schema(), ARRAY[skus::text])::integer
+$check$;
+REVOKE ALL ON FUNCTION demo_stock_first_invalid_sku(uuid[]) FROM PUBLIC, r1_runtime;
+
 CREATE OR REPLACE FUNCTION demo_stock_period_closed(document_ref uuid, document_date timestamp, source_ref uuid, destination_ref uuid)
 RETURNS boolean LANGUAGE sql STABLE AS $rule$
     SELECT EXISTS (
-        SELECT FROM demo_stock_document
-        WHERE kind$ = predefined_value_$('demo_stock_kind.audit$') AND posted$ AND ref$ <> document_ref
-          AND date$ > document_date AND warehouse$ IN (source_ref, destination_ref)
+        SELECT FROM demo_warehouse_audit
+        WHERE posted$ AND ref$ <> document_ref
+          -- A matching count has no movements, but still closes the warehouse.
+          AND (date$, ref$::uuid) > (document_date, document_ref)
+          AND warehouse$ IN (source_ref, destination_ref)
     );
 $rule$;
 
+CREATE OR REPLACE FUNCTION demo_stock_doc_info(doc_ref uuid)
+RETURNS TABLE(
+    doc_type text,
+    kind_name text,
+    kind_label text,
+    code text,
+    doc_date timestamp,
+    posted boolean,
+    warehouse_id uuid,
+    destination_id uuid,
+    counterparty_id uuid,
+    comment text,
+    total_amount numeric
+) LANGUAGE plpgsql STABLE AS $info$
+DECLARE
+    tname text;
+BEGIN
+    SELECT tm.type_name INTO tname
+    FROM a_type_map tm
+    WHERE tm.id = '1' || right(doc_ref::text, 4) AND tm.t_typ = 't';
+
+    IF tname = 'demo_purchase_receipt' THEN
+        RETURN QUERY SELECT tname, 'receipt$'::text, 'Purchase receipt'::text, d.code$::text, d.date$::timestamp, d.posted$::boolean,
+            d.warehouse$::uuid, NULL::uuid, d.supplier$::uuid, coalesce(d.comment$, '')::text, coalesce(d.total_amount$, 0)::numeric
+        FROM demo_purchase_receipt d WHERE d.ref$ = doc_ref;
+    ELSIF tname = 'demo_sales_invoice' THEN
+        RETURN QUERY SELECT tname, 'expense$'::text, 'Sales invoice'::text, d.code$::text, d.date$::timestamp, d.posted$::boolean,
+            d.warehouse$::uuid, NULL::uuid, d.customer$::uuid, coalesce(d.comment$, '')::text, coalesce(d.total_amount$, 0)::numeric
+        FROM demo_sales_invoice d WHERE d.ref$ = doc_ref;
+    ELSIF tname = 'demo_stock_transfer' THEN
+        RETURN QUERY SELECT tname, 'transfer$'::text, 'Stock transfer'::text, d.code$::text, d.date$::timestamp, d.posted$::boolean,
+            d.warehouse$::uuid, d.destination$::uuid, NULL::uuid, coalesce(d.comment$, '')::text, 0::numeric
+        FROM demo_stock_transfer d WHERE d.ref$ = doc_ref;
+    ELSIF tname = 'demo_stock_write_off' THEN
+        RETURN QUERY SELECT tname, 'write_off$'::text, 'Stock write-off'::text, d.code$::text, d.date$::timestamp, d.posted$::boolean,
+            d.warehouse$::uuid, NULL::uuid, NULL::uuid, coalesce(d.comment$, '')::text, 0::numeric
+        FROM demo_stock_write_off d WHERE d.ref$ = doc_ref;
+    ELSIF tname = 'demo_warehouse_audit' THEN
+        RETURN QUERY SELECT tname, 'audit$'::text, 'Warehouse audit'::text, d.code$::text, d.date$::timestamp, d.posted$::boolean,
+            d.warehouse$::uuid, NULL::uuid, NULL::uuid, coalesce(d.comment$, '')::text, 0::numeric
+        FROM demo_warehouse_audit d WHERE d.ref$ = doc_ref;
+    ELSIF tname = 'demo_minimum_stock' THEN
+        RETURN QUERY SELECT tname, 'minimum$'::text, 'Minimum stock level'::text, d.code$::text, d.date$::timestamp, d.posted$::boolean,
+            d.warehouse$::uuid, NULL::uuid, NULL::uuid, coalesce(d.comment$, '')::text, 0::numeric
+        FROM demo_minimum_stock d WHERE d.ref$ = doc_ref;
+    ELSIF tname = 'demo_payment' THEN
+        RETURN QUERY SELECT tname, 'payment$'::text, 'Payment'::text, d.code$::text, d.date$::timestamp, d.posted$::boolean,
+            NULL::uuid, NULL::uuid, d.counterparty$::uuid, coalesce(d.comment$, '')::text, coalesce(d.amount$, 0)::numeric
+        FROM demo_payment d WHERE d.ref$ = doc_ref;
+    END IF;
+END;
+$info$;
+REVOKE ALL ON FUNCTION demo_stock_doc_info(uuid) FROM PUBLIC, r1_runtime;
+
+CREATE OR REPLACE PROCEDURE demo_stock_acquire_locks(
+    IN ctx a_ctx,
+    INOUT result a_result,
+    IN doc_ref uuid,
+    IN posted boolean,
+    IN wh1 uuid,
+    IN wh2 uuid,
+    IN skus uuid[],
+    IN cp uuid DEFAULT NULL,
+    IN dk uuid DEFAULT NULL
+) LANGUAGE plpgsql AS $locks$
+DECLARE
+    lock_items jsonb := '[]'::jsonb;
+    stock_type_id text;
+    cost_type_id text;
+    sett_type_id text;
+    stock_wh_fid text;
+    stock_sku_fid text;
+    cost_wh_fid text;
+    cost_sku_fid text;
+    sett_cp_fid text;
+    sett_dk_fid text;
+    stock_lock_rows jsonb;
+    cost_lock_rows jsonb;
+    sett_lock_rows jsonb;
+BEGIN
+    SELECT id INTO STRICT stock_type_id FROM a_type_map WHERE type_name = 'demo_sku_stock' AND t_typ = 't';
+    SELECT id INTO STRICT cost_type_id FROM a_type_map WHERE type_name = 'demo_sku_cost' AND t_typ = 't';
+    SELECT id INTO STRICT sett_type_id FROM a_type_map WHERE type_name = 'demo_settlement' AND t_typ = 't';
+    SELECT field_id INTO STRICT stock_wh_fid FROM a_type_field_map WHERE owner_id = stock_type_id AND field_name = 'warehouse$';
+    SELECT field_id INTO STRICT stock_sku_fid FROM a_type_field_map WHERE owner_id = stock_type_id AND field_name = 'sku$';
+    SELECT field_id INTO STRICT cost_wh_fid FROM a_type_field_map WHERE owner_id = cost_type_id AND field_name = 'warehouse$';
+    SELECT field_id INTO STRICT cost_sku_fid FROM a_type_field_map WHERE owner_id = cost_type_id AND field_name = 'sku$';
+    SELECT field_id INTO STRICT sett_cp_fid FROM a_type_field_map WHERE owner_id = sett_type_id AND field_name = 'counterparty$';
+    SELECT field_id INTO STRICT sett_dk_fid FROM a_type_field_map WHERE owner_id = sett_type_id AND field_name = 'debt_kind$';
+
+    WITH touched_stock AS (
+        SELECT DISTINCT warehouse$::uuid AS wh, sku$::uuid AS sku FROM demo_sku_stock WHERE recorder$::uuid = doc_ref AND active$
+        UNION
+        SELECT DISTINCT warehouse$::uuid AS wh, sku$::uuid AS sku FROM demo_sku_cost WHERE recorder$::uuid = doc_ref AND active$
+        UNION
+        SELECT DISTINCT wh1, s FROM unnest(coalesce(skus, '{}')) s WHERE posted AND wh1 IS NOT NULL
+        UNION
+        SELECT DISTINCT wh2, s FROM unnest(coalesce(skus, '{}')) s WHERE posted AND wh2 IS NOT NULL
+    )
+    SELECT
+        coalesce(jsonb_agg(jsonb_build_object(stock_wh_fid, wh, stock_sku_fid, sku) ORDER BY wh, sku), '[]'::jsonb),
+        coalesce(jsonb_agg(jsonb_build_object(cost_wh_fid, wh, cost_sku_fid, sku) ORDER BY wh, sku), '[]'::jsonb)
+    INTO stock_lock_rows, cost_lock_rows
+    FROM touched_stock;
+
+    WITH touched_sett AS (
+        SELECT DISTINCT counterparty$::uuid AS c, debt_kind$::uuid AS d FROM demo_settlement WHERE recorder$::uuid = doc_ref AND active$
+        UNION
+        SELECT cp, dk WHERE posted AND cp IS NOT NULL AND dk IS NOT NULL
+    )
+    SELECT coalesce(jsonb_agg(jsonb_build_object(sett_cp_fid, c, sett_dk_fid, d) ORDER BY c, d), '[]'::jsonb)
+    INTO sett_lock_rows
+    FROM touched_sett;
+
+    IF jsonb_array_length(stock_lock_rows) > 0 THEN
+        lock_items := lock_items || jsonb_build_array(
+            jsonb_build_object('type_id', stock_type_id, 'mode', 'exclusive', 'rows', stock_lock_rows),
+            jsonb_build_object('type_id', cost_type_id, 'mode', 'exclusive', 'rows', cost_lock_rows)
+        );
+    END IF;
+    IF jsonb_array_length(sett_lock_rows) > 0 THEN
+        lock_items := lock_items || jsonb_build_array(
+            jsonb_build_object('type_id', sett_type_id, 'mode', 'exclusive', 'rows', sett_lock_rows)
+        );
+    END IF;
+
+    IF jsonb_array_length(lock_items) > 0 THEN
+        CALL a_call_data_lock(ctx, result, lock_items);
+    END IF;
+END;
+$locks$;
+REVOKE ALL ON PROCEDURE demo_stock_acquire_locks(a_ctx, a_result, uuid, boolean, uuid, uuid, uuid[], uuid, uuid) FROM PUBLIC, r1_runtime;
+
+CREATE OR REPLACE FUNCTION demo_stock_compute_outflow(
+    doc_code text,
+    doc_date timestamp,
+    doc_ref uuid,
+    wh_ref uuid,
+    line_skus uuid[],
+    line_qtys numeric[],
+    OUT line_costs numeric[],
+    OUT err_msg text
+) LANGUAGE plpgsql STABLE AS $outflow$
+DECLARE
+    n integer := coalesce(cardinality(line_skus), 0);
+    wh_name text;
+    sku_name text;
+    sku_grp record;
+    prior_q numeric;
+    prior_v numeric;
+    total_q numeric;
+    total_c numeric;
+    cum_q numeric;
+    prev_cum_c numeric;
+    curr_cum_c numeric;
+    line_c numeric;
+    idx integer;
+    k integer;
+BEGIN
+    line_costs := array_fill(0::numeric, ARRAY[n]);
+    err_msg := NULL;
+    IF n = 0 THEN RETURN; END IF;
+
+    SELECT description$ INTO wh_name FROM demo_warehouse WHERE ref$ = wh_ref;
+
+    FOR sku_grp IN
+        SELECT line_skus[i_ord] AS sku_ref,
+               sum(line_qtys[i_ord]) AS req_qty,
+               min(i_ord) AS first_line,
+               array_agg(i_ord ORDER BY i_ord) AS line_indices,
+               array_agg(line_qtys[i_ord] ORDER BY i_ord) AS grp_qtys
+        FROM generate_subscripts(line_skus, 1) AS i_ord
+        GROUP BY line_skus[i_ord]
+        ORDER BY min(i_ord)
+    LOOP
+        SELECT coalesce(sum(CASE WHEN is_debit$ THEN quantity$ ELSE -quantity$ END), 0)
+        INTO prior_q
+        FROM demo_sku_stock
+        WHERE active$
+          AND warehouse$ = wh_ref
+          AND sku$ = sku_grp.sku_ref
+          AND recorder$::uuid <> doc_ref
+          AND (period$ < doc_date OR (period$ = doc_date AND recorder$::uuid < doc_ref));
+
+        SELECT coalesce(sum(CASE WHEN is_debit$ THEN cost$ ELSE -cost$ END), 0)
+        INTO prior_v
+        FROM demo_sku_cost
+        WHERE active$
+          AND warehouse$ = wh_ref
+          AND sku$ = sku_grp.sku_ref
+          AND recorder$::uuid <> doc_ref
+          AND (period$ < doc_date OR (period$ = doc_date AND recorder$::uuid < doc_ref));
+
+        total_q := sku_grp.req_qty;
+        IF prior_q <= 0 OR total_q > prior_q THEN
+            SELECT description$ INTO sku_name FROM demo_sku WHERE ref$ = sku_grp.sku_ref;
+            err_msg := format(
+                'Document %s, line %s: insufficient stock for %s at %s (required %s, available %s).',
+                doc_code, sku_grp.first_line, coalesce(sku_name, 'SKU'), coalesce(wh_name, 'warehouse'),
+                trim(trailing '.' FROM trim(trailing '0' FROM to_char(total_q, 'FM999999999990.000'))),
+                trim(trailing '.' FROM trim(trailing '0' FROM to_char(prior_q, 'FM999999999990.000')))
+            );
+            RETURN;
+        END IF;
+
+        IF total_q = prior_q THEN
+            total_c := prior_v;
+        ELSE
+            total_c := round(prior_v * total_q / prior_q, 2);
+        END IF;
+
+        k := cardinality(sku_grp.line_indices);
+        cum_q := 0;
+        prev_cum_c := 0;
+        FOR idx IN 1..k LOOP
+            cum_q := cum_q + sku_grp.grp_qtys[idx];
+            IF idx = k THEN
+                curr_cum_c := total_c;
+            ELSE
+                curr_cum_c := round(total_c * cum_q / total_q, 2);
+            END IF;
+            line_c := curr_cum_c - prev_cum_c;
+            prev_cum_c := curr_cum_c;
+            line_costs[sku_grp.line_indices[idx]] := line_c;
+        END LOOP;
+    END LOOP;
+END;
+$outflow$;
+REVOKE ALL ON FUNCTION demo_stock_compute_outflow(text, timestamp, uuid, uuid, uuid[], numeric[]) FROM PUBLIC, r1_runtime;
+
+CREATE OR REPLACE FUNCTION demo_stock_validate_history(
+    ctx a_ctx,
+    doc_ref uuid,
+    doc_code text,
+    doc_date timestamp,
+    doc_posted boolean,
+    stock_moves demo_sku_stock[],
+    cost_moves demo_sku_cost[]
+) RETURNS text LANGUAGE plpgsql STABLE AS $hist$
+DECLARE
+    old_min_period timestamp;
+    min_pos_date timestamp;
+    stock_or_cost_changed boolean;
+    audit_suffix text;
+    blocker record;
+    dep record;
+    blocker_visible boolean;
+    wh_name text;
+    sku_name text;
+BEGIN
+    SELECT min(period$) INTO old_min_period FROM (
+        SELECT period$ FROM demo_sku_stock WHERE recorder$::uuid = doc_ref AND active$
+        UNION ALL
+        SELECT period$ FROM demo_sku_cost WHERE recorder$::uuid = doc_ref AND active$
+    ) old_m;
+
+    SELECT EXISTS (
+        (
+            SELECT period$, warehouse$::uuid, sku$::uuid, is_debit$, quantity$
+            FROM demo_sku_stock WHERE recorder$::uuid = doc_ref AND active$
+            EXCEPT ALL
+            SELECT period$, warehouse$::uuid, sku$::uuid, is_debit$, quantity$
+            FROM unnest(coalesce(stock_moves, '{}')) WHERE active$
+        )
+        UNION ALL
+        (
+            SELECT period$, warehouse$::uuid, sku$::uuid, is_debit$, quantity$
+            FROM unnest(coalesce(stock_moves, '{}')) WHERE active$
+            EXCEPT ALL
+            SELECT period$, warehouse$::uuid, sku$::uuid, is_debit$, quantity$
+            FROM demo_sku_stock WHERE recorder$::uuid = doc_ref AND active$
+        )
+        UNION ALL
+        (
+            SELECT period$, warehouse$::uuid, sku$::uuid, is_debit$, cost$
+            FROM demo_sku_cost WHERE recorder$::uuid = doc_ref AND active$
+            EXCEPT ALL
+            SELECT period$, warehouse$::uuid, sku$::uuid, is_debit$, cost$
+            FROM unnest(coalesce(cost_moves, '{}')) WHERE active$
+        )
+        UNION ALL
+        (
+            SELECT period$, warehouse$::uuid, sku$::uuid, is_debit$, cost$
+            FROM unnest(coalesce(cost_moves, '{}')) WHERE active$
+            EXCEPT ALL
+            SELECT period$, warehouse$::uuid, sku$::uuid, is_debit$, cost$
+            FROM demo_sku_cost WHERE recorder$::uuid = doc_ref AND active$
+        )
+    ) INTO stock_or_cost_changed;
+
+    IF NOT stock_or_cost_changed THEN RETURN NULL; END IF;
+
+    min_pos_date := CASE
+        WHEN old_min_period IS NOT NULL AND doc_posted THEN least(old_min_period, doc_date)
+        WHEN old_min_period IS NOT NULL THEN old_min_period
+        ELSE doc_date
+    END;
+
+    SELECT right(id, 4) INTO STRICT audit_suffix FROM a_type_map WHERE type_name = 'demo_warehouse_audit' AND t_typ = 't';
+
+    WITH touched_keys AS (
+        SELECT DISTINCT warehouse$::uuid AS wh, sku$::uuid AS sku FROM demo_sku_stock WHERE recorder$::uuid = doc_ref AND active$
+        UNION
+        SELECT DISTINCT warehouse$::uuid AS wh, sku$::uuid AS sku FROM demo_sku_cost WHERE recorder$::uuid = doc_ref AND active$
+        UNION
+        SELECT DISTINCT warehouse$::uuid AS wh, sku$::uuid AS sku FROM unnest(coalesce(stock_moves, '{}')) WHERE active$
+        UNION
+        SELECT DISTINCT warehouse$::uuid AS wh, sku$::uuid AS sku FROM unnest(coalesce(cost_moves, '{}')) WHERE active$
+    )
+    SELECT m.period$, m.recorder$::uuid AS dep_ref, m.warehouse$::uuid AS wh, m.sku$::uuid AS sku
+    INTO blocker
+    FROM demo_sku_stock m
+    JOIN touched_keys tk ON tk.wh = m.warehouse$::uuid AND tk.sku = m.sku$::uuid
+    WHERE m.active$
+      AND m.recorder$::uuid <> doc_ref
+      AND (m.period$ > min_pos_date OR (m.period$ = min_pos_date AND m.recorder$::uuid > doc_ref))
+      AND (NOT m.is_debit$ OR right(m.recorder$::text, 4) = audit_suffix)
+    ORDER BY m.period$, m.recorder$::uuid, m.rn$
+    LIMIT 1;
+
+    IF NOT FOUND THEN RETURN NULL; END IF;
+
+    SELECT * INTO dep FROM demo_stock_doc_info(blocker.dep_ref);
+    blocker_visible := dep.warehouse_id IS NOT NULL
+        AND demo_warehouse_visible_for(dep.warehouse_id, ctx.current_user_ref)
+        AND (dep.destination_id IS NULL OR demo_warehouse_visible_for(dep.destination_id, ctx.current_user_ref));
+
+    IF blocker_visible THEN
+        SELECT description$ INTO wh_name FROM demo_warehouse WHERE ref$ = blocker.wh;
+        SELECT description$ INTO sku_name FROM demo_sku WHERE ref$ = blocker.sku;
+        RETURN format(
+            'Cannot modify %s because later posted document %s %s (%s) depends on %s at %s. Cancel posting of later dependent documents in reverse chronological order, apply this change, and post them again.',
+            doc_code, dep.kind_label, dep.code,
+            to_char(dep.doc_date, 'YYYY-MM-DD HH24:MI'),
+            coalesce(sku_name, 'SKU'), coalesce(wh_name, 'warehouse')
+        );
+    END IF;
+    RETURN format(
+        'Cannot modify %s because a later posted stock operation in a restricted warehouse depends on its balance. Ask an administrator to unpost later dependent documents in reverse chronological order first.',
+        doc_code
+    );
+END;
+$hist$;
+REVOKE ALL ON FUNCTION demo_stock_validate_history(a_ctx, uuid, text, timestamp, boolean, demo_sku_stock[], demo_sku_cost[]) FROM PUBLIC, r1_runtime;
+
+-- Verify that replacing recorder `doc_ref`'s movements in demo_settlement with `new_movements`
+-- never produces a negative running balance at any chronological position.
+-- Returns NULL on success, or an actionable, RLS-safe error message naming the first blocking document.
+CREATE OR REPLACE FUNCTION demo_settlement_validate_history(
+    ctx a_ctx,
+    doc_ref uuid,
+    new_movements demo_settlement[]
+) RETURNS text LANGUAGE plpgsql STABLE AS $check$
+DECLARE
+    bad record;
+    cp_name text;
+    dk_name text;
+    blocker_code text;
+    blocker_date timestamp;
+    blocker_visible boolean;
+    available numeric;
+BEGIN
+    WITH touched AS (
+        SELECT DISTINCT counterparty$::uuid AS cp, debt_kind$::uuid AS dk
+        FROM (
+            SELECT counterparty$, debt_kind$ FROM demo_settlement WHERE recorder$ = doc_ref AND active$
+            UNION ALL
+            SELECT counterparty$, debt_kind$ FROM unnest(coalesce(new_movements, '{}')) WHERE active$
+        ) t
+    ),
+    combined AS (
+        SELECT s.counterparty$::uuid AS cp, s.debt_kind$::uuid AS dk,
+               s.period$, s.recorder$::uuid AS recorder, s.rn$,
+               CASE WHEN s.is_debit$ THEN s.amount$ ELSE -s.amount$ END AS delta,
+               s.amount$
+        FROM demo_settlement s
+        JOIN touched t ON t.cp = s.counterparty$::uuid AND t.dk = s.debt_kind$::uuid
+        WHERE s.active$ AND s.recorder$::uuid <> doc_ref
+        UNION ALL
+        SELECT n.counterparty$::uuid AS cp, n.debt_kind$::uuid AS dk,
+               n.period$, n.recorder$::uuid AS recorder, n.rn$,
+               CASE WHEN n.is_debit$ THEN n.amount$ ELSE -n.amount$ END AS delta,
+               n.amount$
+        FROM unnest(coalesce(new_movements, '{}')) n
+        WHERE n.active$
+    ),
+    running AS (
+        SELECT cp, dk, period$, recorder, rn$, delta, amount$,
+               sum(delta) OVER (PARTITION BY cp, dk ORDER BY period$, recorder, rn$
+                                ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS bal
+        FROM combined
+    )
+    SELECT * INTO bad FROM running WHERE bal < 0 ORDER BY period$, recorder, rn$ LIMIT 1;
+
+    IF NOT FOUND THEN RETURN NULL; END IF;
+
+    SELECT description$ INTO cp_name FROM demo_counterparty WHERE ref$ = bad.cp;
+    SELECT description$ INTO dk_name FROM demo_debt_kind WHERE ref$ = bad.dk;
+    available := greatest(bad.bal - bad.delta, 0);
+
+    IF bad.recorder = doc_ref THEN
+        RETURN format(
+            'Payment amount $%s exceeds available %s balance $%s for %s as of %s.',
+            to_char(bad.amount$, 'FM999,999,999,990.00'),
+            coalesce(dk_name, 'debt'),
+            to_char(available, 'FM999,999,999,990.00'),
+            coalesce(cp_name, 'counterparty'),
+            to_char(bad.period$, 'YYYY-MM-DD HH24:MI')
+        );
+    END IF;
+
+    blocker_visible := demo_finance_counterparty_visible_for(bad.cp, ctx.current_user_ref);
+    IF blocker_visible THEN
+        SELECT code$, date$ INTO blocker_code, blocker_date FROM demo_payment WHERE ref$ = bad.recorder;
+        IF FOUND THEN
+            RETURN format(
+                'Cannot apply this change because later posted payment %s (%s) for %s would exceed the remaining %s balance ($%s available vs $%s paid). Cancel posting of later payments first, apply this change, and post them again.',
+                blocker_code,
+                to_char(blocker_date, 'YYYY-MM-DD HH24:MI'),
+                coalesce(cp_name, 'counterparty'),
+                coalesce(dk_name, 'debt'),
+                to_char(available, 'FM999,999,999,990.00'),
+                to_char(bad.amount$, 'FM999,999,999,990.00')
+            );
+        END IF;
+    END IF;
+    RETURN 'Cannot apply this change because a later posted settlement document depends on this balance. Cancel posting of later dependent payments first, apply this change, and post them again.';
+END;
+$check$;
+REVOKE ALL ON FUNCTION demo_settlement_validate_history(a_ctx, uuid, demo_settlement[]) FROM PUBLIC, r1_runtime;
+
 CREATE OR REPLACE FUNCTION demo_attachment_owner_write_error(subject uuid, owner_ref uuid)
 RETURNS text LANGUAGE plpgsql STABLE AS $access$
-DECLARE doc demo_stock_document; writable uuid[];
+DECLARE info record; writable uuid[];
 BEGIN
-    SELECT * INTO doc FROM demo_stock_document WHERE ref$ = owner_ref;
+    SELECT * INTO info FROM demo_stock_doc_info(owner_ref);
     IF FOUND THEN
+        IF info.doc_type = 'demo_payment' THEN
+            IF NOT demo_finance_counterparty_writable(subject, info.counterparty_id) THEN
+                RETURN 'Document and finance write permissions are required for this payment.';
+            END IF;
+            RETURN NULL;
+        END IF;
         writable := demo_granted_warehouse_nodes(subject, true);
-        IF NOT demo_stock_can_edit(subject,true) OR NOT (doc.warehouse$ = ANY(writable)) OR
-            (doc.kind$ = predefined_value_$('demo_stock_kind.transfer$') AND NOT (doc.destination$ = ANY(writable))) THEN
+        IF NOT demo_stock_can_edit(subject, true) OR NOT (info.warehouse_id = ANY(writable))
+           OR (info.destination_id IS NOT NULL AND NOT (info.destination_id = ANY(writable))) THEN
             RETURN 'Warehouse document write permission is required for the selected warehouses.';
         END IF;
-        IF doc.posted$ AND doc.kind$ <> predefined_value_$('demo_stock_kind.minimum$') AND
-            demo_stock_period_closed(doc.ref$,doc.date$,doc.warehouse$,doc.destination$) THEN
+        IF info.posted AND info.doc_type <> 'demo_minimum_stock'
+           AND demo_stock_period_closed(owner_ref, info.doc_date, info.warehouse_id, info.destination_id) THEN
             RETURN 'A later posted inventory has closed this warehouse for that date.';
         END IF;
         RETURN NULL;
     END IF;
     IF EXISTS (SELECT FROM demo_sku WHERE ref$ = owner_ref AND NOT is_group$) THEN
-        IF demo_stock_can_edit(subject,false) THEN RETURN NULL; END IF;
+        IF demo_stock_can_edit(subject, false) THEN RETURN NULL; END IF;
         RETURN 'Warehouse catalog write permission is required.';
     END IF;
     RETURN 'Choose an existing warehouse document or SKU.';
@@ -153,13 +791,18 @@ RETURNS jsonb LANGUAGE plpgsql STABLE AS $policy$
 DECLARE
     catalogs boolean := demo_stock_can_edit(ctx.current_user_ref,false);
     documents boolean := demo_stock_can_edit(ctx.current_user_ref,true);
+    finance_edit boolean := demo_can_edit_finance(ctx.current_user_ref);
     requests boolean := demo_can_edit_requests(ctx.current_user_ref);
     permissions boolean := demo_can_manage_stock_access(ctx);
     allowed jsonb;
 BEGIN
     SELECT coalesce(jsonb_object_agg(t.key, CASE WHEN CASE
         WHEN 'event_demo_stock_catalog_write' = ANY(m.before_write) OR m.type_name='demo_sku_value' THEN catalogs
-        WHEN m.type_name IN ('demo_stock_document','demo_feat_tariff') THEN documents
+        WHEN m.type_name IN (
+            'demo_purchase_receipt','demo_sales_invoice','demo_stock_transfer',
+            'demo_stock_write_off','demo_warehouse_audit','demo_minimum_stock','demo_feat_tariff'
+        ) THEN documents
+        WHEN m.type_name='demo_payment' THEN finance_edit
         WHEN m.type_name='demo_attachment' THEN documents OR catalogs
         WHEN m.type_name='demo_stock_access' THEN permissions
         WHEN m.type_name='demo_request' THEN requests
@@ -170,7 +813,11 @@ BEGIN
         ON m.id='1'||a_www_type_suffix_from_code(t.key::int);
     defaults := jsonb_set(defaults,'{types}',allowed);
     defaults := defaults || jsonb_build_object('object_types',(SELECT jsonb_agg(('x'||right(id,4))::bit(16)::int)
-        FROM a_type_map WHERE type_name IN ('demo_stock_document','demo_request','demo_attachment','demo_feat_work_entry') AND t_typ='t'));
+        FROM a_type_map WHERE type_name IN (
+            'demo_purchase_receipt','demo_sales_invoice','demo_stock_transfer',
+            'demo_stock_write_off','demo_warehouse_audit','demo_minimum_stock',
+            'demo_payment','demo_request','demo_attachment','demo_feat_work_entry'
+        ) AND t_typ='t'));
     -- The hosted admission policy also restricts the reference-tools endpoint for public visitors.
     IF a_runtime_write_refusal(ctx) IS NOT NULL THEN
         defaults := jsonb_set(defaults,'{system}',to_jsonb((defaults->>'system')::int & ~4));
@@ -181,22 +828,42 @@ END $policy$;
 CREATE OR REPLACE FUNCTION on_resolve_object_capabilities(ctx a_ctx, type_name text, object_ref uuid)
 RETURNS jsonb LANGUAGE plpgsql STABLE AS $policy$
 DECLARE
-    doc demo_stock_document;
+    info record;
     writable uuid[];
     reason text;
+    public_visitor boolean := NOT demo_is_warehouse_perspective(ctx.current_user_ref)
+        AND (
+            a_runtime_write_refusal(ctx) IS NOT NULL
+            OR NOT EXISTS (SELECT FROM a_auth_user WHERE id = ctx.current_user_ref AND email <> '<undefined>')
+        );
 BEGIN
-    IF type_name='demo_stock_document' THEN
-        SELECT * INTO STRICT doc FROM demo_stock_document WHERE ref$=object_ref;
-        writable := demo_granted_warehouse_nodes(ctx.current_user_ref,true);
-        IF NOT (doc.warehouse$ = ANY(writable)) OR
-            (doc.kind$ = predefined_value_$('demo_stock_kind.transfer$') AND NOT (doc.destination$ = ANY(writable))) THEN
+    IF type_name IN (
+        'demo_purchase_receipt','demo_sales_invoice','demo_stock_transfer',
+        'demo_stock_write_off','demo_warehouse_audit','demo_minimum_stock'
+    ) THEN
+        IF public_visitor THEN
+            RETURN jsonb_build_object('mask',3,'reason','Public demo · Run locally to edit');
+        END IF;
+        SELECT * INTO STRICT info FROM demo_stock_doc_info(object_ref);
+        writable := demo_granted_warehouse_nodes(ctx.current_user_ref, true);
+        IF NOT (info.warehouse_id = ANY(writable))
+           OR (info.destination_id IS NOT NULL AND NOT (info.destination_id = ANY(writable))) THEN
             RETURN jsonb_build_object('mask',3,'reason','Warehouse document write permission is required for the selected warehouses.');
         END IF;
-        IF doc.kind$ <> predefined_value_$('demo_stock_kind.minimum$') AND demo_stock_period_closed(doc.ref$,doc.date$,doc.warehouse$,doc.destination$) THEN
-            IF doc.posted$ THEN RETURN jsonb_build_object('mask',3,'reason','A later posted inventory has closed this warehouse for that date.'); END IF;
+        IF type_name <> 'demo_minimum_stock' AND demo_stock_period_closed(object_ref, info.doc_date, info.warehouse_id, info.destination_id) THEN
+            IF info.posted THEN RETURN jsonb_build_object('mask',3,'reason','A later posted inventory has closed this warehouse for that date.'); END IF;
             RETURN jsonb_build_object('mask',127 & ~32,'reason','A later posted inventory prevents posting on this date.');
         END IF;
-        IF doc.posted$ THEN RETURN jsonb_build_object('mask',127 & ~16,'reason','Cancel posting before deleting this document.'); END IF;
+        IF info.posted THEN RETURN jsonb_build_object('mask',127 & ~16,'reason','Cancel posting before deleting this document.'); END IF;
+    ELSIF type_name='demo_payment' THEN
+        IF public_visitor THEN
+            RETURN jsonb_build_object('mask',3,'reason','Public demo · Run locally to edit');
+        END IF;
+        SELECT * INTO STRICT info FROM demo_stock_doc_info(object_ref);
+        IF NOT demo_finance_counterparty_writable(ctx.current_user_ref, info.counterparty_id) THEN
+            RETURN jsonb_build_object('mask',3,'reason','Document and finance write permissions are required for this payment.');
+        END IF;
+        IF info.posted THEN RETURN jsonb_build_object('mask',127 & ~16,'reason','Cancel posting before deleting this payment.'); END IF;
     ELSIF type_name='demo_feat_work_entry' THEN
         IF NOT EXISTS (SELECT FROM demo_feat_work_entry WHERE ref$=object_ref
             AND author$=ctx.current_user_ref AND author$<>demo_work_sample_author()
@@ -204,6 +871,9 @@ BEGIN
             RETURN jsonb_build_object('mask',3,'reason','Only the author may change a work entry. Sample entries are read-only.');
         END IF;
     ELSIF type_name='demo_attachment' THEN
+        IF public_visitor THEN
+            RETURN jsonb_build_object('mask',3,'reason','Public demo · Run locally to edit');
+        END IF;
         SELECT demo_attachment_owner_write_error(ctx.current_user_ref,a.owner$) INTO STRICT reason
             FROM demo_attachment a WHERE a.ref$=object_ref;
         IF reason IS NOT NULL THEN RETURN jsonb_build_object('mask',3,'reason',reason); END IF;
@@ -211,15 +881,24 @@ BEGIN
         requested_by$ IS DISTINCT FROM ctx.current_user_ref) THEN
         RETURN jsonb_build_object('mask',3,'reason','Only the requester may edit this request.');
     END IF;
-    IF type_name IN ('demo_stock_document','demo_request','demo_attachment','demo_feat_work_entry') THEN RETURN jsonb_build_object('mask',127); END IF;
+    IF type_name IN (
+        'demo_purchase_receipt','demo_sales_invoice','demo_stock_transfer',
+        'demo_stock_write_off','demo_warehouse_audit','demo_minimum_stock',
+        'demo_payment','demo_request','demo_attachment','demo_feat_work_entry'
+    ) THEN RETURN jsonb_build_object('mask',127); END IF;
     RETURN NULL;
 END $policy$;
 
--- Remove obsolete notification triggers when upgrading an existing publication.
-DROP TRIGGER IF EXISTS demo_stock_access_changed ON demo_stock_access;
-DROP TRIGGER IF EXISTS demo_request_permission_changed ON demo_request_permission;
-DROP TRIGGER IF EXISTS demo_stock_period_changed ON demo_stock_document;
-DROP FUNCTION IF EXISTS demo_permissions_changed(),demo_stock_period_changed();
+-- Defaults for new rows whose SQL caller omits optional columns.
+ALTER TABLE demo_stock_access ALTER COLUMN finance$ SET DEFAULT false;
+ALTER TABLE demo_sku ALTER COLUMN purchase_price$ SET DEFAULT 0, ALTER COLUMN sales_price$ SET DEFAULT 0;
+ALTER TABLE demo_purchase_receipt ALTER COLUMN comment$ SET DEFAULT '', ALTER COLUMN total_amount$ SET DEFAULT 0;
+ALTER TABLE demo_sales_invoice ALTER COLUMN comment$ SET DEFAULT '', ALTER COLUMN total_amount$ SET DEFAULT 0;
+ALTER TABLE demo_stock_transfer ALTER COLUMN comment$ SET DEFAULT '';
+ALTER TABLE demo_stock_write_off ALTER COLUMN comment$ SET DEFAULT '';
+ALTER TABLE demo_warehouse_audit ALTER COLUMN comment$ SET DEFAULT '';
+ALTER TABLE demo_minimum_stock ALTER COLUMN comment$ SET DEFAULT '';
+ALTER TABLE demo_payment ALTER COLUMN comment$ SET DEFAULT '';
 
 -- Private bookmarks for the optional loader. Configuration publication preserves them.
 CREATE TABLE IF NOT EXISTS demo_stock_pack_progress (
@@ -227,10 +906,11 @@ CREATE TABLE IF NOT EXISTS demo_stock_pack_progress (
     small_kinds integer NOT NULL DEFAULT 0,
     large_kinds integer NOT NULL DEFAULT 0,
     documents integer NOT NULL DEFAULT 0,
-    start_date timestamp NOT NULL
+    start_date timestamp NOT NULL,
+    minimum_documents integer NOT NULL DEFAULT 0,
+    counterparties integer NOT NULL DEFAULT 0,
+    payments integer NOT NULL DEFAULT 0
 );
--- The separate bookmark starts at zero on databases that already have all movement documents.
-ALTER TABLE demo_stock_pack_progress ADD COLUMN IF NOT EXISTS minimum_documents integer NOT NULL DEFAULT 0;
 CREATE TABLE IF NOT EXISTS demo_stock_pack_object (
     source_key text PRIMARY KEY,
     object_ref uuid NOT NULL UNIQUE

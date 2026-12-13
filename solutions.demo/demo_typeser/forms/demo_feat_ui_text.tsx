@@ -1,11 +1,11 @@
-import {attr_scalar, md_form, sys_include_in_interface, sys_string100, sys_timestamp} from "src/platform/metadata/metadata";
-import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "src/platform/types/types";
-import type {FForm, Sys_ui_event} from "src/platform/ui/contracts/types-ui";
-import type {Ref} from "src/platform/runtime/impl-ref";
+import {attr_scalar, md_form, sys_include_in_interface, sys_string100, sys_timestamp} from "typeser";
+import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "typeser/types";
+import type {FForm, Sys_ui_event} from "typeser/ui";
+import type {Ref} from "typeser/ref";
 import {app_site, demo_feat_ui_date, demo_feat_ui_hours, demo_feat_ui_month, demo_field_code, demo_field_markdown, demo_field_notes, demo_field_short_text, demo_subsystems} from "../md";
-import {Decoration} from "src/platform/ui/field/decoration/Decoration";
-import {sys_ui_f_button, sys_ui_f_field_input, sys_ui_f_field_label, sys_ui_f_group_page, sys_ui_f_group_pages, sys_ui_f_group_usual, sys_ui_form_command} from "src/platform/ui/model/ui-items";
-import {ui_enum_child_form_items_group, ui_enum_form_item_title_location, ui_enum_item_horizontal_location} from "src/platform/ui/model/ui-enums";
+import {Decoration} from "typeser/ui/decoration";
+import {sys_ui_f_button, sys_ui_f_field_input, sys_ui_f_field_label, sys_ui_f_group_page, sys_ui_f_group_pages, sys_ui_f_group_usual, sys_ui_form_command} from "typeser/ui-items";
+import {ui_enum_child_form_items_group, ui_enum_form_item_title_location, ui_enum_item_horizontal_location} from "typeser/ui-enums";
 import {featureGuide$} from "../shared-ui/feature-guide";
 import styles from "../shared-ui/feature-list.module.css";
 
@@ -48,8 +48,7 @@ function FormJSX(form$: FForm<Form>) {
         const selected$ = page$ === ValidationTab$
         if (selected$ === showingValidation$) return
         showingValidation$ = selected$
-        if (selected$) void form$.check_filling_$()
-        else form$.close_fill_check_pane_$()
+        if (!selected$) form$.close_fill_check_pane_$()
     })
     return <Form$ auto_fill_check$ on_fill_check_processing$={event$ => {
         if (form$.validation_hours$ <= 0) event$.report_error_$(form$.path_$.validation_hours$, "The estimate must be greater than zero.")
@@ -59,7 +58,7 @@ function FormJSX(form$: FForm<Form>) {
             proves$: "Use metadata to control length, numeric precision, dates, Markdown and required values on a form.",
             steps$: [
                 "On **Markdown**, edit the source and compare the formatted label with the stored text.",
-                "Open **Validation**, follow the messages to the missing fields and check the corrected estimate.",
+                "On **Validation**, choose **Check estimate**. Follow the messages to the missing fields, then check again.",
             ],
             excerpt$: "ui_text",
             contract$: "The field's declared type controls both editor normalization and serialization to the server. A calendar date and a timestamp keep their own precision.",
@@ -188,12 +187,12 @@ function ValidationPage$(form$: FForm<Form>) {
     const {Check$} = createMaterializedItems_$(sys_ui_f_button)
     const {Result$} = createMaterializedItems_$(Decoration)
     form$.validation_hours$ = 1.25
-    const clearResult$ = () => { Result$.title$ = "" }
+    form$.use$(path_$.validation_summary$, path_$.validation_phone$, path_$.validation_hours$)(() => { Result$.title$ = "" })
     return <>
-        <ValidationGuide$ markdown$ class_name$={styles.observation} title$="**Auto** uses the editor and precision from the field’s domain. This form requires a summary, a ten-digit phone number and a positive estimate. Follow the error arrows or select a message to reach its field. Type only the digits of **2025550146**. The mask adds the parentheses and dash as you type, and the field stores ten digits. Fill Summary and choose **Check estimate**."/>
-        <ValidationSummary$ data_path$={path_$.validation_summary$} width$={32} auto_mark_incomplete$ on_change$={clearResult$}/>
-        <ValidationPhone$ data_path$={path_$.validation_phone$} width$={22} mask$="(999) 999-9999" regexp$="^[0-9]{10}$" auto_mark_incomplete$ on_change$={clearResult$}/>
-        <ValidationHours$ data_path$={path_$.validation_hours$} width$={16} on_change$={clearResult$}/>
+        <ValidationGuide$ markdown$ class_name$={styles.observation} title$="**Auto** uses the editor and precision from the field’s domain. This form requires a summary, a ten-digit phone number and a positive estimate. Choose **Check estimate**, then follow the arrows or select a message to reach its field. Type only the digits of **2025550146**. The mask adds the parentheses and dash as you type, and the field stores ten digits. Fill Summary and choose **Check estimate**."/>
+        <ValidationSummary$ data_path$={path_$.validation_summary$} width$={32} auto_mark_incomplete$/>
+        <ValidationPhone$ data_path$={path_$.validation_phone$} width$={22} mask$="(999) 999-9999" regexp$="^[0-9]{10}$" auto_mark_incomplete$/>
+        <ValidationHours$ data_path$={path_$.validation_hours$} width$={16}/>
         <Check$ command$={sys_ui_form_command.adjust_value$({title$: "Check estimate", action$: async () => {
             if (await form$.check_filling_$()) Result$.title$ = "Accepted " + form$.validation_hours$ + " hours for " + form$.validation_summary$
             else Result$.title$ = "Correct the marked fields and check the draft again."

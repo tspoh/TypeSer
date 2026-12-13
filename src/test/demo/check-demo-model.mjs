@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import {build} from 'vite';
 import {devClassSourcePlugin} from '../../tooling/vite-dev-class-source.ts';
 import {createFixtureBrowserContext} from '../fixtures/browser-context.mjs';
+import {readWorkbook} from '../runtime/spreadsheet/read-workbook.mjs';
 
 async function main() {
     const root = realpathSync(process.cwd());
@@ -17,34 +18,151 @@ async function main() {
     assert.equal(process.argv.length, 2, 'This source check accepts no arguments and never writes configuration sources');
     await fs.writeFile(entry, `
 import {initMetadata} from 'src/platform/metadata/metadata-init';
+import {documentPrices$} from 'solutions.demo/demo_typeser/shared-ui/stock-document-ui';
+import {formItemLayout$, resolveFormItemLayout$, tabBodyStyle$} from 'src/platform/ui/group/group-usual/group-layout';
+import {sys_ui_f_field_check_box, sys_ui_f_field_input, sys_ui_f_group_page, sys_ui_f_group_usual} from 'src/platform/ui/model/ui-items';
 import {checkUuidScalar$} from 'src/test/fixtures/check-uuid-scalar';
 import {md_trigger, md_independent_info_register, attr_standard, metadataFieldId$, sys_string100, sys_info_register_field_kind} from 'src/platform/metadata/metadata';
 import {qFieldPathIds$} from 'src/platform/query/dynamic-view-settings-context';
 import {checkListFieldRestrictions$} from 'src/test/demo/check-list-field-restrictions';
 import {checkListOptions$} from 'src/test/demo/check-list-options';
-import {demo_stock_document, demo_stock_access, demo_warehouse} from 'solutions.demo/demo_typeser/md';
+import {demo_purchase_receipt, demo_sales_invoice, demo_stock_transfer, demo_stock_write_off, demo_warehouse_audit, demo_minimum_stock, demo_stock_access, demo_warehouse, demo_counterparty, demo_field_value, demo_feat_workstream, demo_feat_ui_step} from 'solutions.demo/demo_typeser/md';
 import {demo_stock_access$form_object} from 'solutions.demo/demo_typeser/forms/demo_stock_access$form_object';
 import {effectiveChoiceFoldersAndItems$} from 'src/platform/metadata/hierarchy';
-import {ui_enum_folders_and_items} from 'src/platform/metadata/metadata';
-import {demo_goods_receipts} from 'solutions.demo/demo_typeser/forms/demo_goods_receipts';
-import {q_comparison, q_settings_item_view_mode} from 'src/platform/query/query-metadata';
+import {md_boolean, md_number, sys_bool_null, sys_integer, sys_number_mode, ui_enum_folders_and_items} from 'src/platform/metadata/metadata';
+import {autoCheckBoxProps$} from 'src/platform/ui/form/auto-object-field-policy';
+import {sys_ui_default_list, sys_ui_memory_object_properties, sys_ui_collection_view} from 'src/platform/ui/form/system-forms';
+import {sys_ui_list_options} from 'src/platform/query/list-options';
+import {q_comparison, q_filter, q_settings_item_view_mode} from 'src/platform/query/query-metadata';
 import {RuntimeForm} from 'src/platform/ui/form/runtime-form';
 import {configuration, app_site, app_user, trigger, demo_request_state, demo_request, demo_request_permission} from 'solutions.demo/demo_typeser/md';
 import {forms} from 'solutions.demo/demo_typeser/md-forms';
 import {demo_home} from 'solutions.demo/demo_typeser/forms/demo_home';
+import {demo_inventory_valuation} from 'solutions.demo/demo_typeser/forms/demo_inventory_valuation';
+import {demo_inventory_movements} from 'solutions.demo/demo_typeser/forms/demo_inventory_movements';
+import {demo_sales_profit} from 'solutions.demo/demo_typeser/forms/demo_sales_profit';
+import {demo_expenses_by_category} from 'solutions.demo/demo_typeser/forms/demo_expenses_by_category';
+import {demo_customer_balances} from 'solutions.demo/demo_typeser/forms/demo_customer_balances';
+import {demo_supplier_balances} from 'solutions.demo/demo_typeser/forms/demo_supplier_balances';
+import {demo_profit_loss} from 'solutions.demo/demo_typeser/forms/demo_profit_loss';
+import {reportDayEnd$, formatMarginValue$} from 'solutions.demo/demo_typeser/shared-ui/commerce-format';
+import {RefDrillLink$, RouteDrillLink$} from 'solutions.demo/demo_typeser/shared-ui/report-helpers';
+import {printViewCommand$} from 'solutions.demo/demo_typeser/shared-ui/printing/view-report';
+import {standaloneHtml} from 'src/platform/spreadsheet/output';
+import {spreadsheetXlsx} from 'src/platform/spreadsheet/xlsx';
+import {withResultQuery$} from 'src/platform/auth/requested-user';
 import {demo_request$form_object} from 'solutions.demo/demo_typeser/forms/demo_request$form_object';
 import {demo_attachment, demo_attachment_owner, demo_attachment_file, demo_sku, demo_sku_kind, demo_sku_property, demo_sku_kind_property} from 'solutions.demo/demo_typeser/md';
 import {demo_integration_home} from 'solutions.demo/demo_typeser/forms/demo_integration_home';
 import {buildPostgresConfigurationPayload$} from 'src/platform/configurator/save-to-pg';
 import {triggerKind$, triggerSqlFileName$, triggerManagedSql$, triggerRegisterContext$} from 'src/platform/configurator/trigger-source';
-export function run$(confMode$: boolean) {
+export async function run$(confMode$: boolean) {
     const checks$: string[] = [];
     function expect$(condition$: unknown, message$: string) {if (!condition$) throw new Error(message$); checks$.push(message$);}
     initMetadata(configuration, confMode$, forms);
     checkUuidScalar$(expect$);
+    {
+        const style$ = (item$ = {}, axis$ = "vertical") => resolveFormItemLayout$(item$, {axis$}, 1, "label");
+        expect$(style$()?.contain === "inline-size" && style$()?.width === "100%" && style$()?.overflowWrap === "anywhere",
+            "Standalone explanatory text wraps inside the available column without sizing the window");
+        const usual$ = {metadata_$: sys_ui_f_group_usual};
+        for (const parent$ of [{class_name$: "related"}, usual$, {...usual$, class_name$: "cards", horizontal_stretch$: true}]) {
+            const label$ = {parent$, form$: {Form$: {scale$: 100}}};
+            const link$ = formItemLayout$(label$, "label");
+            for (const box$ of [link$, style$(label$)])
+                expect$(!box$?.contain && !box$?.width && box$?.maxWidth === "100%" && box$?.overflowWrap === "anywhere",
+                    "Links and labels contribute their natural width to CSS and content-sized groups");
+        }
+        expect$(style$({parent$: {...usual$, horizontal_stretch$: true}})?.contain === "inline-size" &&
+            style$({parent$: {...usual$, width$: 35}})?.contain === "inline-size",
+            "A managed group with available width still wraps its explanatory labels");
+        const page$ = {metadata_$: sys_ui_f_group_page, child_items_$: [{width$: 90}]};
+        const auto$ = tabBodyStyle$(page$);
+        expect$(auto$.flexGrow === 1 && auto$.flexShrink === 1 &&
+            tabBodyStyle$({...page$, horizontal_stretch$: false}).flexShrink === 0 &&
+            tabBodyStyle$({...page$, width$: 60}).flexShrink === 0,
+            "An automatic tab fits its panel even with a wide child, while fixed page widths stay explicit");
+        expect$(!style$({width$: 24})?.contain && !style$({horizontal_stretch$: false})?.contain &&
+            !style$({attributes$: {data_path$: {}}})?.contain && !style$({}, "horizontal")?.contain && !style$({class_name$: "own"}),
+            "Explicit, bound, horizontal and custom labels keep their layout");
+    }
+    {
+        const row$ = {sku$: demo_sku.getRef$(), quantity$: 2, price$: 0, amount$: 0};
+        const lines$ = Object.assign([row$], {contains_current_row$: line$ => lines$.includes(line$)});
+        const form$ = {lines$, version$: 1, total_amount$: 0, lifetime_signal_$: {aborted: false},
+            Form$: {read_only$: false}, capability_read_only_$: () => false};
+        const requests$ = [];
+        const message$ = {title$: "", visible$: false};
+        const update$ = documentPrices$(form$, () => new Promise((resolve$, reject$) => requests$.push({resolve$, reject$})),
+            sku$ => sku$.purchase_price$, message$, () => {});
+        function select$(sku$) {row$.sku$ = sku$.ref$; update$();}
+        select$(demo_sku.oats$);
+        select$(demo_sku.carton$);
+        select$(demo_sku.oats$);
+        requests$[0].resolve$({purchase_price$: 90});
+        requests$[1].reject$(new Error("stale"));
+        await Promise.resolve();
+        expect$(row$.price$ === 0 && !message$.visible$, "Switching A to B to A ignores stale prices and errors");
+        requests$[2].resolve$({purchase_price$: 2.35});
+        await Promise.resolve();
+        expect$(row$.amount$ === 4.7 && form$.total_amount$ === 4.7, "An automatic price updates the line and total together");
+        select$(demo_sku.carton$);
+        expect$(row$.price$ === 0 && form$.total_amount$ === 0, "Replacing an SKU immediately removes its automatic price");
+        row$.price$ = 9;
+        update$();
+        requests$[3].resolve$({purchase_price$: 12});
+        await Promise.resolve();
+        select$(demo_sku.oats$);
+        expect$(row$.price$ === 9 && form$.total_amount$ === 18 && requests$.length === 4, "Manual price survives a late reply and a new SKU");
+        row$.price$ = 0;
+        update$();
+        select$(demo_sku.carton$);
+        lines$.pop();
+        update$();
+        requests$[4].resolve$({purchase_price$: 7});
+        await Promise.resolve();
+        expect$(row$.price$ === 0 && form$.total_amount$ === 0, "A deleted line cannot receive a late price");
+    }
+    {
+        class CustomFlag extends md_boolean {}
+        class NumericFlag extends md_number {static mode$ = sys_number_mode.checkbox$;}
+        expect$(autoCheckBoxProps$(CustomFlag)?.three_state$ === false && autoCheckBoxProps$(sys_bool_null)?.three_state$ === true &&
+            autoCheckBoxProps$(NumericFlag)?.three_state$ === true, "The declared type selects a two-state or three-state checkbox");
+        expect$(!autoCheckBoxProps$(sys_integer) && !autoCheckBoxProps$(demo_field_value),
+            "Ordinary numbers and mixed unions retain their input editors");
+        const renderEditor$ = (type$, parameters$) => {
+            const editor$ = new RuntimeForm(type$, parameters$);
+            const root$ = editor$.jsx_$.props.content$;
+            Reflect.construct(root$.type, [root$.props]).render();
+            return editor$;
+        };
+        for (const [owner$, flags$] of [[demo_warehouse, ["public$"]], [demo_counterparty, ["is_supplier$", "is_customer$", "public$"]]] as const) {
+            const editor$ = renderEditor$(sys_ui_memory_object_properties, {main$: owner$.create_new_$()});
+            expect$(flags$.every(key$ => editor$.items$["Property_" + key$]?.metadata_$ === sys_ui_f_field_check_box) &&
+                editor$.items$.Property_description$?.metadata_$ === sys_ui_f_field_input,
+                owner$.description$ + " uses checkboxes for flags and text input for its name");
+            editor$.close$();
+        }
+        const stream$ = demo_feat_workstream.adjust_value$({});
+        const embedded$ = renderEditor$(sys_ui_memory_object_properties, {main$: stream$});
+        expect$(embedded$.items$.Column_checks$_done$?.metadata_$ === sys_ui_f_field_check_box,
+            "A generated table shows its Boolean column as a checkbox");
+        embedded$.close$();
+        const standalone$ = renderEditor$(sys_ui_collection_view, {collection$: stream$.checks$, row_type$: demo_feat_ui_step, attribute_form$: "table"});
+        expect$(standalone$.items$.Column_done$?.metadata_$ === sys_ui_f_field_check_box,
+            "The standalone collection editor uses the same checkbox column");
+        standalone$.close$();
+        const step$ = renderEditor$(sys_ui_memory_object_properties, {main$: demo_feat_ui_step.adjust_value$({done$: true}),
+            field_input_properties$: new Map([["done$", {read_only$: true}]])});
+        expect$(step$.items$.Property_done$?.metadata_$ === sys_ui_f_field_check_box && step$.items$.Property_done$.read_only$ &&
+            step$.items$.Property_done$.data_path$ === true, "A row editor preserves a locked flag and its value");
+        step$.close$();
+    }
     const grant$ = new RuntimeForm(demo_stock_access$form_object, {main$: demo_stock_access.create_new_$()});
     const grantRoot$ = grant$.jsx_$.props.content$;
     Reflect.construct(grantRoot$.type, [grantRoot$.props]).render();
+    expect$(["Group$", "Catalogs$", "Documents$", "Finance$", "AllWarehouses$"].every(key$ =>
+        grant$.items$[key$]?.metadata_$ === sys_ui_f_field_check_box), "Warehouse access flags are checkboxes");
     const warehouses$ = grant$.items$.Warehouses$;
     const folderRef$ = demo_warehouse.operations$.ref$;
     const choice$ = warehouses$.data_path$.addLast({value$: folderRef$});
@@ -54,8 +172,160 @@ export function run$(confMode$: boolean) {
     expect$(choice$.value$ === folderRef$, 'A chosen warehouse folder fits the access row');
     grant$.close$();
     checkListOptions$(expect$);
-    const journalForm$ = new RuntimeForm(demo_goods_receipts, {});
-    checkListFieldRestrictions$(expect$, demo_stock_document, journalForm$.items$.Entries$);
+    if (!confMode$) {
+        expect$(reportDayEnd$(new Date('2025-01-31T13:25Z')).toISOString() === '2025-01-31T23:59:59.999Z', 'Last millisecond of the report day');
+        const pending$ = [], previousFetch$ = window.fetch;
+        const flush$ = () => new Promise(resolve$ => setTimeout(resolve$, 0));
+        window.fetch = (url$, options$) => {
+            if (url$ === '/api/runtime/view') return new Promise(resolve$ => pending$.push({
+                input: JSON.parse(options$.body),
+                finishExport: sums$ => resolve$(Response.json({ok:1,'1':[],'2':[],'14':[0,sums$]})),
+                finish: (count$, amount$) => resolve$(Response.json({ok:1,'1':[],'2':[],'3':{'1':0,'2':count$,'3':false,'4':-1},'14':[count$,Array.isArray(amount$) ? amount$ : [amount$]]})),
+            }));
+            if (url$ !== '/api/runtime/custom_trigger') throw new Error('Unexpected report request: ' + url$);
+            return new Promise(resolve$ => pending$.push({input: JSON.parse(options$.body).value,
+                finish: data$ => resolve$(Response.json(data$ ? {ok:1,data:data$} : {ok:0,msg:['e:Fixture refusal']}))}));
+        };
+        const requestReport$ = item$ => {
+            item$.initialize_source_$();
+            item$.search_load_revision_$ ??= 0;
+            return item$.request_window_$({kind$:'refresh'}, item$.search_load_revision_$);
+        };
+        const open$ = (type$, route_search_$) => {
+            const form$ = new RuntimeForm(type$, {route_search_$});
+            const root$ = form$.jsx_$.props.content$;
+            Reflect.construct(root$.type, [root$.props]).render();
+            return form$;
+        };
+        try {
+            const movement$ = open$(demo_inventory_movements, '?period=2025-01&warehouse=south&sku=oats');
+            const url$ = new URL(withResultQuery$('/inventory-movements?tab=1&row=stale&by_user=reader&begin=2020-01-01', movement$.result_route_$.values$),window.location.href);
+            expect$(url$.searchParams.get('warehouse') === demo_warehouse.south$.ref_guid_$ && url$.searchParams.get('sku') === demo_sku.oats$.ref_guid_$ &&
+                url$.searchParams.get('period') === '2025-01' && !url$.searchParams.has('row') && !url$.searchParams.has('begin') &&
+                url$.searchParams.get('tab') === '1' && url$.searchParams.get('by_user') === 'reader', 'Result URL preserves filters, identity and tab without the previous grid cursor');
+            movement$.close$();
+            const valuation$ = open$(demo_inventory_valuation,'?as_of=2025-01-31');
+            const list$ = valuation$.items$.Rows$;
+            expect$(list$.search_enabled$ !== false && list$.data_path$.settings$.firstRow?.filter$?.view_mode$?.ref_guid_$ !== q_settings_item_view_mode.inaccessible$.ref_guid_$,
+                'Inventory report allows search and additional filters');
+            const firstLoad$ = requestReport$(list$);
+            const original$ = pending$.shift();
+            const filterId$ = sys_ui_list_options.defaultFilterId$;
+            const savedFilter$ = q_filter.adjust_value$({user_setting_id$:filterId$,items$:[
+                {filter_item$:{use$:true,comparison_type$:q_comparison.equal$,left_value$:{path$:[3]},right_value$:{value$:101}}}
+            ]});
+            list$.apply_browser_query_settings_$({filter$:{user_setting_id$:filterId$,payload$:savedFilter$.toJSON('0')}});
+            const filteredLoad$ = requestReport$(list$);
+            const filtered$ = pending$.shift();
+            expect$(filtered$?.input['14'][0] === false && filtered$.input['6'] && !pending$.length &&
+                filtered$.input['3']['5'][0]['1']['9']['1'][1] === 101 &&
+                JSON.stringify(filtered$.input['8']) === JSON.stringify(original$.input['8']),
+                'Report uses restored list filter and the same date parameters in the same window request as totals');
+            filtered$.finish(2,950);
+            await filteredLoad$;
+            original$.finish(3,1550);
+            await firstLoad$;
+            expect$(valuation$.items$.Totals$.title$.includes('950.00'), 'Late full result cannot replace filtered totals');
+            expect$(valuation$.items$.Totals$.title$.includes('Code = 101'), 'The active Code filter is visible beside the total');
+            valuation$.close$();
+            for (const type$ of [demo_sales_profit,demo_expenses_by_category,demo_customer_balances,demo_supplier_balances]) {
+                const report$ = open$(type$, '?period=2025-01');
+                const {Summary$,Details$,Totals$,DetailTotals$} = report$.items$;
+                const summaryLoad$ = requestReport$(Summary$);
+                Details$.parent$.parent$.current_page$ = Details$.parent$;
+                const detailsLoad$ = requestReport$(Details$);
+                const summary$ = pending$.shift(), details$ = pending$.shift();
+                expect$(summary$.input['1'] !== details$.input['1'], 'Summary and details have independent selections');
+                const sums$ = (input$,value$) => input$['14'].slice(1).filter(Boolean).map(() => value$);
+                details$.finish(7,sums$(details$.input,77));
+                summary$.finish(3,sums$(summary$.input,33));
+                await Promise.all([summaryLoad$, detailsLoad$]);
+                expect$(Totals$.title$.includes('33.00') && DetailTotals$.title$.includes('77.00'), 'Each tab displays only its own server totals');
+                if (type$ === demo_sales_profit) {
+                    const {DetMargin$, DetRev$} = report$.items$;
+                    expect$(Details$.is_column_sortable_$(DetMargin$) &&
+                        Details$.display_field_for_column_$(DetMargin$).name$ === 'margin_pct$',
+                        'Invoice margin orders by the numeric percentage');
+                    DetRev$.visible$ = false;
+                    const filter$ = q_filter.adjust_value$({user_setting_id$:filterId$,items$:[
+                        {filter_item$:{use$:true,comparison_type$:q_comparison.equal$,left_value$:{path$:[13]},right_value$:{value$:40}}}
+                    ]});
+                    Details$.apply_browser_query_settings_$({filter$:{user_setting_id$:filterId$,payload$:filter$.toJSON('0')}});
+                    const download$ = Details$.export_report_$();
+                    const exportRequest$ = pending$.shift();
+                    const parameters$ = exportRequest$.input;
+                    expect$(parameters$['14'][0] && parameters$['3']['5'][0]['1']['8']['1'][0] === 13 &&
+                        parameters$['2'].filter(path$ => path$[0] === 10).length === 1 &&
+                        parameters$['2'].some(path$ => path$[0] === 13), 'Filtered export retains hidden revenue once and the margin field');
+                    exportRequest$.finishExport(sums$(parameters$,0));
+                    const empty$ = await download$;
+                    expect$(empty$.columns$.find(field$ => field$.name$ === 'revenue$').sum$ === 0,
+                        'Hidden revenue is included as a measure');
+                    await printViewCommand$(report$, 'Invoice lines', () => 'January', async () => ({
+                        columns$: [{name$:'rn$',title$:'Row'},{name$:'margin_pct$',title$:'Margin'},
+                            {name$:'gross_profit$',title$:'Profit',sum$:136},{name$:'revenue$',title$:'Revenue',sum$:300}],
+                        rows$: [[1,50,80,160],[1,40,56,140],[2,0,0,0]], count$:3, selection$:''
+                    })).action$();
+                    const doc$ = window.printedReport$;
+                    const margin$ = doc$.rows.slice(3).map(row$ => row$.cells[1]);
+                    expect$(doc$.rows[2].cells[0].text === 'Row' && doc$.rows[2].cells[1].text === 'Margin (%)' &&
+                        margin$.map(cell$ => cell$.text).join('|') === '50.00|40.00||45.33' &&
+                        formatMarginValue$(margin$[0].value.raw,160) === '50.00%' && formatMarginValue$(0,0) === '—',
+                        'Row, zero revenue and weighted margin agree on screen and in print');
+                    const html$ = await standaloneHtml([doc$]);
+                    expect$(html$.includes('Margin (%)') && html$.includes('45.33'), 'Printed HTML uses the weighted percentage');
+                    window.invoiceBook$ = await spreadsheetXlsx(doc$);
+                    const originalHref$ = window.location.href;
+                    try {
+                        window.location.search = '?by_user=reader';
+                        const ref$ = demo_sales_invoice.getRef$(11);
+                        const invoice$ = RefDrillLink$({form$:report$,refValue$:ref$,label$:'Invoice'});
+                        const link$ = new URL(invoice$.props.href,window.location.href);
+                        expect$(link$.pathname === '/goods-expenses' && link$.searchParams.get('by_user') === 'reader' && link$.searchParams.get('row') === ref$.ref_guid_$,
+                            'Invoice drill-down preserves identity and row');
+                        const routes$ = [];
+                        const owner$ = {layout_states_$:{manager$:{navigate_$: route$ => routes$.push(route$)}}};
+                        const route$ = RouteDrillLink$({form$:owner$,href$:'/sales-profit?period=2025-01',label$:'Sales'});
+                        let handled$ = 0;
+                        const click$ = {button:0,preventDefault:() => handled$++};
+                        for (const link$ of [invoice$,route$]) for (const keys$ of [{ctrlKey:true},{shiftKey:true},{altKey:true},{metaKey:true},{button:1}])
+                            link$.props.onClick({...click$,...keys$});
+                        route$.props.onClick(click$);
+                        expect$(handled$ === 1 && routes$.length === 1 && routes$[0] === route$.props.href &&
+                            routes$[0].includes('period=2025-01') && routes$[0].includes('by_user=reader'),
+                            'Only unmodified clicks use the form manager, retaining period and requested user');
+                    } finally { window.location.href = originalHref$; }
+                }
+                report$.close$();
+            }
+            const pnl$ = open$(demo_profit_loss,'?period=2025-01');
+            const items$ = pnl$.items$;
+            const result$ = amount$ => ({'7':amount$,'8':300-amount$,'9':[{'2':'Samples','3':amount$}]});
+            expect$(items$.Print$.enabled$ === false, 'Print is disabled before the first result');
+            pending$.shift().finish(result$(46));
+            await flush$();
+            expect$(items$.Print$.enabled$ && pnl$.expenses$.firstRow?.amount$ === 46, 'First statement and breakdown are available together');
+            pnl$.apply_route_parameters_$({route_search_$:'?period=q1-2025'});
+            await flush$();
+            expect$(items$.Print$.enabled$ === false && items$.SummaryRow$.visible$ === false, 'A new period invalidates print and the previous statement');
+            const quarter$ = pending$.shift();
+            pnl$.apply_route_parameters_$({route_search_$:'?period=all'});
+            await flush$();
+            pending$.shift().finish(result$(123));
+            await flush$();
+            quarter$.finish(result$(99));
+            await flush$();
+            expect$(items$.Print$.enabled$ && pnl$.expenses$.firstRow?.amount$ === 123 && pnl$.result_route_$.values$.period === 'all', 'Late Q1 reply cannot replace All time category amounts');
+            pnl$.apply_route_parameters_$({route_search_$:'?period=2025-02'});
+            await flush$();
+            pending$.shift().finish(null);
+            await flush$();
+            expect$(items$.Print$.enabled$ === false && items$.Status$.visible$, 'Failed refresh cannot print the previous statement');
+            pnl$.close$();
+        } finally { window.fetch = previousFetch$; }
+    }
+    const journalForm$ = new RuntimeForm(sys_ui_default_list, {list_class$: demo_purchase_receipt});
+    checkListFieldRestrictions$(expect$, demo_purchase_receipt, journalForm$.items$.DynamicList$);
     journalForm$.close$();
     expect$(configuration.code$ === 201 && app_site.code$ === 202 && app_user.code$ === 1 && trigger.code$ === 203 && demo_home.code$ === 204, 'Existing configuration identities preserved');
     expect$(trigger.initialize$.code$ === 1 && trigger.allow_local_substitution$.code$ === 2, 'Existing trigger identities preserved');
@@ -67,11 +337,11 @@ export function run$(confMode$: boolean) {
     expect$(demo_request.main_object_form$ === demo_request$form_object && demo_request$form_object.owner$ === demo_request, 'Native object form attached to request class');
     expect$(!Object.keys(configuration.children).some(name$ => /^demo_(?:project|issue|epic)(?:_|$)/.test(name$)), 'Retired task types are absent');
     expect$(trigger.demo_attachment$delete$.code$ === 126, 'Attachment has a stable deletion handler');
-    expect$(demo_attachment.sub_system$.description$ === 'Catalogs' && demo_stock_document.navigation_text$ !== undefined, 'Warehouse attachment navigation is registered');
+    expect$(demo_attachment.sub_system$.description$ === 'Catalogs' && demo_purchase_receipt.navigation_text$ !== undefined, 'Warehouse attachment navigation is registered');
     const attachment$ = demo_attachment.create_new_$();
     expect$(demo_attachment.fields_$.owner$.metadata_$ === attr_standard && demo_attachment.fields_$.owner$.value_type$ === demo_attachment_owner &&
         demo_attachment.fields_$.file$.value_type$ === demo_attachment_file, 'Attachment uses the native union owner and a single typed blob');
-    for (const ownerType$ of [demo_stock_document, demo_sku]) {
+    for (const ownerType$ of [demo_purchase_receipt, demo_sales_invoice, demo_stock_transfer, demo_stock_write_off, demo_warehouse_audit, demo_minimum_stock, demo_sku]) {
         const guid$ = '12345678-1234-4234-8234-12345678' + ownerType$.code$.toString(16).padStart(4, '0');
         const ref$ = ownerType$.getRef$(guid$);
         attachment$.owner$ = demo_attachment_owner.adjust_value$(ref$);
@@ -151,7 +421,15 @@ export function run$(confMode$: boolean) {
 }
 `);
     const bundled = await build({configFile: false, root, logLevel: 'error',
-        plugins: [devClassSourcePlugin({sourceRoot:root,ideaProject:'demo-model'}).plugin],
+        plugins: [devClassSourcePlugin({sourceRoot:root,ideaProject:'demo-model'}).plugin, {
+            name: 'capture-report-preview', enforce: 'pre',
+            transform(code, id) {
+                if (!id.endsWith('/printing/report-print.ts')) return;
+                const preview = 'import {openPrintPreview$} from "src/platform/spreadsheet/preview-form";';
+                assert.ok(code.includes(preview));
+                return code.replace(preview, () => 'function openPrintPreview$(args) { window.printedReport$ = args.sheets$[0].document }');
+            },
+        }],
         resolve: {alias: {'solutions.demo': path.join(root, 'solutions.demo'), src: path.join(root, 'src'), 'typeser-apps.json': path.join(root, 'common-resources/typeser-demo-apps.json')}},
         define: {__IS_DEV__: '1', __DEV_TOKEN__: '""', 'import.meta.env.TYPESER_ENVIRONMENT': '"dev"', 'process.env.NODE_ENV': '"production"'},
         build: {write: false, minify: false, target: 'esnext', lib: {entry, name: 'DemoModelCheck', formats: ['iife']}}});
@@ -159,8 +437,19 @@ export function run$(confMode$: boolean) {
     const results = [];
     for (const confMode of [false, true]) {
         const context = createFixtureBrowserContext();
+        context.CompressionStream = CompressionStream;
         vm.runInContext(code, context, {timeout: 20000});
-        const result = JSON.parse(JSON.stringify(context.DemoModelCheck.run$(confMode)));
+        const result = JSON.parse(JSON.stringify(await context.DemoModelCheck.run$(confMode)));
+        if (!confMode) {
+            const book = readWorkbook(Buffer.from(context.window.invoiceBook$));
+            const sheet = book.get('xl/worksheets/sheet1.xml').toString();
+            const strings = [...book.get('xl/sharedStrings.xml').toString().matchAll(/<si><t[^>]*>(.*?)<\/t><\/si>/gs)].map(match => match[1]);
+            assert.ok(strings.includes('Margin (%)'));
+            for (const [cell, value] of [['B4', 50], ['B5', 40], ['B7', 45.33]])
+                assert.equal(Number(sheet.match(new RegExp('<c r="' + cell + '"[^>]* t="n"><v>([^<]+)</v>'))[1]), value);
+            const blank = sheet.match(/<c r="B6"[^>]* t="s"><v>(\d+)<\/v>/);
+            assert.equal(strings[blank[1]], '', 'Undefined margin stays blank in XLSX');
+        }
         for (const item of result.headers) {
             const file = path.join(root, 'solutions.demo/demo_typeser/triggers', item.file);
             assert.ok(['app_user$read-rls_select_permissive.sql','app_user$write-before_write.sql','demo_request$read-rls_select_permissive.sql','demo_request$write-before_write.sql','demo_request_permission$read-rls_select_permissive.sql','demo_request_permission$write-before_write.sql','allow_local_substitution-on_user_request.sql'].includes(item.file));

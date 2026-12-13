@@ -338,6 +338,9 @@ test('TSR207-V03: rejects a valid previous-release SHA that differs from checkou
         git(['commit', '-m', 'Release v2.0.7']);
         const currentSha = git(['rev-parse', 'HEAD']);
         assert.notEqual(prevSha, currentSha);
+        const draft = buildReleaseDraft({root: repo, requireCleanGitCommit: true});
+        assert.match(draft.body, /- Current release\./);
+        assert.ok(draft.body.includes('/compare/v2.0.6...v2.0.7'));
 
         // Programmatic API refuses a previous-release SHA against the newer checkout before reading version.
         assert.throws(() => resolveTargetCommitish({root: repo, env: {TYPESER_RELEASE_TARGET: prevSha}}), /does not match checkout HEAD/);
@@ -522,6 +525,15 @@ test('TSR207-R02: --apply requires a verified Git checkout and rejects locally m
         assert.equal(parsed.targetCommitish, headSha);
         assert.equal(createdReleases.length, 1);
         assert.match(createdReleases[0].body, /Committed 2\.0\.6 notes/);
+        for (const [section, reason] of [
+            ['## [Unreleased]\n\n- New feature.', /needs release notes/],
+            ['## [2.0.6]\n\n## [2.0.5]\n\n- Older release.', /needs release notes/],
+            ['## [2.0.6]\n\n- [Pending review] Unfinished feature.', /unfinished entries/],
+        ]) {
+            writeFileSync(path.join(repo, 'CHANGELOG.md'), '# Changelog\n\n' + section + '\n');
+            git(['commit', '-am', 'Check release notes']);
+            assert.throws(() => buildReleaseDraft({root: repo, requireCleanGitCommit: true}), reason);
+        }
     } finally {
         await new Promise(resolve => { apiServer.close(resolve); apiServer.closeAllConnections?.(); });
         assert.equal(path.dirname(realpathSync.native(exported)), temp);

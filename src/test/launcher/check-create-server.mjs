@@ -11,6 +11,7 @@ import {withDev} from './create-dev-session.mjs';
 
 // Provision through the packed npm initializer against a separate, disposable running server.
 async function check() {
+    assert.equal(process.argv.length, 2, 'Only check-create-typeser.mjs accepts upgrade archives');
     const root = fileURLToPath(new URL('../../../', import.meta.url));
     const json = file => JSON.parse(readFileSync(file, 'utf8'));
     const release = path.join(root, '.local/npm-release');

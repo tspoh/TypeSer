@@ -59,6 +59,7 @@ class View { ${bodies$.join("\n")} }`)
         qFieldKey$: value$ => value$.characteristic_definition$,
         dynamicViewFieldOrderable$: () => true,
         assertDynamicViewSettings$: () => {},
+        listSettingLocked$: mode$ => { assert.equal(mode$, undefined); return false },
         restoreProtectedListFilters$: (incoming$, current$) => {assert.equal(incoming$, filter$); assert.equal(current$, filter$)},
         sys_ui_list_options: {defaultFilterId$: "editor-id", defaultAppearanceId$: "appearance-id"},
         q_filter: clone$(filter$),
