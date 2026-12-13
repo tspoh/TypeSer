@@ -166,7 +166,7 @@ try {
                 assert.equal(existsSync(path.join(liveDist, name)), false, 'Obsolete public asset remains in dist/' + name);
                 assert.ok(!files.includes(name), 'Obsolete public asset remains in the manifest: ' + name);
             }
-            for (const name of ['typeser-v2-209.css', 'warehouse-links-210.js']) {
+            for (const name of ['typeser-v2-rea.css', 'warehouse-links-210.js', 'workflow-prompt.js']) {
                 assert.ok(files.includes(name) && existsSync(path.join(liveDist, name)), 'Missing replacement public asset: ' + name);
             }
         }

@@ -63,12 +63,42 @@ test("Local setup shows Docker addresses separately from the create-typeser comm
         for (const block of docker) assert.ok(text.includes(block), block)
         assert.equal(text.includes("Docker Hub (coming soon)"), !hub.verified)
     }
+    for (const text of [visible, readme, guide]) {
+        assert.ok(text.includes("Warehouse → Initial setup → Load large pack"))
+    }
 })
 
 test("The list and spreadsheet examples have separate destinations", async () => {
     const landing = await demoFile("app/public/landing.html")
     assert.ok(landing.includes('href="/feature-dashboard?tab=1"'))
     assert.ok(landing.includes('href="/feature-print"'))
+})
+
+test("The bakery prompt copies the visible example only when requested", async () => {
+    const landing = await demoFile("app/public/landing.html")
+    const textContent = /<pre id="workflow-prompt">([^<]+)<\/pre>/.exec(landing)?.[1]
+    assert.ok(textContent)
+    assert.ok(landing.includes('src="./workflow-prompt.js"'))
+    const script = await demoFile("app/public/workflow-prompt.js")
+    for (const access of ["unavailable", "denied", "allowed"]) {
+        const writes = []
+        const clipboard = access === "unavailable" ? undefined : {
+            async writeText(text) {
+                if (access === "denied") throw new Error("Clipboard access denied")
+                writes.push(text)
+            }
+        }
+        const button = {hidden: true, addEventListener(type, listener) { this[type] = listener }}
+        const status = {}
+        const controls = {"workflow-prompt": {textContent}, "copy-prompt": button, "copy-status": status}
+        runInNewContext(script, {navigator: {clipboard}, document: {getElementById: id => controls[id]}})
+        assert.deepEqual(writes, [])
+        assert.equal(button.hidden, access === "unavailable")
+        if (button.hidden) continue
+        await button.click()
+        assert.deepEqual(writes, access === "allowed" ? [textContent.trim()] : [])
+        assert.match(status.textContent, access === "allowed" ? /copied/i : /manually/i)
+    }
 })
 
 test("Comparison links use the same stock filters on both sites without changing manager views", async () => {

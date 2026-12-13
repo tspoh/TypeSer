@@ -4,8 +4,7 @@ services:
     extends:
       file: docker/dev/compose.yaml
       service: dev
-    # Build locally until the first verified Docker Hub release.
-    pull_policy: build
+    image: docker.io/typeser/typeser:latest
 
 volumes:
   workspace:
