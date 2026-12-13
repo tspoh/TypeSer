@@ -6,6 +6,12 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Core
+
+#### Changed
+
+- [Docker Compose](docs/docker-dev.md#start) now uses a prebuilt image on AMD64 and ARM64. You can also start Warehouse directly from Docker Hub without cloning the repository. Existing volumes keep their installed version.
+
 ## [2.0.10] · 2026-12-13
 
 ### Core

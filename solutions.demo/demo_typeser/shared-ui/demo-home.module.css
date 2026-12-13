@@ -1,3 +1,28 @@
+.brand {
+    display: flex;
+    align-items: center;
+    container-type: inline-size;
+    width: 100%;
+    max-width: 7.75rem;
+    min-height: 2.1rem;
+    border-radius: .4rem;
+    color: light-dark(#14233b, #e8eef9);
+    font: 700 1.4rem/1.55 "Segoe UI", Roboto, Arial, sans-serif;
+    text-decoration: none;
+}
+
+.brand:hover { color: light-dark(#204da1, #a8c8ff); }
+.brand:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.brand img { width: 2rem; height: 2rem; }
+.brand span { margin-inline-start: .65rem; letter-spacing: -.055em; }
+@container (width < 7.5rem) {
+    .brand img { width: 1.75rem; height: 1.75rem; }
+    .brand span { margin-inline-start: .3rem; font-size: 1.2rem; }
+}
+@container (width < 6.25rem) {
+    .brand span { display: none; }
+}
+
 .home {
     --home-link: light-dark(#204da1, #a8c8ff);
     --home-muted: color-mix(in oklab, var(--v-text-color), transparent 32%);

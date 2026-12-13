@@ -6,30 +6,30 @@
   <meta name="color-scheme" content="light dark">
   <meta id="theme-color-dark" name="theme-color" content="#101a2b" media="(prefers-color-scheme: dark)">
   <meta name="theme-color" content="#f6f8fc">
-  <title>TypeSer Philosophy · Why a platform when agents write code?</title>
+  <title>TypeSer Philosophy · What would you keep if you rebuilt your ERP?</title>
   <script src="./typeser-theme.js"></script>
-  <link rel="stylesheet" href="./typeser-v2-209.css">
+  <link rel="stylesheet" href="./typeser-v2-rea.css">
 
-  <meta name="description" content="Follow a warehouse receipt correction from a SQL posting rule to the stock balance. See what TypeSer checks when a coding agent changes a site or a live schema.">
+  <meta name="description" content="Explore Reverse Engineer Anything with a bakery account. See how one payment can reveal a missing rule and how TypeSer keeps a balance traceable to its documents.">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="TypeSer">
-  <meta property="og:title" content="TypeSer Philosophy · Why a platform when agents write code?">
-  <meta property="og:description" content="Follow a warehouse receipt correction from a SQL posting rule to the stock balance. See what TypeSer checks when a coding agent changes a site or a live schema.">
+  <meta property="og:title" content="TypeSer Philosophy · What would you keep if you rebuilt your ERP?">
+  <meta property="og:description" content="Explore Reverse Engineer Anything with a bakery account. See how one payment can reveal a missing rule and how TypeSer keeps a balance traceable to its documents.">
   <meta property="og:url" content="https://typeser.com/philosophy.html">
   <meta property="og:image" content="https://typeser.com/og-typeser.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
   <meta property="og:image:alt" content="TypeSer connects a TypeScript model, PostgreSQL, and a reactive UI.">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="TypeSer Philosophy · Why a platform when agents write code?">
-  <meta name="twitter:description" content="Follow a warehouse receipt correction from a SQL posting rule to the stock balance. See what TypeSer checks when a coding agent changes a site or a live schema.">
+  <meta name="twitter:title" content="TypeSer Philosophy · What would you keep if you rebuilt your ERP?">
+  <meta name="twitter:description" content="Explore Reverse Engineer Anything with a bakery account. See how one payment can reveal a missing rule and how TypeSer keeps a balance traceable to its documents.">
   <meta name="twitter:image" content="https://typeser.com/og-typeser.png">
   <link rel="canonical" href="https://typeser.com/philosophy.html">
   <link rel="icon" href="/favicon.ico" sizes="any">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="manifest" href="/site.webmanifest">
-  <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebPage","@id":"https://typeser.com/philosophy.html#webpage","url":"https://typeser.com/philosophy.html","name":"TypeSer Philosophy · Why a platform when agents write code?","description":"Follow a warehouse receipt correction from a SQL posting rule to the stock balance. See what TypeSer checks when a coding agent changes a site or a live schema.","isPartOf":{"@id":"https://typeser.com/#website"},"author":{"@type":"Person","name":"Mikhail Okhin","url":"https://www.linkedin.com/in/mikhail-okhin-109129148/"},"image":"https://typeser.com/og-typeser.png"}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebPage","@id":"https://typeser.com/philosophy.html#webpage","url":"https://typeser.com/philosophy.html","name":"TypeSer Philosophy · What would you keep if you rebuilt your ERP?","description":"Explore Reverse Engineer Anything with a bakery account. See how one payment can reveal a missing rule and how TypeSer keeps a balance traceable to its documents.","isPartOf":{"@id":"https://typeser.com/#website"},"author":{"@type":"Person","name":"Mikhail Okhin","url":"https://www.linkedin.com/in/mikhail-okhin-109129148/"},"image":"https://typeser.com/og-typeser.png"}</script>
 </head>
 <body>
   <a class="skip" href="#content">Skip to content</a>
@@ -49,56 +49,103 @@
     </nav>
   </header>
   <main id="content">
-    <article class="wrap prose">
-      <h1>TypeSer Philosophy</h1>
+    <article class="wrap essay">
+      <header>
+        <p class="eyebrow">TypeSer Philosophy</p>
+        <h1>What would you keep if you <em>rebuilt your ERP?</em></h1>
+        <p class="lead">Imagine a customer calls to ask why they still owe $100. A clerk exports two reports and matches rows in a spreadsheet. If you could start over, how would you help the clerk answer that call?</p>
+      </header>
+      <nav class="contents" aria-label="In this article">
+        <strong>In this article</strong>
+        <a href="#rea">Reverse Engineer Anything</a>
+        <a href="#balance">The $100 question</a>
+        <a href="#why-a-platform">Why a platform?</a>
+        <a href="#ledger">Tracing a balance</a>
+        <a href="#postgres">Shared business rules</a>
+        <a href="#primitives">Changing live data</a>
+        <a href="#ax">Verifying a change</a>
+        <a href="#platform-cost">Trade-offs</a>
+        <a href="#open-source">Code and data ownership</a>
+      </nav>
+      <div class="prose">
+        <section aria-labelledby="rea">
+          <h2 id="rea">Reverse Engineer Anything</h2>
+          <p>Mo Gawdat calls the idea of using AI to recreate familiar software <a href="https://www.youtube.com/watch?v=3Dv3okOOO24&amp;t=1361s">Reverse Engineer Anything (REA)</a>. In his <a href="https://www.youtube.com/watch?v=3Dv3okOOO24&amp;t=1461s">general ledger example</a>, he asks what it would take to close the books every hour. Later he suggests starting with <a href="https://www.youtube.com/watch?v=3Dv3okOOO24&amp;t=2442s">the job the software does</a>. Which parts would you design differently today?</p>
+          <p>For the clerk, a small change would help. Make the invoices and payments available directly from the balance. Give a coding agent a sample statement and ask it to list the business rules it can infer. Then ask which decisions the example leaves open.</p>
+        </section>
 
-      <section aria-labelledby="why-a-platform">
-        <h2 id="why-a-platform">Why a platform when agents write code?</h2>
-        <p>Suppose you ask a coding agent to add receipt corrections to a warehouse app. Yesterday’s receipt says ten units arrived, but the warehouse counted eight. What happens to stock if a clerk posts the corrected receipt twice?</p>
-        <p>The agent writes the same kind of SQL handler used in the Warehouse demo. For each receipt line, it supplies the item, warehouse, and quantity received. TypeSer replaces that receipt’s previous stock movements and commits the corrected document, movements, and balances in one PostgreSQL transaction. The corrected receipt contributes eight units, even if the clerk posts it twice. If a posting fails, the receipt and stock balance keep their last committed values. <a href="/#receipt-posting">See the SQL for a receipt</a></p>
-        <p>A change to a portal has its own check. If the agent imports a staff-only type through the portal’s generated types, TypeScript reports the missing type. If the agent renames a field while keeping its numeric code, <strong>Save to PG</strong> can identify the existing column and preserve its data. <a href="#postgres">Site types and permissions</a> · <a href="#primitives">Renaming a field on live data</a></p>
-      </section>
+        <section aria-labelledby="balance">
+          <h2 id="balance">The $100 question</h2>
+          <p><a href="/#statement">Northside Bakery</a> bought oats twice, for $160 and $140, then paid $200. Everyone agrees on the $100 balance. Now the caller asks, <strong>“Which invoice is still open?”</strong></p>
+          <table class="type-map comparison comparison-card">
+            <caption>Two ways to record the same $200 payment</caption>
+            <thead><tr><th scope="col">Warehouse demo</th><th scope="col">Possible alternative</th></tr></thead>
+            <tbody><tr>
+              <td data-label="Warehouse demo">
+                <strong>One customer balance</strong>
+                <span class="calculation">$160 + $140 − $200 = $100</span>
+                The payment reduces the total owed. The clerk can show all three documents. Neither invoice has an individual payment status.
+              </td>
+              <td data-label="Possible alternative">
+                <strong>Oldest invoice first</strong>
+                <span class="calculation">$160 − $160 = $0<br>$140 − $40 = $100</span>
+                The first invoice is paid in full. The clerk can point to the $100 still due on the second.
+              </td>
+            </tr></tbody>
+          </table>
+          <p>Ask the clerk which answer customers need. If they need the second, add a way to record how much of each payment goes to each invoice. A test that checks only the $100 total would pass either way.</p>
+          <p>In Warehouse, posting a <code>demo_sales_invoice</code> records revenue and cost in <code>demo_sales</code> and increases the customer’s debt in <code>demo_settlement</code>. Posting a customer payment (<code>demo_payment</code>) reduces that debt. Gross profit stays at $136 because the two sales and their costs stay the same. <a href="/#rea">Try the prompt and check both reports</a></p>
+        </section>
 
-      <section aria-labelledby="postgres">
-        <h2 id="postgres">How different interfaces share business rules</h2>
-        <p>In the Requests demo, the integration site’s <code>create_request</code> operation accepts a title, sets the status to <strong>New</strong>, and calls the same object writer as the staff form. Its <code>BeforeWrite</code> handler checks edit permission and assigns the current user as the requester on creation. Adding the API means mapping its inputs and outputs to the existing object. <a href="https://github.com/tspoh/TypeSer/blob/main/docs/engineering-tour.md">Trace a request from the form to PostgreSQL</a></p>
-        <p>The team assigns each form, command, and type to the sites that use it. <strong>Save Sites</strong> generates a TypeScript projection for each site. Each React interface builds its own browser bundle. The SQL handlers run on the server, where PostgreSQL applies row-level security. Two staff members can open the same list and each see only their own requests. <a href="https://github.com/tspoh/TypeSer/blob/main/docs/architecture.md">Model and types</a></p>
-      </section>
+        <section aria-labelledby="why-a-platform">
+          <h2 id="why-a-platform">Why a platform when agents write code?</h2>
+          <p>You choose how to apply a payment. A coding agent can draft the SQL. TypeSer gives every document a common way to update registers, keep the changes together and trace each movement back to its source.</p>
+          <p>Consider a correction. Yesterday’s receipt says ten units arrived, but the warehouse counted eight. What happens if the clerk posts the corrected receipt twice?</p>
+          <p>Warehouse checks whether later sales depend on the original cost. If the correction is allowed, the SQL handler replaces the receipt’s previous movements. PostgreSQL commits the receipt, movements and balances in one transaction. The receipt contributes eight units after either posting. If a posting fails, the last committed values stand. <a href="/#receipt-posting">See the SQL for a receipt</a></p>
+        </section>
 
-      <section id="ledger" aria-labelledby="more-than-crud">
-        <h2 id="more-than-crud">Why business applications need more than CRUD</h2>
-        <p>The stock report shows a balance for each item and warehouse. To explain how it got there, follow the register movements back to the receipts, issues, and transfers that produced them. A transfer has two movements for the same item. One reduces stock at the source warehouse and the other increases it at the destination.</p>
-        <p>To check the correction in a local Warehouse demo, note the stock balance for the item and warehouse on a receipt in an open period. Reduce one line by two units and repost. The balance should fall by two. Repost the same receipt again and check that the balance stays at the corrected value. <a href="https://github.com/tspoh/TypeSer/blob/main/docs/registers-and-queries.md">Registers and queries</a></p>
-      </section>
+        <section id="ledger" aria-labelledby="more-than-crud">
+          <h2 id="more-than-crud">How do you explain a balance?</h2>
+          <p>A stock report might show 71 kg of oats in the North warehouse. The <a href="/#warehouse">stock ledger</a> shows how North got there. It received 100 kg, sold 8 kg, transferred 20 kg to South and recorded a shortage of 1 kg. Both sides of the transfer lead back to the same document.</p>
+          <p>Try a correction in a local copy. Pick a receipt in an open period with no later movements for that item. Reduce one line by two units and repost. The balance should fall by two. Repost again and check that the balance stays at the corrected value. <a href="https://github.com/tspoh/TypeSer/blob/main/docs/registers-and-queries.md">Registers and queries</a></p>
+        </section>
 
-      <section aria-labelledby="primitives">
-        <h2 id="primitives">How the model changes on live data</h2>
-        <p>The Warehouse SKU’s <code>kind$</code> field holds a typed reference to its item kind. To rename it to <code>item_kind$</code>, keep the field’s numeric code and update its uses in TypeScript and SQL. Regenerate the site projections and type-check them. <strong>Save to PG</strong> uses the stable code to match the field to its existing column and renames that column in place, preserving the stored UUIDs.</p>
-        <p>For a supported change that requires rebuilding a table, publication copies the existing rows into a shadow table, converts the values, and checks the constraints before switching tables. A conversion error or a constraint violation rolls back the transaction. A maintainer can test the change against representative data before publishing it. <a href="https://github.com/tspoh/TypeSer/blob/main/docs/source-authoring.md#publish-a-model-change">Source and publication workflow</a></p>
-      </section>
+        <section aria-labelledby="postgres">
+          <h2 id="postgres">How different interfaces share business rules</h2>
+          <p>In the Requests demo, the integration site’s <code>create_request</code> operation accepts a title, sets the status to <strong>New</strong>, and calls the same object writer as the staff form. Its <code>BeforeWrite</code> handler checks edit permission and assigns the current user as the requester on creation. Adding the API means mapping its inputs and outputs to the existing object. <a href="https://github.com/tspoh/TypeSer/blob/main/docs/engineering-tour.md">Trace a request from the form to PostgreSQL</a></p>
+          <p>The team assigns each form, command, and type to the sites that use it. <strong>Save Sites</strong> generates a TypeScript projection for each site. Each React interface builds its own browser bundle. The SQL handlers run on the server, where PostgreSQL applies row-level security. Two staff members can open the same list and each see only their own requests. <a href="https://github.com/tspoh/TypeSer/blob/main/docs/architecture.md">Model and types</a></p>
+        </section>
 
-      <section aria-labelledby="ax">
-        <h2 id="ax">What the next developer or agent can verify</h2>
-        <p>A maintainer can start in the Configurator, open the form’s TypeScript source, and follow a field binding to its model declaration. <strong>Save to TS</strong> writes Configurator edits back to source for review in Git. To check a change to the Requests policy, use two accounts and verify which records each can read and which edits the writer accepts. <a href="https://github.com/tspoh/TypeSer/blob/main/docs/sql-triggers-and-rls.md">Triggers and row-level security</a></p>
-        <p>The demo’s read policy shows which requests a user can see. To understand why the business chose that policy, a maintainer may still need a decision record or a conversation with the team.</p>
-      </section>
+        <section aria-labelledby="primitives">
+          <h2 id="primitives">How the model changes on live data</h2>
+          <p>The Warehouse SKU’s <code>kind$</code> field holds a typed reference to its item kind. To rename it to <code>item_kind$</code>, keep the field’s numeric code and update its uses in TypeScript and SQL. Regenerate the site projections and type-check them. <strong>Save to PG</strong> uses the stable code to match the field to its existing column and renames that column in place, preserving the stored UUIDs.</p>
+          <p>For a supported change that requires rebuilding a table, publication copies the existing rows into a shadow table, converts the values, and checks the constraints before switching tables. A conversion error or a constraint violation rolls back the transaction. A maintainer can test the change against representative data before publishing it. <a href="https://github.com/tspoh/TypeSer/blob/main/docs/source-authoring.md#publish-a-model-change">Source and publication workflow</a></p>
+        </section>
 
-      <section aria-labelledby="platform-cost">
-        <h2 id="platform-cost">What does the platform cost you?</h2>
-        <p>Your application depends on TypeSer. The team needs to learn its metadata conventions, publication workflow, and runtime behavior. A conventional web framework can also share a write handler and use PostgreSQL row-level security. For a small CRUD application with a handful of tables and one interface, that may be the simpler choice.</p>
-        <p>The trade-off changes when several interfaces depend on the same records, a schema change has to preserve live data, and reports need to explain a balance. Site-specific types, stable field codes, and transactional registers give the team a common way to handle those requirements.</p>
-        <p>The ERP interface also uses the model. On the Warehouse Items list, select <strong>Ingredient</strong> as the item kind. Its <strong>Shelf life</strong> property becomes available as a column and a filter. Adding another property to that kind makes it available in the same list without a new database column. <a href="https://github.com/tspoh/TypeSer/blob/main/docs/architecture.md#object-characteristics">Object characteristics</a></p>
-      </section>
+        <section aria-labelledby="ax">
+          <h2 id="ax">What the next developer or agent can verify</h2>
+          <p>A maintainer can start in the Configurator, open the form’s TypeScript source, and follow a field binding to its model declaration. <strong>Save to TS</strong> writes Configurator edits back to source for review in Git. To check a change to the Requests policy, use two accounts and verify which records each can read and which edits the writer accepts. <a href="https://github.com/tspoh/TypeSer/blob/main/docs/sql-triggers-and-rls.md">Triggers and row-level security</a></p>
+          <p>Record the reason for each decision alongside its test. In the bakery example, a future maintainer should know whether anyone needs a paid status for each invoice. The $100 balance alone cannot answer that question.</p>
+        </section>
 
-      <section aria-labelledby="open-source">
-        <h2 id="open-source">Code and data ownership</h2>
-        <p>The TypeSer core is licensed under Apache 2.0. Your application can keep its model, React forms, and SQL handlers in its own Git repository and use <code>typeser</code> as an npm dependency. You can develop a private application or publish an open-source configuration that other teams can run, fork, and adapt.</p>
-        <p>You can host the application and database on your own infrastructure. A SQL or BI client with the appropriate PostgreSQL permissions can query the data directly, including after a front end has been retired. <a href="https://github.com/tspoh/TypeSer/blob/main/LICENSE">License</a> · <a href="https://github.com/tspoh/TypeSer/blob/main/docs/faq.md">Frequently asked questions</a></p>
-      </section>
+        <section aria-labelledby="platform-cost">
+          <h2 id="platform-cost">What does the platform cost you?</h2>
+          <p>Your application depends on TypeSer. The team needs to learn its metadata conventions, publication workflow, and runtime behavior. A conventional web framework can also share a write handler and use PostgreSQL row-level security. For a small CRUD application with a handful of tables and one interface, that may be the simpler choice.</p>
+          <p>The trade-off changes when several interfaces depend on the same records, a schema change has to preserve live data, and reports need to explain a balance. Site-specific types, stable field codes, and transactional registers give the team a common way to handle those requirements.</p>
+          <p>The ERP interface also uses the model. On the Warehouse Items list, select <strong>Ingredient</strong> as the item kind. Its <strong>Shelf life</strong> property becomes available as a column and a filter. Adding another property to that kind makes it available in the same list without a new database column. <a href="https://github.com/tspoh/TypeSer/blob/main/docs/architecture.md#object-characteristics">Object characteristics</a></p>
+        </section>
 
-      <div class="prose-actions">
-        <a class="button" href="/home">Open the live demo</a>
-        <a class="text-link" href="./">← Back to TypeSer home</a>
+        <section aria-labelledby="open-source">
+          <h2 id="open-source">Code and data ownership</h2>
+          <p>The TypeSer core is licensed under Apache 2.0. Your application can keep its model, React forms, and SQL handlers in its own Git repository and use <code>typeser</code> as an npm dependency. You can develop a private application or publish an open-source configuration that other teams can run, fork, and adapt.</p>
+          <p>You can host the application and database on your own infrastructure. A SQL or BI client with the appropriate PostgreSQL permissions can query the data directly, including after a front end has been retired. <a href="https://github.com/tspoh/TypeSer/blob/main/LICENSE">License</a> · <a href="https://github.com/tspoh/TypeSer/blob/main/docs/faq.md">Frequently asked questions</a></p>
+        </section>
+
+        <div class="prose-actions">
+          <a class="button" href="/#rea">Try the bakery example</a>
+          <a href="/home">Open the live demo</a>
+          <a class="text-link" href="./">← Back to TypeSer home</a>
+        </div>
       </div>
     </article>
   </main>

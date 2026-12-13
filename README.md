@@ -21,7 +21,7 @@ git clone https://github.com/tspoh/TypeSer.git .
 docker compose up -d
 ~~~
 
-**Docker Hub (coming soon)**
+**Docker Hub**
 
 ~~~sh
 docker compose -f oci://docker.io/typeser/demo:latest up -d
@@ -53,7 +53,9 @@ Open the URLs printed by `npm run dev`. [Build your first application](docs/gett
 
 ## Try the demo
 
-The online Warehouse demo is read-only; guests can walk through the January 2025 trading scenario without signing in, while edit and posting commands are shown in a local writable copy. Run it locally to post documents, test backdated-edit guards, or change the model. [ERP workspace](https://typeser.com/home) · [Warehouse Portal](https://warehouse.typeser.com/home) · [Trading & costing guide](docs/warehouse-commerce.md) · [Current limitations](docs/limitations.md)
+Explore the January 2025 trading scenario online without signing in. The public demo is read-only. Run it locally to post documents or test backdated edits. [ERP workspace](https://typeser.com/home) · [Warehouse Portal](https://warehouse.typeser.com/home) · [Trading & costing guide](docs/warehouse-commerce.md) · [Current limitations](docs/limitations.md)
+
+For a larger dataset, choose **Warehouse → Initial setup → Load large pack** in your local demo. This adds 3,600 SKUs and 10,000 trading documents. Follow the **Sales and gross profit** link on that screen to see the first month of generated sales.
 
 Open **Warehouse → Items (SKUs) → Pantry → Rolled oats**. The **Item kind** picker gets its catalog from this TypeScript declaration. The `$` suffix lets the production build shorten selected property names. TypeSer identifies the field by its numeric code. [Why field names end in a dollar sign](docs/faq.md#why-do-field-names-end-in-a-dollar-sign)
 

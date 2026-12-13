@@ -15,7 +15,7 @@ git clone https://github.com/tspoh/TypeSer.git .
 docker compose up -d
 ~~~
 
-### Docker Hub (coming soon)
+### Docker Hub
 
 ~~~sh
 docker compose -f oci://docker.io/typeser/demo:latest up -d
@@ -35,15 +35,19 @@ open browser http://localhost:19571/home?token=1
 
 The local shortcut `?token=1` signs you in as the development administrator. Keep these ports private.
 
+### Try a larger dataset
+
+In the local demo, choose **Warehouse → Initial setup → Load large pack**. You can also open [Initial setup](http://localhost:19571/warehouse-setup?token=1) directly. The pack adds 3,600 SKUs, 10,000 trading documents, payments and 6,300 minimum stock documents. Use **Pause** to stop between batches and **Load large pack** to resume.
+
+Follow the **Sales and gross profit** link in **Initial setup** to see the first month of generated sales. The pack starts on March 1, 2025 or the day after the latest stock document, whichever is later. The January walkthrough stays unchanged.
+
 ### First start
 
-From a checkout, Compose builds the development image from `docker/dev`. It downloads the base images and installs `create-typeser@latest` with the Warehouse demo, MCP and the prebuilt Java host. The initializer creates a private PostgreSQL cluster and runs the first **Save to PG** for `my_app` and `demo_typeser`. To follow progress, run `docker compose logs -f dev` in the checkout.
+Both commands use a prebuilt Linux image for AMD64 or ARM64. It includes the release's initializer, platform and Java host archives. The first start downloads application dependencies from npm. The initializer creates a private PostgreSQL cluster and runs the first **Save to PG** for `my_app` and `demo_typeser`. To follow progress, run `docker compose logs -f dev` in the checkout.
 
 ### Docker Hub releases
 
-The Docker Hub command above is a preview. Once published, it will load a [Compose configuration from the registry](https://docs.docker.com/compose/how-tos/oci-artifact/) and a prebuilt Linux image for AMD64 or ARM64. The image includes the release's initializer, platform and Java host archives. The first start still downloads application dependencies from npm.
-
-Both methods use the `typeser-dev` project and the same volume. For Docker Hub, keep the `-f oci://docker.io/typeser/demo:latest` option after `docker compose` in the commands below and omit `--build`.
+The Docker Hub command loads a [Compose configuration from the registry](https://docs.docker.com/compose/how-tos/oci-artifact/) pinned to the image digest for that release. Both methods use the `typeser-dev` project and the same volume. Without a checkout, keep the `-f oci://docker.io/typeser/demo:latest` option after `docker compose` in the commands below.
 
 ## Which version is running?
 
@@ -104,11 +108,11 @@ docker compose stop
 docker compose up -d --wait
 ~~~
 
-The volume preserves the installed version, sources and database across stops and container rebuilds. To try the latest npm release in a separate volume, stop the first project to free its ports, then use a new Compose project name.
+The volume preserves the installed version, sources and database across stops and container rebuilds. To try the latest Docker release in a separate volume, stop the first project to free its ports, then use a new Compose project name.
 
 ~~~sh
 docker compose stop
-docker compose -p typeser-next up --build -d --wait
+docker compose -p typeser-next up --pull always -d --wait
 ~~~
 
 Use the same `-p typeser-next` for subsequent commands on that project. To switch back, run `docker compose -p typeser-next stop` and then `docker compose up -d --wait`.
@@ -121,7 +125,7 @@ Use the same `-p typeser-next` for subsequent commands on that project. To switc
 docker compose cp dev:/var/lib/postgresql/my-app/solutions ./my-sources
 ~~~
 
-**The following command permanently deletes the default project's volume, including the database and any source edits inside it.** It also removes the container, network and locally built service image.
+**The following command permanently deletes the default project's volume, including the database and any source edits inside it.** It also removes the container and network.
 
 ~~~sh
 docker compose down --volumes --rmi local
