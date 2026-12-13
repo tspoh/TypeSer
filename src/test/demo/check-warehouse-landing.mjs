@@ -37,8 +37,8 @@ test("Local setup shows Docker addresses separately from the create-typeser comm
     assert.equal(section.match(/<details\b/g)?.length, 1)
     assert.ok(other?.includes("<summary>Other local sites</summary>"))
     const docker = [
-        "git clone https://github.com/tspoh/TypeSer.git .\ndocker compose up -d",
-        "docker compose -f oci://docker.io/" + hub.namespace + "/demo:latest up -d",
+        "git clone https://github.com/tspoh/TypeSer.git .\ndocker compose up -d --wait",
+        "docker compose -f oci://docker.io/" + hub.namespace + "/demo:latest up -d --wait",
         "// Warehouse demo Configurator — saving is disabled\nopen browser http://localhost:19551/?token=1\n\n" +
         "// Warehouse demo\nopen browser http://localhost:19571/home?token=1",
     ]
@@ -48,18 +48,20 @@ test("Local setup shows Docker addresses separately from the create-typeser comm
     assert.deepEqual([...visible.matchAll(/<pre><code>([^<]+)<\/code><\/pre>/g)].map(match => match[1]), [npm, ...docker])
     const dockerSetup = visible.split('<h3 id="docker-setup">')[1]
     assert.ok(dockerSetup?.includes(docker[0]))
+    assert.match(dockerSetup, /empty (?:folder|directory)[^<]*<\/p>\s*<pre><code>git clone/i)
     assert.doesNotMatch(dockerSetup, /<\/div>|<h3|<a\b/)
     assert.match(dockerSetup, /<\/code><\/pre>\s*<p>[^<]*browser[^<]*<\/p>\s*<pre><code>\/\/ Warehouse demo Configurator/)
     const hidden = other.split("</details>")[0]
     assert.ok(hidden.includes("// my-app Configurator — edit and save your application\nopen browser http://localhost:19501/?token=1"))
-    assert.equal(hidden.match(/\/\/ [^\n]+\nopen browser http:\/\/localhost:/g)?.length, 7)
+    assert.equal(hidden.match(/\/\/ [^\n]+\nopen browser http:\/\/localhost:/g)?.length, 5)
     const all = [...section.matchAll(/open browser (http:\/\/localhost:[^<\s]+)/g)].map(match => match[1])
     const documented = [...guide.matchAll(/^\| .*\]\((http:\/\/localhost:[^)]+)\)/gm)].map(match => match[1])
-    assert.equal(new Set(all).size, 9)
+    assert.deepEqual(all.map(url => new URL(url).port).sort(), ["19501", "19521", "19551", "19571", "19581", "19591", "19601"])
     assert.deepEqual(all.sort(), documented.sort())
     assert.ok(readme.includes(npm))
     assert.ok((await read("docs/getting-started.md")).includes(npm))
     for (const text of [section, readme, guide]) {
+        assert.doesNotMatch(text, /http:\/\/localhost:(?:19511|19561)\b/)
         for (const block of docker) assert.ok(text.includes(block), block)
         assert.equal(text.includes("Docker Hub (coming soon)"), !hub.verified)
     }

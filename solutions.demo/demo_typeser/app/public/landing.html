@@ -368,12 +368,12 @@ npm run dev</code></pre>
         </div>
         <div class="section-intro">
           <h3 id="docker-setup">Run with Docker</h3>
-          <p>From Git</p>
+          <p>From Git (run in an empty folder)</p>
           <pre><code>git clone https://github.com/tspoh/TypeSer.git .
-docker compose up -d</code></pre>
+docker compose up -d --wait</code></pre>
           <p id="docker-hub-setup">Or from Docker Hub</p>
-          <pre><code>docker compose -f oci://docker.io/typeser/demo:latest up -d</code></pre>
-          <p>Then open Warehouse or its Configurator in your browser.</p>
+          <pre><code>docker compose -f oci://docker.io/typeser/demo:latest up -d --wait</code></pre>
+          <p>When the command finishes, open Warehouse or its Configurator in your browser.</p>
           <pre><code>// Warehouse demo Configurator — saving is disabled
 open browser http://localhost:19551/?token=1
 
@@ -385,14 +385,8 @@ open browser http://localhost:19571/home?token=1</code></pre>
             <pre><code>// my-app Configurator — edit and save your application
 open browser http://localhost:19501/?token=1
 
-// my-app — sign in
-open browser http://localhost:19511/
-
 // my-app — run your application
 open browser http://localhost:19521/?token=1
-
-// Warehouse demo — sign in
-open browser http://localhost:19561/
 
 // Warehouse demo — explore the API and MCP
 open browser http://localhost:19581/?token=1

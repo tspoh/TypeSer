@@ -12,18 +12,18 @@ In an empty directory, run
 
 ~~~sh
 git clone https://github.com/tspoh/TypeSer.git .
-docker compose up -d
+docker compose up -d --wait
 ~~~
 
 ### Docker Hub
 
 ~~~sh
-docker compose -f oci://docker.io/typeser/demo:latest up -d
+docker compose -f oci://docker.io/typeser/demo:latest up -d --wait
 ~~~
 
 ### Open in your browser
 
-Allow a few minutes for the first start.
+Both commands wait until the sites are ready. The first start can take a few minutes.
 
 ~~~text
 // Warehouse demo Configurator — saving is disabled
@@ -61,16 +61,16 @@ The [January trading walkthrough](https://typeser.com/home) requires TypeSer 2.0
 
 ## Browser and hot reload ports
 
-Use the browser links below. Each site also needs a second port for Vite's hot module replacement (HMR) WebSocket. Compose publishes all nine pairs on `127.0.0.1` only.
+Use the links below to open each site. To sign in, start from the application. Each site also needs a second port for Vite's hot module replacement (HMR) WebSocket. Compose publishes all nine pairs on `127.0.0.1` only.
 
 | Site | Browser | Vite / HMR |
 | --- | --- | --- |
 | New application | [19521](http://localhost:19521/?token=1) | 19520 |
 | Application Configurator | [19501](http://localhost:19501/?token=1) | 19500 |
-| Application sign-in | [19511](http://localhost:19511/) | 19510 |
+| Application sign-in | 19511 | 19510 |
 | Warehouse workspace | [19571](http://localhost:19571/home?token=1) | 19570 |
 | Warehouse Configurator | [19551](http://localhost:19551/?token=1) | 19550 |
-| Warehouse sign-in | [19561](http://localhost:19561/) | 19560 |
+| Warehouse sign-in | 19561 | 19560 |
 | Integration and MCP | [19581](http://localhost:19581/?token=1) | 19580 |
 | Warehouse Portal | [19591](http://localhost:19591/?token=1) | 19590 |
 | Public workspace | [19601](http://localhost:19601/?token=1) | 19600 |

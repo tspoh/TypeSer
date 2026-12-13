@@ -18,16 +18,16 @@ Choose [Docker Compose](#with-docker-compose) or [npm](#with-npm). Both let you 
 
 ~~~sh
 git clone https://github.com/tspoh/TypeSer.git .
-docker compose up -d
+docker compose up -d --wait
 ~~~
 
 **Docker Hub**
 
 ~~~sh
-docker compose -f oci://docker.io/typeser/demo:latest up -d
+docker compose -f oci://docker.io/typeser/demo:latest up -d --wait
 ~~~
 
-Allow a few minutes for the first start. Open each address in a browser tab.
+The first start can take a few minutes. When the command finishes, open each address in a browser tab.
 
 ~~~text
 // Warehouse demo Configurator — saving is disabled

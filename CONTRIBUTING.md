@@ -164,7 +164,7 @@ The [Docker workflow](.github/workflows/docker-hub.yml) runs when the maintainer
 5. Once anonymous pulls work, replace `pull_policy: build` in the [checkout Compose file](compose.yaml) with `image: docker.io/NAMESPACE/typeser:latest` and set `verified` in [docker/hub.json](docker/hub.json) to `true`. Remove the preview notices from the [website](solutions.demo/demo_typeser/app/public/landing.html), [README](README.md#quick-start) and [Docker guide](docs/docker-dev.md#start). Repeat the checkout quick start on a clean volume.
 
 ```sh
-docker compose -f oci://docker.io/NAMESPACE/demo:latest up -d
+docker compose -f oci://docker.io/NAMESPACE/demo:latest up -d --wait
 ```
 
 To check the Compose configuration locally without credentials or publication, run `node scripts/docker-release.mjs compose | docker compose -f - config`. The generated configuration uses the same ports, volume and health check as the [local build](docker/dev/compose.yaml).
