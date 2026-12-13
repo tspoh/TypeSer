@@ -6,15 +6,15 @@ SET LOCAL search_path = demo_typeser,pg_temp;
 SET LOCAL client_min_messages = warning;
 SET LOCAL typeser.environment = 'dev';
 
-CREATE TYPE del_probe_line AS ("sku$" "demo_sku$_ref","peer$" "demo_stock_document$_ref",
+CREATE TYPE del_probe_line AS ("sku$" "demo_sku$_ref","peer$" "demo_purchase_receipt$_ref",
     "refs$" "demo_sku$_ref"[],"owners$" demo_attachment_owner[],"mixed$" demo_field_value);
 CREATE TYPE del_probe_raw AS ("branch$" del_probe_line,"rows$" del_probe_line[]);
 CREATE DOMAIN del_probe_one AS del_probe_raw;
 CREATE TYPE del_probe_section AS ("delivery$" del_probe_one,"items$" del_probe_line[],"row_parent$" integer);
-ALTER TABLE demo_stock_document ADD "probe$" del_probe_section, ADD "tree$" del_probe_section[];
-ALTER TABLE demo_sku_kind ADD "del_link$" "demo_stock_document$_ref", ADD "is_deleted$" sys_bool DEFAULT true;
-ALTER TABLE demo_sku_value ADD "del_link$" "demo_stock_document$_ref";
-ALTER TABLE demo_practice_settings ADD "del_link$" "demo_stock_document$_ref";
+ALTER TABLE demo_purchase_receipt ADD "probe$" del_probe_section, ADD "tree$" del_probe_section[];
+ALTER TABLE demo_sku_kind ADD "del_link$" "demo_purchase_receipt$_ref", ADD "is_deleted$" sys_bool DEFAULT true;
+ALTER TABLE demo_sku_value ADD "del_link$" "demo_purchase_receipt$_ref";
+ALTER TABLE demo_practice_settings ADD "del_link$" "demo_purchase_receipt$_ref";
 INSERT INTO a_type_map(t_typ,typ,id,type_name,pg_object_kind,type_oid,class_oid)
 SELECT v.kind::a_t_typ,'md_memory_object',v.id,v.name,CASE WHEN v.kind='s' THEN 'domain' ELSE 'type' END,
     p.oid,nullif(p.typrelid,0) FROM (VALUES ('c','1d901','del_probe_line'),('r','2d902','del_probe_raw'),
@@ -30,29 +30,29 @@ LANGUAGE sql AS $$
     CROSS JOIN a_type_map v WHERE o.type_name=$1 AND v.type_name=$5;
 $$;
 SELECT pg_temp.del_field(v.o,v.f,v.role::a_attr_typ,v.code,v.t) FROM (VALUES
- ('del_probe_line','sku$','a','1','demo_sku$_ref'),('del_probe_line','peer$','a','2','demo_stock_document$_ref'),
+ ('del_probe_line','sku$','a','1','demo_sku$_ref'),('del_probe_line','peer$','a','2','demo_purchase_receipt$_ref'),
  ('del_probe_line','refs$','t','3','demo_sku$_ref'),('del_probe_line','owners$','t','4','demo_attachment_owner'),
  ('del_probe_line','mixed$','a','5','demo_field_value'),('del_probe_raw','branch$','e','1','del_probe_line'),
  ('del_probe_raw','rows$','t','2','del_probe_line'),('del_probe_section','delivery$','e','1','del_probe_one'),
  ('del_probe_section','items$','t','2','del_probe_line'),('del_probe_section','row_parent$','s','-17','sys_integer'),
- ('demo_stock_document','probe$','e','901','del_probe_section'),('demo_stock_document','tree$','t','902','del_probe_section'),
- ('demo_sku_kind','del_link$','a','901','demo_stock_document$_ref'),('demo_sku_kind','is_deleted$','a','902','sys_bool'),
- ('demo_sku_value','del_link$','i','901','demo_stock_document$_ref'),('demo_practice_settings','del_link$','a','901','demo_stock_document$_ref')
+ ('demo_purchase_receipt','probe$','e','901','del_probe_section'),('demo_purchase_receipt','tree$','t','902','del_probe_section'),
+ ('demo_sku_kind','del_link$','a','901','demo_purchase_receipt$_ref'),('demo_sku_kind','is_deleted$','a','902','sys_bool'),
+ ('demo_sku_value','del_link$','i','901','demo_purchase_receipt$_ref'),('demo_practice_settings','del_link$','a','901','demo_purchase_receipt$_ref')
 ) v(o,f,role,code,t);
 
 DO $matrix$
 DECLARE
     ctx a_ctx;
     result a_result;
-    doc demo_stock_document;
+    doc demo_purchase_receipt;
     sku uuid;
     replacement uuid;
     choice_id uuid;
     unmarked_kind uuid;
     settings_ref uuid;
-    a uuid := '00000000-0000-4000-8000-010000000d80';
-    b uuid := '00000000-0000-4000-8000-020000000d80';
-    c uuid := '00000000-0000-4000-8000-030000000d80';
+    a uuid := '00000000-0000-4000-8000-010000000dde';
+    b uuid := '00000000-0000-4000-8000-020000000dde';
+    c uuid := '00000000-0000-4000-8000-030000000dde';
     scan a_reference_hit;
     req jsonb;
     out_data jsonb;
@@ -88,22 +88,21 @@ BEGIN
     IF out_data->'data' IS DISTINCT FROM 'null'::jsonb THEN RAISE EXCEPTION 'Restricted settings were disclosed'; END IF;
     EXECUTE 'DROP POLICY sm_visible_settings ON demo_practice_settings';
     EXECUTE 'DROP POLICY sm_hidden_settings ON demo_practice_settings';
-    SELECT d.* INTO STRICT doc FROM demo_stock_document d JOIN demo_stock_kind k ON k."ref$"=d."kind$"
-        WHERE k."predefined_name$"='receipt$' AND cardinality(d."lines$")>0 LIMIT 1;
+    SELECT d.* INTO STRICT doc FROM demo_purchase_receipt d WHERE cardinality(d."lines$")>0 LIMIT 1;
     doc."posted$" := false; doc."is_deleted$" := true; doc."version$" := 0;
     doc."date$" := localtimestamp + interval '2 years'; doc."predefined_name$" := NULL;
-    doc."code$" := 'DEL-A'; doc."ref$" := a; INSERT INTO demo_stock_document SELECT doc.*;
-    doc."code$" := 'DEL-B'; doc."ref$" := b; INSERT INTO demo_stock_document SELECT doc.*;
-    doc."code$" := 'DEL-C'; doc."ref$" := c; INSERT INTO demo_stock_document SELECT doc.*;
+    doc."code$" := 'DEL-A'; doc."ref$" := a; INSERT INTO demo_purchase_receipt SELECT doc.*;
+    doc."code$" := 'DEL-B'; doc."ref$" := b; INSERT INTO demo_purchase_receipt SELECT doc.*;
+    doc."code$" := 'DEL-C'; doc."ref$" := c; INSERT INTO demo_purchase_receipt SELECT doc.*;
     IF NOT (a_marked_candidates(ctx,ARRAY[a]) @> jsonb_build_array(jsonb_build_object(
-        'ref',a,'type','demo_stock_document','type_id',a_www_persistent_type_id(a)))) THEN
+        'ref',a,'type','demo_purchase_receipt','type_id',a_www_persistent_type_id(a)))) THEN
         RAISE EXCEPTION 'Marked object does not identify its published type';
     END IF;
     line := jsonb_build_object('sku$',sku,'peer$',b,'refs$',jsonb_build_array(sku,replacement,sku),
         'owners$',jsonb_build_array(b,b),'mixed$',jsonb_build_object('r',choice_id));
     section := jsonb_build_object('delivery$',jsonb_build_object('rows$',jsonb_build_array(line,line)),
                                   'items$',jsonb_build_array(line),'row_parent$',0);
-    UPDATE demo_stock_document t SET "probe$"=jsonb_populate_record(NULL::del_probe_section,section),
+    UPDATE demo_purchase_receipt t SET "probe$"=jsonb_populate_record(NULL::del_probe_section,section),
         "tree$"=ARRAY[jsonb_populate_record(NULL::del_probe_section,section),jsonb_populate_record(NULL::del_probe_section,section)]
         WHERE t."ref$"=a;
     SELECT array_agg(h.field_path) INTO actual FROM a_find_references(ARRAY[sku,replacement,choice_id,b]) h WHERE h.source_ref=a;
@@ -170,11 +169,11 @@ BEGIN
     UPDATE demo_sku_kind SET "del_link$"=NULL WHERE "ref$"=unmarked_kind;
     UPDATE demo_practice_settings SET "del_link$"=NULL WHERE "ref$"=settings_ref;
     -- The parent sorts before its child within the same strongly connected component.
-    ALTER TABLE demo_stock_document ADD "parent$" "demo_stock_document$_ref";
-    PERFORM pg_temp.del_field('demo_stock_document','parent$','s','-6','demo_stock_document$_ref');
-    UPDATE demo_stock_document SET parent$=least(a,b) WHERE ref$=greatest(a,b);
+    ALTER TABLE demo_purchase_receipt ADD "parent$" "demo_purchase_receipt$_ref";
+    PERFORM pg_temp.del_field('demo_purchase_receipt','parent$','s','-6','demo_purchase_receipt$_ref');
+    UPDATE demo_purchase_receipt SET parent$=least(a,b) WHERE ref$=greatest(a,b);
     -- The document A points to B through nested fields. Add B -> C -> A.
-    UPDATE demo_stock_document SET "probe$"=jsonb_populate_record(NULL::del_probe_section,
+    UPDATE demo_purchase_receipt SET "probe$"=jsonb_populate_record(NULL::del_probe_section,
         jsonb_build_object('items$',jsonb_build_array(jsonb_build_object('peer$',CASE WHEN "ref$"=b THEN c ELSE a END))))
         WHERE "ref$" IN (b,c);
     CALL a_call_delete_marked_objects(ctx,result,ARRAY[a,b,c],true,out_data);
@@ -182,26 +181,26 @@ BEGIN
         RAISE EXCEPTION 'A closed marked cycle must be ready: %',out_data; END IF;
     BEGIN
         CALL a_call_delete_marked_objects(ctx,result,ARRAY[a,b,c],false,out_data);
-        IF EXISTS (SELECT FROM demo_stock_document WHERE "ref$" IN (a,b,c)) OR
+        IF EXISTS (SELECT FROM demo_purchase_receipt WHERE "ref$" IN (a,b,c)) OR
             EXISTS (SELECT FROM jsonb_array_elements(out_data) x WHERE x->>'status'<>'deleted') THEN
             RAISE EXCEPTION 'A closed marked cycle must be deleted atomically: %',out_data; END IF;
         RAISE EXCEPTION USING ERRCODE='P3402',MESSAGE='Restore the chain fixture';
     EXCEPTION WHEN SQLSTATE 'P3402' THEN NULL;
     END;
-    UPDATE demo_stock_document SET parent$=NULL WHERE ref$=greatest(a,b);
+    UPDATE demo_purchase_receipt SET parent$=NULL WHERE ref$=greatest(a,b);
     SELECT h.* INTO STRICT scan FROM a_find_references(ARRAY[a],ctx.site) h WHERE h.source_ref=c AND h.field_path='probe$.items$[1].peer$';
     CALL a_call_www_reference_tools(ctx,result,jsonb_build_object('action','replace','target',a,'replacement',NULL,'hit',to_jsonb(scan)),out_data);
     IF result.failed THEN RAISE EXCEPTION 'Cycle repair failed: %',result.msg; END IF;
     CALL a_call_delete_marked_objects(ctx,result,ARRAY[b,c],true,out_data);
     IF EXISTS (SELECT FROM jsonb_array_elements(out_data) x WHERE x->>'status'<>'blocked') THEN RAISE EXCEPTION 'Selective deletion escaped its selection'; END IF;
     CALL a_call_delete_marked_objects(ctx,result,ARRAY[a,b,c],true,out_data);
-    IF (SELECT count(*) FROM demo_stock_document WHERE "ref$" IN (a,b,c)) <> 3 OR
+    IF (SELECT count(*) FROM demo_purchase_receipt WHERE "ref$" IN (a,b,c)) <> 3 OR
         EXISTS (SELECT FROM jsonb_array_elements(out_data) x WHERE x->>'status'<>'ready') THEN RAISE EXCEPTION 'Dry run did not resolve the chain'; END IF;
     CALL a_call_delete_marked_objects(ctx,result,NULL,true,out_data);
     IF (SELECT count(*) FROM jsonb_array_elements(out_data) x WHERE (x->>'ref')::uuid IN (a,b,c)
         AND x->>'status'='ready')<>3 THEN RAISE EXCEPTION 'Full control omitted a marked candidate'; END IF;
     CALL a_call_delete_marked_objects(ctx,result,ARRAY[a,b,c],false,out_data);
-    IF EXISTS (SELECT FROM demo_stock_document WHERE "ref$" IN (a,b,c)) OR
+    IF EXISTS (SELECT FROM demo_purchase_receipt WHERE "ref$" IN (a,b,c)) OR
         EXISTS (SELECT FROM jsonb_array_elements(out_data) x WHERE x->>'status'<>'deleted') THEN RAISE EXCEPTION 'Physical deletion failed: %',out_data; END IF;
     IF EXISTS (SELECT FROM a_reference_tables() WHERE table_name IN ('a_event_log','md_dynamic_view','app_web_socket') OR left(id,1)<>'1') THEN
         RAISE EXCEPTION 'A platform or auxiliary table entered the graph'; END IF;
@@ -544,10 +543,10 @@ DECLARE
     result a_result;
     out_data jsonb;
     sku demo_sku;
-    doc demo_stock_document;
+    doc demo_purchase_receipt;
     folder uuid := '00000000-0000-4000-8000-110000000d7b';
     child uuid := '00000000-0000-4000-8000-120000000d7b';
-    recorder uuid := '00000000-0000-4000-8000-130000000d80';
+    recorder uuid := '00000000-0000-4000-8000-130000000dde';
     fake_recorder uuid := '00000000-0000-4000-8000-140000000963';
     warehouse_ref uuid;
     author uuid;
@@ -563,17 +562,17 @@ BEGIN
     INSERT INTO demo_sku SELECT (jsonb_populate_record(sku, '{"kind$":null,"uom$":null}')).*;
     sku."ref$":=child;sku."code$":=sku."code$"+1;sku."is_group$":=false;sku."parent$":=folder;
     INSERT INTO demo_sku SELECT sku.*;
-    SELECT d.* INTO STRICT doc FROM demo_stock_document d WHERE cardinality(d."lines$")>0 LIMIT 1;
+    SELECT d.* INTO STRICT doc FROM demo_purchase_receipt d WHERE cardinality(d."lines$")>0 LIMIT 1;
     doc."code$":='DEL-CHAIN';doc."ref$":=recorder;doc."predefined_name$":=NULL;doc."version$":=0;
     doc."posted$":=false;doc."is_deleted$":=true;doc."date$":=localtimestamp+interval '2 years';
     doc."probe$":=jsonb_populate_record(NULL::del_probe_section,jsonb_build_object('items$',jsonb_build_array(jsonb_build_object('sku$',child))));
-    INSERT INTO demo_stock_document SELECT doc.*;
+    INSERT INTO demo_purchase_receipt SELECT doc.*;
     CALL a_call_delete_marked_objects(ctx,result,ARRAY[folder,child,recorder],true,out_data);
     IF NOT EXISTS (SELECT FROM jsonb_array_elements(out_data) x WHERE x->>'ref'=child::text AND x->>'status'='refused')
         THEN RAISE EXCEPTION 'Control predicted deletion without an authorization handler'; END IF;
     CALL a_call_delete_marked_objects(ctx,result,ARRAY[folder,child,recorder],false,out_data);
     IF NOT EXISTS (SELECT FROM jsonb_array_elements(out_data) x WHERE x->>'ref'=child::text AND x->>'status'='refused')
-        OR EXISTS (SELECT FROM demo_stock_document WHERE "ref$"=recorder)
+        OR EXISTS (SELECT FROM demo_purchase_receipt WHERE "ref$"=recorder)
         OR NOT EXISTS (SELECT FROM demo_sku WHERE "ref$"=folder) THEN RAISE EXCEPTION 'Independent refusal did not preserve dependent folder: %',out_data; END IF;
     UPDATE a_type_map SET before_delete=ARRAY['event_probe_allow_sku'] WHERE type_name='demo_sku';
     SELECT "ref$" INTO STRICT predefined FROM demo_sku WHERE nullif("predefined_name$",'') IS NOT NULL LIMIT 1;
@@ -582,8 +581,8 @@ BEGIN
     CALL a_call_delete_marked_objects(ctx,result,ARRAY[folder,child,predefined],false,out_data);
     IF jsonb_array_length(out_data)<>2 OR EXISTS (SELECT FROM demo_sku WHERE "ref$" IN (folder,child))
        OR NOT EXISTS (SELECT FROM demo_sku WHERE "ref$"=predefined) THEN RAISE EXCEPTION 'Parent dependency or predefined protection failed: %',out_data; END IF;
-    INSERT INTO demo_stock_document SELECT doc.*;
-    UPDATE a_type_map SET before_delete=ARRAY['event_demo_feat_work_entry$retain'] WHERE type_name='demo_stock_document';
+    INSERT INTO demo_purchase_receipt SELECT doc.*;
+    UPDATE a_type_map SET before_delete=ARRAY['event_demo_feat_work_entry$retain'] WHERE type_name='demo_purchase_receipt';
     CALL a_call_delete_marked_objects(ctx,result,ARRAY[recorder],false,out_data);
     IF out_data#>>'{0,status}' <> 'refused' OR out_data#>>'{0,reason}' NOT LIKE '%retained%' THEN RAISE EXCEPTION 'BeforeDelete refusal missing: %',out_data; END IF;
     SELECT "ref$" INTO STRICT warehouse_ref FROM demo_warehouse LIMIT 1;SELECT "ref$" INTO STRICT author FROM app_user LIMIT 1;
@@ -847,11 +846,11 @@ BEGIN
         END;
 
         -- POST208-29 & POST208-33: verify linear O(N) table scan scaling AND linear O(N) done_rel tuple
-        -- reads on N=8, 16, 32 independent demo_stock_document roots while preserving culprit refusal
+        -- reads on N=8, 16, 32 independent demo_purchase_receipt roots while preserving culprit refusal
         -- when a later root writes movements for an earlier deleted recorder.
         DECLARE
-            doc_sfx text := (SELECT right(id, 4) FROM a_type_map WHERE type_name = 'demo_stock_document' AND t_typ = 't');
-            doc_tpl demo_stock_document;
+            doc_sfx text := (SELECT right(id, 4) FROM a_type_map WHERE type_name = 'demo_purchase_receipt' AND t_typ = 't');
+            doc_tpl demo_purchase_receipt;
             orig_doc_bd text[];
             mv_wh uuid;
             mv_sku uuid;
@@ -862,7 +861,7 @@ BEGIN
             batch32 uuid[] := '{}';
             i integer;
             ref_i uuid;
-            doc_oid oid := 'demo_stock_document'::regclass;
+            doc_oid oid := 'demo_purchase_receipt'::regclass;
             stock_oid oid := 'demo_sku_stock'::regclass;
             doc_scans_before bigint;
             stock_scans_before bigint;
@@ -882,18 +881,18 @@ BEGIN
             audit_tot_32 bigint;
             audit_sc_32 bigint;
         BEGIN
-            SELECT before_delete INTO STRICT orig_doc_bd FROM a_type_map WHERE type_name = 'demo_stock_document' AND t_typ = 't';
-            UPDATE a_type_map SET before_delete = ARRAY['event_probe_owner_cycle'] WHERE type_name = 'demo_stock_document' AND t_typ = 't';
+            SELECT before_delete INTO STRICT orig_doc_bd FROM a_type_map WHERE type_name = 'demo_purchase_receipt' AND t_typ = 't';
+            UPDATE a_type_map SET before_delete = ARRAY['event_probe_owner_cycle'] WHERE type_name = 'demo_purchase_receipt' AND t_typ = 't';
             SELECT ref$ INTO STRICT mv_wh FROM demo_warehouse WHERE NOT coalesce(is_group$, false) ORDER BY ref$ LIMIT 1;
             SELECT ref$ INTO STRICT mv_sku FROM demo_sku WHERE NOT coalesce(is_group$, false) ORDER BY ref$ LIMIT 1;
-            SELECT d.* INTO STRICT doc_tpl FROM demo_stock_document d LIMIT 1;
+            SELECT d.* INTO STRICT doc_tpl FROM demo_purchase_receipt d LIMIT 1;
             doc_tpl."posted$" := false; doc_tpl."is_deleted$" := true; doc_tpl."version$" := 0;
             doc_tpl."predefined_name$" := NULL; doc_tpl."date$" := localtimestamp + interval '3 years';
             doc_tpl."probe$" := NULL; doc_tpl."tree$" := NULL;
 
             -- 29a. Rogue load-mode movement for earlier deleted D1 written inside D2's BeforeDelete must refuse D2 only.
-            doc_tpl."ref$" := p29_d1; doc_tpl."code$" := 'P29-D1'; INSERT INTO demo_stock_document SELECT doc_tpl.*;
-            doc_tpl."ref$" := p29_d2; doc_tpl."code$" := 'P29-D2'; INSERT INTO demo_stock_document SELECT doc_tpl.*;
+            doc_tpl."ref$" := p29_d1; doc_tpl."code$" := 'P29-D1'; INSERT INTO demo_purchase_receipt SELECT doc_tpl.*;
+            doc_tpl."ref$" := p29_d2; doc_tpl."code$" := 'P29-D2'; INSERT INTO demo_purchase_receipt SELECT doc_tpl.*;
             INSERT INTO del_probe_movement VALUES (p29_d2, p29_d1, mv_wh, mv_sku);
             TRUNCATE del_probe_audit;
             CALL a_call_delete_marked_objects(ctx, result, ARRAY[p29_d1, p29_d2], false, out_data);
@@ -901,21 +900,21 @@ BEGIN
             IF jsonb_array_length(out_data) <> 2
                OR NOT EXISTS (SELECT FROM jsonb_array_elements(out_data) x WHERE x->>'ref' = p29_d1::text AND x->>'status' = 'deleted')
                OR NOT EXISTS (SELECT FROM jsonb_array_elements(out_data) x WHERE x->>'ref' = p29_d2::text AND x->>'status' = 'refused' AND x->>'reason' LIKE '%register movements for a deleted recorder%')
-               OR EXISTS (SELECT FROM demo_stock_document WHERE "ref$" = p29_d1)
-               OR NOT EXISTS (SELECT FROM demo_stock_document WHERE "ref$" = p29_d2)
+               OR EXISTS (SELECT FROM demo_purchase_receipt WHERE "ref$" = p29_d1)
+               OR NOT EXISTS (SELECT FROM demo_purchase_receipt WHERE "ref$" = p29_d2)
                OR EXISTS (SELECT FROM demo_sku_stock WHERE "recorder$" = p29_d1)
                OR (SELECT count(*) FROM del_probe_audit WHERE event = '_$Data$_.Delete') <> 1
                OR NOT EXISTS (SELECT FROM del_probe_audit WHERE event = '_$Data$_.Delete' AND object_ref = p29_d1) THEN
                 RAISE EXCEPTION 'POST208-29 rogue movement for earlier deleted recorder must refuse culprit root only: %', out_data;
             END IF;
-            DELETE FROM demo_stock_document WHERE "ref$" = p29_d2;
+            DELETE FROM demo_purchase_receipt WHERE "ref$" = p29_d2;
 
             -- 29b. Measure total table+index scans, done_rel tuple reads, and audit queue reads for
             --      N=8, N=16, and N=32 independent marked documents (all metrics must scale linearly, not O(N^2)).
             FOR i IN 1..8 LOOP
                 ref_i := ('00000000-0000-4000-8000-' || lpad((30 + i)::text, 8, '0') || doc_sfx)::uuid;
                 doc_tpl."ref$" := ref_i; doc_tpl."code$" := 'P29-8-' || i;
-                INSERT INTO demo_stock_document SELECT doc_tpl.*;
+                INSERT INTO demo_purchase_receipt SELECT doc_tpl.*;
                 batch8 := array_append(batch8, ref_i);
             END LOOP;
             TRUNCATE del_probe_audit;
@@ -931,7 +930,7 @@ BEGIN
             SELECT done_total, audit_total, audit_scans INTO STRICT done_tot_8, audit_tot_8, audit_sc_8 FROM del_probe_done_stats;
             IF jsonb_array_length(out_data) <> 8
                OR EXISTS (SELECT FROM jsonb_array_elements(out_data) x WHERE x->>'status' <> 'deleted')
-               OR EXISTS (SELECT FROM demo_stock_document WHERE "ref$" = ANY(batch8))
+               OR EXISTS (SELECT FROM demo_purchase_receipt WHERE "ref$" = ANY(batch8))
                OR (SELECT count(*) FROM del_probe_audit WHERE event = '_$Data$_.Delete') <> 8 THEN
                 RAISE EXCEPTION 'POST208-29 N=8 batch deletion failed: %', out_data;
             END IF;
@@ -939,7 +938,7 @@ BEGIN
             FOR i IN 1..16 LOOP
                 ref_i := ('00000000-0000-4000-8000-' || lpad((50 + i)::text, 8, '0') || doc_sfx)::uuid;
                 doc_tpl."ref$" := ref_i; doc_tpl."code$" := 'P29-16-' || i;
-                INSERT INTO demo_stock_document SELECT doc_tpl.*;
+                INSERT INTO demo_purchase_receipt SELECT doc_tpl.*;
                 batch16 := array_append(batch16, ref_i);
             END LOOP;
             TRUNCATE del_probe_audit;
@@ -955,7 +954,7 @@ BEGIN
             SELECT done_total, audit_total, audit_scans INTO STRICT done_tot_16, audit_tot_16, audit_sc_16 FROM del_probe_done_stats;
             IF jsonb_array_length(out_data) <> 16
                OR EXISTS (SELECT FROM jsonb_array_elements(out_data) x WHERE x->>'status' <> 'deleted')
-               OR EXISTS (SELECT FROM demo_stock_document WHERE "ref$" = ANY(batch16))
+               OR EXISTS (SELECT FROM demo_purchase_receipt WHERE "ref$" = ANY(batch16))
                OR (SELECT count(*) FROM del_probe_audit WHERE event = '_$Data$_.Delete') <> 16 THEN
                 RAISE EXCEPTION 'POST208-29 N=16 batch deletion failed: %', out_data;
             END IF;
@@ -963,7 +962,7 @@ BEGIN
             FOR i IN 1..32 LOOP
                 ref_i := ('00000000-0000-4000-8000-' || lpad((100 + i)::text, 8, '0') || doc_sfx)::uuid;
                 doc_tpl."ref$" := ref_i; doc_tpl."code$" := 'P29-32-' || i;
-                INSERT INTO demo_stock_document SELECT doc_tpl.*;
+                INSERT INTO demo_purchase_receipt SELECT doc_tpl.*;
                 batch32 := array_append(batch32, ref_i);
             END LOOP;
             TRUNCATE del_probe_audit;
@@ -979,7 +978,7 @@ BEGIN
             SELECT done_total, audit_total, audit_scans INTO STRICT done_tot_32, audit_tot_32, audit_sc_32 FROM del_probe_done_stats;
             IF jsonb_array_length(out_data) <> 32
                OR EXISTS (SELECT FROM jsonb_array_elements(out_data) x WHERE x->>'status' <> 'deleted')
-               OR EXISTS (SELECT FROM demo_stock_document WHERE "ref$" = ANY(batch32))
+               OR EXISTS (SELECT FROM demo_purchase_receipt WHERE "ref$" = ANY(batch32))
                OR (SELECT count(*) FROM del_probe_audit WHERE event = '_$Data$_.Delete') <> 32 THEN
                 RAISE EXCEPTION 'POST208-33 N=32 batch deletion failed: %', out_data;
             END IF;
@@ -997,7 +996,7 @@ BEGIN
                     done_tot_8, done_tot_16, done_tot_32,
                     audit_tot_8, audit_sc_8, audit_tot_16, audit_sc_16, audit_tot_32, audit_sc_32;
             END IF;
-            UPDATE a_type_map SET before_delete = orig_doc_bd WHERE type_name = 'demo_stock_document' AND t_typ = 't';
+            UPDATE a_type_map SET before_delete = orig_doc_bd WHERE type_name = 'demo_purchase_receipt' AND t_typ = 't';
         END;
 
         -- POST208-40: nested a_call_delete_marked_objects must inherit the outer confirmed scope & initial versions

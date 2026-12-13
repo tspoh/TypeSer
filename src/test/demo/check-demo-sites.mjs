@@ -122,7 +122,7 @@ import {q_comparison} from 'src/platform/query/query-metadata';
 import {ui_enum_form_field_type} from 'src/platform/ui/model/ui-enums';
 export function checkTemplates() {
     return md.configuration.templates_$.sku_stock_template$ === md.sku_stock_template &&
-        md.demo_stock_document.templates_$.receipt$ === md.demo_stock_document$receipt;
+        md.demo_purchase_receipt.templates_$.receipt$ === md.demo_purchase_receipt$receipt;
 }
 export function run$() {
     if (!${projected}) {
@@ -258,7 +258,7 @@ import {forms} from '${prefix}/md-forms';
 import {commandCategory$, commandGroup$, commandTitle$, configurationCommands$, serviceCommand$} from 'src/platform/metadata/configuration-commands';
 import {md_command,md_command_group,sys_command_group_category,md_form,md_catalog,md_characteristic_type_plan,md_document,md_persistent,md_subsystem,sys_include_in_interface} from 'src/platform/metadata/metadata';
 import {isRegisterClass$,isSubtype$} from 'typeser/utils';
-import {commandRequirement$} from 'src/platform/runtime/configuration-commands';
+import {commandRequirement$,formCommandContext$} from 'src/platform/runtime/configuration-commands';
 import {typeAllows$,TypeCapability} from 'src/platform/runtime/live-capabilities';
 import {metadataPresentation$,listPresentation$} from 'src/platform/metadata/metadata-representations';
 import {materializedRoutePath$} from 'src/platform/metadata/metadata-routes';
@@ -266,7 +266,7 @@ import {Tree} from 'src/platform/metadata/impl-tree';
 import {sys_ui_default_list,sys_ui_memory_object_properties} from 'src/platform/ui/form/system-forms';
 import {resolvePersistentObjectForm$} from 'src/platform/metadata/hierarchy';
 import {isEmptySubsystem$, includeInNavigation$} from 'src/platform/runtime/navigation-visibility';
-${declarations(managerSource,['fillNavigation$'])}
+${declarations(managerSource,['navigationCommands$','fillNavigation$'])}
 ${declarations(dynamicSource,['persistentObjectForm$'])}
 function actualListSelection$(isForm$,resolvedClass$,mainListForm$,app_manager) {return ${listExpression};}
 export function run$() {
@@ -274,7 +274,8 @@ export function run$() {
     const homes$=Object.values(md$.configuration.children).filter(type$=>type$.prototype instanceof md_form && type$.main_home_form$);
     if(homes$.length!==1)throw new Error('Each site must supply its own Home');
     const tree$=new Tree();
-    fillNavigation$({nav_tree$:tree$},md$.configuration,homes$[0],class$=>'/'+materializedRoutePath$(class$));
+    const form$={nav_tree$:tree$};
+    fillNavigation$(form$,md$.configuration,homes$[0],class$=>'/'+materializedRoutePath$(class$),navigationCommands$(form$,configurationCommands$(md$.configuration)));
     const navigation=[...tree$.iterate(true)].map(row$=>({
         presentation:row$.presentation$, path:row$.link$, parent:row$.parentRow?.presentation$ ?? null,
     }));
@@ -292,13 +293,17 @@ export function run$() {
         const result=JSON.parse(JSON.stringify(sandbox.DemoSitesCheck.run$()));
         assert.equal(result.homeCode, team ? 204 : 2087);
         const roots = result.navigation.filter(row => row.parent === null).map(row => [row.presentation, row.path]);
-        assert.deepEqual(roots, team ? [['Home','/home'],['Warehouse',''],['Platform features',''],['Integrations','']] : [['Integration','/home'],['Integrations','']]);
+        assert.deepEqual(roots, team
+            ? [['Home','/home'],['Warehouse',''],['Finance',''],['Platform features',''],['Integrations','']]
+            : [['Integration','/home'],['Integrations','']]);
         if (team) {
             const routes = parent => result.navigation.filter(row => row.parent === parent).map(row => row.path).sort();
-            assert.deepEqual(routes('Documents'), ['/goods-expenses', '/goods-receipts', '/minimum-stock-levels', '/warehouse-audits', '/warehouse-transfers']);
-            assert.deepEqual(routes('Catalogs'), ['/attachments','/warehouse-access','/item-kinds','/item-kind-properties','/item-properties','/items','/units-of-measure','/warehouses'].sort());
+            assert.deepEqual(routes('Documents'), ['/goods-expenses', '/goods-receipts', '/minimum-stock-levels', '/payments', '/stock-write-offs', '/warehouse-audits', '/warehouse-transfers']);
+            assert.deepEqual(routes('Catalogs'), ['/attachments','/customers','/expense-categories','/item-kind-properties','/item-kinds','/item-properties','/items','/suppliers','/units-of-measure','/warehouse-access','/warehouses'].sort());
             assert.ok(routes('Warehouse').includes('/sku-stock') && routes('Warehouse').includes('/stock-movements'));
+            assert.ok(routes('Warehouse').includes('/inventory-valuation') && routes('Warehouse').includes('/inventory-movements'));
             assert.ok(routes('Warehouse').includes('/warehouse-setup'));
+            assert.deepEqual(routes('Finance'), ['/customer-balances', '/expenses-by-category', '/profit-and-loss', '/sales-profit', '/supplier-balances']);
         }
         assert.deepEqual(result.navigation.filter(row => row.parent === 'Integrations').map(row => row.path), ['/requests']);
         assert.ok(!result.navigation.some(row => ['/issues','/projects','/epics'].includes(row.path)));
@@ -656,8 +661,15 @@ export async function run$(){
             const md=await fs.readFile(path.join(root,prefix+'md.tsx'),'utf8');
             assert.equal(md.includes('sku_stock_template$: sku_stock_template'), site !== 'integration$',
                 site + ' exposes the common stock template only where it is available');
-            for (const kind of ['receipt', 'expense', 'transfer', 'audit', 'minimum']) {
-                assert.equal(md.includes(kind + '$: demo_stock_document$' + kind), site === 'app$',
+            for (const [kind, tpl] of [
+                ['receipt', 'demo_purchase_receipt$receipt'],
+                ['expense', 'demo_sales_invoice$expense'],
+                ['transfer', 'demo_stock_transfer$transfer'],
+                ['audit', 'demo_warehouse_audit$audit'],
+                ['minimum', 'demo_minimum_stock$minimum'],
+                ['write_off', 'demo_stock_write_off$write_off'],
+            ]) {
+                assert.equal(md.includes(kind + '$: ' + tpl), site === 'app$',
                     site + ' projects the owned print template ' + kind);
             }
             const types=[...md.matchAll(/^export class (\w+)/gm)].filter(m=>m[1]!=='configuration').length;

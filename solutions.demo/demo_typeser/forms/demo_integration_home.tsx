@@ -22,7 +22,7 @@ export class demo_integration_home extends md_form {
 // custom code here:
 function FormJSX(form: FForm<Form>) {
     const {Form$, createMaterializedItems_$} = form;
-    const {Welcome$, Contract$, Setup$, Status$, Discovery$, Navigation$} = createMaterializedItems_$(Decoration);
+    const {Welcome$, Contract$, Status$, Discovery$, Setup$, WorkspaceTour$, TourPreview$} = createMaterializedItems_$(Decoration);
     const {NavigationBar$} = createMaterializedItems_$(sys_ui_f_group_command_bar);
     const {OpenApplication$, Inspect$} = createMaterializedItems_$(sys_ui_f_button);
     const discover$ = async () => {
@@ -44,15 +44,18 @@ function FormJSX(form: FForm<Form>) {
         }
     };
     return <Form$>
-        <Welcome$ title$="Demo integration"/>
-        <Contract$ title$="Open Integrations → Requests to use the standard list and editor on this site. The team site also offers a guided draft."/>
-        <Status$ title$="Inspect MCP discovery to see the published resource and the server a client contacts for authorization."/>
-        <Setup$ title$="To use get_request or create_request from a client, register its redirect URI and complete OAuth as described in docs/integrations.md."/>
-        <Navigation$ title$="Open application site takes you to the team workspace in a new tab."/>
+        <Welcome$ title$="Requests through MCP"/>
+        <Contract$ title$="The Requests form and create_request use the same save operation. The get_request tool reads only requests you can access."/>
+        <Status$ title$="Inspect the live MCP endpoint and OAuth settings without signing in. To see your own requests, sign in and open Integrations → Requests."/>
         <NavigationBar$ auto_fill$={false} hide_all_actions$>
             <Inspect$ command$={sys_ui_form_command.adjust_value$({title$: "Inspect MCP discovery", action$: discover$})}/>
             <OpenApplication$ command$={sys_ui_form_command.adjust_value$({title$: "Open application site", action$: () => openApplicationSite$(form, 2, "prefer-www")})}/>
         </NavigationBar$>
         <Discovery$/>
+        <Setup$ title$="Connect an MCP client with OAuth ↗"
+            link$="https://github.com/tspoh/TypeSer/blob/main/docs/integrations.md#connect-an-mcp-client" target$="_blank" rel$="noopener"/>
+        <WorkspaceTour$ title$="Play the AI Workspace tour on Showroom ↗"
+            link$={"https://showroom.click/show-ai-workspace?reading_pause_ms=0&tour=ai&play=playing"} target$="_blank" rel$="noopener"/>
+        <TourPreview$ title$="Watch saved prompts filter, group and highlight orders in another TypeSer application."/>
     </Form$>;
 }

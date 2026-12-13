@@ -25,10 +25,10 @@ BEGIN
     ctx.site := a_runtime_site_ref(2::smallint);
     CALL a_set_user_context(ctx);
     SELECT ref$ INTO STRICT req.pack$ FROM demo_stock_pack_size WHERE predefined_name$='large$';
-    -- Catalog access comes directly from the account, document access from a group.
-    INSERT INTO demo_stock_access(ref$,version$,description$,account$,group$,members$,catalogs$,documents$,all_warehouses$,warehouses$)
-        VALUES(catalog_grant,0,'Catalog grant',actor,false,'{}',true,false,false,ARRAY[root_folder]),
-              (document_grant,0,'Document grant',actor,true,ARRAY[actor],false,true,false,ARRAY[root_folder]);
+    -- Catalog access comes directly from the account, document+finance access from a group.
+    INSERT INTO demo_stock_access(ref$,version$,description$,account$,group$,members$,catalogs$,documents$,finance$,all_warehouses$,warehouses$)
+        VALUES(catalog_grant,0,'Catalog grant',actor,false,'{}',true,false,false,false,ARRAY[root_folder]),
+              (document_grant,0,'Document grant',actor,true,ARRAY[actor],false,true,true,false,ARRAY[root_folder]);
     FOREACH unrestricted IN ARRAY ARRAY['neither','documents','catalogs','both'] LOOP
         UPDATE demo_stock_access SET all_warehouses$ = unrestricted IN ('both','catalogs') WHERE ref$=catalog_grant;
         UPDATE demo_stock_access SET all_warehouses$ = unrestricted IN ('both','documents') WHERE ref$=document_grant;

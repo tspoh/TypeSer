@@ -1,5 +1,7 @@
 import {type MouseEvent as ReactMouseEvent, useLayoutEffect, useRef, useState} from "react";
 import {createPortal} from "react-dom";
+import {uiElementExposed$} from "src/platform/ui/contracts/ui-exposure";
+import {registerNativeUiTarget$} from "src/platform/runtime/ui-intent";
 import type {Md_form} from "src/platform/metadata/metadata";
 import {ui_enum_form_window_open_lock_mode} from "src/platform/ui/model/ui-enums";
 import type {Sys_ui_form_parameters} from "src/platform/ui/model/ui-forms";
@@ -35,6 +37,21 @@ export function clampFormWindow(
     return {left$, top$, width$, height$}
 }
 
+export function visibleBoundaryRect$(element$?: HTMLElement): Pick<DOMRect, "left" | "top" | "width" | "height"> {
+    const viewportWidth$ = Math.max(1, window.innerWidth)
+    const viewportHeight$ = Math.max(1, window.innerHeight)
+    if (!element$) return {left: 0, top: 0, width: viewportWidth$, height: viewportHeight$}
+    const rect$ = element$.getBoundingClientRect()
+    const left$ = Math.max(0, Math.min(viewportWidth$, rect$.left))
+    const top$ = Math.max(0, Math.min(viewportHeight$, rect$.top))
+    const right$ = Math.max(left$, Math.min(viewportWidth$, rect$.right))
+    const bottom$ = Math.max(top$, Math.min(viewportHeight$, rect$.bottom))
+    if (right$ - left$ < 1 || bottom$ - top$ < 1) {
+        return {left: 0, top: 0, width: viewportWidth$, height: viewportHeight$}
+    }
+    return {left: left$, top: top$, width: right$ - left$, height: bottom$ - top$}
+}
+
 export function FormPortal({form$, manager$, visible$, zIndex$, boundary$}: FormPortalProps) {
     const parameters = form$.parameters$ as Sys_ui_form_parameters
     const fullscreen = manager$.parameters$.object_forms_fullscreen$ === true && parameters.main$ !== undefined && !form$.embedded_object_$
@@ -42,13 +59,9 @@ export function FormPortal({form$, manager$, visible$, zIndex$, boundary$}: Form
     const maximizable$ = !fullscreen && form$.Form$.maximizable$ !== false
     const fillsArea$ = fullscreen || maximizable$ && layout.maximized$
     const title = useFormTitle$(form$)
+    const close$ = () => form$.request_close_$(undefined, {confirm_choice_draft$: true})
     if (!layout.rect$) throw new Error(`Missing floating form rectangle: ${form$.metadata_$.name}`)
-    const boundaryRect = (!fullscreen ? boundary$?.getBoundingClientRect() : undefined) ?? {
-        left: 0,
-        top: 0,
-        width: window.innerWidth,
-        height: window.innerHeight,
-    }
+    const boundaryRect = visibleBoundaryRect$(!fullscreen ? boundary$ : undefined)
     const autoSize = !fillsArea$ && (!layout.rect$.width$ || !layout.rect$.height$)
     // Keep a four-pixel inset around maximized windows.
     const insetX$ = autoSize ? Math.min(4, Math.max(0, (boundaryRect.width - 1) / 2)) : 0
@@ -74,7 +87,7 @@ export function FormPortal({form$, manager$, visible$, zIndex$, boundary$}: Form
         if (!visible$) return
         let previousArea$ = ""
         const refresh$ = () => {
-            const area$ = (!fullscreen ? boundary$?.getBoundingClientRect() : undefined) ?? {left: 0, top: 0, width: window.innerWidth, height: window.innerHeight}
+            const area$ = visibleBoundaryRect$(!fullscreen ? boundary$ : undefined)
             const areaKey$ = `${area$.left}/${area$.top}/${area$.width}/${area$.height}`
             if (previousArea$ !== areaKey$) setRectVersion$(version$ => version$ + 1)
             previousArea$ = areaKey$
@@ -82,8 +95,9 @@ export function FormPortal({form$, manager$, visible$, zIndex$, boundary$}: Form
         const observer$ = new ResizeObserver(refresh$)
         if (boundary$) observer$.observe(boundary$)
         window.addEventListener("resize", refresh$)
+        window.addEventListener("scroll", refresh$, {passive: true})
         refresh$()
-        return () => { observer$.disconnect(); window.removeEventListener("resize", refresh$) }
+        return () => { observer$.disconnect(); window.removeEventListener("resize", refresh$); window.removeEventListener("scroll", refresh$) }
     }, [form$, boundary$, visible$, fullscreen])
     const restoreAuto$ = useRef(false)
     const dragEnd$ = useRef<() => void>(undefined)
@@ -102,7 +116,7 @@ export function FormPortal({form$, manager$, visible$, zIndex$, boundary$}: Form
     }
 
     const updateRect = (next: FormWindowRect, enforceMinimumSize$ = true) => {
-        Object.assign(layout.rect$!, clampFormWindow(next, boundary$?.getBoundingClientRect() ?? boundaryRect, enforceMinimumSize$))
+        Object.assign(layout.rect$!, clampFormWindow(next, visibleBoundaryRect$(!fullscreen ? boundary$ : undefined), enforceMinimumSize$))
         setRectVersion$(version$ => version$ + 1)
     }
     const toggleMaximized$ = () => {
@@ -155,7 +169,8 @@ export function FormPortal({form$, manager$, visible$, zIndex$, boundary$}: Form
 
     const zIndex = 1000 + zIndex$ * 2
     const owner = parameters.owner$ as RuntimeForm<any> | undefined
-    const measuredOwnerRect = owner?.layout_states_$?.element$?.getBoundingClientRect()
+    const ownerElement$ = owner?.layout_states_$?.element$
+    const measuredOwnerRect = ownerElement$ ? visibleBoundaryRect$(ownerElement$) : undefined
     const ownerRect = measuredOwnerRect?.width && measuredOwnerRect.height ? measuredOwnerRect : boundaryRect
     const lockMode = parameters.window_opening_mode$ ?? ui_enum_form_window_open_lock_mode.auto$
     const lockWholeInterface = lockMode === ui_enum_form_window_open_lock_mode.lock_whole_interface$
@@ -195,7 +210,19 @@ export function FormPortal({form$, manager$, visible$, zIndex$, boundary$}: Form
                             <path d={layout.maximized$ ? "M5.5 3.5h7v7h-2 M3.5 5.5h7v7h-7z" : "M3.5 3.5h9v9h-9z"}/>
                         </svg>
                     </button>}
-                    {form$.Form$.show_close_button$ !== false && <button type="button" aria-label="Close form" title="Close form" onClick={() => void form$.request_close_$()}>×</button>}
+                    {form$.Form$.show_close_button$ !== false && <button type="button" aria-label="Close form" title="Close form"
+                        ref={button$ => {
+                            if (button$) return registerNativeUiTarget$(button$, {
+                                form$, close_form$: true,
+                                current_$: () => button$.isConnected && !button$.disabled && form$.Form$.show_close_button$ !== false &&
+                                    !!button$.getClientRects().length && uiElementExposed$(button$),
+                                activate_$: close$,
+                            })
+                        }}
+                        onPointerDown={event$ => {
+                            if (form$.layout_states_$.active_item$?.choice_draft_$?.()) event$.preventDefault()
+                        }}
+                        onClick={() => void close$()}>×</button>}
                 </div>
             </header>
             <div className={styles.body} data-form-content>{form$.jsx_$}</div>

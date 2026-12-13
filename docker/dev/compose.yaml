@@ -1,0 +1,29 @@
+name: typeser-dev
+services:
+  dev:
+    build: .
+    init: true
+    stop_grace_period: 45s
+    volumes:
+      - workspace:/var/lib/postgresql
+    # Each pair is Vite HMR followed by the browser-facing Java proxy.
+    # Keep both numbers identical inside and outside the container.
+    ports:
+      - "127.0.0.1:19500-19501:19500-19501" # my_app.dba
+      - "127.0.0.1:19510-19511:19510-19511" # my_app.auth
+      - "127.0.0.1:19520-19521:19520-19521" # my_app.app
+      - "127.0.0.1:19550-19551:19550-19551" # demo_typeser.dba
+      - "127.0.0.1:19560-19561:19560-19561" # demo_typeser.auth
+      - "127.0.0.1:19570-19571:19570-19571" # demo_typeser.app
+      - "127.0.0.1:19580-19581:19580-19581" # demo_typeser.integration
+      - "127.0.0.1:19590-19591:19590-19591" # demo_typeser.warehouse
+      - "127.0.0.1:19600-19601:19600-19601" # demo_typeser.public
+    healthcheck:
+      test: ["CMD", "node", "-e", "Promise.all([19521,19551,19571].map(async port => {if (!(await fetch('http://127.0.0.1:'+port+'/@vite/client')).ok) process.exit(1)}))"]
+      start_period: 5m
+      interval: 15s
+      timeout: 10s
+      retries: 3
+
+volumes:
+  workspace:

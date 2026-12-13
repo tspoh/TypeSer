@@ -264,7 +264,19 @@
           ]
         },
         {
-          "height_mm": 16,
+          "height_mm": 7,
+          "cells": [
+            {
+              "c": 1,
+              "style": "base",
+              "contains_value": "parameter",
+              "parameter": "finance_summary",
+              "col_span": 3
+            }
+          ]
+        },
+        {
+          "height_mm": 12,
           "cells": []
         },
         {

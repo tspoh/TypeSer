@@ -16,7 +16,9 @@ class HtmlElement$ extends Element$ {
     focus() {this.focused$++; host$.guards$?.guardFocusIn(event$(this))}
 }
 class SvgElement$ extends Element$ {}
-const forms$ = new Set(), logs$ = [], host$ = {exports: {}, Promise, Element: Element$, HTMLElement: HtmlElement$, Node: Element$, gAllOpenForms: forms$, console: {log: (...values$) => logs$.push(values$)}}
+const forms$ = new Set(), logs$ = [], host$ = {exports: {}, Promise, Element: Element$, HTMLElement: HtmlElement$,
+    HTMLInputElement: class extends HtmlElement$ {}, HTMLTextAreaElement: class extends HtmlElement$ {},
+    Node: Element$, gAllOpenForms: forms$, console: {log: (...values$) => logs$.push(values$)}}
 vm.runInNewContext(stripTypeScriptTypes(source$ + "\nexports = {prepareUiIntent$, runUiIntent$, withNativeUiOwnership$, registerNativeUiTarget$, nativeUiTarget$}"), host$)
 const {prepareUiIntent$, runUiIntent$, withNativeUiOwnership$, registerNativeUiTarget$, nativeUiTarget$} = host$.exports
 const manager$ = {ui_intent_state_$: {}, lifetime_signal_$: new AbortController().signal}
@@ -70,6 +72,22 @@ const event$ = (target$, fields$ = {}) => ({target: target$, pointerId: 1, detai
 Object.assign(host$, {performance: {now: () => 1}, interfaceLongOperationActive$: () => false,
     formByElement$: () => form$, clearFormActiveItem$: () => {}, retainedFormChain$: () => new Set([form$])})
 vm.runInNewContext(stripTypeScriptTypes(functions$.map(node$ => guardsSource$.slice(node$.start, node$.end)).join("\n") + `\nguards$ = {${names$.join(",")}}`), host$)
+{
+    const button = new HtmlElement$(), editor = {choice_draft_$: () => ({}), try_deactivate_$: () => false}
+    form$.layout_states_$.active_item$ = editor
+    const unregister = registerNativeUiTarget$(button, {form$, close_form$: true, current_$: () => true, activate_$: () => true})
+    const down = event$(button), click = event$(button)
+    host$.guards$.guardPointerDown(down)
+    host$.guards$.guardClick(click)
+    assert.equal(down.prevented$ + click.prevented$, 0, "Close goes to the form even when the reference cannot be committed")
+    const other = make$()
+    other.layout_states_$.active_item$ = editor
+    assert.equal(prepareUiIntent$(form$, () => true, button, undefined, true), false, "never bypass a different owner")
+    forms$.delete(other)
+    unregister()
+    assert.equal(prepareUiIntent$(form$, () => true, button), false, "unregistered buttons keep normal validation")
+    delete form$.layout_states_$.active_item$
+}
 // Use the actual app-manager keyboard dispatcher with registered, materialized command bars.
 {
     const handler$ = parse(guardsSource$, {sourceType: "module", plugins: ["typescript", "jsx"]}).program.body
@@ -136,12 +154,15 @@ vm.runInNewContext(stripTypeScriptTypes(functions$.map(node$ => guardsSource$.sl
     const nodes = parse(source, {sourceType: "module", plugins: ["typescript", "jsx"]}).program.body
     const fn = nodes.map(node => node.declaration).find(node => node?.id?.name === "systemMenuSections$")
     const sections = vm.runInNewContext(stripTypeScriptTypes(source.slice(fn.start, fn.end)) + "\nsystemMenuSections$")
-    const registered = {explorer$: true, find$: true, delete$: true, about$: true}
+    const registered = {explorer$: true, find$: true, delete$: true, totals$: true, about$: true}
     const allOff = {links$: false, service$: false, all_functions$: false, windows$: false, settings$: false, about$: false}
     for (const options of [undefined, false, allOff]) assert.ok(Object.values(sections(options, true, true, registered)).every(v => !v))
     assert.ok(Object.values(sections(true, true, true, registered)).every(Boolean))
     const guest = sections(true, false, true, registered)
-    assert.ok(guest.find$ && guest.windows$ && !guest.delete$ && guest.explorer$)
+    assert.ok(guest.find$ && guest.windows$ && !guest.delete$ && !guest.totals$ && guest.explorer$)
+    assert.equal(sections({service$:false},true,true,registered).totals$,false)
+    assert.equal(sections({all_functions$:false},true,true,registered).totals$,true)
+    assert.equal(sections(true,true,true,{...registered,totals$:false}).totals$,false)
     assert.equal(sections(true, false, true, {...registered, explorer$: false}).explorer$, false)
     const partial = sections({settings$: false}, true, false, {...registered, delete$: false, find$: false})
     assert.ok(partial.links$ && partial.about$ && partial.explorer$ && !partial.windows$ && !partial.settings$ && !partial.delete$ && !partial.find$)
@@ -150,12 +171,12 @@ vm.runInNewContext(stripTypeScriptTypes(functions$.map(node$ => guardsSource$.sl
     const fixture = stripTypeScriptTypes(source.slice(fn.start,fn.end) + "\n" + actions.slice(picture.start,picture.end)) + `
         const pencil="edit", copy="copy", trash="delete", mark="mark", post="post", undo="undo", search="find", actionIcon="default";
         const options={links$:false,windows$:false,settings$:false,about$:false,all_functions$:false,service$:false};
-        const registered={explorer$:true,find$:true,delete$:true,about$:true};
+        const registered={explorer$:true,find$:true,delete$:true,totals$:true,about$:true};
         const keys=Object.keys({edit_row$:0,edit_document$:0,edit_catalog$:0,edit_register_record$:0,copy_row$:0,copy_object$:0,
             delete_row$:0,delete_object$:0,delete_register_record$:0,toggle_deletion_mark$:0,post_object$:0,cancel_posting$:0,find_references$:0,unknown$:0});
         JSON.stringify([Object.values(systemMenuSections$(options,true,true,registered)),keys.map(key$ => actionPicture$({key$,command$:{}}))])`
     const built = await minify(fixture, {compress:false, mangle:{properties:{regex:/\$$/}}})
-    const expected = [Array(7).fill(false),["edit","edit","edit","edit","copy","copy","delete","delete","delete","mark","post","undo","find","default"]]
+    const expected = [Array(8).fill(false),["edit","edit","edit","edit","copy","copy","delete","delete","delete","mark","post","undo","find","default"]]
     for (const code of [fixture, built.code]) assert.deepEqual(JSON.parse(vm.runInNewContext(code)), expected)
     console.log("PASS opt-in system menu, missing registrations, per-section switches and guest permissions")
 }

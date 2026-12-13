@@ -18,6 +18,8 @@ BEGIN
         ctx.dispatch_target := 'info_register.' || (in_json->>'operation');
     ELSIF ctx.proc = 'print_template' AND in_json->>'action' IN ('read','save','restore') THEN
         ctx.dispatch_target := 'print_template.' || (in_json->>'action');
+    ELSIF ctx.proc = 'register_totals' AND in_json->>'action' IN ('list','recalculate') THEN
+        ctx.dispatch_target := 'register_totals.' || (in_json->>'action');
     ELSIF ctx.proc = 'web_socket' AND in_json->>'phase' IN ('open','poll','complete') THEN
         ctx.dispatch_target := 'web_socket.' || (in_json->>'phase');
     END IF;
@@ -120,7 +122,7 @@ $$
 BEGIN
     if result.failed then return; end if;
 
-    IF ctx.proc IN ('view', 'choice', 'get_obj', 'save_obj', 'delete_obj', 'edit_lock', 'info_register', 'characteristics', 'reference_tools', 'capabilities', 'print_template') THEN
+    IF ctx.proc IN ('view', 'choice', 'get_obj', 'save_obj', 'delete_obj', 'edit_lock', 'info_register', 'characteristics', 'reference_tools', 'capabilities', 'print_template', 'register_totals') THEN
         RETURN;
     END IF;
 
@@ -158,7 +160,7 @@ BEGIN
             'site_ref', ctx.site,
             'real_email', real_user.email,
             'reference_admin', a_reference_admin(ctx),
-            'capabilities', a_capabilities(ctx),
+            'capabilities', a_www_capabilities(ctx),
             'real_name', real_user.name_from_vendor,
             'real_picture', real_user.picture_from_vendor
             ,'browser_session_kind', a_auth_session_cookie_kind(ctx.session_id)
@@ -171,7 +173,7 @@ BEGIN
     END IF;
 
     IF ctx.proc = 'capabilities' THEN
-        out_json := a_capabilities(ctx, in_json->>'epoch');
+        out_json := a_www_capabilities(ctx, in_json->>'epoch');
         RETURN;
     END IF;
 

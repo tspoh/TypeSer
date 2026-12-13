@@ -1,5 +1,5 @@
 import {attr_dynamic_view, attr_scalar, md_form, sys_include_in_interface, sys_string} from "typeser";
-import {demo_sku, demo_sku_kind, demo_subsystems, demo_uom, app_user, app_web_socket, configuration, demo_attachment, demo_attachment_file, demo_attachment_name, demo_attachment_owner, demo_feat_capacity, demo_feat_cascade_line, demo_feat_decimal, demo_feat_entry_kind, demo_feat_erp_line, demo_feat_ledger_input, demo_feat_ledger_result, demo_feat_release, demo_feat_service_policy, demo_feat_tariff, demo_feat_time, demo_feat_ui_action, demo_feat_ui_date, demo_feat_ui_hours, demo_feat_ui_inspection, demo_feat_ui_link, demo_feat_ui_month, demo_feat_ui_review, demo_feat_ui_step, demo_feat_work_entry, demo_feat_work_line, demo_feat_workstream, demo_feature_ticket, demo_field_code, demo_field_markdown, demo_field_notes, demo_field_short_text, demo_field_value, demo_link_input, demo_link_result, demo_practice_settings, demo_print_batch, demo_print_document, demo_print_line, demo_print_request, demo_request, demo_request_state, demo_sku_kind_property, demo_sku_minimum, demo_sku_property, demo_sku_property_value, demo_sku_stock, demo_sku_value, demo_stock_access, demo_stock_balance_input, demo_stock_balance_result, demo_stock_balance_row, demo_stock_document, demo_stock_document$audit, demo_stock_document$expense, demo_stock_document$minimum, demo_stock_document$print, demo_stock_document$receipt, demo_stock_document$transfer, demo_stock_kind, demo_stock_line, demo_stock_pack_input, demo_stock_pack_result, demo_stock_pack_size, demo_stock_quantity, demo_warehouse, low_stock, sku_stock_template, trigger} from "../md";
+import {demo_sku, demo_sku_kind, demo_subsystems, demo_uom, app_user, app_web_socket, configuration, demo_attachment, demo_attachment_file, demo_attachment_name, demo_attachment_owner, demo_counterparty, demo_counterparty_balance_input, demo_counterparty_balance_result, demo_debt_kind, demo_doc_valuation_input, demo_doc_valuation_line, demo_doc_valuation_result, demo_expense_category, demo_expenses, demo_expenses_recorder, demo_feat_capacity, demo_feat_cascade_line, demo_feat_decimal, demo_feat_entry_kind, demo_feat_erp_line, demo_feat_ledger_input, demo_feat_ledger_result, demo_feat_release, demo_feat_service_policy, demo_feat_tariff, demo_feat_time, demo_feat_ui_action, demo_feat_ui_date, demo_feat_ui_hours, demo_feat_ui_inspection, demo_feat_ui_link, demo_feat_ui_month, demo_feat_ui_review, demo_feat_ui_step, demo_feat_work_entry, demo_feat_work_line, demo_feat_workstream, demo_feature_ticket, demo_field_code, demo_field_markdown, demo_field_notes, demo_field_short_text, demo_field_value, demo_link_input, demo_link_result, demo_minimum_stock, demo_minimum_stock$minimum, demo_minimum_stock$print, demo_minimum_stock_line, demo_money, demo_payment, demo_payment_kind, demo_percent, demo_practice_settings, demo_price, demo_print_batch, demo_print_document, demo_print_line, demo_print_request, demo_profit_loss_doc, demo_profit_loss_expense, demo_profit_loss_input, demo_profit_loss_result, demo_purchase_receipt, demo_purchase_receipt$print, demo_purchase_receipt$receipt, demo_purchase_receipt_line, demo_request, demo_request_state, demo_sales, demo_sales_invoice, demo_sales_invoice$expense, demo_sales_invoice$print, demo_sales_invoice_line, demo_settlement, demo_settlement_recorder, demo_sku_cost, demo_sku_kind_property, demo_sku_minimum, demo_sku_property, demo_sku_property_value, demo_sku_stock, demo_sku_value, demo_stock_access, demo_stock_balance_input, demo_stock_balance_result, demo_stock_balance_row, demo_stock_pack_input, demo_stock_pack_result, demo_stock_pack_size, demo_stock_quantity, demo_stock_recorder, demo_stock_transfer, demo_stock_transfer$print, demo_stock_transfer$transfer, demo_stock_transfer_line, demo_stock_write_off, demo_stock_write_off$print, demo_stock_write_off$write_off, demo_stock_write_off_line, demo_walkthrough_input, demo_walkthrough_result, demo_warehouse, demo_warehouse_audit, demo_warehouse_audit$audit, demo_warehouse_audit$print, demo_warehouse_audit_line, demo_warehouse_document_ref, low_stock, sku_stock_template, trigger} from "../md";
 import {Decoration} from "typeser/ui/decoration";
 import {sys_ui_f_button, sys_ui_f_field, sys_ui_f_field_input, sys_ui_f_group_command_bar} from "src/platform/ui/model/ui-items";
 import type {FForm, Sys_ui_event} from "typeser/ui";
@@ -103,7 +103,7 @@ function FormJSX(form$: FForm<Form>) {
             if (!form$.lifetime_signal_$.aborted) Actions$.enabled$ = true
         }
     }
-    const preset$ = (phrase$: string) => formCommand$(phrase$, async () => {
+    const preset$ = (phrase$: string, label$ = phrase$) => formCommand$(label$, async () => {
         if (busy$) return
         restart$()
         form$.prompt$ = phrase$
@@ -116,12 +116,12 @@ function FormJSX(form$: FForm<Form>) {
             steps$: [
                 "Run **Ingredients sorted by code**, then **Group by item kind**.",
                 "Reset the view and run **Highlight boxes in yellow**. Compare the highlighted items and rule count.",
-                "Run **Order item names**, answer **descending**, then try **Delete all items**.",
+                "Run **Order item names**, answer **descending**, then choose **Test a blocked command**. Check that the item list stays intact.",
             ],
             excerpt$: "link_text_view",
             contract$: "PostgreSQL validates the proposed settings against the projected fields. These presets use the local planner and require no external key.",
         })}
-        <Instructions$ title$="Choose a preset or type an instruction. Settings combine. Reset the view before highlighting boxed items across all kinds. When asked for a direction, type descending and apply."/>
+        <Instructions$ title$="Try a preset or a supported phrase such as “Ingredients sorted by code”. This demo recognizes a fixed set of phrases. Settings combine until you reset the view."/>
         <WorkspaceTour$ title$="Play the AI Workspace tour on Showroom ↗"
             link$={"https://showroom.click/show-ai-workspace?reading_pause_ms=0&tour=ai&play=playing"} target$="_blank" rel$="noopener"/>
         <Prompt$ data_path$={path_$.prompt$} title$="List instruction" width$={42} horizontal_stretch$/>
@@ -131,7 +131,7 @@ function FormJSX(form$: FForm<Form>) {
             <Group$ command$={preset$("Group by item kind")}/>
             <Highlight$ command$={preset$("Highlight boxes in yellow")}/>
             <Ask$ command$={preset$("Order item names")}/>
-            <Decline$ command$={preset$("Delete all items")}/>
+            <Decline$ command$={preset$("Delete all items", "Test a blocked command")}/>
             <Clear$ command$={preset$("Reset view")}/>
             <Restart$ command$={formCommand$("New instruction", restart$)}/>
         </Actions$>

@@ -1,6 +1,7 @@
 /// <reference types="node" />
 
 import type {CSSOptions, Plugin, UserConfig} from 'vite';
+import {parse} from '@babel/parser'
 import type {SelectedVitePolicy} from './selected-vite-policy.ts';
 import * as crypto from 'crypto'
 import * as fs from 'fs'
@@ -11,7 +12,7 @@ import {localHttpFetch, openHttpRequest} from "./application/local-http.mjs"
 import {isMcpApplication, isProjectMcpEnabled} from "./application/mcp.mjs"
 import {devClassSourcePlugin} from "./vite-dev-class-source.ts"
 import {configurationSqlBoundary} from "./configuration-sql-boundary.mjs"
-import {optionalMcp, runtimeBuild, staticFrontPage} from "./package-sources.mjs"
+import {configuratorSourceDefines, optionalMcp, runtimeBuild, runtimePropertyNames, staticFrontPage} from "./package-sources.mjs"
 import {assertDeploymentTarget} from "./app-registry.ts"
 import {AppCatalog} from "./app-catalog.ts"
 import {LauncherPaths} from "./launcher-paths.ts"
@@ -26,6 +27,78 @@ export interface TypeSerViteOptions {
     environment?: string;
     application?: string;
     selected?: {policy: SelectedVitePolicy; deployToken: string};
+}
+
+// Assign short prefixes before Vite starts requesting modules in parallel.
+// Keep platform files first, followed by styles in the selected schema.
+export function productionCssNames(projectRoot: string, schemaPath: string) {
+    const roots = ["src/platform"]
+    if (/^solutions(?:\.demo)?\/[a-z0-9][a-z0-9_-]*$/.test(schemaPath)) roots.push(schemaPath)
+    const files = roots.flatMap(root => fs.globSync("**/*.module.css", {
+        cwd: path.resolve(projectRoot, root), exclude: ["**/node_modules/**", "**/.*/**"],
+    }).map(file => root + "/" + file.split(path.sep).join("/")).sort())
+    const width = Math.max(0, files.length - 1).toString(36).length
+    const modules = new Map(files.map((file, index) => [file, {
+        prefix: "_" + index.toString(36).padStart(width, "0"),
+        locals: new Map<string, string>(),
+    }]))
+    const owners = new Map<string, string>()
+    return (local: string, file: string, css: string) => {
+        const relative = path.relative(projectRoot, file).split(path.sep).join("/")
+        const sheet = modules.get(relative)
+        if (sheet) {
+            // Index common class spellings from the source, never from callback order.
+            // This is only a size optimization. PostCSS decides which names are local.
+            if (!sheet.locals.size) {
+                for (const [, name] of css.matchAll(/\.([A-Za-z_][\w-]*)/g)) {
+                    if (!sheet.locals.has(name)) sheet.locals.set(name, sheet.prefix + sheet.locals.size.toString(36))
+                }
+            }
+            const short = sheet.locals.get(local)
+            if (short) return short
+        }
+        // Escaped selectors, keyframes and external modules use a separate namespace.
+        const key = relative + "\0" + local
+        const name = "__" + crypto.createHash("sha256").update(key).digest("base64url").slice(0, 8)
+        const previous = owners.get(name)
+        if (previous && previous !== key) throw new Error(`CSS module name collision: ${previous} and ${key}`)
+        owners.set(name, key)
+        return name
+    }
+}
+
+// Vite types CSS modules as default exports. Its bundler also exports each
+// class, so static reads can omit the default class-name dictionary.
+export function platformCssImports(projectRoot: string): Plugin {
+    const platform = path.resolve(projectRoot, "src/platform") + path.sep
+    // Keep default and strict-mode reserved words on the CSS dictionary.
+    const reserved = new Set(("arguments await break case catch class const continue debugger default delete do else enum eval " +
+        "export extends false finally for function if implements import in instanceof interface let new null package " +
+        "private protected public return static super switch this throw true try typeof var void while with yield").split(" "))
+    return {
+        name: "typeser-platform-css-imports", apply: "build", enforce: "pre",
+        transform(code, id) {
+            if (!id.endsWith(".tsx") || !code.includes(".module.css") || !path.resolve(id).startsWith(platform)) return
+            const ast = parse(code, {sourceType: "module", plugins: ["typescript", "jsx"], tokens: true})
+            const tokens = ast.tokens!.map(token => code.slice(token.start, token.end))
+            const insertions: number[] = []
+            for (const item of ast.program.body) {
+                if (item.type !== "ImportDeclaration" || !item.source.value.endsWith(".module.css") ||
+                    item.specifiers.length !== 1 || item.importKind === "type") continue
+                const binding = item.specifiers[0]
+                if (binding.type !== "ImportDefaultSpecifier") continue
+                // Keep computed lookups, destructuring and whole-object uses on the default export.
+                const name = binding.local.name
+                if (tokens.every((token,i) => token !== name || ast.tokens![i].start === binding.start ||
+                    tokens[i+1] === "." && /^[a-zA-Z_]\w*$/.test(tokens[i+2]) && !reserved.has(tokens[i+2]))) {
+                    insertions.push(binding.start!)
+                }
+            }
+            if (!insertions.length) return
+            for (const pos of insertions.reverse()) code = code.slice(0,pos) + "* as " + code.slice(pos)
+            return {code, map: null}
+        },
+    }
 }
 
 export async function createTypeSerViteConfig(options: TypeSerViteOptions): Promise<UserConfig> {
@@ -227,9 +300,6 @@ const deployJS = (options = {} as any): Plugin => {
         const devClassSource$ = isDev
             ? devClassSourcePlugin({sourceRoot: path.resolve(projectRoot), ideaProject})
             : undefined
-        const css: CSSOptions = isDev
-            ? {devSourcemap: true, modules: {generateScopedName: devClassSource$!.generateScopedName}}
-            : {modules: {generateScopedName: '_-[hash:base64:3]'}}
         const key = options.application ?? process.env.TYPESER_APPLICATION ?? '';
         const catalog = new AppCatalog(new LauncherPaths(projectRoot));
         const file = options.selected?.policy.registryFile ?? process.env.TYPESER_APPS_FILE
@@ -239,6 +309,9 @@ const deployJS = (options = {} as any): Plugin => {
         const registry = source.registry;
         const application = catalog.resolve(source, options.environment ?? process.env.TYPESER_ENVIRONMENT ?? '', key);
         const schemaPath = registry.schemas[application.app.schema].sourcePath;
+        const css: CSSOptions = isDev
+            ? {devSourcemap: true, modules: {generateScopedName: devClassSource$!.generateScopedName}}
+            : {modules: {generateScopedName: productionCssNames(projectRoot, schemaPath)}}
         const solutionAliases: Record<string, string> = {};
         if (/^solutions\/[a-z0-9][a-z0-9_-]*$/.test(schemaPath)) {
             solutionAliases[schemaPath] = path.resolve(projectRoot,schemaPath);
@@ -352,6 +425,7 @@ const deployJS = (options = {} as any): Plugin => {
             css,
             define: {
                 __IS_DEV__,
+                ...(isConfigurator && configuratorSourceDefines(schemaPath)),
                 'import.meta.env.TYPESER_ENVIRONMENT': JSON.stringify(application.environment),
                 'import.meta.env.TYPESER_PROTECTED_MAIN': protectedMain,
                 'import.meta.env.TYPESER_ASSETS_ORIGIN': JSON.stringify(application.assetsOrigin),
@@ -368,6 +442,9 @@ const deployJS = (options = {} as any): Plugin => {
                 // sourcemap: true,
                 modulePreload: false,
                 rolldownOptions: {
+                    // Keep CSS module references until Vite attaches the stylesheet.
+                    // Early inlining of short class names can drop the entire CSS asset.
+                    optimization: {inlineConst: false},
                     // external: ["react", "react-dom", "react-dom/client", "react/jsx-runtime"],
                     input: deploymentState?.public_main
                         ? {main: 'index.html'}
@@ -376,6 +453,8 @@ const deployJS = (options = {} as any): Plugin => {
                 },
             },
             plugins: [
+                platformCssImports(projectRoot),
+                runtimePropertyNames(),
                 configurationSqlBoundary(isConfigurator),
                 optionalMcp({projectRoot, mcpEnabled, mcpSite, profile: mcpProfile}),
                 staticFrontPage(application.app.requestMode),

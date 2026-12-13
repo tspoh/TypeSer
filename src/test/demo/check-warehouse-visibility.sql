@@ -43,10 +43,11 @@ DECLARE
     warehouse_edit demo_warehouse;
     private_folder demo_warehouse;
     child_warehouse demo_warehouse;
-    document_edit demo_stock_document;
+    document_edit demo_purchase_receipt;
+    transfer_edit demo_stock_transfer;
     practice_ticket demo_feature_ticket;
     practice_settings demo_practice_settings;
-    enum_value demo_stock_kind;
+    enum_value demo_payment_kind;
     enum_id text;
     saved_json jsonb;
     count_rows integer;
@@ -92,11 +93,16 @@ BEGIN
             OR (SELECT w.shortages$ FROM unnest(overview.warehouses$) w WHERE w.warehouse$=chosen.warehouse$)
                 IS DISTINCT FROM (SELECT count(*) FROM unnest(overview.positions$) WHERE has_minimum$ AND quantity$ < minimum$)
         ) THEN RAISE EXCEPTION 'Warehouse shortage cards disagree with visible stock for %',perspective.email; END IF;
-        exposed := a_execute_rls_register_array_query('SELECT EXISTS(SELECT FROM demo_stock_document WHERE ref$=$1::uuid)',current_schema(),ARRAY[transfer_ref::text])::boolean;
+        exposed := a_execute_rls_register_array_query('SELECT EXISTS(SELECT FROM demo_stock_transfer WHERE ref$=$1::uuid)',current_schema(),ARRAY[transfer_ref::text])::boolean;
         IF exposed IS DISTINCT FROM perspective.transfer_visible THEN RAISE EXCEPTION 'Transfer visibility %',perspective.email; END IF;
         FOREACH hidden IN ARRAY CASE WHEN perspective.permitted IS NULL THEN ARRAY[west,east] ELSE ARRAY[perspective.denied] END LOOP
             count_rows := a_execute_rls_register_array_query('SELECT
-                (SELECT count(*) FROM demo_stock_document WHERE warehouse$=$1::uuid OR destination$=$1::uuid)+
+                (SELECT count(*) FROM demo_purchase_receipt WHERE warehouse$=$1::uuid)+
+                (SELECT count(*) FROM demo_sales_invoice WHERE warehouse$=$1::uuid)+
+                (SELECT count(*) FROM demo_stock_transfer WHERE warehouse$=$1::uuid OR destination$=$1::uuid)+
+                (SELECT count(*) FROM demo_stock_write_off WHERE warehouse$=$1::uuid)+
+                (SELECT count(*) FROM demo_warehouse_audit WHERE warehouse$=$1::uuid)+
+                (SELECT count(*) FROM demo_minimum_stock WHERE warehouse$=$1::uuid)+
                 (SELECT count(*) FROM demo_sku_stock WHERE warehouse$=$1::uuid)+
                 (SELECT count(*) FROM demo_sku_stock$balance WHERE warehouse$=$1::uuid)+
                 (SELECT count(*) FROM demo_sku_minimum WHERE warehouse$=$1::uuid)+
@@ -105,8 +111,8 @@ BEGIN
             chosen.warehouse$ := hidden; res.failed := false;
             CALL event_demo_stock_balance(ctx,chosen,res,stock);
             IF NOT res.failed THEN RAISE EXCEPTION 'Private balance accepted for %',perspective.email; END IF;
-            SELECT ref$ INTO STRICT own_ref FROM demo_stock_document WHERE warehouse$=hidden ORDER BY date$ LIMIT 1;
-            print_request.documents$ := ARRAY[own_ref]; res.failed := false;
+            SELECT ref$ INTO STRICT own_ref FROM demo_purchase_receipt WHERE warehouse$=hidden ORDER BY date$ LIMIT 1;
+            print_request.documents$ := ARRAY[own_ref::demo_warehouse_document_ref]; res.failed := false;
             CALL event_demo_stock_print(ctx,print_request,res,packet);
             IF NOT res.failed THEN RAISE EXCEPTION 'Private print accepted for %',perspective.email; END IF;
         END LOOP;
@@ -157,25 +163,25 @@ BEGIN
         RAISE EXCEPTION 'The writable warehouse must accept only the first insert for the effective day'; END IF;
     IF (SELECT rate$ FROM demo_feat_tariff WHERE warehouse$=west AND period$='2072-06-18') IS DISTINCT FROM 6 THEN
         RAISE EXCEPTION 'Duplicate storage rate changed the existing daily value'; END IF;
-    SELECT * INTO STRICT document_edit FROM demo_stock_document WHERE warehouse$=north ORDER BY date$ LIMIT 1;
+    SELECT * INTO STRICT document_edit FROM demo_purchase_receipt WHERE warehouse$=north ORDER BY date$ LIMIT 1;
     res.failed := false; CALL a_call_save_obj(ctx,res,document_edit);
     IF NOT res.failed THEN RAISE EXCEPTION 'Public warehouse permitted an out-of-scope document write'; END IF;
-    IF (on_resolve_object_capabilities(ctx,'demo_stock_document',document_edit.ref$)->>'mask')::int IS DISTINCT FROM 3 THEN
+    IF (on_resolve_object_capabilities(ctx,'demo_purchase_receipt',document_edit.ref$)->>'mask')::int IS DISTINCT FROM 3 THEN
         RAISE EXCEPTION 'A document outside the write scope did not open read-only'; END IF;
     document_edit.warehouse$ := west;
     res.failed := false; CALL a_call_save_obj(ctx,res,document_edit);
     IF NOT res.failed THEN RAISE EXCEPTION 'An existing document moved out of its original write scope'; END IF;
-    SELECT * INTO STRICT document_edit FROM demo_stock_document WHERE ref$=transfer_ref;
-    res.failed := false; CALL a_call_save_obj(ctx,res,document_edit);
+    SELECT * INTO STRICT transfer_edit FROM demo_stock_transfer WHERE ref$=transfer_ref;
+    res.failed := false; CALL a_call_save_obj(ctx,res,transfer_edit);
     IF NOT res.failed THEN RAISE EXCEPTION 'Editing a transfer requires write access at both ends'; END IF;
     -- Use an unposted transfer to distinguish the warehouse check from the posted-document check.
-    UPDATE demo_stock_document SET posted$=false WHERE ref$=transfer_ref RETURNING * INTO STRICT document_edit;
-    res.failed := false; CALL a_call_delete_obj(ctx,res,document_edit,removed);
+    UPDATE demo_stock_transfer SET posted$=false WHERE ref$=transfer_ref RETURNING * INTO STRICT transfer_edit;
+    res.failed := false; CALL a_call_delete_obj(ctx,res,transfer_edit,removed);
     IF NOT res.failed OR removed THEN RAISE EXCEPTION 'Deleting a transfer requires write access at both ends'; END IF;
     IF east=ANY(demo_granted_warehouse_nodes(actor,true)) OR NOT west=ANY(demo_granted_warehouse_nodes(actor,true)) THEN
         RAISE EXCEPTION 'Document access combined write and read-only grants'; END IF;
-    SELECT * INTO STRICT enum_value FROM demo_stock_kind LIMIT 1;
-    SELECT id INTO STRICT enum_id FROM a_type_map WHERE type_name='demo_stock_kind';
+    SELECT * INTO STRICT enum_value FROM demo_payment_kind LIMIT 1;
+    SELECT id INTO STRICT enum_id FROM a_type_map WHERE type_name='demo_payment_kind';
     ctx.current_user_ref := administrator; ctx.real_user_ref := administrator; CALL a_set_user_context(ctx);
     res.failed := false; CALL a_call_save_obj(ctx,res,enum_value);
     IF NOT res.failed THEN RAISE EXCEPTION 'An enum was accepted as a writable object'; END IF;

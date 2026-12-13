@@ -103,7 +103,7 @@ function FormJSX(form$: FForm<Form>) {
             if (!form$.lifetime_signal_$.aborted) Actions$.enabled$ = true
         }
     }
-    const preset$ = (phrase$: string) => formCommand$(phrase$, async () => {
+    const preset$ = (phrase$: string, label$ = phrase$) => formCommand$(label$, async () => {
         if (busy$) return
         restart$()
         form$.prompt$ = phrase$
@@ -116,12 +116,12 @@ function FormJSX(form$: FForm<Form>) {
             steps$: [
                 "Run **Ingredients sorted by code**, then **Group by item kind**.",
                 "Reset the view and run **Highlight boxes in yellow**. Compare the highlighted items and rule count.",
-                "Run **Order item names**, answer **descending**, then try **Delete all items**.",
+                "Run **Order item names**, answer **descending**, then choose **Test a blocked command**. Check that the item list stays intact.",
             ],
             excerpt$: "link_text_view",
             contract$: "PostgreSQL validates the proposed settings against the projected fields. These presets use the local planner and require no external key.",
         })}
-        <Instructions$ title$="Choose a preset or type an instruction. Settings combine. Reset the view before highlighting boxed items across all kinds. When asked for a direction, type descending and apply."/>
+        <Instructions$ title$="Try a preset or a supported phrase such as “Ingredients sorted by code”. This demo recognizes a fixed set of phrases. Settings combine until you reset the view."/>
         <WorkspaceTour$ title$="Play the AI Workspace tour on Showroom ↗"
             link$={"https://showroom.click/show-ai-workspace?reading_pause_ms=0&tour=ai&play=playing"} target$="_blank" rel$="noopener"/>
         <Prompt$ data_path$={path_$.prompt$} title$="List instruction" width$={42} horizontal_stretch$/>
@@ -131,7 +131,7 @@ function FormJSX(form$: FForm<Form>) {
             <Group$ command$={preset$("Group by item kind")}/>
             <Highlight$ command$={preset$("Highlight boxes in yellow")}/>
             <Ask$ command$={preset$("Order item names")}/>
-            <Decline$ command$={preset$("Delete all items")}/>
+            <Decline$ command$={preset$("Delete all items", "Test a blocked command")}/>
             <Clear$ command$={preset$("Reset view")}/>
             <Restart$ command$={formCommand$("New instruction", restart$)}/>
         </Actions$>

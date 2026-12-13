@@ -13,6 +13,7 @@ export type LayoutAxis$ = "horizontal" | "vertical"
 type RegisterCaption$ = (element$: HTMLElement) => () => void
 export type GroupLayoutContext$ = {axis$: LayoutAxis$, crossAlign$?: CSSProperties["alignItems"], titles$?: titleLocation, captionAlign$?: "left" | "right", childWeights$?: ReadonlyMap<object, number>, registerCaption_$?: RegisterCaption$}
 type LayoutItem$ = {
+    readonly parent$?: unknown
     metadata_$?: Md_root, class_name$?: string, child_items_$?: readonly LayoutItem$[], visible$?: boolean | null,
     horizontal_stretch$?: boolean | null, vertical_stretch$?: boolean | null, width$?: number, height$?: number,
     auto_max_width$?: boolean | null, auto_max_height$?: boolean | null, max_width$?: number, max_height$?: number,
@@ -101,14 +102,24 @@ export function resolveFormItemLayout$(item$: LayoutItem$, parent$: GroupLayoutC
     const height$ = resolveFormHeight$(item$.height$, scale$, role$, ratio$)
     const maxWidth$ = formGeometryWidthCssPixels$(item$.max_width$, scale$)
     const maxHeight$ = resolveFormHeight$(item$.max_height$, scale$, role$, ratio$)
+    // A managed column can wrap its text without widening a floating window.
+    // A CSS layout or a content-sized group needs the text's intrinsic width
+    // first, otherwise a whole row of links can collapse to just the flex gap.
+    const wrapLabel$ = role$ === "label" && !row$ && !width$ && !alignX$ &&
+        item$.horizontal_stretch$ !== false && !item$.attributes$?.data_path$
+    const owner$ = item$.parent$ as LayoutItem$ | undefined
+    const intrinsicLabel$ = wrapLabel$ && !!owner$ && (!!owner$.class_name$ ||
+        kind$(owner$, sys_ui_f_group_usual) && !owner$.width$ && !layoutStretch$(owner$, "horizontal"))
+    const limitWidth$ = item$.auto_max_width$ === false && (x$ || !width$) ? maxWidth$ : undefined
     return {
         flexGrow: main$ ? parent$.childWeights$?.get(item$) ?? ((row$ ? item$.width$ : item$.height$) || 1) : 0, flexShrink: main$ ? 1 : 0, flexBasis: "auto",
         alignSelf: cross$ ? "stretch" : (row$ ? alignY$ : alignX$) ?? parent$.crossAlign$ ?? "flex-start",
         ...(mainAlign$ === "flex-end" || mainAlign$ === "center" ? row$ ? {marginInlineStart: "auto"} : {marginBlockStart: "auto"} : {}),
         ...(mainAlign$ === "flex-start" || mainAlign$ === "center" ? row$ ? {marginInlineEnd: "auto"} : {marginBlockEnd: "auto"} : {}),
-        width: !row$ && x$ ? "100%" : x$ ? undefined : width$,
+        width: !row$ && (x$ || wrapLabel$ && !intrinsicLabel$) ? "100%" : x$ ? undefined : width$,
+        ...(wrapLabel$ ? {contain: intrinsicLabel$ ? undefined : "inline-size", overflowWrap: "anywhere", minWidth: 0} : undefined),
         height: y$ || item$.height_control_variant$ === heightMode.use_content_height$ ? undefined : height$,
-        maxWidth: item$.auto_max_width$ === false && (x$ || !width$) ? maxWidth$ : undefined,
+        maxWidth: limitWidth$ ?? (intrinsicLabel$ ? "100%" : undefined),
         maxHeight: item$.auto_max_height$ === false && (y$ || !height$) ? maxHeight$ : undefined,
     }
 }
@@ -120,6 +131,17 @@ export function formItemLayout$(item$: sys_ui_f_item, role$?: FormHeightRole$) {
 }
 export function groupItemStyle$(item$: LayoutItem$, parent$: GroupLayoutContext$, scale$?: number): CSSProperties {
     return resolveFormItemLayout$(item$, parent$, scale$) ?? {}
+}
+export function tabBodyStyle$(item$: LayoutItem$, scale$?: number): CSSProperties {
+    const style$ = groupItemStyle$(item$, {axis$: "horizontal",
+        crossAlign$: item$.vertical_stretch$ === false || (item$.height$ ?? 0) > 0 ? "flex-start" : "stretch"}, scale$)
+    // The panel clips its single child. Let an auto-sized body shrink as well
+    // as grow, keeping any wide controls inside the body's own scroll area.
+    if (!item$.class_name$ && item$.horizontal_stretch$ == null && !item$.width$ && !style$.marginInlineStart && !style$.marginInlineEnd) {
+        style$.flexGrow = 1
+        style$.flexShrink = 1
+    }
+    return style$
 }
 export function fieldCaptionDirection$(location$: titleLocation): CSSProperties["flexDirection"] {
     if (location$ === titleLocation.left$) return "row"

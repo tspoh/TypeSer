@@ -94,7 +94,7 @@ async function exercise(name, form, api, siteProjection) {
     switch (name) {
         case "demo_feat_dashboard": {
             assert.equal(items.Documents$.representation$, api.ui_enum_table_representation.list$);
-            assert.equal(items.Documents$.data_path$.main_table$, model.demo_stock_document);
+            assert.equal(items.Documents$.data_path$.main_table$, model.demo_purchase_receipt);
             const filter = () => items.Documents$.data_path$.settings$.firstRow.filter$.items$.firstRow.filter_item$;
             const initial = filter().right_value$.value$;
             assert.ok(initial === null || initial.ref_guid_$ === model.demo_warehouse.empty_value_$.ref_guid_$);
@@ -104,7 +104,7 @@ async function exercise(name, form, api, siteProjection) {
                 items.Grid$.current_row$ = items.Grid$.source_$.addLast({warehouse$: project.ref$});
                 form.doRender_$();
                 assert.equal(filter().right_value$.value$.ref_guid_$, project.ref_guid_$);
-                assert.equal(filter().left_value$.path$.firstRow.value$, api.metadataFieldId$(model.demo_stock_document.fields_$.warehouse$));
+                assert.equal(filter().left_value$.path$.firstRow.value$, api.metadataFieldId$(model.demo_purchase_receipt.fields_$.warehouse$));
             }
             break;
         }
@@ -336,11 +336,12 @@ async function exercise(name, form, api, siteProjection) {
             // Header rendering materializes an empty sorting list while a grouping request is in flight.
             const view = items.Records$;
             const request = JSON.stringify(view.request_payload_$);
-            const order = view.data_path$.settings$.addLast({}).order$;
+            // The SKU exercise already has an active settings row for its item-only filter.
+            const order = view.data_path$.settings$.firstRow.order$;
             order.items$.addLast();
             order.items$.clear();
             assert.equal(JSON.stringify(view.request_payload_$), request, "Empty sorting must not discard the pending group response");
-            order.items$.addLast({order_item$: {use$: true}});
+            order.items$.addLast({order_item$: {use$: true, field$: {path$: [api.metadataFieldId$(model.demo_sku.fields_$.description$)]}}});
             assert.notEqual(JSON.stringify(view.request_payload_$), request, "An actual sort change must invalidate the pending response");
             break;
         }

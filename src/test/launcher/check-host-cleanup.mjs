@@ -1485,7 +1485,7 @@ test('T-11: typeser dev hot-restarts one or all Vite sites with r / r <site> whi
         mkdirSync(path.join(app, 'dba'), {recursive: true});
         mkdirSync(path.join(app, 'web'), {recursive: true});
         mkdirSync(path.join(app, 'public'), {recursive: true});
-        writeFileSync(path.join(app, 'dba/index.html'), '<!doctype html><title>Fixture DBA</title>\n');
+        writeFileSync(path.join(app, 'dba/index.html'), '<!doctype html><title>Fixture DBA</title><p>Installed: %TYPESER_CONFIG_IN_NODE_MODULES%</p>\n');
         writeFileSync(path.join(app, 'web/index.html'), '<!doctype html><title>Fixture Web v1</title>\n');
         writeFileSync(path.join(app, 'md.tsx'), 'export const configuration = {};\n');
         writeFileSync(path.join(app, 'md-forms.tsx'), 'export const forms = {};\n');
@@ -1561,6 +1561,8 @@ test('T-11: typeser dev hot-restarts one or all Vite sites with r / r <site> whi
         const firstWeb = await fetch(`http://127.0.0.1:${webPort}/`);
         assert.equal(firstWeb.status, 200);
         assert.match(await firstWeb.text(), /Fixture Web v1/);
+        const dbaUrl = `http://127.0.0.1:${dbaPort}/`;
+        assert.match(await (await fetch(dbaUrl)).text(), /Installed: false/, 'Local configuration with the platform in node_modules');
 
         // 1. Unknown site reports available sites without touching Java or Vite.
         proc.stdin.write('r nonexistent\n');
@@ -1578,13 +1580,22 @@ test('T-11: typeser dev hot-restarts one or all Vite sites with r / r <site> whi
         assert.equal(restartedWeb.status, 200);
         assert.match(await restartedWeb.text(), /Fixture Web v2/);
 
-        // 3. Restart ALL Vite sites via `r` and verify both serve HTTP 200 while Java PID remains unchanged.
+        // 3. Re-read the configuration source on restart, keeping the same DBA site and Java host.
+        const registryFile = path.join(app, 'typeser-apps.json');
+        const registry = JSON.parse(readFileSync(registryFile, 'utf8'));
+        registry.schemas.app.sourcePath = 'node_modules/example';
+        const installed = path.join(app, registry.schemas.app.sourcePath);
+        mkdirSync(installed);
+        for (const file of ['md.tsx', 'md-forms.tsx']) copyFileSync(path.join(app, file), path.join(installed, file));
+        writeFileSync(registryFile, JSON.stringify(registry));
         proc.stdin.write('r\n');
         await waitUntil(() => output().includes('Restarted Fixture DBA') && (output().match(/Restarted Fixture Web/g)?.length ?? 0) >= 2,
             20000, () => 'Expected all-sites restart output:\n' + output());
         assert.equal(Number(readFileSync(pidFile, 'utf8').trim()), initialJavaPid, 'Java host PID must remain unchanged after r');
         assert.ok(isRunning(initialJavaPid));
-        assert.equal((await fetch(`http://127.0.0.1:${dbaPort}/`)).status, 200);
+        const restartedDba = await fetch(dbaUrl);
+        assert.equal(restartedDba.status, 200);
+        assert.match(await restartedDba.text(), /Installed: true/);
         assert.equal((await fetch(`http://127.0.0.1:${webPort}/`)).status, 200);
 
         // 4. Clean shutdown via q + Enter stops all Vite sites and Java host cleanly.

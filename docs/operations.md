@@ -57,6 +57,12 @@ An application with the npm dependency receives platform updates by installing t
 
 After updating the platform, restart the Java host. Regenerate sites when the form projections change. Apply changes to the model, SQL handlers or runtime SQL with an explicit Save to PG. Plan a migration before applying an incompatible storage change to data you need. Reopen a saved record to verify the result. [Publication steps](source-authoring.md#publish-a-model-change) · [Storage changes](limitations.md)
 
+### Check obsolete Warehouse assets
+
+The first 2.0.10 build of `demo_typeser.app` from a stock 2.0.7 or 2.0.8 build removes `dist/typeser-v2.css` and `dist/warehouse-links.js` when the complete legacy public asset set matches the original. If 2.0.9 already wrote `.local/typeser-dist-files.json`, later builds use that manifest. The two files may still be present in `dist` outside the manifest's ownership.
+
+Before cleaning up an installation already built with 2.0.9, verify that each file is absent from the manifest's `files` and `shared` lists and that the current site has no references to it. In a temporary directory, run `npm pack typeser@2.0.7` or `npm pack typeser@2.0.8`, using the version that originally built the site. Extract the two files from `package/solutions.demo/demo_typeser/app/public/` in that archive. Compare each SHA-256 with its counterpart in `dist` using `Get-FileHash -Algorithm SHA256` in PowerShell or `sha256sum` on Linux. Remove only unreferenced files whose hashes match the original archive. Keep files with different contents or uncertain provenance.
+
 ## Troubleshooting
 
 | Symptom | What to check |

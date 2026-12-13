@@ -19,6 +19,43 @@ A virtual register query takes its own dimension filters and date boundary. Push
 
 Use `md_dynamic_view` for a model-backed list. Give each row a stable identity in `key_fields$`. Set `custom_query$: true` in every build. Declare the SQL in `query_text$` under `__IS_DEV__` and bind typed parameters from the form. The published site sends the view identity and parameter values. Its server executes the registered query under the current user's access rules. [SKU stock form](https://github.com/tspoh/TypeSer/blob/main/solutions.demo/demo_typeser/forms/demo_stock_report.tsx) · [List settings](dynamic-list-settings.md)
 
+## Monthly balances
+
+An accumulation register starts with current totals enabled and no monthly totals. The database owner can set a calculation range in the published configuration schema. The following psql example calculates monthly balances through April, including the opening on May 1. Replace `stock` with the published register name.
+
+```sql
+SELECT id AS register_id FROM a_type_map
+WHERE type_name = 'stock' AND t_typ = 't' AND typ = 'md_accumulation_register'
+\gset
+CALL a_set_register_balance_totals(:'register_id', timestamp '2025-04-15');
+SELECT first_period, last_period, use_present, use_totals
+FROM a_register_balance_options WHERE type_id = :'register_id';
+```
+
+The optional third argument selects the first opening month. It requires a maximum. The last opening is the start of the month following the maximum. The first opening can equal the last. For example, a February maximum and a March minimum keep just the March 1 opening. Pass null for both dates to remove monthly totals.
+
+The fourth argument controls current totals and the fifth controls use of totals. Both default to true. To suspend totals, keep the range and current flag and set the fifth argument to false. Balance requests then raise `Use of totals disabled`. Re-enabling totals incorporates changes made during the suspension. If publication replaced the register or its balance table while totals were suspended, re-enabling rebuilds the full range. For a full rebuild with totals enabled, call `a_recalculate_balance_periods(:'register_id')`. Run administration outside busy posting periods because it locks the register against concurrent writes.
+
+Each opening contains the signed active movements strictly before that month. Posting, reposting and cancellation update affected later openings and current totals in the movement transaction. A missing key at a calculated opening has zero balance. Monthly turnovers measure activity within a month and remain separate.
+
+A cancellation can leave a row in `$balance` with all resources equal to zero. A full recalculation removes these rows. `Balance` omits them from its result, and `BalanceAndTurnovers` omits them from its opening balances. A row with any nonzero resource remains visible. For example, a February receipt of 8 and a March expense of 8 give an empty April opening for that key. A query for March 2 still returns 8 if the expense occurred later in March.
+
+An ordinary date excludes movements at that instant. A query at the start of a calculated month can use its opening directly. Within the month, Balance subtracts movements from the requested boundary up to the next calculated opening. Beyond the calculated range it works back from current totals. When current totals are off, it adds movements from the last calculated opening. A query before the first available opening can sum the visible history. A boundary that includes a movement or specifies a recorder preserves that position. Timestamps have millisecond precision.
+
+The opening of `BalanceAndTurnovers` follows the same rules. If a movement access policy cannot be applied identically to totals, the query computes balances from movements visible to the caller.
+
+### Recalculate totals
+
+In the gear menu, choose **Service → Recalculate totals** or **All functions → Standard → Recalculate totals**. Sign in as an administrator with write access under your own account. The command requires the [Recalculate totals permission](commands-and-shortcuts.md#system-menu) and access to an accumulation register on the site.
+
+1. Check **Monthly openings** and **Current totals**. Both ends of the range are opening months. **Through 2025-05** means the last opening is May 1 and no lower limit is set. **None** means the register has no calculated months.
+2. Select one or more registers, or choose **Select all**. The list includes registers with totals enabled and at least one configured kind of balance.
+3. Choose **Recalculate** and confirm the register names. Posting to a selected register may wait while the operation runs.
+
+The server rebuilds the selected registers from all active movements in one transaction. If a register fails, the entire selection rolls back. Recalculation preserves the settings and removes all-zero balances. A register with current totals only keeps that setting. The database owner can [configure monthly balances](#monthly-balances) separately.
+
+Without a lower limit, monthly recalculation starts with the earliest recorded movement. An old inactive movement can increase the time spent processing empty months. It contributes no amount to any balance.
+
 ## Turnovers and balances over an interval
 
 A stock register exposes `Turnovers(begin, end, periodicity, condition)` and `BalanceAndTurnovers(begin, end, periodicity, method, condition)`. For each resource, the latter returns opening balance, receipt, expense, net turnover and closing balance. A receipt and expense of equal size still produce a row. A turnover-only register exposes its signed resource through `Turnovers`.

@@ -35,6 +35,16 @@ function emitCompiledSql(mode) {
         },
     ] : [
         {
+            tag: "bt_period_turn",
+            query: "SELECT r.* FROM bt_compare_stock.BalanceAndTurnovers(&b, &e, , , ) AS r",
+            params: [param("b", "sys_timestamp"), param("e", "sys_timestamp")],
+        },
+        {
+            tag: "bt_period_ts",
+            query: "SELECT r.* FROM bt_compare_stock.Balance(&at) AS r",
+            params: [param("at", "sys_timestamp")],
+        },
+        {
             tag: "bt_bal_boundary_wh",
             query: "SELECT r.* FROM bt_compare_stock.Balance(&at, warehouse$ = &wh) AS r",
             params: [param("at", "sys_register_boundary"), param("wh", whAttr.typeName, whAttr.typeId)],

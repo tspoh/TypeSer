@@ -3,7 +3,7 @@ import path from "node:path"
 import {fileURLToPath} from "node:url"
 import vm from "node:vm"
 import {build} from "vite"
-import {runtimeBuild} from "../../tooling/package-sources.mjs"
+import {runtimeBuild, runtimePropertyNames} from "../../tooling/package-sources.mjs"
 import {createFixtureBrowserContext} from "../fixtures/browser-context.mjs"
 
 const root = fileURLToPath(new URL("../../../", import.meta.url))
@@ -145,9 +145,10 @@ export async function inspect() {
 `
 
 async function runCase(development) {
+    const production = runtimeBuild()
     const output = await build({
         root, configFile: false, envFile: false, logLevel: "error",
-        plugins: [{
+        plugins: [runtimePropertyNames(), {
             name: "mangled-runtime-contracts",
             resolveId: id => path.normalize(id) === path.normalize(entry) ? entry : null,
             load: id => path.normalize(id) === path.normalize(entry) ? source : null,
@@ -156,9 +157,10 @@ async function runCase(development) {
         define: {__IS_DEV__: development ? "1" : "0", __DEV_TOKEN__: '""', "process.env.NODE_ENV": '"production"'},
         build: {
             write: false,
-            minify: development ? false : "terser",
-            terserOptions: runtimeBuild().terserOptions,
-            target: "esnext",
+            minify: development ? false : production.minify,
+            terserOptions: production.terserOptions,
+            rolldownOptions: development ? undefined : {output: {minify: production.rolldownOptions.output.minify}},
+            target: production.target,
             lib: {entry, name: "MangledContracts", formats: ["iife"]},
         },
     })

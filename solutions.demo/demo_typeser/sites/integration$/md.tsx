@@ -8,6 +8,7 @@
 
 
 
+
 /*<<MD*/
 import {attr_ref, attr_scalar, attr_standard, md_catalog, md_enum, md_memory_object, md_metadata, md_subsystem, md_trigger, sys_any_scalar_ref_union, sys_include_in_interface, sys_integer, sys_string, sys_string100, sys_trigger_type} from "src/platform/metadata/metadata";
 import type {Ref} from "src/platform/runtime/impl-ref";
@@ -17,7 +18,7 @@ import type {Sys_ui_event} from "src/platform/ui/contracts/types-ui";
 export type Configuration = typeof configuration
 export class configuration extends md_metadata {
     static spec_$: any = {
-        staticFieldValues$: () => ({code$: 201, description$: "Demo application — Integration"} as const satisfies SpecStaticValues<Configuration>),
+        staticFieldValues$: () => ({code$: 201, description$: "TypeSer — Integration"} as const satisfies SpecStaticValues<Configuration>),
         children$: () => ([
             demo_subsystems,
             demo_widget_input,
@@ -136,6 +137,7 @@ export class demo_request extends md_catalog {
     static spec_$: any = {
         staticFieldValues$: () => ({object_presentation$: "Request", list_presentation$: "Requests", include_in_interface$: sys_include_in_interface.yes$, sub_system$: demo_subsystems.connections$, route_path$: "requests", navigation_text$: "Idempotent requests, OAuth and MCP widget", code$: 206, description$: "Requests"} as const satisfies SpecStaticValues<Demo_request>),
         instanceFields$: () => ({description$: {role: attr_standard, type: sys_string100, description$: "Title", included_in_representation$: true}, state$: {role: attr_ref, type: demo_request_state, code$: 1, description$: "Status", default_value$: sys_any_scalar_ref_union.adjust_value$(demo_request_state.new$.ref$)}, requested_by$: {role: attr_ref, type: app_user, code$: 2, description$: "Requested by"}} as const satisfies SpecFields<Demo_request>),
+        static$: () => ({default_list_guide_$: () => ({title$: "Your personal request journal shows requests for your account. Creating requests requires write access."})} as const satisfies SpecStatic<Demo_request>)
     } as const satisfies MdModelClassSpec<Demo_request>
 }
 

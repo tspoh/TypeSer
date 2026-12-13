@@ -1,3 +1,173 @@
+-- The last calculated balance is the opening of the month AFTER the requested
+-- maximum month. Both an absent key and a stored all-zero row mean zero.
+CREATE TABLE IF NOT EXISTS a_register_balance_options (
+    type_id text PRIMARY KEY CHECK (type_id ~ '^1[0-9a-f]{4}$'),
+    first_period timestamp,
+    last_period timestamp,
+    use_present boolean NOT NULL DEFAULT true,
+    use_totals boolean NOT NULL DEFAULT true,
+    changed_from timestamp,
+    -- A suspended register can lose its balance table during republication
+    -- even if no movement changed.
+    needs_full_rebuild boolean NOT NULL DEFAULT false,
+    CHECK (isfinite(first_period) AND first_period = date_trunc('month',first_period) AND first_period < timestamp '3999-11-01'),
+    CHECK (isfinite(last_period) AND last_period = date_trunc('month',last_period) AND last_period < timestamp '3999-11-01'),
+    CONSTRAINT balance_minimum_requires_maximum CHECK (first_period IS NULL OR last_period IS NOT NULL),
+    CHECK (first_period <= last_period),
+    CHECK (NOT use_totals OR changed_from IS NULL),
+    CHECK (NOT use_totals OR NOT needs_full_rebuild)
+);
+REVOKE ALL ON TABLE a_register_balance_options FROM PUBLIC, r1_runtime;
+
+-- Rebuild in chronological order. Each step reads exactly one preceding
+-- balance and the intervening active movements. A restricted first month
+-- needs an opening calculated from the full prefix.
+CREATE OR REPLACE PROCEDURE a_rebuild_balance_range(
+    in_type_id text, in_resume timestamp, in_stop_before timestamp, in_present boolean
+) LANGUAGE plpgsql AS $rebuild$
+DECLARE
+    opt a_register_balance_options%ROWTYPE;
+    main_table text;
+    totals_table text;
+    f record;
+    dims text[] := '{}';
+    amounts text[] := '{}';
+    signed_amounts text[] := '{}';
+    sums text[] := '{}';
+    nonzero text[] := '{}';
+    prev timestamp := in_resume;
+    next_period timestamp;
+    step_sql text;
+BEGIN
+    SELECT format('%I.%I',current_schema(),m.type_name), format('%I.%I',current_schema(),b.type_name)
+    INTO STRICT main_table, totals_table
+    FROM a_type_map m JOIN a_type_map b ON b.id='5'||right(m.id,4) AND b.t_typ='t'
+    WHERE m.id=in_type_id AND m.t_typ='t' AND m.typ='md_accumulation_register' AND m.id ~ '^1[0-9a-f]{4}$';
+    EXECUTE format('LOCK TABLE %s IN SHARE ROW EXCLUSIVE MODE',main_table);
+    SELECT * INTO STRICT opt FROM a_register_balance_options WHERE type_id=in_type_id;
+    IF NOT opt.use_totals THEN RAISE EXCEPTION 'Use of totals disabled'; END IF;
+    FOR f IN SELECT * FROM a_type_field_map WHERE owner_id='5'||right(in_type_id,4) ORDER BY attnum LOOP
+        IF f.field_typ='d' THEN
+            dims := dims || format('%I',f.field_name);
+        ELSIF f.field_typ='r' THEN
+            amounts := amounts || format('%I',f.field_name);
+            signed_amounts := signed_amounts || format(
+                'CASE WHEN "is_debit$" THEN %1$I::numeric ELSE -(%1$I::numeric) END AS %1$I',f.field_name);
+            sums := sums || format('sum(%I)',f.field_name);
+            nonzero := nonzero || format('sum(%I) <> 0',f.field_name);
+        END IF;
+    END LOOP;
+    IF cardinality(amounts)=0 THEN RAISE EXCEPTION 'Balance requires resources'; END IF;
+    step_sql := format(
+        'INSERT INTO %s ("period$", %s) SELECT $2, %s FROM ('
+        'SELECT %s FROM %s WHERE "period$" = $1 UNION ALL '
+        'SELECT %s FROM %s WHERE "active$" AND "period$" >= $1 AND ($2 = timestamp ''3999-11-01'' OR "period$" < $2)'
+        ') AS parts %s HAVING %s',
+        totals_table, array_to_string(dims||amounts,', '), array_to_string(dims||sums,', '),
+        array_to_string(dims||amounts,', '), totals_table, array_to_string(dims||signed_amounts,', '), main_table,
+        CASE WHEN cardinality(dims)=0 THEN '' ELSE 'GROUP BY '||array_to_string(dims,', ') END,
+        array_to_string(nonzero,' OR '));
+    IF prev IS NULL THEN
+        IF opt.last_period IS NOT NULL THEN
+            -- Find the earliest movement even if it is inactive.
+            -- Only active movements contribute to monthly sums.
+            EXECUTE format('SELECT date_trunc(''month'',min("period$")) FROM %s', main_table) INTO next_period;
+            IF next_period IS NOT NULL THEN next_period := greatest(next_period,opt.first_period); END IF;
+        END IF;
+        prev := '-infinity';
+    ELSE
+        next_period := prev + interval '1 month';
+    END IF;
+    EXECUTE format('DELETE FROM %s WHERE "period$" > $1 AND "period$" < $2', totals_table)
+        USING prev,coalesce(in_stop_before,CASE WHEN in_present THEN 'infinity'::timestamp ELSE timestamp '3999-11-01' END);
+    WHILE next_period <= opt.last_period AND (in_stop_before IS NULL OR next_period < in_stop_before) LOOP
+        EXECUTE step_sql USING prev,next_period;
+        prev := next_period;
+        next_period := next_period + interval '1 month';
+    END LOOP;
+    IF in_present AND opt.use_present THEN
+        EXECUTE step_sql USING prev,timestamp '3999-11-01';
+    END IF;
+END $rebuild$;
+
+CREATE OR REPLACE PROCEDURE a_recalculate_balance_periods(in_type_id text)
+LANGUAGE plpgsql AS $recalculate$
+BEGIN
+    CALL a_rebuild_balance_range(in_type_id,NULL,NULL,true);
+END $recalculate$;
+
+-- Owner-side administration. Both limits describe calendar months; NULL
+-- removes a limit (no monthly balances when the maximum is NULL).
+CREATE OR REPLACE PROCEDURE a_set_register_balance_totals(
+    in_type_id text, in_max_month timestamp, in_min_month timestamp DEFAULT NULL,
+    in_use_present boolean DEFAULT true, in_use_totals boolean DEFAULT true
+) LANGUAGE plpgsql AS $options$
+DECLARE
+    old_opt a_register_balance_options%ROWTYPE;
+    first_ts timestamp := date_trunc('month',in_min_month);
+    last_ts timestamp := date_trunc('month',in_max_month) + interval '1 month';
+    main_table text;
+    totals_table text;
+    resume_ts timestamp;
+BEGIN
+    SELECT format('%I.%I',current_schema(),m.type_name),format('%I.%I',current_schema(),b.type_name)
+    INTO STRICT main_table,totals_table
+    FROM a_type_map m JOIN a_type_map b ON b.id='5'||right(m.id,4) AND b.t_typ='t'
+    WHERE m.id=in_type_id AND m.t_typ='t' AND m.typ='md_accumulation_register' AND m.id ~ '^1[0-9a-f]{4}$';
+    EXECUTE format('LOCK TABLE %s IN SHARE ROW EXCLUSIVE MODE',main_table);
+    SELECT * INTO STRICT old_opt FROM a_register_balance_options WHERE type_id=in_type_id;
+    IF NOT in_use_totals AND (first_ts IS DISTINCT FROM old_opt.first_period
+        OR last_ts IS DISTINCT FROM old_opt.last_period OR in_use_present <> old_opt.use_present) THEN
+        RAISE EXCEPTION 'Use of totals disabled';
+    END IF;
+    -- Both limits are openings. Equality denotes one calculated opening.
+    IF first_ts IS NOT NULL AND (last_ts IS NULL OR first_ts > last_ts) THEN
+        RAISE EXCEPTION 'The minimum period of calculated totals must be less than the maximum period!';
+    END IF;
+    UPDATE a_register_balance_options SET first_period=first_ts, last_period=last_ts,
+        use_present=in_use_present, use_totals=in_use_totals,
+        needs_full_rebuild=NOT in_use_totals AND needs_full_rebuild,
+        changed_from=CASE WHEN NOT in_use_totals THEN changed_from END
+    WHERE type_id=in_type_id;
+    IF NOT in_use_totals THEN RETURN; END IF;
+    IF old_opt.needs_full_rebuild THEN
+        CALL a_recalculate_balance_periods(in_type_id);
+        RETURN;
+    END IF;
+    IF old_opt.changed_from IS NULL AND first_ts IS DISTINCT FROM old_opt.first_period
+        AND last_ts IS NOT DISTINCT FROM old_opt.last_period THEN
+        IF old_opt.first_period IS NULL OR first_ts > old_opt.first_period THEN
+            EXECUTE format('DELETE FROM %s WHERE "period$" < $1',totals_table) USING first_ts;
+        ELSE
+            CALL a_rebuild_balance_range(in_type_id,NULL,old_opt.first_period,false);
+        END IF;
+    ELSIF old_opt.changed_from IS NOT NULL OR first_ts IS DISTINCT FROM old_opt.first_period THEN
+        IF first_ts IS NOT DISTINCT FROM old_opt.first_period AND last_ts IS NOT DISTINCT FROM old_opt.last_period
+            AND (first_ts IS NULL OR old_opt.changed_from >= first_ts) THEN
+            resume_ts := least(old_opt.changed_from,last_ts);
+            IF last_ts IS NULL THEN resume_ts := NULL; END IF;
+        END IF;
+        CALL a_rebuild_balance_range(in_type_id,resume_ts,NULL,true);
+        RETURN;
+    END IF;
+    IF last_ts IS DISTINCT FROM old_opt.last_period THEN
+        IF last_ts IS NULL OR last_ts < old_opt.last_period THEN
+            EXECUTE format('DELETE FROM %s WHERE "period$" < timestamp ''3999-11-01'' AND ($1 IS NULL OR "period$" > $1)',totals_table)
+                USING last_ts;
+        ELSE
+            CALL a_rebuild_balance_range(in_type_id,old_opt.last_period,NULL,false);
+        END IF;
+    END IF;
+    IF old_opt.use_present AND NOT in_use_present THEN
+        EXECUTE format('DELETE FROM %s WHERE "period$"=timestamp ''3999-11-01''',totals_table);
+    ELSIF NOT old_opt.use_present AND in_use_present THEN
+        CALL a_rebuild_balance_range(in_type_id,last_ts,NULL,true);
+    END IF;
+END $options$;
+REVOKE ALL ON PROCEDURE a_set_register_balance_totals(text,timestamp,timestamp,boolean,boolean),
+    a_recalculate_balance_periods(text), a_rebuild_balance_range(text,timestamp,timestamp,boolean) FROM PUBLIC, r1_runtime;
+
+
 -- Publication rebuilds the complete projection. Recorder writes pass their old/new keys.
 DROP PROCEDURE IF EXISTS a_call_rebuild_register_auxiliary CASCADE;
 CREATE PROCEDURE a_call_rebuild_register_auxiliary(IN in_type_id text, IN in_keys jsonb DEFAULT NULL) AS
@@ -23,6 +193,13 @@ DECLARE
     next_fields text[];
     nonzero_totals text[];
     delta_cte text;
+    touched_sql text;
+    delta_sums text[];
+    delta_nonzero text[];
+    opt a_register_balance_options%ROWTYPE;
+    changed_month timestamp;
+    span interval;
+    months integer;
     signed_value text;
     bucket text;
     direction text;
@@ -43,10 +220,36 @@ BEGIN
         ORDER BY id
     LOOP
         kind := left(aux.id, 1);
+        IF kind = '5' THEN
+            IF in_keys IS NULL THEN
+                INSERT INTO a_register_balance_options(type_id) VALUES(in_type_id) ON CONFLICT DO NOTHING;
+                UPDATE a_register_balance_options SET needs_full_rebuild=true
+                WHERE type_id=in_type_id AND NOT use_totals;
+                IF FOUND THEN
+                    -- The shadow may replace just the main table. Invalidate
+                    -- any remaining balance rows as well as an empty new heap.
+                    EXECUTE format('DELETE FROM %I.%I',current_schema(),aux.type_name);
+                    CONTINUE;
+                END IF;
+                CALL a_recalculate_balance_periods(in_type_id);
+                CONTINUE;
+            END IF;
+            SELECT * INTO STRICT opt FROM a_register_balance_options WHERE type_id=in_type_id;
+            IF NOT opt.use_totals OR opt.last_period IS NOT NULL THEN
+                SELECT date_trunc('month',min("period$")) INTO changed_month
+                  FROM jsonb_to_recordset(in_keys) k("period$" timestamp);
+            END IF;
+            IF NOT opt.use_totals THEN
+                UPDATE a_register_balance_options SET changed_from=least(changed_from,changed_month)
+                WHERE type_id=in_type_id AND (changed_from IS NULL OR changed_from > changed_month);
+                CONTINUE;
+            END IF;
+        END IF;
         is_slice := kind IN ('3','4');
         relation := format('%I.%I', current_schema(), aux.type_name);
         column_names := '{}'; select_fields := '{}'; dimensions := '{}'; groups := '{}';
-        key_types := '{}';
+        delta_sums := '{}'; delta_nonzero := '{}'; key_types := '{}';
+        IF kind='5' THEN key_types := ARRAY['_write_zero boolean']; END IF;
         source_filter := CASE WHEN register_type.typ = 'md_independent_info_register' THEN ARRAY['true'] ELSE ARRAY['source."active$"'] END;
         target_filter := ARRAY['true'];
         pk := '{}'; pk_match := '{}'; assignments := '{}'; changed := '{}'; nonzero := '{}';
@@ -58,7 +261,7 @@ BEGIN
                 groups := groups || format('source.%I', field.field_name);
                 next_fields := next_fields || format('k.%I', field.field_name);
             END IF;
-            IF field.field_typ = 'd' OR (kind = '6' AND field.field_name = 'period$') THEN
+            IF field.field_typ = 'd' OR (kind IN ('5','6') AND field.field_name = 'period$') THEN
                 key_types := key_types || format('%I %I.%I', field.field_name, current_schema(), field.field_type_name);
             END IF;
             IF in_keys IS NOT NULL AND field.field_typ = 'd' THEN
@@ -71,7 +274,7 @@ BEGIN
             IF is_slice OR field.field_typ = 'd' THEN
                 select_fields := select_fields || format('source.%I', field.field_name);
             ELSIF field.field_name = 'period$' THEN
-                bucket := CASE kind WHEN '5' THEN 'timestamp ''3999-11-01''' ELSE 'date_trunc(''month'', source."period$")' END;
+                bucket := CASE kind WHEN '5' THEN 'k."period$"' ELSE 'date_trunc(''month'', source."period$")' END;
                 select_fields := select_fields || format('%s::%I.%I AS %I', bucket, current_schema(), field.field_type_name, field.field_name);
                 IF kind = '6' THEN
                     next_fields := array_append(next_fields, 'k."period$"');
@@ -81,8 +284,9 @@ BEGIN
                         target_filter := array_append(target_filter, 'stored."period$" = k."period$"');
                     END IF;
                 ELSE
-                    next_fields := array_append(next_fields, 'timestamp ''3999-11-01'' AS "period$"');
-                    target_filter := array_append(target_filter, 'stored."period$" = timestamp ''3999-11-01''');
+                    next_fields := array_append(next_fields, 'k."period$"');
+                    target_filter := array_append(target_filter, 'stored."period$" = k."period$"');
+                    source_filter := array_append(source_filter, '(k."period$" = timestamp ''3999-11-01'' OR source."period$" < k."period$")');
                 END IF;
             ELSIF field.field_typ IN ('i','r') THEN
                 signed_value := CASE WHEN kind = '5' THEN format('CASE WHEN source."is_debit$" THEN source.%1$I::numeric ELSE -(source.%1$I::numeric) END', field.field_name)
@@ -91,6 +295,8 @@ BEGIN
                 nonzero := nonzero || format('sum(%s) <> 0', signed_value);
                 -- Deltas can exceed the resource domain even when the resulting total fits.
                 key_types := key_types || format('%I numeric', field.field_name);
+                delta_sums := delta_sums || format('sum(source.%1$I) AS %1$I',field.field_name);
+                delta_nonzero := delta_nonzero || format('source.%I <> 0',field.field_name);
                 next_fields := next_fields || format('coalesce(stored.%1$I::numeric, 0) + coalesce(k.%1$I, 0) AS %1$I', field.field_name);
                 nonzero_totals := nonzero_totals || format('k.%I <> 0', field.field_name);
             END IF;
@@ -130,11 +336,19 @@ BEGIN
             EXECUTE format('DELETE FROM %s', relation);
             EXECUTE format('INSERT INTO %s (%s) %s', relation, array_to_string(column_names, ', '), desired);
         ELSE
-            IF NOT is_slice THEN
-                delta_cte := format('next_totals AS MATERIALIZED (SELECT %s FROM touched k LEFT JOIN %s AS stored ON %s), ',
+            IF kind='5' AND cardinality(nonzero_totals)=1 THEN
+                -- Keep a balance that reaches zero. Full recalculation omits it.
+                desired := format('SELECT %s FROM touched k LEFT JOIN %s AS stored ON %s WHERE k._apply',
                     array_to_string(next_fields, ', '), relation, array_to_string(target_filter, ' AND '));
+            ELSIF NOT is_slice THEN
+                delta_cte := format('next_totals AS MATERIALIZED (SELECT %s FROM touched k LEFT JOIN %s AS stored ON %s %s), ',
+                    array_to_string(next_fields, ', '), relation, array_to_string(target_filter, ' AND '),
+                    CASE WHEN kind='5' THEN 'WHERE k._apply OR stored."period$" IS NOT NULL' ELSE '' END);
                 statement := format('SELECT %s FROM next_totals k WHERE %s',
                     array_to_string(column_names, ', '), array_to_string(nonzero_totals, ' AND '));
+                IF kind='5' THEN
+                    statement := statement || ' OR NOT (' || array_to_string(nonzero_totals, ' OR ') || ')';
+                END IF;
                 IF cardinality(nonzero_totals) > 1 THEN
                     -- A zero component of a nonzero row may mean SUM(all NULL) or an actual zero.
                     -- Only these mixed keys need the movements to distinguish the two.
@@ -145,19 +359,43 @@ BEGIN
             ELSE
                 desired := format('SELECT hit.* FROM touched k CROSS JOIN LATERAL (%s) AS hit', desired);
             END IF;
+            touched_sql := format('SELECT * FROM jsonb_to_recordset($1) AS typed(%s)',
+                CASE WHEN cardinality(key_types) = 0 THEN '_singleton boolean' ELSE array_to_string(key_types, ', ') END);
+            IF kind='5' THEN
+                -- A change at two different instants can cancel at the same
+                -- opening. Decide whether to write before combining the deltas.
+                -- Use the actual bounds of both inputs. A timestamp series has a fixed
+                -- estimate of 1000 rows even when only one month is affected.
+                months := 0;
+                IF opt.last_period IS NOT NULL THEN
+                    span := age(opt.last_period,greatest(changed_month + interval '1 month',opt.first_period));
+                    months := extract(year FROM span)::integer * 12 + extract(month FROM span)::integer + 1;
+                END IF;
+                touched_sql := format(
+                    'SELECT %s, bool_or(source._write_zero OR %s) AS _apply FROM (%s LIMIT %s) source JOIN ('
+                    'SELECT $2 - n * interval ''1 month'' AS bucket FROM generate_series(0,%s) n '
+                    'UNION ALL SELECT timestamp ''3999-11-01'' WHERE $3) periods '
+                    'ON periods.bucket > source."period$" OR periods.bucket = timestamp ''3999-11-01'' '
+                    'GROUP BY %s',
+                    array_to_string(dimensions || ARRAY['periods.bucket AS "period$"'] || delta_sums, ', '),
+                    array_to_string(delta_nonzero, ' OR '),
+                    touched_sql, jsonb_array_length(in_keys), months-1, array_to_string(dimensions || ARRAY['periods.bucket'], ', '));
+            END IF;
             -- A stale slice winner and its replacement have different primary keys.
             statement := format(
-                'WITH touched AS MATERIALIZED (SELECT * FROM jsonb_to_recordset($1) AS typed(%s)), '
-                '%sdesired AS MATERIALIZED (%s), '
-                'removed AS (DELETE FROM %s AS stored USING touched k WHERE %s '
-                'AND NOT EXISTS (SELECT FROM desired d WHERE %s)) '
+                'WITH touched AS MATERIALIZED (%s), '
+                '%sdesired AS MATERIALIZED (%s)'
+                '%s '
                 'INSERT INTO %s AS stored (%s) SELECT %s FROM desired ORDER BY %s ON CONFLICT (%s) %s',
-                CASE WHEN cardinality(key_types) = 0 THEN '_singleton boolean' ELSE array_to_string(key_types, ', ') END, delta_cte, desired,
-                relation, array_to_string(target_filter, ' AND '), array_to_string(pk_match, ' AND '),
+                touched_sql, delta_cte, desired,
+                CASE WHEN kind='5' THEN '' ELSE format(
+                    ', removed AS (DELETE FROM %s AS stored USING touched k WHERE %s '
+                    'AND NOT EXISTS (SELECT FROM desired d WHERE %s))',
+                    relation, array_to_string(target_filter, ' AND '), array_to_string(pk_match, ' AND ')) END,
                 relation, array_to_string(column_names, ', '), array_to_string(column_names, ', '), CASE WHEN is_slice AND cardinality(key_types) = 0 THEN column_names[1] ELSE array_to_string(pk, ', ') END, array_to_string(pk, ', '),
                 CASE WHEN cardinality(assignments) = 0 THEN 'DO NOTHING' ELSE
                     'DO UPDATE SET ' || array_to_string(assignments, ', ') || ' WHERE ' || array_to_string(changed, ' OR ') END);
-            EXECUTE statement USING in_keys;
+            EXECUTE statement USING in_keys,opt.last_period,opt.use_present;
         END IF;
     END LOOP;
 END;
@@ -275,9 +513,9 @@ BEGIN
     FOR field IN SELECT * FROM a_type_field_map WHERE owner_id = in_type_id ORDER BY attnum LOOP
         columns_sql := columns_sql || format('%I', field.field_name);
         field_ids := field_ids || field.field_id;
-        IF field.field_typ = 'd' THEN
+        IF field.field_typ = 'd' OR (register_type.typ='md_accumulation_register' AND field.field_name='period$') THEN
             key_projection := key_projection || format('movement.%I', field.field_name);
-        ELSIF field.field_name = 'period$' AND register_type.typ = 'md_turnover_register' THEN
+        ELSIF field.field_name = 'period$' AND register_type.typ='md_turnover_register' THEN
             key_projection := key_projection || format('date_trunc(''month'', movement.%1$I) AS %1$I', field.field_name);
         ELSIF register_type.typ IN ('md_accumulation_register','md_turnover_register') AND field.field_typ IN ('i','r') THEN
             delta_fields := delta_fields || format('sum(movement._change * %2$s movement.%1$I::numeric) FILTER (WHERE movement."active$") AS %1$I',
@@ -477,6 +715,15 @@ BEGIN
         movement_sources := array_append(movement_sources, format('SELECT 1 AS _change, source.* FROM %s', candidate_source));
     END IF;
     IF cardinality(movement_sources) > 0 THEN
+        IF register_type.typ='md_accumulation_register' THEN
+            -- A new set or a cleared set touches every active key, even at
+            -- zero. When both sets exist, only nonzero changes per instant
+            -- and dimensions create balances. Check set presence across all
+            -- groups, including inactive rows, without rereading the register.
+            delta_fields := array_append(delta_fields,
+                'bool_or(movement."active$") AND min(min(movement._change)) OVER () '
+                '= max(max(movement._change)) OVER () AS _write_zero');
+        END IF;
         IF cardinality(key_projection) = 0 THEN
             key_projection := ARRAY['true AS _singleton'];
         END IF;

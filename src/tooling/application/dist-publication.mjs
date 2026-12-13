@@ -109,17 +109,18 @@ const legacyDemoPublic = new Map([
     ['demo_typeser.integration', {files: demoIcons, hashes: ['0fe906ec87d3d0c9d44ecf3426e82ce3b31d832887512b88bbb2ff4e48759749']}],
 ]);
 
-function matchingDemoPublic(dist, next, generated, names, appKey) {
+function matchingDemoPublic(dist, generated, names, appKey) {
     const legacy = legacyDemoPublic.get(appKey);
     if (!generated || !legacy) return [];
     const hash = createHash('sha256');
     for (const rel of legacy.files) {
-        if (!inspect(dist, rel, names).stat?.isFile()) return [];
+        const {actual, stat} = inspect(dist, rel, names);
+        if (actual !== rel || !stat?.isFile()) return [];
         const digest = createHash('sha256').update(readFileSync(path.join(dist, rel))).digest();
         hash.update(rel).update('\0').update(digest);
     }
     if (!legacy.hashes.includes(hash.digest('hex'))) return [];
-    return legacy.files.filter(rel => next.includes(rel) && !generated.has(rel));
+    return legacy.files.filter(rel => !generated.has(rel));
 }
 
 // Vite's content hashes have a fixed width. Only their positions in references to
@@ -147,7 +148,7 @@ function legacySite(dist, stage, nextFiles, names, appKey, bundleFiles) {
     const before = readFileSync(path.join(dist, 'index.html'), 'utf8').replace(/\r\n/g, '\n');
     const after = readFileSync(path.join(stage, 'index.html'), 'utf8').replace(/\r\n/g, '\n');
     if (!matchesLegacyPage(before, after, bundleFiles, dist, names)) return {files, shared};
-    files.push('index.html', ...matchingDemoPublic(dist, nextFiles, bundleFiles, names, appKey));
+    files.push('index.html', ...matchingDemoPublic(dist, bundleFiles, names, appKey));
     for (const rel of nextFiles) {
         if (files.includes(rel) || !inspect(dist, rel, names).stat?.isFile()) continue;
         if (readFileSync(path.join(dist, rel)).equals(readFileSync(path.join(stage, rel)))) {

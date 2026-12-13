@@ -18,9 +18,12 @@ async function check$() {
     const collect$ = parse$(runtime$).find(node$ => node$?.type === "FunctionDeclaration" && node$.id.name === "collectClosingForms$");
     const operation$ = parse$(manager$).find(node$ => node$?.type === "FunctionDeclaration" && node$.id.name === "reinitializeForm$");
     assert.ok(operation$, "Load the actual manager reset implementation.");
+    const scalar$ = readFileSync(new URL("../../../platform/ui/common/scalar-input-interaction.ts", import.meta.url), "utf8");
+    const wait$ = parse$(scalar$).find(node$ => node$?.id?.name === "awaitUiInteraction$");
     const factory$ = new Function(`return ${stripTypeScriptTypes(`(function(dependencies$) {
-        const {gAllOpenForms, doQueryBox$, ui_enum_question_dialog_mode, ui_enum_dialog_return_code,
+        const {gAllOpenForms, doQueryBox$, RuntimeAttrTable, ui_enum_question_dialog_mode, ui_enum_dialog_return_code,
             ui_enum_form_window_open_lock_mode, ui_enum_form_view_mode, invalidateUI, flushSync, openForm, isNonBlockingForm} = dependencies$;
+        ${scalar$.slice(wait$.start, wait$.end)}
         ${runtime$.slice(collect$.start, collect$.end)}
         class Subject$ {${members$.map(node$ => runtime$.slice(node$.start, node$.end)).join("\n")}}
         ${manager$.slice(operation$.start, operation$.end)}
@@ -30,7 +33,17 @@ async function check$() {
         const forms$ = new Set(), events$ = [];
         let next$ = 0, answer$ = "cancel", nextFailure$, pendingInit$;
         const deps$ = {
-            gAllOpenForms: forms$, doQueryBox$: async () => { events$.push("prompt"); return answer$; },
+            RuntimeAttrTable: class { constructor(rows) { this.rows = rows } },
+            gAllOpenForms: forms$, doQueryBox$: async (text, buttons, timeout, selected, title, onTimeout, options) => {
+                events$.push("prompt")
+                if (buttons.rows) {
+                    assert.match(text, /Item folder/)
+                    assert.deepEqual(buttons.rows.map(row => [row.presentation$, row.value$]), [["Keep editing", "cancel"], ["Discard changes", "no"]])
+                    assert.equal(selected, "cancel")
+                    assert.equal(options.close_operation_$.owner$, options.owner$)
+                }
+                return answer$
+            },
             ui_enum_question_dialog_mode: {yes_no_cancel$: 1, ok$: 2}, ui_enum_dialog_return_code: {yes$: "yes", no$: "no", cancel$: "cancel"},
             ui_enum_form_window_open_lock_mode: {lock_owner$: 1}, ui_enum_form_view_mode: {floating$: 1},
             invalidateUI() {}, flushSync: action$ => { events$.push("flush"); action$(); },
@@ -151,7 +164,54 @@ async function check$() {
         assert.ok(fresh$ && !fresh$.layout_states_$.active$ && fresh$.layout_states_$.visible$,
             "Mounted blocking forms retain owner activation and still return a successful new handle"); checks$++;
     }
-    console.log(`PASS ${checks$} actual-source form reset/lifetime scenarios`);
+    for (const modified of [false, true]) {
+        const world = frame$(), owner = world.create$(), options = {confirm_choice_draft$: true}
+        owner.modified$ = modified
+        let suspended = false, allowed = true, veto = false
+        const editor = {
+            try_deactivate_$: () => false,
+            choice_draft_$: () => ({caption$: "Item folder", current_$: () => allowed,
+                suspend_$() { assert.equal(suspended, false); suspended = true },
+                resume_$() { suspended = false }})
+        }
+        owner.layout_states_$.active_item$ = editor
+        owner.track_input_departure_$(editor, true)
+        const other = {try_deactivate_$: () => false}
+        owner.track_input_departure_$(other, true)
+        assert.equal(await owner.request_close_$(undefined, options), false)
+        assert.deepEqual(world.events$, [], "a different editor can veto")
+        owner.track_input_departure_$(other, false)
+        assert.equal(await owner.request_close_$(), false, "ordinary navigation stays strict")
+        owner.Form$.on_before_close$ = event => { event.cancel$ = veto }
+        veto = true
+        assert.equal(await owner.request_close_$(undefined, options), false)
+        assert.deepEqual(world.events$, [])
+        veto = false
+        for (const answer of ["cancel", undefined, "yes"]) {
+            world.answer$(answer)
+            const request = owner.request_close_$(undefined, options)
+            assert.equal(owner.request_close_$(undefined, options), request)
+            assert.equal(await request, false)
+            assert.equal(suspended, false)
+            assert.ok(world.forms$.has(owner))
+            assert.equal(owner.modified$, modified)
+        }
+        assert.deepEqual(world.events$, ["prompt", "prompt", "prompt"])
+        world.answer$("no")
+        owner.parameters$.before_discard_$ = () => false
+        assert.equal(await owner.request_close_$(undefined, options), false)
+        assert.equal(suspended, false)
+        owner.parameters$.before_discard_$ = () => true
+        const stale = owner.request_close_$(undefined, options)
+        allowed = false
+        assert.equal(await stale, false)
+        allowed = true
+        assert.equal(await (modified ? owner.request_close_$(undefined, options) : owner.request_close_tree_$()), true)
+        assert.ok(!world.forms$.has(owner))
+        assert.ok(!world.events$.includes("save"))
+        checks$++
+    }
+    console.log(`PASS ${checks$} actual-source form reset/lifetime and reference discard scenarios`);
 }
 
 await check$();

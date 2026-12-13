@@ -15,7 +15,7 @@ import openInNew from "@iconify-icons/mdi/open-in-new";
 import {Icon} from "@iconify/react/offline";
 import {type CSSProperties, type Dispatch, type FocusEvent, type KeyboardEvent, type SetStateAction, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from "react";
 import {createPortal, flushSync} from "react-dom";
-import {sys_ui_f_field_input} from "src/platform/ui/model/ui-items";
+import {editWarning$, sys_ui_f_field_input} from "src/platform/ui/model/ui-items";
 import {Ref, isRef$} from "src/platform/runtime/impl-ref";
 import {Tree} from "src/platform/metadata/impl-tree";
 import {RuntimeItem} from "src/platform/ui/form/runtime-form";
@@ -70,7 +70,7 @@ import {
     sys_string_mode
 } from "src/platform/metadata/metadata";
 import type {Sys_ui_choice_data, Sys_ui_choice_data_get_parameters} from "src/platform/ui/contracts/types-ui-events";
-import {ui_enum_choice_button_representation as choicePlacement, ui_enum_form_item_title_location, ui_enum_incomplete_choice_mode, ui_enum_form_view_mode, ui_enum_form_window_open_lock_mode} from "src/platform/ui/model/ui-enums";
+import {ui_enum_choice_button_representation as choicePlacement, ui_enum_folders_and_items, ui_enum_form_item_title_location, ui_enum_incomplete_choice_mode, ui_enum_form_view_mode, ui_enum_form_window_open_lock_mode} from "src/platform/ui/model/ui-enums";
 import {formFieldAxisStyle$, formFieldWidthPolicy$, resolveFormFieldWidth$} from "src/platform/ui/form/form-field-width";
 import {effectiveFormScalePercent$} from "src/platform/ui/form/form-width-units";
 import {effectiveFormItemFontContext$, formItemFontStyle$, tenWFontMetrics$} from "src/platform/ui/field/form-label/FormLabelJSX";
@@ -81,6 +81,7 @@ export type FieldCellHost$ = {
     initial_text$?: string
     key_$(key$: string, shift$: boolean): Promise<void>
     contains_$(element$: HTMLElement): boolean
+    current_$(editor$: RuntimeItem<any>): boolean
     leave_$(): boolean | Promise<boolean>
     changed_$(changed$: boolean): void
     flush_$?(): boolean | Promise<boolean>
@@ -118,6 +119,7 @@ export function FieldInputJSX(
         state_text_edit_end_processing$?: 1
         state_mask_rejected$?: 1
         state_choice_panel$?: 1
+        state_confirming_discard$?: 1
     }
     const itemStore$ = item$[STORE_PATH]
     const inputProcessing$ = !!runtimeProps$.state_choice_processing$ ||
@@ -395,6 +397,8 @@ export function FieldInputJSX(
         if (password$ || !visible$ || readOnly$ || !dropListOpen$ || runtimeProps$.state_drop_list_mode$ !== "value" ||
             !serverChoice$ && !itemStore$.auto_complete$) return
         let cancelled$ = false
+        const current$ = () => !cancelled$ && !!runtimeProps$.state_drop_list_open$ && !runtimeProps$.state_confirming_discard$ &&
+            (!cell$ || cell$.current_$(runtimeItem$))
         const state$ = suggestions$.current
         state$.type$ = choiceType$
         state$.text$ = suggestionText$
@@ -412,23 +416,23 @@ export function FieldInputJSX(
             const run$ = async () => {
                 // One call per field at a time; only the latest waiting text proceeds.
                 await state$.in_flight$
-                if (cancelled$) return
+                if (!current$()) return
                 const request$ = async () => {
                     try {
                         const event$ = {item$, text$: suggestionText$, choice_data$: undefined as Sys_ui_choice_data,
                             data_get_parameters$: Object.fromEntries(choiceSnapshot$.parameters$.map(parameter$ => [choiceParameterName$(parameter$.parameter$), parameter$.list$ ? parameter$.values$ : parameter$.values$[0]])) as Sys_ui_choice_data_get_parameters,
                             waiting$: editText$ === undefined ? 0 : 0.25, standard_processing$: true}
                         itemStore$.auto_complete$?.(event$)
-                        if (cancelled$) return
+                        if (!current$()) return
                         let values$: readonly unknown[] | undefined = event$.choice_data$
                         let more$ = false
                         if (event$.standard_processing$ && serverChoice$) {
                             const result$ = await getReferenceChoices$(choiceType$ as typeof md_persistent, suggestionText$, suggestionAnchor$, choiceSnapshot$.wire$, folderScope$())
-                            if (cancelled$ || !choiceSnapshotCurrent$()) return
+                            if (!current$() || !choiceSnapshotCurrent$()) return
                             values$ = result$.apply$()
                             more$ = result$.more$
                         }
-                        if (cancelled$ || !choiceSnapshotCurrent$()) return
+                        if (!current$() || !choiceSnapshotCurrent$()) return
                         if (serverChoice$ && values$ && !event$.standard_processing$) values$ = [...values$].sort((left$, right$) => String(left$).localeCompare(String(right$)))
                         state$.values$ = values$ ?? (event$.standard_processing$ ? undefined : [])
                         state$.more$ = more$
@@ -437,12 +441,12 @@ export function FieldInputJSX(
                             runtimeProps$.state_drop_list_active_index$ = values$?.length && currentIndex$ >= 0 ? currentIndex$ : undefined
                         }
                     } catch (error$) {
-                        if (!cancelled$) {
+                        if (current$()) {
                             state$.values$ = []
                             state$.error$ = errorMessage$(error$)
                         }
                     } finally {
-                        if (!cancelled$) {
+                        if (current$()) {
                             state$.loading$ = false
                             rerenderItem$()
                         }
@@ -711,8 +715,64 @@ export function FieldInputJSX(
         closeDropList$()
     }
 
+    const caption$ = item$.title$ || dataPathAttribute$?.description$ || identifierCaption$(dataPathAttribute$?.name$)
+    const warning$ = editWarning$(item$)
+    const approved$ = useRef(false)
+    const pendingEdit$ = useRef<symbol | undefined>(undefined)
+    const beforeSelection$ = useRef<[number, number] | undefined>(undefined)
+
+    useLayoutEffect(() => {
+        approved$.current = false
+        beforeSelection$.current = undefined
+        return () => { pendingEdit$.current = undefined }
+    }, [runtimeItem$, dataPathAttribute$, warning$, disabled$, readOnly$, visible$, cell$])
+
+    // React restores the controlled value while the dialog is open. Keep both
+    // selections so replacement, paste and deletion resume at the right caret.
+    useLayoutEffect(() => {
+        const control$ = controlRef$.current
+        if (!warning$ || !control$) return
+        function remember$(event$: Event) {
+            const input$ = nativeInputElement$()
+            if (input$ && input$ === event$.target && !pendingEdit$.current && !approved$.current)
+                beforeSelection$.current = [input$.selectionStart ?? 0, input$.selectionEnd ?? 0]
+        }
+        control$.addEventListener("beforeinput", remember$, true)
+        return () => control$.removeEventListener("beforeinput", remember$, true)
+    }, [warning$, visible$, markdown$])
+
+    async function confirmEdit$() {
+        if (!warning$ || approved$.current) return true
+        if (disabled$ || readOnly$ || inputProcessing$ || pendingEdit$.current) return false
+        const request$ = pendingEdit$.current = Symbol()
+        const input$ = nativeInputElement$()
+        const selection$ = beforeSelection$.current
+        beforeSelection$.current = undefined
+        try {
+            const yes$ = await runtimeItem$.form$.confirm_edit_$(warning$, caption$ || "Confirm edit")
+            if (pendingEdit$.current !== request$ || !fieldCurrent$() || !Object.is(item$.data_path$, dataPathValue$) ||
+                runtimeItem$.form$.item_read_only_$(runtimeItem$) || item$.read_only$ === true ||
+                runtimeProps$.state_choice_processing$ || runtimeProps$.state_text_edit_end_processing$ ||
+                input$ !== nativeInputElement$()) return false
+            focusInput$()
+            if (!yes$ && selection$ && input$) input$.setSelectionRange(...selection$)
+            approved$.current = yes$
+            return yes$
+        } finally {
+            if (pendingEdit$.current === request$) pendingEdit$.current = undefined
+        }
+    }
+
+    // Keep ordinary edits synchronous and resume only the first attempted action.
+    function beginEdit$(resume$: () => void) {
+        if (!warning$ || approved$.current) return true
+        void confirmEdit$().then(yes$ => { if (yes$) resume$() })
+            .catch(error$ => console.error("Edit confirmation failed", error$))
+        return false
+    }
+
     function clearValue$() {
-        if (clearDisabled$ || !runtimeProps$.state_showClearButton$) return
+        if (clearDisabled$ || !runtimeProps$.state_showClearButton$ || !beginEdit$(clearValue$)) return
         const event$ = {item$, standard_processing$: true}
         itemStore$.on_clearing$?.(event$)
         if (!event$.standard_processing$) return
@@ -739,7 +799,7 @@ export function FieldInputJSX(
     }
 
     function openDropList$(filterTextToUse$ = filterText$, selectAll$ = false) {
-        if (inputProcessing$ || !dropListAvailable$) return
+        if (inputProcessing$ || !dropListAvailable$ || !beginEdit$(() => openDropList$(filterTextToUse$, selectAll$))) return
         const event$ = {item$, standard_processing$: true}
         itemStore$.on_start_list_choice$?.(event$)
         if (readOnly$ || !event$.standard_processing$) {
@@ -760,6 +820,7 @@ export function FieldInputJSX(
             focusInput$(selectAll$)
             return
         }
+        if (!beginEdit$(() => openTypeList$(filterTextToUse$, selectAll$))) return
         runtimeProps$.state_drop_list_mode$ = "type"
         runtimeProps$.state_drop_list_open$ = 1
         if (mobileChoiceAvailable$) runtimeProps$.state_choice_panel$ = 1
@@ -867,6 +928,15 @@ export function FieldInputJSX(
 
     function editTextChange$(text$: string) {
         if ((!textEditingAllowed$ && !runtimeProps$.state_choice_panel$) || inputProcessing$) return
+        if (warning$ && !approved$.current) {
+            const input$ = nativeInputElement$()
+            const caret$ = input$?.selectionStart
+            beginEdit$(() => {
+                flushSync(() => editTextChange$(text$))
+                if (input$ && caret$ != null && !numberType$ && !mask$) input$.setSelectionRange(caret$, caret$)
+            })
+            return
+        }
         runtimeItem$.form$.clear_fill_check_messages_for_item_$(runtimeItem$)
         delete runtimeProps$.state_mask_rejected$
         if (runtimeProps$.state_validation_error$) {
@@ -901,8 +971,8 @@ export function FieldInputJSX(
         return true
     }
     function inputFocus$(event$: FocusEvent<HTMLInputElement | HTMLTextAreaElement>) {
-        if (cell$?.initial_text$ === undefined) offerIncompleteChoice$(false)
-        if (!cell$) selectInput$(event$.currentTarget)
+        if (cell$?.initial_text$ === undefined && !warning$) offerIncompleteChoice$(false)
+        if (!cell$ && !pendingEdit$.current) selectInput$(event$.currentTarget)
     }
 
     function rejectMaskedEdit$() {
@@ -1041,10 +1111,11 @@ export function FieldInputJSX(
             !runtimeItem$.form$.layout_states_$.blocked$ &&
             !(runtimeItem$.form$.layout_states_$.manager$ as {long_operation_active$?: boolean} | undefined)?.long_operation_active$,
         async enter_$(current$) {
-            return runUiIntent$(runtimeItem$.form$, current$, () => {
+            const entered$ = await runUiIntent$(runtimeItem$.form$, current$, () => {
                 runtimeItem$.form$.set_active_item_$(runtimeItem$)
                 return true
             }, undefined, scalarCallbacks$.current!.element_$() ?? undefined)
+            return entered$ && current$() && await confirmEdit$()
         },
         edit_$(text$) {
             let edited$ = false
@@ -1189,7 +1260,8 @@ export function FieldInputJSX(
     }, [item$])
 
     function showChoiceValidation$() {
-        if (!scalarMounted$.current || runtimeItem$.form$.lifetime_signal_$.aborted) return
+        if (!scalarMounted$.current || runtimeItem$.form$.lifetime_signal_$.aborted || runtimeProps$.state_confirming_discard$ ||
+            cell$ && !cell$.current_$(runtimeItem$)) return
         const filter$ = runtimeProps$.state_edit_text$ ?? ""
         runtimeProps$.state_validation_error$ = filter$ ? `"${filter$}" is not found.` : ("Select "+ "from the list")
         if (!listChoiceMode$ && unionEmpty$) openTypeList$(filter$)
@@ -1199,6 +1271,29 @@ export function FieldInputJSX(
     runtimeItem$.contains_element_$ = element$ => {
         if (cell$?.contains_$(element$) || runtimeItem$.coverRef$.current?.contains(element$)) return true
         return !!popupRef$.current?.contains(element$) || !!choiceFooterRef$.current?.contains(element$) || !!choiceDialogRef$.current?.contains(element$)
+    }
+    runtimeItem$.choice_draft_$ = () => {
+        const text$ = runtimeProps$.state_edit_text$
+        const input$ = runtimeItem$.elementRef$.current
+        if (!text$ || !selectionRequired$ || !(referenceField$ || listChoiceMode$ || enumChoice$) || !input$ ||
+            !visible$ || disabled$ || readOnly$ || runtimeProps$.state_choice_panel$ || itemStore$.on_text_edit_end$ ||
+            runtimeProps$.state_drop_list_mode$ === "validation" || referenceDialogPending$.current) return
+        const current_$ = () => scalarMounted$.current && input$.isConnected && runtimeItem$.elementRef$.current === input$ &&
+            (!cell$ || cell$.current_$(runtimeItem$)) && runtimeProps$.state_edit_text$ === text$ && Object.is(item$.data_path$, dataPathValue$) &&
+            !pendingEdit$.current && !suggestions$.current.composing$ &&
+            !runtimeProps$.state_choice_processing$ && !runtimeProps$.state_text_edit_end_processing$
+        if (!current_$()) return
+        return {
+            caption$: caption$ || "this field", current_$,
+            suspend_$: () => {
+                runtimeProps$.state_confirming_discard$ = 1
+                if (runtimeProps$.state_drop_list_open$) closeDropList$()
+            },
+            resume_$: () => {
+                delete runtimeProps$.state_confirming_discard$
+                if (current_$() && !runtimeItem$.form$.layout_states_$.blocked$) focusInput$()
+            },
+        }
     }
     runtimeItem$.try_deactivate_$ = () => {
         if (!scalarMounted$.current) return true
@@ -1245,14 +1340,18 @@ export function FieldInputJSX(
         if (!cell$) return
         const el$ = runtimeItem$.elementRef$.current
         el$?.focus({preventScroll: true})
-        if (cell$.initial_text$ !== undefined) {
-            if (numberType$) numericInteraction$.current?.replace_$(cell$.initial_text$)
-            else editTextChange$(cell$.initial_text$)
-        } else selectInput$(el$)
+        const initial$ = cell$.initial_text$
+        if (initial$ === undefined) return selectInput$(el$)
+        const replace$ = () => {
+            if (numberType$) numericInteraction$.current?.replace_$(initial$)
+            else editTextChange$(initial$)
+        }
+        if (beginEdit$(replace$)) replace$()
     }, [cell$])
     if (!visible$) return null
 
     function inputBlur$(event$: FocusEvent<HTMLElement>) {
+        if (pendingEdit$.current || runtimeProps$.state_confirming_discard$) return
         if (cell$) {
             // A modal child takes focus while the owning row is still being edited.
             if (runtimeItem$.form$.layout_states_$.blocked$) return
@@ -1269,7 +1368,7 @@ export function FieldInputJSX(
         if (runtimeProps$.state_edit_text$ !== undefined) runtimeItem$.form$.track_input_departure_$(runtimeItem$, true)
         setTimeout(() => {
             if (!scalarMounted$.current || runtimeItem$.form$.lifetime_signal_$.aborted) return
-            if (runtimeProps$.state_choice_panel$ || pointerGesture$.current || choiceFooterRef$.current?.contains(document.activeElement)) return
+            if (runtimeProps$.state_confirming_discard$ || runtimeProps$.state_choice_panel$ || pointerGesture$.current || choiceFooterRef$.current?.contains(document.activeElement)) return
             if (document.activeElement === input$ || input$.tagName === "DIV" && input$.contains(document.activeElement)) return
             if (runtimeProps$.state_edit_text$ !== undefined) {
                 const committed$ = commitDraft$()
@@ -1436,6 +1535,7 @@ export function FieldInputJSX(
     function startCreate$() {
         if (inputProcessing$ || !createChoiceAllowed$()) return
         void runUiIntent$(runtimeItem$.form$, createChoiceAllowed$, () => {
+            if (!beginEdit$(startCreate$)) return false
             void referenceDialog$(true)
             return true
         }, choiceLifetime$, runtimeItem$.elementRef$.current ?? undefined)
@@ -1455,10 +1555,15 @@ export function FieldInputJSX(
     function startChoice$() {
         if (password$ || !choiceActionAvailable$ || readOnly$ || inputProcessing$ || item$.choice_button$ === false) return
         void runUiIntent$(runtimeItem$.form$, () => fieldCurrent$() && item$.choice_button$ !== false && !runtimeItem$.form$.item_read_only_$(runtimeItem$) && item$.read_only$ !== true,
-            () => {continueStartChoice$(); return true}, choiceLifetime$, runtimeItem$.elementRef$.current ?? undefined).catch(error$ => console.log("Choice departure failed", error$))
+            () => {
+                if (!beginEdit$(startChoice$)) return false
+                continueStartChoice$()
+                return true
+            }, choiceLifetime$, runtimeItem$.elementRef$.current ?? undefined).catch(error$ => console.log("Choice departure failed", error$))
     }
 
     function tuneNumber$(direction$: 1 | -1) {
+        if (!beginEdit$(() => tuneNumber$(direction$))) return
         const event$ = {item$, direction$, step$: 1, standard_processing$: true}
         itemStore$.on_tuning$?.(event$)
         if (!readOnly$ && event$.standard_processing$ && numberType$) {
@@ -1609,13 +1714,18 @@ export function FieldInputJSX(
         const rowsLimit$ = listChoiceMode$ ? visibleRows$.length : item$.choice_list_height$ > 0 ? item$.choice_list_height$ : 10
         const showAll$ = listChoiceButton$ && !typeListOpen$ && !validationOpen$
         const showCreate$ = referenceField$ && !typeListOpen$ && !validationOpen$ && createChoiceAllowed$()
-        const footer$ = (showAll$ || showCreate$) && <div ref={choiceFooterRef$} className={styles.fieldChoiceFooter}
+        const showUndo$ = referenceField$ && !mobilePanelOpen$ && !cell$ && runtimeProps$.state_edit_text$ !== undefined
+        const emptyHint$ = notFound$ && referenceField$ && folderScope$().choice_folders_and_items$ !== ui_enum_folders_and_items.folders$ &&
+            (choiceType$ as typeof md_persistent).choice_empty_hint_$
+        const footer$ = (showAll$ || showCreate$ || showUndo$) && <div ref={choiceFooterRef$} className={styles.fieldChoiceFooter}
             onPointerDown={event$ => event$.preventDefault()}>
             {showAll$ && <button type="button" disabled={inputProcessing$} title={shortcutTooltip$(item$.choice_button_title$ || (referenceField$ ? "Show all…" : "Select…"), selectShortcut$)} aria-keyshortcuts="F4" onClick={startChoice$}>{item$.choice_button_title$ || (referenceField$ ? "Show all…" : "Select…")}</button>}
             {showCreate$ && <button type="button" disabled={inputProcessing$} title="Create (F8)" aria-keyshortcuts="F8" onClick={startCreate$}>+ Create</button>}
+            {showUndo$ && <button type="button" disabled={inputProcessing$ || suggestions$.current.composing$}
+                onClick={() => { if (!suggestions$.current.composing$) { cancelChoice$(); focusInput$() } }}>Undo input</button>}
         </div>
         // Error text can wrap; its natural height is not one option row.
-        const desiredHeight$ = suggestionError$ || validationOpen$ ? viewport$.height$ : Math.min(visibleRows$.length, rowsLimit$) * rowHeight$ +
+        const desiredHeight$ = suggestionError$ || validationOpen$ || emptyHint$ ? viewport$.height$ : Math.min(visibleRows$.length, rowsLimit$) * rowHeight$ +
             (suggestionLoading$ || !footer$ && suggestionCurrent$ && suggestions$.current.more$ ? rowHeight$ : 0) +
             (footer$ ? rowHeight$ : 0) +
             (notFound$ ? rowHeight$ : 0) + (typeListOpen$ ? rowHeight$ : 0) + 2
@@ -1624,7 +1734,7 @@ export function FieldInputJSX(
         const spaceAbove$ = Math.max(0, Math.min(inputRect$.top, viewportBottom$) - viewport$.top$ - 4)
         const openBelow$ = spaceBelow$ >= Math.min(desiredHeight$, rowHeight$ * 3) || spaceBelow$ >= spaceAbove$
         const maxHeight$ = Math.max(0, Math.min(desiredHeight$, openBelow$ ? spaceBelow$ : spaceAbove$, viewport$.height$ - 8))
-        const messageWidth$ = validationOpen$ || suggestionError$ ? 10 * rowHeight$ : 0
+        const messageWidth$ = validationOpen$ || suggestionError$ || emptyHint$ || showUndo$ && showAll$ ? 10 * rowHeight$ : 0
         const width$ = Math.min(Math.max(inputRect$.width, dropListRight$ - inputRect$.left, messageWidth$, item$.drop_list_width$ > 0 ? (item$.drop_list_width$ * 10 + 34) * effectiveFormScalePercent$(formScale$) / 100 : 0), Math.max(0, viewport$.width$ - 8))
         const style$: CSSProperties = {
             left: Math.max(viewport$.left$ + 4, Math.min(inputRect$.left, viewport$.left$ + viewport$.width$ - width$ - 4)),
@@ -1660,7 +1770,8 @@ export function FieldInputJSX(
             {!typeListOpen$ && suggestionLoading$ && <div className={styles.fieldDropListStatus} role="status">Loading data...</div>}
             {!typeListOpen$ && suggestionError$ && <div className={styles.fieldDropListValidation} role="alert">{suggestionError$}</div>}
             {validationOpen$ && <div className={styles.fieldDropListValidation} role="alert">{runtimeProps$.state_validation_error$}</div>}
-            {notFound$ && <div className={styles.fieldDropListNotFound}>{filterText$ ? `"${filterText$}" is not found.` : "No results"}</div>}
+            {notFound$ && <div className={styles.fieldDropListNotFound}>{filterText$ ? `"${filterText$}" is not found.` : "No results"}
+                {emptyHint$ && <div className={styles.fieldChoiceHint}>{emptyHint$}</div>}</div>}
             <div role="listbox" aria-label={choiceTitle$} id={runtimeProps$.state_drop_list_id$}>
             {visibleRows$.map((row$, index$) => <div
                 key={row$.key$}
@@ -1771,7 +1882,6 @@ export function FieldInputJSX(
                 : displayedText$.length > 0
     const hint$ = insideTitle$ && !focused$ && !labelFilled$ ? undefined : item$.input_hint$ || undefined
     const describedBy$ = [fillCheckMessageId$, tip$.id$].filter(Boolean).join(" ") || undefined
-    const caption$ = item$.title$ || dataPathAttribute$?.description$ || identifierCaption$(dataPathAttribute$?.name$)
     const titleLabel$ = <span ref={labelRef$} id={labelId$} className={styles.fieldLabel}
         style={managed$ ? {minHeight: resolveFormHeight$(item$.title_height$, formScale$, "group", ratio$), textAlign: layout$.captionAlign$} : undefined}
         onClick={markdown$ && !disabled$ ? () => focusInput$() : undefined}>
@@ -1792,7 +1902,12 @@ export function FieldInputJSX(
         data-width-buttons={__IS_DEV__ ? buttonCount$ : undefined}
         data-width-buttons-css={__IS_DEV__ ? buttonsCssPixels$ : undefined}
         data-font-measurement-count={__IS_DEV__ ? fontMetrics$?.measurement_count$ : undefined}
-        onBlurCapture={event$ => { if (!event$.currentTarget.contains(event$.relatedTarget)) setFocused$(false) }}
+        onBlurCapture={event$ => {
+            if (!event$.currentTarget.contains(event$.relatedTarget)) {
+                approved$.current = false
+                setFocused$(false)
+            }
+        }}
         onFocusCapture={() => {
         setFocused$(true)
         runtimeItem$.form$.set_active_item_$(runtimeItem$)
@@ -1849,6 +1964,7 @@ export function FieldInputJSX(
                 placeholder={hint$}
                 type$={temporalType$}
                 value$={dataPathValue$ as Date}
+                before_edit_$={beginEdit$}
                 edit_text$={editText$}
                 show_picker$={!readOnly$ && !inputProcessing$ && !!runtimeProps$.state_showChoiceButton$}
                 readOnly={!textEditingAllowed$ || inputProcessing$}

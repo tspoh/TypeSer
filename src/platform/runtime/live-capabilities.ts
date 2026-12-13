@@ -3,7 +3,7 @@ import type {RuntimeForm} from "src/platform/ui/form/runtime-form"
 import type {sys_ui_form_command} from "src/platform/ui/model/ui-items"
 
 export const enum TypeCapability {view = 1, create = 2, edit = 4, mark = 8, delete = 16, post = 32, unpost = 64}
-export const enum SystemCapability {allFunctions = 1, deleteMarked = 2, findReferences = 4}
+export const enum SystemCapability {allFunctions = 1, deleteMarked = 2, findReferences = 4, recalculateTotals = 8}
 
 export type CapabilityRequirement$ = {type$?: number, mask$?: number, command$?: number, system$?: SystemCapability, object$?: md_persistent}
 export type ObjectCapabilities$ = {mask: number, reason?: string, epoch?: string}
@@ -27,17 +27,21 @@ function validMap$(map$: unknown, max$: number) {
 }
 
 function snapshot$(wire$: unknown): CapabilitySnapshot$ | undefined {
-    const value$ = wire$ as CapabilitySnapshot$
+    const value$ = wire$ as CapabilitySnapshot$ & {system_ext?: number}
     if (!value$ || typeof value$.epoch !== "string" || !value$.epoch || !validMap$(value$.types,127) ||
         (value$.object_types !== undefined && (!Array.isArray(value$.object_types) || !value$.object_types.every(code$ => validMask$(code$,65535)))) ||
-        !validMap$(value$.commands,1) || !validMask$(value$.system,7)) return
-    return value$
+        !validMap$(value$.commands,1) || !validMask$(value$.system,15)) return
+    const extra$ = value$.system_ext
+    if (extra$ === undefined) return value$
+    if (!validMask$(extra$, 0x7fffffff) || (extra$ & 7) !== 0) return
+    return {...value$, system: value$.system | (extra$ & SystemCapability.recalculateTotals)}
 }
 
 /** One store per application manager. Responses belong to the identity that started the request. */
 export class LiveCapabilities$ {
     private snapshot$?: CapabilitySnapshot$
     private readonly listeners$ = new Set<() => void>()
+    private readonly failedListeners$ = new Set<() => void>()
     private identity$: string
     private pending$?: Promise<void>
     private generation$ = 0
@@ -51,12 +55,25 @@ export class LiveCapabilities$ {
     readonly epoch$ = () => this.snapshot$?.epoch ?? ""
     readonly subscribe$ = (listener$: () => void) => {
         this.listeners$.add(listener$)
-        return () => {this.listeners$.delete(listener$)}
+        return () => {this.listeners$.delete(listener$); this.failedListeners$.delete(listener$)}
+    }
+    private notify$(listeners$: Set<() => void>) {
+        // An unchanged epoch retries only the consumers that did not apply this snapshot.
+        for (const listener$ of [...listeners$]) {
+            if (!this.listeners$.has(listener$)) continue
+            try {
+                listener$()
+                this.failedListeners$.delete(listener$)
+            } catch (error$) {
+                if (this.listeners$.has(listener$)) this.failedListeners$.add(listener$)
+                console.error("Could not apply updated permissions", error$)
+            }
+        }
     }
     private set$(next$?: CapabilitySnapshot$) {
-        if (this.snapshot$?.epoch === next$?.epoch) return
+        if (this.snapshot$?.epoch === next$?.epoch) return this.notify$(this.failedListeners$)
         this.snapshot$ = next$
-        for (const listener$ of this.listeners$) listener$()
+        this.notify$(this.listeners$)
     }
     allows$(required$: CapabilityRequirement$) {
         const map$ = this.snapshot$
@@ -83,7 +100,7 @@ export class LiveCapabilities$ {
             const failure$ = response$ as {ok?: number, status?: number, er?: string} | undefined
             if (failure$?.ok === 0 && (failure$.status !== undefined ? failure$.status >= 500 : failure$.er === "Network error")) return
             const data$ = response$ as Partial<CapabilitySnapshot$> | undefined
-            if (data$?.epoch && data$.epoch === this.snapshot$?.epoch) return
+            if (data$?.epoch && data$.epoch === this.snapshot$?.epoch) return this.notify$(this.failedListeners$)
             this.set$(snapshot$(response$))
         }, () => { /* Keep the last snapshot for the same admitted identity on transport failure. */ }).finally(() => {
             if (this.pending$ === pending$) this.pending$ = undefined
@@ -94,6 +111,7 @@ export class LiveCapabilities$ {
     dispose$() {
         this.disposed$ = true
         this.listeners$.clear()
+        this.failedListeners$.clear()
         this.snapshot$ = undefined
     }
 }

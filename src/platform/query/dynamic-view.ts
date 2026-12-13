@@ -249,6 +249,7 @@ export class q_search extends md_memory_object {
     declare text$: string
     declare conditions$: attr_table_wrapper<q_search_condition>
     declare quick_value$: U<typeof sys_any_scalar_ref_union>
+    declare word_search$: boolean
     declare temporal_mode$: number
     get temporal_kind$() { const kind$ = Object.values(sys_temporal_kind.values$).find(kind$ => kind$.id$ === this.temporal_mode$); if (!kind$) throw new Error("Invalid search temporal mode"); return kind$ }
     toJSON(mode$?: MdJsonMode, context$?: MdTsSourceContext$): unknown {
@@ -264,6 +265,7 @@ export class q_search extends md_memory_object {
             }
             // Reading a lazy empty collection in the UI must not change the request.
             if (Array.isArray(conditions$) && conditions$.length === 0) delete record$[conditionsKey$]
+            if (!this.word_search$ || !this.text$?.trim()) delete record$[String(q_search.fields_$.word_search$.code$)]
             if (this.quick_value$ == null) delete record$[String(q_search.fields_$.quick_value$.code$)]
             if (!(this.quick_value$ instanceof Date)) delete record$[String(q_search.fields_$.temporal_mode$.code$)]
         }
@@ -271,7 +273,7 @@ export class q_search extends md_memory_object {
     }
     static spec_$ = /* @__PURE__ */ registerType(this, {
         staticFieldValues$: () => ({code$: -1408, description$: "Dynamic list search"} as const satisfies SpecStaticValues<typeof q_search>),
-        instanceFields$: () => ({field$: {role: attr_memory, type: q_field, code$: 1}, text$: {role: attr_scalar, type: sys_string, code$: 2}, conditions$: {role: attr_table, type: q_search_condition, code$: 3}, quick_value$: {role: attr_scalar_ref_union, type: sys_any_scalar_ref_union, code$: 4}, temporal_mode$: {role: attr_scalar, type: sys_integer, code$: 5}} as const satisfies SpecFields<typeof q_search>),
+        instanceFields$: () => ({field$: {role: attr_memory, type: q_field, code$: 1}, text$: {role: attr_scalar, type: sys_string, code$: 2}, conditions$: {role: attr_table, type: q_search_condition, code$: 3}, quick_value$: {role: attr_scalar_ref_union, type: sys_any_scalar_ref_union, code$: 4}, temporal_mode$: {role: attr_scalar, type: sys_integer, code$: 5}, word_search$: {role: attr_scalar, type: sys_bool, code$: 6}} as const satisfies SpecFields<typeof q_search>),
     } as const satisfies MdModelClassSpec<typeof q_search>)
 }
 
@@ -417,6 +419,8 @@ export type Q_dynamic_view_api_req = typeof q_dynamic_view_api_req
 export class q_dynamic_view_api_req extends md_memory_object {
     static readonly folder_$ = "sys/skd/dynamic_view"
     declare view$: Ref<md_dynamic_view>
+    /** Include rows, then a SUM flag for each projected column. */
+    declare report$?: readonly [boolean, ...boolean[]]
     declare columns$: Q_dynamic_view_api_column[]
     declare filter$: q_filter
     declare order$: q_order
@@ -454,6 +458,7 @@ export class q_dynamic_view_api_req extends md_memory_object {
             characteristic_kind$: {role: attr_scalar, type: sys_string, code$: 11},
             characteristic_filters$: {role: attr_unknown, type: null, code$: 12},
             folder_choice$: {role: attr_unknown, type: null, code$: 13},
+            report$: {role: attr_unknown, type: null, code$: 14},
         } as const satisfies SpecFields<Q_dynamic_view_api_req>),
     } as const satisfies MdModelClassSpec<Q_dynamic_view_api_req>)
 }
@@ -470,6 +475,7 @@ export class q_dynamic_view_api_res extends md_memory_object {
     declare text_result$: q_view_text_result
     declare characteristic_capabilities$: unknown
     declare characteristic_kind_scope$: unknown
+    declare report$?: readonly [number, readonly number[]]
 
     static spec_$ = /* @__PURE__ */ registerType(this, {
         staticFieldValues$: () => ({code$: -1401, description$: "Dynamic View API Response"} as const satisfies SpecStaticValues<Q_dynamic_view_api_res>),
@@ -483,6 +489,7 @@ export class q_dynamic_view_api_res extends md_memory_object {
             text_result$: {role: attr_memory, type: q_view_text_result, code$: 10},
             characteristic_capabilities$: {role: attr_unknown, type: null, code$: 11},
             characteristic_kind_scope$: {role: attr_unknown, type: null, code$: 12},
+            report$: {role: attr_unknown, type: null, code$: 14},
         } as const satisfies SpecFields<Q_dynamic_view_api_res>),
     } as const satisfies MdModelClassSpec<Q_dynamic_view_api_res>)
 }

@@ -2,7 +2,7 @@
 
 ## Why is there a Java host?
 
-The host serves browser bundles, authenticates sessions, verifies OAuth requests and transports calls to PostgreSQL. An application can add a JVM extension. The warehouse posts stock and calculates its balances in SQL. The installer supplies the host JAR from the same package as the TypeScript and SQL sources. [Application package](source-authoring.md)
+The Java host serves browser bundles, authenticates sessions, verifies OAuth requests and transports calls to PostgreSQL. An application can add a JVM extension. The Warehouse demo posts stock and calculates balances in SQL. The initializer installs the prebuilt JAR from `@typeser/java-host` at the version specified by `typeser`, which supplies the TypeScript and SQL sources. [How the platform and host are packaged](source-authoring.md#install-the-platform-and-its-matching-java-host)
 
 ## Why do field names end in a dollar sign?
 
@@ -38,8 +38,10 @@ Consider what happens when two people issue the same stock or correct yesterdayâ
 
 ## What scale can I verify?
 
-The large Warehouse pack creates 3,600 SKUs, 10,000 movement documents and 6,300 minimum-stock documents. Its register checks reconcile the posted lines against the stored movements. The release-candidate build measured 297,846 bytes gzip for the initial blank application and 364,645 for the Warehouse workspace, including their initial CSS and JavaScript. The runtime fixtures exercise 3,918 assertions and the Java suite contains 1,534 cases.
+The large Warehouse pack creates 3,600 SKUs, 10,000 movement documents and 6,300 minimum-stock documents. Its register checks reconcile the posted lines against the stored movements.
+
+In local checks of the TypeSer 2.0.10 candidate, the initial JavaScript and CSS measured 307,911 bytes for the blank app and 402,124 bytes for the Warehouse workspace after gzip compression. The runtime suite ran 5,065 assertions across 21 fixtures. [Release measurements and checks](release-acceptance.md)
 
 On PostgreSQL 18.6, one guest query for current North warehouse balances read 3,507 rows from `demo_sku_stock$balance` in 4.23 ms. The plan used a bitmap heap scan with 663 shared-buffer hits and 317 reads. That measurement covers the database balance read. The stock form also reads minimums, builds a hierarchy and renders it in the browser.
 
-Current gaps include a general report designer, exchange plans and ready-to-deploy industry configurations. [Release checks](release-acceptance.md) Â· [Limitations](limitations.md)
+Current gaps include a general report designer, exchange plans and ready-to-deploy industry configurations. [Limitations](limitations.md)

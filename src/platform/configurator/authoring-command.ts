@@ -50,6 +50,7 @@ export async function runConfigurationSave$(
     metadataExports$: Readonly<Record<string, unknown>>,
     forms$: readonly Md_root[],
     registeredSchema$: string,
+    firstPublicationOnly$ = false,
 ) {
     const roots$ = new Set(Object.values(metadataExports$).filter((value$): value$ is typeof md_metadata =>
         typeof value$ === "function" && value$.prototype instanceof md_metadata))
@@ -82,7 +83,8 @@ export async function runConfigurationSave$(
         case "save-sites":
             return saveSitesToTs(configuration$, tree$)
         case "save-to-pg": {
-            const result$ = await saveConfigurationToPg(configuration$, registeredSchema$)
+            const result$ = await saveConfigurationToPg(configuration$, registeredSchema$,
+                firstPublicationOnly$ ? {firstPublicationOnly$: true, preserveSources$: true} : undefined)
             if (result$.publication_outcome !== "committed" || result$.msg?.some(message$ => message$.startsWith("e:")))
                 throw new ConfigurationSaveError$(result$.msg?.join("\n") || "PostgreSQL publication was not confirmed",
                     result$.publication_outcome ?? "commit_unknown")

@@ -1,10 +1,31 @@
 import {execFileSync, spawnSync} from 'node:child_process';
-import {existsSync, readFileSync, realpathSync} from 'node:fs';
+import {existsSync, lstatSync, readFileSync, realpathSync} from 'node:fs';
 import path from 'node:path';
 import {startWindowsPostgres, stopWindowsPostgres} from './windows-postgres.mjs';
 
 export function settings(root) {
-    return JSON.parse(readFileSync(path.join(root, '.local/create-typeser.json'), 'utf8'));
+    const planPath = path.join(root, '.local/create-typeser.json');
+    let raw;
+    try {
+        raw = readFileSync(planPath, 'utf8');
+    } catch (error) {
+        if (error?.code === 'ENOENT') {
+            const localInfo = lstatSync(path.join(root, '.local'), {throwIfNoEntry: false});
+            if (!localInfo) {
+                throw new Error(
+                    'Local development setup is missing (.local/create-typeser.json). ' +
+                    'Run "npm create typeser . -- --setup" (in Windows PowerShell use "npm.cmd create typeser . -- --setup") ' +
+                    'to configure JDK, PostgreSQL and database settings.'
+                );
+            }
+            throw new Error(
+                'Missing local setup plan: .local/create-typeser.json was not found inside the existing .local directory ' +
+                '(--setup skips setup when .local already exists).'
+            );
+        }
+        throw error;
+    }
+    return JSON.parse(raw);
 }
 
 export function pgProgram(root, plan, name) {

@@ -527,6 +527,12 @@
 
 .fieldDropListNotFound {
     color: var(--v-danger);
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+.fieldChoiceHint {
+    color: var(--v-text-color);
+    font-style: normal;
 }
 
 .fieldDropListValidation {

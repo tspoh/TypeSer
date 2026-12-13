@@ -748,11 +748,8 @@ function jarSupportsMcpResolve(jarPath) {
 
 function findSpringMcpResolveJar(projectRoot) {
     const manifest = JSON.parse(readFileSync(path.join(PLATFORM_ROOT, 'package.json'), 'utf8'));
-    const checkout = manifest.private === true;
-    const directory = checkout ? path.join(PLATFORM_ROOT, 'dist') : path.join(projectRoot, 'node_modules/@typeser/java-host');
-    if (!existsSync(path.join(directory, 'typeser-host.jar'))) return null;
-    const jar = binaryHost(projectRoot, PLATFORM_ROOT, manifest.typeserHost, checkout);
-    return jarSupportsMcpResolve(jar) ? jar : null;
+    const jar = binaryHost(projectRoot, PLATFORM_ROOT, manifest.typeserHost, manifest.private === true, {optional: true});
+    return jar && jarSupportsMcpResolve(jar) ? jar : null;
 }
 
 function sourceLaunchArgs(projectRoot, modules, env) {

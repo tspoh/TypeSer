@@ -9,8 +9,11 @@ BEGIN
         RAISE EXCEPTION 'The ingredient SKU needs its persisted shelf life';
     END IF;
     IF (SELECT count(*) FROM demo_stock_pack_object seed JOIN demo_attachment a ON a.ref$=seed.object_ref
-        JOIN demo_stock_document d ON d.ref$=a.owner$ JOIN a_blob b ON b.owner=a.ref$ AND b.version=a.file$
+        JOIN a_blob b ON b.owner=a.ref$ AND b.version=a.file$
         WHERE seed.source_key IN ('attachment/receipt','attachment/audit','attachment/transfer')
+          AND (EXISTS (SELECT FROM demo_purchase_receipt d WHERE d.ref$=a.owner$)
+               OR EXISTS (SELECT FROM demo_warehouse_audit d WHERE d.ref$=a.owner$)
+               OR EXISTS (SELECT FROM demo_stock_transfer d WHERE d.ref$=a.owner$))
           AND octet_length(b.data)>100 AND (substring(b.data for 4)=decode('25504446','hex') OR substring(b.data for 8)=decode('89504e470d0a1a0a','hex'))) <> 3 THEN
         RAISE EXCEPTION 'The three warehouse samples require an owner and a readable PDF or PNG';
     END IF;

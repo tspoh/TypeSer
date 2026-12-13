@@ -314,6 +314,15 @@ if (pg) {
     )
     assert.match(multiRes.functions[0].sql, /PARTITION BY p\.d0, p\.d1 ORDER BY p\.bucket NULLS FIRST, p\.is_open DESC/)
     assert.match(multiRes.functions[0].sql, /sum\(b0\) <> 0 OR sum\(b1\) <> 0/)
+    const visibleStock = '(source."quantity$" <> 0 OR source."amount$" <> 0)'
+    assert.ok(multiRes.functions[0].sql.includes(visibleStock), "A mixed opening balance is visible")
+    const multiBalance = compileRegisterQuery$(
+        "SELECT r.* FROM multi_stock.Balance(&b) AS r", "fixture", params,
+        [...multiModel, {id:"50009", name:"multi_stock$balance", kind:"md_accumulation_register",
+            attributes: multiFields.filter(f => f.name === "period$" || f.kind === "d" || f.kind === "r")}],
+    )
+    assert.equal(multiBalance.functions[0].sql.split(visibleStock).length - 1, 2,
+        "Both the direct and adjusted balance paths skip only all-zero totals")
     assert.match(multiRes.functions[0].sql, /"amount_opening_balance\$" "sys_integer".*"amount_closing_balance\$" "sys_integer"/)
     const autoLine = compileRegisterQuery$(
         "SELECT r.Recorder, r.LineNumber, r.warehouse$, r.quantity_opening_balance$, r.quantity_closing_balance$ FROM rrw_stock.BalanceAndTurnovers(&b,&e,Auto,Records) AS r",
@@ -337,7 +346,7 @@ if (pg) {
         "SELECT r.* FROM rrw_stock.Balance(&at, warehouse IN (&a) OR warehouse IN (&b)) AS r",
         "fixture", listParams, balModel,
     )
-    assert.match(orTwoLists.functions[0].sql, /\(coalesce\(cardinality\(a1\), 0\) > 0 OR coalesce\(cardinality\(a2\), 0\) > 0\)\) AS filter_open/)
+    assert.match(orTwoLists.functions[0].sql, /AS inc WHERE \(coalesce\(cardinality\(a1\), 0\) > 0 OR coalesce\(cardinality\(a2\), 0\) > 0\)\), balance_source/)
     const ruOrTwoLists = compileRegisterQuery$(
         "ВЫБРАТЬ r.* ИЗ rrw_stock.Остатки(&at, warehouse В (&a) ИЛИ warehouse В (&b)) КАК r",
         "fixture", listParams, balModel,
@@ -347,16 +356,16 @@ if (pg) {
         "SELECT r.* FROM rrw_stock.Balance(&at, warehouse IN (&a) OR warehouse = &x) AS r",
         "fixture", listParams, balModel,
     )
-    assert.doesNotMatch(orScalar.functions[0].sql, /\bfilter_open\b/)
+    assert.doesNotMatch(orScalar.functions[0].sql, /AS inc WHERE/)
     const orNotIn = compileRegisterQuery$(
         "SELECT r.* FROM rrw_stock.Balance(&at, warehouse IN (&a) OR warehouse NOT IN (&b)) AS r",
         "fixture", listParams, balModel,
     )
-    assert.doesNotMatch(orNotIn.functions[0].sql, /\bfilter_open\b/)
+    assert.doesNotMatch(orNotIn.functions[0].sql, /AS inc WHERE/)
     const nestedAndOr = compileRegisterQuery$(
         "SELECT r.* FROM rrw_stock.Balance(&at, (warehouse IN (&a) AND warehouse = &x) OR warehouse IN (&b)) AS r",
         "fixture", listParams, balModel,
     )
-    assert.match(nestedAndOr.functions[0].sql, /\(coalesce\(cardinality\(a1\), 0\) > 0 OR coalesce\(cardinality\(a3\), 0\) > 0\)\) AS filter_open/)
+    assert.match(nestedAndOr.functions[0].sql, /AS inc WHERE \(coalesce\(cardinality\(a1\), 0\) > 0 OR coalesce\(cardinality\(a3\), 0\) > 0\)\), balance_source/)
     console.log("PASS 13 RU/EN periods, two turnover families, opening and closing balances, Auto projections, typed filters, union members and invalid queries")
 }

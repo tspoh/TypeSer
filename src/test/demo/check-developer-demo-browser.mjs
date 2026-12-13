@@ -7,19 +7,15 @@ function attachmentSamples() {
     const settings = readLocalDevSettings()
     const db = new URL(settings.TYPESER_DATABASE_URL.replace(/^jdbc:/, ""))
     assert.ok(["localhost","127.0.0.1","[::1]"].includes(db.hostname), "Use a local dev database")
-    const sql = `WITH first_by_kind AS (
-        SELECT DISTINCT ON (k.predefined_name$) k.predefined_name$ AS kind,d.ref$
-        FROM demo_stock_document d JOIN demo_stock_kind k ON k.ref$=d.kind$
-        ORDER BY k.predefined_name$,d.date$,d.ref$)
-      SELECT jsonb_build_object(
-        'receipt',(SELECT ref$ FROM demo_stock_document WHERE code$='NTH000001'),
-        'audit',(SELECT ref$ FROM demo_stock_document WHERE code$='NTH000003'),
-        'expense',(SELECT ref$ FROM first_by_kind WHERE kind='expense$'),
-        'transfer',(SELECT ref$ FROM first_by_kind WHERE kind='transfer$'),
-        'minimum',(SELECT ref$ FROM first_by_kind WHERE kind='minimum$'),
-        'editable',(SELECT d.ref$ FROM demo_stock_document d
-            JOIN demo_warehouse w ON w.ref$=d.warehouse$ JOIN demo_stock_kind k ON k.ref$=d.kind$
-            WHERE w.predefined_name$='north$' AND k.predefined_name$='audit$' AND d.posted$
+    const sql = `SELECT jsonb_build_object(
+        'receipt',(SELECT ref$ FROM demo_purchase_receipt WHERE code$='NTH000001'),
+        'audit',(SELECT ref$ FROM demo_warehouse_audit WHERE code$='AU-NTH000001'),
+        'expense',(SELECT ref$ FROM demo_sales_invoice ORDER BY date$,ref$ LIMIT 1),
+        'transfer',(SELECT ref$ FROM demo_stock_transfer WHERE code$='TBW000001'),
+        'minimum',(SELECT ref$ FROM demo_minimum_stock ORDER BY date$,ref$ LIMIT 1),
+        'editable',(SELECT d.ref$ FROM demo_warehouse_audit d
+            JOIN demo_warehouse w ON w.ref$=d.warehouse$
+            WHERE w.predefined_name$='north$' AND d.posted$
             ORDER BY d.date$ DESC,d.ref$ DESC LIMIT 1),
         'pdf',(SELECT object_ref FROM demo_stock_pack_object WHERE source_key='attachment/receipt'),
         'manifest',(SELECT object_ref FROM demo_stock_pack_object WHERE source_key='attachment/transfer'))`
@@ -114,26 +110,60 @@ export async function checkDeveloperDemo({send,evaluate,until,viewport,errors,ke
         const caption=cell.innerText.trim();cell.dispatchEvent(new MouseEvent('dblclick',{bubbles:true}));return caption})()`)
     await includes(item+" (SKU)")
     const {receipt,audit,expense,transfer,minimum,editable,pdf,manifest} = attachmentSamples()
-    const openDoc=async(route,id)=>{
-        await go("/"+route+"?token=1&open&row="+id)
+    const openDoc=async(route,id,guest=false)=>{
+        if (guest) await go("/"+route+"?open&row="+id,"15351")
+        else await go("/"+route+"?token=1&open&row="+id)
         await includes("Attachments");await until(()=>evaluate("[...document.querySelectorAll('[role=tab]')].some(e=>e.getAttribute('aria-selected')==='true' && e.textContent.trim()==='Lines')"))
         await click("[role=tab]","Attachments")
     }
+    const checkEmbeddedFiles=async(guest,receiptFile=false)=>{
+        // Read the rendered grid only. The underlying list and the column chooser have separate labels.
+        const text=await until(()=>evaluate(`[...document.querySelectorAll('section table')].find(t=>
+            t.offsetWidth && t.innerText.includes('File name') && t.innerText.includes('Added at')
+            && (!${receiptFile} || t.innerText.includes('North receiving note.pdf')))?.innerText`))
+        assert.match(text,/Last changed at/)
+        if (receiptFile) {
+            assert.match(text,/North receiving note\.pdf/)
+            assert.equal(text.match(/\b\d{2}\/\d{2}\/\d{4}\b/g)?.length,2)
+        }
+        if (guest) assert.doesNotMatch(text,/Added by|Last changed by|1@localhost/i)
+        else {
+            assert.match(text,/Added by/)
+            assert.match(text,/Last changed by/)
+            if (receiptFile) assert.equal(text.match(/1@localhost/g)?.length,2)
+        }
+    }
     await go("/goods-receipts?token=1&new")
-    await includes("Warehouse document (Creation)")
+    await includes("Purchase receipt (Creation)")
     assert.deepEqual(await evaluate("[...document.querySelectorAll('section [role=tab]')].map(t=>t.innerText.trim())"),["Lines"])
     for (const [route,id] of [["goods-expenses",expense],["warehouse-transfers",transfer],["minimum-stock-levels",minimum]]) {
         await openDoc(route,id);await includes("Attach file")
+        if (route==="warehouse-transfers") await checkEmbeddedFiles(false)
     }
-    await openDoc("goods-receipts",receipt);await includes("North receiving note.pdf")
+    await openDoc("goods-receipts",receipt);await checkEmbeddedFiles(false,true)
     for(const title of ["Attach file","Delete"]){
         const state=await evaluate(`[...document.querySelectorAll('button')].filter(b=>b.offsetWidth&&b.getAttribute('aria-label')===${JSON.stringify(title)}).at(-1)?.outerHTML`)
         assert.match(state,/disabled/);assert.match(state,/later posted inventory/i)
     }
+    const checkCard = async (title, guest) => {
+        const card = await until(()=>evaluate(`[...document.querySelectorAll('section')].findLast(s=>
+            s.innerText.includes(${JSON.stringify(title)}) && s.innerText.includes('Last changed at'))?.innerText`))
+        assert.match(card,/Added at/)
+        if (guest) assert.doesNotMatch(card,/Added by|Last changed by|1@localhost/i)
+        else {
+            assert.match(card,/Added by/)
+            assert.match(card,/Last changed by/)
+        }
+        return card
+    }
+    await click("button","Open attachment")
+    assert.match(await checkCard("North receiving note.pdf (Attachment)",false),/later posted inventory/i)
+    await key("Escape",27)
     await click("button","Go to")
     await click("[role=menuitem]","Attachments")
     await includes("North receiving note.pdf")
     await openDoc("warehouse-audits",audit);await includes("North stock count.png");await click("button","Open attachment")
+    await checkCard("North stock count.png (Attachment)",false)
     await until(()=>evaluate("[...document.images].some(img=>img.naturalWidth>1&&img.closest('section'))"))
     await openDoc("warehouse-audits",editable);await click("button","Attach file");await includes("Choose file")
     const fileName="Developer demo "+Date.now()+".txt"
@@ -155,6 +185,21 @@ export async function checkDeveloperDemo({send,evaluate,until,viewport,errors,ke
             assert.ok(await evaluate(`[...document.querySelectorAll('[role="menu"] > button')].every(b=>getComputedStyle(b).borderTopWidth==='0px')`))
             await click("[role=menuitem]","All functions…")
             await until(()=>evaluate(`!!document.querySelector('table[aria-label="Functions"] tbody tr')`))
+            for (const [route,id] of [["goods-receipts",receipt],["warehouse-transfers",transfer]]) {
+                await openDoc(route,id,true)
+                await includes("Public demo · Run locally to edit")
+                await checkEmbeddedFiles(true,route==="goods-receipts")
+            }
+            await go("/attachments","15351")
+            await includes("North receiving note.pdf")
+            const attachmentList = await evaluate(`[...document.querySelectorAll('table')].find(t=>t.innerText.includes('North receiving note.pdf')).innerText`)
+            assert.match(attachmentList,/Added at/)
+            assert.match(attachmentList,/Last changed at/)
+            assert.doesNotMatch(attachmentList,/Added by|Last changed by|1@localhost/i)
+            await go("/attachments?open&row="+pdf,"15351")
+            await includes("Public demo · Run locally to edit")
+            // The underlying list still offers these columns in its search selector.
+            await checkCard("North receiving note.pdf (Attachment)",true)
         }
         for(const [ref,allowed] of [[pdf,true],[manifest,side==="west"]]){
             const response=await evaluate(`(async()=>{const u=new URL('/api/blob/${ref}/1/1',location.href);const user=new URL(location.href).searchParams.get('by_user');if(user)u.searchParams.set('by_user',user);const r=await fetch(u);return [r.status,r.headers.get('content-type'),new TextDecoder().decode((await r.arrayBuffer()).slice(0,4))]})()`)
@@ -188,7 +233,7 @@ async function checkFeaturePresentation({go, click, includes, until, evaluate, v
         .closest('article').querySelector('a[href^="https://showroom.click/"]')?.href`)
     assert.equal(showroomTour,"https://showroom.click/show-ai-workspace?reading_pause_ms=0&tour=ai&play=playing")
     await open("home")
-    await has("Built-in platform capabilities")
+    await has("Interactive platform examples")
     await open("feature-sites")
     await has("Sites registered for this configuration")
     const destinations = await evaluate("[...document.querySelector('caption').closest('table').querySelectorAll('tbody tr')].map(r=>[r.querySelector('code').textContent,r.querySelector('a').href])")
@@ -197,6 +242,16 @@ async function checkFeaturePresentation({go, click, includes, until, evaluate, v
     for (const [,url] of destinations) assert.equal((await fetch(url)).status,200,"Registered destination "+new URL(url).port)
     assert.equal(await evaluate("[...document.querySelectorAll('[aria-label=\"Warehouse perspectives\"] a[href*=\"by_user\"]')].filter(a=>a.checkVisibility()).length"),4)
     console.log("PASS capability map, site destinations and manager perspectives")
+    await open("feature-map")
+    await press("Show map")
+    for (const [panel, city] of [["Mapped results", "Paris"], ["Regional coordinate grid", "Berlin"]]) {
+        await click(`[aria-label="${panel}"] button`, city)
+        for (const name of ["Mapped results", "Regional coordinate grid"]) {
+            const selected = `[aria-label="${name}"] button[aria-pressed="true"]`
+            await until(() => evaluate(`[...document.querySelectorAll(${JSON.stringify(selected)})].map(el => el.textContent).join(',') === ${JSON.stringify(city)}`))
+        }
+    }
+    console.log("PASS map selection follows the list and the marker")
     await open("feature-characteristics")
     await press("Inspect Rolled oats"); await has("Shelf life (days) (Integer) = 180")
     await press("Inspect Black tea"); await has("Country of origin (String) = India"); await has("Certified organic (Boolean) = true")
@@ -214,7 +269,7 @@ async function checkFeaturePresentation({go, click, includes, until, evaluate, v
     await evaluate(`(()=>{const input=[...document.querySelectorAll('input[aria-labelledby]')].find(e=>document.getElementById(e.getAttribute('aria-labelledby'))?.textContent.includes('Your reply'));input.focus();Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'descending');input.dispatchEvent(new Event('input',{bubbles:true}));input.blur()})()`)
     await press("Apply instruction"); await has("Item names now run from Z to A.")
     const state = await evaluate("document.body.innerText.match(/Current settings[^\\n]*/)[0]")
-    await press("Delete all items"); await has("This view changes only how records are displayed.")
+    await press("Test a blocked command"); await has("Blocked. List instructions cannot delete records.")
     assert.equal(await evaluate("document.body.innerText.match(/Current settings[^\\n]*/)[0]"),state)
     console.log("PASS local filter, sort, grouping, visible Box highlighting, clarification and safe refusal")
     await open("features-work-turnovers"); await tab("Independent periodic"); await press("Read first and last rates")
@@ -235,12 +290,16 @@ async function checkFeaturePresentation({go, click, includes, until, evaluate, v
     console.log("PASS independent daily effective and future rates")
     await open("feature-indexing")
     await press("Inspect PostgreSQL"); await has("demo_sku_kind$_ref"); await has("Lookup plan for Rolled oats"); await has("Work day")
-    await press("Open practice settings"); await until(()=>evaluate("[...document.querySelectorAll('section > header')].some(h=>h.innerText.includes('Practice settings'))"))
+    const practice = await evaluate(String.raw`document.body.innerText.match(/Work day\s+([\d.]+) h\s+Planning horizon\s+([\d.]+) days/)?.slice(1)`)
+    assert.equal(practice?.length, 2)
+    await press("Open practice settings")
+    await has(`Work day: ${practice[0]} hours. Planning horizon: ${practice[1]} days.`)
     if(process.argv.includes("--write-feature-samples")){
         await open("feature-indexing"); await press("Test version conflict"); await has("PostgreSQL rejected the stale draft. Stored summary:")
     }
     console.log("PASS SQL domains, lookup plan, settings and object-version exercise")
-    await open("feature-reactive"); await has("0 of 2 checks complete")
+    await open("feature-reactive"); await tab("Menus"); await has("0 of 2 checks complete")
+    await press("Release actions"); await click("[role=menuitem]","Review checks"); await until(()=>evaluate("document.body.innerText.includes('Mark both complete')"))
     await key("F8",119); await has("2 of 2 checks complete")
     await tab("Windows & commands"); await has("NTH000001"); await key("F8",119,2)
     await until(()=>evaluate("!!document.querySelector('button[aria-label=\"Maximize form\"],button[title=\"Maximize\"]')"))

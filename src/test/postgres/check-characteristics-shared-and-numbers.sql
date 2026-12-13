@@ -23,14 +23,14 @@ DECLARE
     actor a_ctx := pg_temp.ch_actor();
     r a_result;
     sku_id text := (SELECT id FROM a_type_map WHERE type_name='demo_sku');
-    doc_id text := (SELECT id FROM a_type_map WHERE type_name='demo_stock_document');
+    doc_id text := (SELECT id FROM a_type_map WHERE type_name='demo_purchase_receipt');
     wh_id text := (SELECT id FROM a_type_map WHERE type_name='demo_warehouse');
     plan_id text := (SELECT id FROM a_type_map WHERE type_name='demo_sku_property');
     reg_id text := (SELECT id FROM a_type_map WHERE type_name='demo_sku_value');
     union_id text := (SELECT field_type_id FROM a_type_field_map WHERE owner_name='demo_sku_value' AND field_name='value$');
     orig_binding jsonb := a_characteristic_binding('object', sku_id);
     sku_ref uuid := (SELECT ref$::uuid FROM demo_sku LIMIT 1);
-    doc_ref uuid := (SELECT ref$::uuid FROM demo_stock_document LIMIT 1);
+    doc_ref uuid := (SELECT ref$::uuid FROM demo_purchase_receipt LIMIT 1);
     wh_ref uuid := (SELECT ref$::uuid FROM demo_warehouse LIMIT 1);
     prop_num_ref uuid := a_uuid_v7(right(plan_id, 4)::a_table_id_domain);
     prop_text_ref uuid := a_uuid_v7(right(plan_id, 4)::a_table_id_domain);
@@ -107,7 +107,7 @@ BEGIN
 
     -- Create Variant A dedicated register for document to test multi-register plan validation
     EXECUTE format('CREATE TABLE ch_doc_dedicated (object$ %I NOT NULL, property$ %I NOT NULL, value$ ch_dec_union NOT NULL, PRIMARY KEY (object$, property$))',
-        (SELECT field_type_name FROM a_type_field_map WHERE owner_name='demo_stock_document' AND field_name='ref$'),
+        (SELECT field_type_name FROM a_type_field_map WHERE owner_name='demo_purchase_receipt' AND field_name='ref$'),
         (SELECT field_type_name FROM a_type_field_map WHERE owner_name='demo_sku_value' AND field_name='property$'));
     ALTER TABLE ch_doc_dedicated ENABLE ROW LEVEL SECURITY;
     CREATE POLICY ch_doc_dedicated_all ON ch_doc_dedicated FOR ALL TO r1_runtime USING (true) WITH CHECK (true);

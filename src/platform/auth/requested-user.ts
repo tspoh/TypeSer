@@ -46,6 +46,19 @@ export function withFormTab$(route$: string, index$: number | undefined): string
     return applicationUrlText$(url$)
 }
 
+/** Replace the complete set of form-owned result parameters, including cleared values. */
+export function withResultQuery$(route$: string, values$?: Readonly<Record<string, string | null>>): string {
+    if (!values$) return route$
+    const url$ = new URL(route$, window.location.href)
+    for (const [name$, value$] of Object.entries(values$)) {
+        if (value$ === null) url$.searchParams.delete(name$)
+        else url$.searchParams.set(name$, value$)
+    }
+    // Different tabs can have incompatible row keys.
+    for (const key$ of ["row", "open", "new"]) url$.searchParams.delete(key$)
+    return applicationUrlText$(url$)
+}
+
 /** Keep form-local parameters on their own route unless the destination supplies them. */
 export function withNavigationContext$(target$: string | URL, source$: string | URL = window.location.href): string {
     const sourceUrl$ = new URL(source$, window.location.href)

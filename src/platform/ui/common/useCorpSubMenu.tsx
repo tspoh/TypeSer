@@ -1,6 +1,7 @@
 import type {ButtonHTMLAttributes, FocusEvent, KeyboardEvent, ReactNode, Ref, RefObject} from "react"
-import {createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState} from "react"
+import {createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore} from "react"
 import {flushSync} from "react-dom"
+import type {RuntimeForm} from "src/platform/ui/form/runtime-form"
 import type {UiMenuInteraction$} from "src/platform/ui/contracts/ui-tabs-interaction"
 import {Icon} from "@iconify/react/offline"
 import chevronRight from "@iconify-icons/mdi/chevron-right"
@@ -20,7 +21,7 @@ import {belongsToMenu$, type MenuLevel$} from "src/platform/ui/common/menu-regis
 const Scope = createContext<MenuLevel$ | null>(null)
 export function useInCorpMenu$() { return useContext(Scope) !== null }
 
-export type MenuVisualProps = {shortcut$?: Shortcut$, picture$?: IconifyIcon|string, checked$?: boolean, label$?: ReactNode, buttonRepresentation$?: ui_enum_button_representation, showInAllActionOnly$?: boolean, link$?: string, isDefault$?: boolean, tooltip$?: string, openOnFocus$?: boolean, closeAction$?: () => void, portal_host$?: RefObject<HTMLElement | null>}
+export type MenuVisualProps = {shortcut$?: Shortcut$, picture$?: IconifyIcon|string, checked$?: boolean, label$?: ReactNode, buttonRepresentation$?: ui_enum_button_representation, showInAllActionOnly$?: boolean, link$?: string, isDefault$?: boolean, tooltip$?: string, openOnFocus$?: boolean, closeAction$?: () => void, close_owner_$?: RuntimeForm<any>, portal_host$?: RefObject<HTMLElement | null>}
 
 function useMenuButtonRef$(targetRef$: Ref<HTMLButtonElement> | undefined) {
     const level$ = useContext(Scope)
@@ -57,7 +58,55 @@ export function RegisteredMenuButton$({ref, onPointerMove, ...props$}: ButtonHTM
     }}/>
 }
 
-export function useCorpSubMenu({showInAllActionOnly$, isDefault$, picture$, checked$, label$, buttonRepresentation$, link$, tooltip$, shortcut$, openOnFocus$, closeAction$, portal_host$, ...props}: MenuVisualProps, children?: ReactNode, elementRef?: RefObject<HTMLButtonElement|null>, interactionRef$?: RefObject<UiMenuInteraction$ | null>) {
+function CloseAction$({action$, owner$, buttonRef$}: {
+    action$: () => void, owner$?: RuntimeForm<any>, buttonRef$: RefObject<HTMLButtonElement | null>
+}) {
+    const closeRef$ = useRef<HTMLSpanElement | null>(null)
+    const actionRef$ = useRef(action$)
+    actionRef$.current = action$
+    // A dialog can be owned by the list but mounted under the workspace manager.
+    const subscribe$ = useCallback((notify$: () => void) => {
+        const removeOwner$ = owner$?.subscribe_child_forms_$(notify$)
+        const removeManager$ = owner$?.layout_states_$.manager$?.subscribe_child_forms_$(notify$)
+        return () => { removeOwner$?.(); removeManager$?.() }
+    }, [owner$])
+    const blocked$ = () => owner$?.layout_states_$.blocked$ === true
+    const disabled$ = useSyncExternalStore(subscribe$, blocked$)
+    useLayoutEffect(() => {
+        const element$ = closeRef$.current
+        if (!element$) return
+        const current$ = () => closeRef$.current === element$ && element$.isConnected && !buttonRef$.current?.disabled &&
+            !blocked$() && uiElementExposed$(element$)
+        return registerNativeUiTarget$(element$, {
+            form$: owner$, close_form$: !!owner$, current_$: current$,
+            activate_$: signal$ => {
+                if (signal$.aborted || !current$()) return false
+                closeAllPortals$()
+                actionRef$.current()
+                return true
+            },
+        })
+    }, [owner$, buttonRef$])
+    return <span
+        ref={closeRef$}
+        className={styles.closeAction}
+        aria-label="Close"
+        aria-disabled={disabled$ || undefined}
+        title={disabled$ ? "Close the open dialog first" : "Close"}
+        onPointerDown={event$ => {
+            event$.stopPropagation()
+            if (disabled$ || blocked$() || owner$?.layout_states_$.active_item$?.choice_draft_$?.()) event$.preventDefault()
+        }}
+        onClick={event$ => {
+            event$.stopPropagation()
+            if (disabled$ || blocked$() || buttonRef$.current?.disabled) return
+            closeAllPortals$()
+            action$()
+        }}
+    >×</span>
+}
+
+export function useCorpSubMenu({showInAllActionOnly$, isDefault$, picture$, checked$, label$, buttonRepresentation$, link$, tooltip$, shortcut$, openOnFocus$, closeAction$, close_owner_$, portal_host$, ...props}: MenuVisualProps, children?: ReactNode, elementRef?: RefObject<HTMLButtonElement|null>, interactionRef$?: RefObject<UiMenuInteraction$ | null>) {
     const siblings = useContext(Scope)
     const [closed, setClosed] = useState(true)
     const [childClosers] = useState(() => new Set<(closed: boolean) => void>())
@@ -71,17 +120,6 @@ export function useCorpSubMenu({showInAllActionOnly$, isDefault$, picture$, chec
     childLevel$.current.parent$ = siblings
     childLevel$.current.portal_host$ = siblings?.portal_host$ ?? portal_host$
     const registerButton$ = useMenuButtonRef$(buttonRef)
-    const closeRef$ = useRef<HTMLSpanElement | null>(null)
-    const closeActionRef$ = useRef(closeAction$)
-    closeActionRef$.current = closeAction$
-    useLayoutEffect(() => {
-        const element$ = closeRef$.current
-        if (!element$ || !closeAction$) return
-        return registerNativeUiTarget$(element$, {
-            current_$: () => closeRef$.current === element$ && element$.isConnected && uiElementExposed$(element$) && !buttonRef.current?.disabled && !!closeActionRef$.current,
-            activate_$: signal$ => {if (signal$.aborted || !closeActionRef$.current) return false; closeAllPortals$(); closeActionRef$.current(); return true},
-        })
-    }, [!!closeAction$])
     useLayoutEffect(() => {
         const element$ = buttonRef.current
         if (!children || !element$) return
@@ -184,18 +222,7 @@ export function useCorpSubMenu({showInAllActionOnly$, isDefault$, picture$, chec
     const tailContent$ = children ? <Icon icon={siblings ? chevronRight : chevronDown}/>
         : checked$ !== undefined ? <span className={styles.checkSlot} aria-hidden="true"><Icon icon={checkIcon} visibility={checked$ ? "visible" : "hidden"}/></span>
         : siblings ? <div/> : filler
-    const closeAction = closeAction$ && <span
-        ref={closeRef$}
-        className={styles.closeAction}
-        aria-label="Close"
-        title="Close"
-        onPointerDown={event$ => event$.stopPropagation()}
-        onClick={event$ => {
-            event$.stopPropagation()
-            closeAllPortals$()
-            closeAction$()
-        }}
-    >×</span>
+    const closeAction = closeAction$ && <CloseAction$ action$={closeAction$} owner$={close_owner_$} buttonRef$={buttonRef}/>
     if (isDefault$) result["data-default-candidate"] = true
     if (closeAction$) result["data-close-action"] = true
     return {in_menu$: !!siblings, show$: !showInAllActionOnly$ || !!siblings, children$: <>{icon}{label}{siblings && <kbd className={styles.shortcut} aria-hidden="true">{formatShortcut$(shortcut$)}</kbd>}{tailContent$}{closeAction}</>, dropdown$: dropdown, buttonProps$: result, title: shortcutTooltip$(tooltip$ || ((!showText || shortcut$?.key$) && typeof label$ === "string" ? label$ : undefined), shortcut$)}

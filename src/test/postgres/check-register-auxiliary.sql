@@ -8,7 +8,7 @@ SET LOCAL search_path = demo_typeser, pg_temp;
 ALTER TABLE demo_sku_stock ADD COLUMN test_amount$ demo_stock_quantity;
 ALTER TABLE demo_sku_stock$balance ADD COLUMN test_amount$ demo_stock_quantity;
 INSERT INTO a_type_field_map
-SELECT (jsonb_populate_record(f, jsonb_build_object('field_id','4','field_name','test_amount$','attnum',a.attnum))).*
+SELECT (jsonb_populate_record(f, jsonb_build_object('field_id','94','field_name','test_amount$','attnum',a.attnum))).*
 FROM a_type_field_map f JOIN pg_attribute a ON a.attrelid=f.class_oid AND a.attname='test_amount$'
 WHERE f.owner_name IN ('demo_sku_stock','demo_sku_stock$balance') AND f.field_name='quantity$';
 DO $$ BEGIN IF (SELECT count(*) FROM a_type_field_map WHERE field_name='test_amount$')<>2 THEN RAISE EXCEPTION 'Missing synthetic resource'; END IF; END $$;
@@ -43,8 +43,9 @@ $$;
 DO $verify$
 DECLARE
     item uuid := a_uuid_v7('0d7b'); oats uuid; north uuid; south uuid; actor uuid; work_sku uuid;
-    a uuid:=a_uuid_v7('0d80'); b uuid:=a_uuid_v7('0d80'); doc_a uuid:=a_uuid_v7('0963'); doc_b uuid:=a_uuid_v7('0963');
-    base jsonb; receipt jsonb; work jsonb; actual jsonb; original_tid tid; field record;
+    pr_sfx text := (SELECT right(id, 4) FROM a_type_map WHERE type_name='demo_purchase_receipt' AND t_typ='t');
+    a uuid:=a_uuid_v7(pr_sfx); b uuid:=a_uuid_v7(pr_sfx); doc_a uuid:=a_uuid_v7('0963'); doc_b uuid:=a_uuid_v7('0963');
+    base jsonb; receipt jsonb; work jsonb; actual jsonb; original_tid tid; field record; balance_plan record;
     aux_name text; register_id text; original_rows jsonb; fresh_rows jsonb; checked_projections integer:=0;
 BEGIN
     -- Use a real SKU with no opening balance, including in installations with the portal walkthrough.
@@ -56,9 +57,9 @@ BEGIN
     SELECT ref$ INTO STRICT south FROM demo_warehouse WHERE predefined_name$='south$';
     SELECT id INTO STRICT actor FROM a_auth_user WHERE dba AND email='1@localhost';
     SELECT ref$ INTO STRICT work_sku FROM demo_sku WHERE NOT is_group$ ORDER BY ref$ LIMIT 1;
-    INSERT INTO demo_stock_document SELECT (jsonb_populate_record(d.row, jsonb_build_object(
+    INSERT INTO demo_purchase_receipt SELECT (jsonb_populate_record(d.row, jsonb_build_object(
         'ref$', v.ref, 'code$', v.code, 'predefined_name$', NULL, 'posted$', false, 'is_deleted$', false, 'version$', 0))).*
-    FROM (SELECT d AS row FROM demo_stock_document d LIMIT 1) d
+    FROM (SELECT d AS row FROM demo_purchase_receipt d LIMIT 1) d
     CROSS JOIN (VALUES (a, 'RAUX-A'), (b, 'RAUX-B')) AS v(ref, code);
     INSERT INTO demo_feat_work_entry SELECT (jsonb_populate_record(w.row, jsonb_build_object(
         'ref$', v.ref, 'code$', v.code, 'posted$', false, 'version$', 0))).*
@@ -76,20 +77,47 @@ BEGIN
     PERFORM pg_temp.save_set('demo_sku_stock',a,'replace',jsonb_build_array(receipt||jsonb_build_object('warehouse$',south)));
     IF pg_temp.stock(item)<>'{"north$":[-4,-40],"south$":[12,120]}' THEN RAISE EXCEPTION 'Old/new keys'; END IF;
     PERFORM pg_temp.save_set('demo_sku_stock',a,'replace',jsonb_build_array(base||'{"quantity$":4,"test_amount$":40}'));
-    IF pg_temp.stock(item)<>'{}' THEN RAISE EXCEPTION 'Zero balance'; END IF;
+    IF pg_temp.stock(item)<>'{"north$":[0,0],"south$":[0,0]}' THEN RAISE EXCEPTION 'Zero balance %',pg_temp.stock(item); END IF;
     PERFORM pg_temp.save_set('demo_sku_stock',b,'replace','[]');
-    IF pg_temp.stock(item)<>'{"north$":[4,40]}' THEN RAISE EXCEPTION 'Empty replacement'; END IF;
+    IF pg_temp.stock(item)<>'{"north$":[4,40],"south$":[0,0]}' THEN RAISE EXCEPTION 'Empty replacement'; END IF;
     PERFORM pg_temp.save_set('demo_sku_stock',a,'append',jsonb_build_array(base||'{"rn$":2,"quantity$":-4,"test_amount$":1}'));
-    IF pg_temp.stock(item)<>'{"north$":[0,41]}' THEN RAISE EXCEPTION 'Mixed zero resource'; END IF;
+    IF pg_temp.stock(item)<>'{"north$":[0,41],"south$":[0,0]}' THEN RAISE EXCEPTION 'Mixed zero resource'; END IF;
+    SELECT * INTO STRICT balance_plan FROM a_register_balance_relational_plan(
+        (SELECT id FROM a_type_map WHERE type_name='demo_sku_stock$balance' AND t_typ='t'),NULL,NULL,false,'{}',NULL);
+    EXECUTE 'SELECT jsonb_agg(jsonb_build_array((r.record_value).quantity$,(r.record_value).test_amount$))
+        FROM ('||balance_plan.out_sql||') r WHERE (r.record_value).sku$=$3'
+        INTO actual USING NULL::uuid,balance_plan.out_bindings,item;
+    IF actual IS DISTINCT FROM '[[0,41]]'::jsonb THEN RAISE EXCEPTION 'Visible resources %',actual; END IF;
     PERFORM pg_temp.save_set('demo_sku_stock',a,'delete','[{"rn$":2}]');
-    IF pg_temp.stock(item)<>'{"north$":[4,40]}' THEN RAISE EXCEPTION 'Selective delete'; END IF;
+    IF pg_temp.stock(item)<>'{"north$":[4,40],"south$":[0,0]}' THEN RAISE EXCEPTION 'Selective delete'; END IF;
     PERFORM pg_temp.save_set('demo_sku_stock',a,'replace',jsonb_build_array(receipt||'{"active$":false}'));
-    IF pg_temp.stock(item)<>'{}' OR original_tid IS DISTINCT FROM
+    IF pg_temp.stock(item)<>'{"north$":[0,0],"south$":[0,0]}' OR original_tid IS DISTINCT FROM
         (SELECT ctid FROM demo_sku_stock$balance WHERE warehouse$=north AND sku$=oats) THEN RAISE EXCEPTION 'Inactive or unrelated row rewritten'; END IF;
     PERFORM pg_temp.save_set('demo_sku_stock',a,'replace',jsonb_build_array(receipt||jsonb_build_object('sku$',oats,'test_amount$',0)));
     IF (pg_temp.stock(oats)->'north$'->1) IS DISTINCT FROM '0'::jsonb THEN RAISE EXCEPTION 'Actual zero resource'; END IF;
     PERFORM pg_temp.save_set('demo_sku_stock',a,'replace','[]');
     IF (pg_temp.stock(oats)->'north$'->1) IS DISTINCT FROM 'null'::jsonb THEN RAISE EXCEPTION 'SUM(all NULL)'; END IF;
+
+    -- Calendar totals must preserve both zero and SUM(all NULL) on the
+    -- same key. A later movement cannot affect a previous opening.
+    SELECT id INTO STRICT register_id FROM a_type_map WHERE type_name='demo_sku_stock' AND t_typ='t';
+    PERFORM pg_temp.save_set('demo_sku_stock',a,'replace',jsonb_build_array(base||'{"quantity$":5}'));
+    -- A new write applies the numeric default. Reproduce a row that predated
+    -- the added resource, then rebuild from that physical source.
+    UPDATE demo_sku_stock SET test_amount$=NULL WHERE recorder$=a;
+    CALL a_set_register_balance_totals(register_id,'2036-02-15','2036-01-01');
+    IF EXISTS (SELECT FROM demo_sku_stock$balance WHERE sku$=item AND warehouse$=south) THEN
+        RAISE EXCEPTION 'Recalculation retained a cancelled key';
+    END IF;
+    PERFORM pg_temp.save_set('demo_sku_stock',b,'replace',jsonb_build_array(
+        base||'{"period$":"2036-02-01","quantity$":3,"test_amount$":0}'));
+    SELECT jsonb_agg(jsonb_build_array(quantity$,test_amount$) ORDER BY period$) INTO actual
+      FROM demo_sku_stock$balance WHERE warehouse$=north AND sku$=item;
+    IF actual IS DISTINCT FROM '[[5,null],[8,0],[8,0]]'::jsonb THEN RAISE EXCEPTION 'Monthly resources %',actual; END IF;
+    PERFORM pg_temp.save_set('demo_sku_stock',b,'replace',jsonb_build_array(base||'{"quantity$":3,"test_amount$":0}'));
+    SELECT jsonb_agg(jsonb_build_array(quantity$,test_amount$) ORDER BY period$) INTO actual
+      FROM demo_sku_stock$balance WHERE warehouse$=north AND sku$=item;
+    IF actual IS DISTINCT FROM '[[8,0],[8,0],[8,0]]'::jsonb THEN RAISE EXCEPTION 'Backdated resources %',actual; END IF;
 
     work:=jsonb_build_object('warehouse$',north,'author$',actor,'sku$',work_sku,'period$','2036-01-31 12:00:00','hours$',4);
     PERFORM pg_temp.save_set('demo_feat_time',doc_a,'replace',jsonb_build_array(work));
@@ -126,6 +154,10 @@ BEGIN
         DROP TABLE seen_aux;
     END LOOP;
     IF checked_projections<>4 THEN RAISE EXCEPTION 'Expected four register projections, checked %',checked_projections; END IF;
+    SELECT id INTO STRICT register_id FROM a_type_map WHERE type_name='demo_sku_stock' AND t_typ='t';
+    CALL a_set_register_balance_totals(register_id,NULL);
+    PERFORM pg_temp.save_set('demo_sku_stock',a,'replace','[]');
+    PERFORM pg_temp.save_set('demo_sku_stock',b,'replace','[]');
 END $verify$;
 
 -- A reference-only union has a SQL NULL default. An ordinary reference has a
@@ -139,7 +171,7 @@ DECLARE
     hits bigint; match_wh bigint; match_null bigint;
     total_hits bigint; total_north bigint; total_south bigint; total_null bigint;
     north_ref uuid; south_ref uuid; actor_ref uuid; work_sku uuid;
-    doc_s uuid := a_uuid_v7('0d80'); work_s uuid := a_uuid_v7('0963');
+    doc_s uuid := a_uuid_v7((SELECT right(id, 4) FROM a_type_map WHERE type_name='demo_purchase_receipt' AND t_typ='t')); work_s uuid := a_uuid_v7('0963');
     wh_sfx text; expected_empty_wh text;
     checked_plans integer := 0;
 BEGIN
@@ -151,9 +183,9 @@ BEGIN
     SELECT ref$ INTO STRICT work_sku FROM demo_sku WHERE NOT is_group$ ORDER BY ref$ LIMIT 1;
 
     -- Ensure all three register families have active rows for both north$ and south$.
-    INSERT INTO demo_stock_document SELECT (jsonb_populate_record(d.row, jsonb_build_object(
+    INSERT INTO demo_purchase_receipt SELECT (jsonb_populate_record(d.row, jsonb_build_object(
         'ref$', doc_s, 'code$', 'RAUX-S', 'predefined_name$', NULL, 'posted$', false, 'is_deleted$', false, 'version$', 0))).*
-    FROM (SELECT d AS row FROM demo_stock_document d LIMIT 1) d;
+    FROM (SELECT d AS row FROM demo_purchase_receipt d LIMIT 1) d;
     INSERT INTO demo_feat_work_entry SELECT (jsonb_populate_record(w.row, jsonb_build_object(
         'ref$', work_s, 'code$', 91003, 'posted$', false, 'version$', 0))).*
     FROM (SELECT w AS row FROM demo_feat_work_entry w LIMIT 1) w;

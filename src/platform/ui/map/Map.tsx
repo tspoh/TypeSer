@@ -25,6 +25,8 @@ export class sys_ui_f_map<Key$ = string> extends sys_ui_f_decoration {
     declare selected_result_only$: boolean;
     declare source_$: MapSource$<Key$>;
     declare dependencies_$: readonly sys_ui_f_item[];
+    /** A selection can change independently of the version of the editor displaying it. */
+    declare selection_path_$?: unknown;
     /** Optional derived visibility owned by a materialized page selector. */
     declare open_$?: () => boolean;
     /** Invoked only when the visitor actually opens the map. No key in initial JSX/bundle. */
@@ -36,6 +38,7 @@ export class sys_ui_f_map<Key$ = string> extends sys_ui_f_decoration {
     render$() {
         if (this.visible$ === false) return <></>;
         (this as this & RuntimeItem<any>).depend_on_item_version_$(...((this.dependencies_$ ?? []) as readonly (sys_ui_f_item & RuntimeItem<any>)[]));
+        if (this.selection_path_$ !== undefined) (this as this & RuntimeItem<any>).depend_on_paths_$(this.selection_path_$);
         return <MapView$ item$={this}/>;
     }
 }

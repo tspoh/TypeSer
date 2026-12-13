@@ -10,7 +10,7 @@
   "dashboard": [
     "const bind$ = () => {",
     "    const warehouse$ = demo_warehouse.getRef$(Grid$.current_data$?.warehouse$?.ref_guid_$)",
-    "    Documents$.data_path$ = recordView$(demo_stock_document, {field$: demo_stock_document.fields_$.warehouse$, ref$: warehouse$})",
+    "    Documents$.data_path$ = recordView$(demo_purchase_receipt, {field$: demo_purchase_receipt.fields_$.warehouse$, ref$: warehouse$})",
     "    if (Documents$.source_$) void Documents$.refresh_$()",
     "}",
     "bind$()",
@@ -20,7 +20,7 @@
     "<Pricing$ title$=\"Pricing basis\" choice_list$={pricingChoices$} columns_count$={3} equal_columns_width$",
     "    radio_button_variant$={ui_enum_radio_button_variant.tumbler$} data_path$={path_$.pricing_mode$}/>",
     "<Row$ group$={ui_enum_child_form_items_group.horizontal_if_possible$}>",
-    "    <DocKind$ title$=\"Document kind (auto enum)\" data_path$={path_$.doc_kind$} columns_count$={2}/>",
+    "    <DocKind$ title$=\"Payment operation (auto enum)\" data_path$={path_$.doc_kind$} columns_count$={2}/>",
     "    <Approved$ title$=\"Approval (auto Boolean)\" orientation$={ui_enum_orientation.vertical$} data_path$={path_$.approved$}/>",
     "    <Locked$ title$=\"Read-only mirror\" data_path$={path_$.approved$} read_only$/>",
     "</Row$>",
@@ -42,7 +42,7 @@
     "<Commands$/>",
     "<Records$ settings_identity$={settingsIdentity$} data_path$={view$} read_only$ class_name$={styles.records}",
     "    representation$={tree$ ? ui_enum_table_representation.tree$ : ui_enum_table_representation.list$}",
-    "    initial_tree_view_level$={1}/>"
+    "    initial_tree_view_level$={initialLevel$}/>"
   ],
   "indexing": [
     "const [first$, stale$] = await Promise.all([ticket$.get_object_$(), ticket$.get_object_$()])",
@@ -92,18 +92,16 @@
     "    view_ctx.cache_hit := true;"
   ],
   "print": [
-    "for (const data of result.data.documents$) {",
-    "    const metadata = templateForKind(data.kind_name$)",
-    "    if (!metadata) throw Error(\"Unknown warehouse document type \" + data.kind_name$)",
-    "    let template = resolved.get(metadata)",
-    "    if (!template) {",
-    "        template = await resolveTemplate$(metadata, form)",
-    "        resolved.set(metadata, template)",
-    "    }",
-    "    const documentUrl = shareableFormUrl$(\"/warehouse-documents\", data.document_ref$.ref_guid_$, true, false)",
-    "    const rebuild = (source: unknown) => warehouseNote(data, source, documentUrl)",
-    "    sheets.push({document: rebuild(template.source), template: {...template, rebuild}})",
-    "}"
+    "let template = resolved.get(metadata)",
+    "if (!template) {",
+    "    template = await resolveTemplate$(metadata, form)",
+    "    resolved.set(metadata, template)",
+    "}",
+    "const docRef = data.document_ref$",
+    "const routePath = (docRef?.metadata_$ as {route_path$?: string} | undefined)?.route_path$ || \"goods-receipts\"",
+    "const documentUrl = docRef ? shareableFormUrl$(\"/\" + routePath, docRef.ref_guid_$, true, false) : \"\"",
+    "const rebuild = (source: unknown) => warehouseNote(data, source, documentUrl)",
+    "sheets.push({document: rebuild(template.source), template: {...template, rebuild}})"
   ],
   "sites": [
     "const sites = [",

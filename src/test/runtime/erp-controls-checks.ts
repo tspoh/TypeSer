@@ -55,6 +55,7 @@ export function checkErpControls$() {
     equal$(range$(shiftStandardPeriod$(Period.adjust_value$({start_date$: new Date("2024-02-28"), end_date$: now$}), 1), now$),
         "2024-03-01/2024-03-02", "inclusive custom shift")
     equal$(formatStandardPeriod$(Period.adjust_value$()), "Empty period", "empty caption")
+    equal$(formatStandardPeriod$(Period.adjust_value$(), now$, "All time"), "All time", "report caption")
     equal$(formattedStringText$(formattedString$("Tax ", {text$: "<10%>", font$: {bold$: true}})), "Tax <10%>", "plain formatted caption")
     return passed$
 }

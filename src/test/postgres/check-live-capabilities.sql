@@ -51,7 +51,7 @@ BEGIN
     actor.site := a_runtime_site_ref(2::smallint);
     actor.request_mode := 'dev';
     CALL a_set_user_context(actor);
-    SELECT (('x'||right(id,4))::bit(16)::int)::text INTO STRICT document_id FROM a_type_map WHERE type_name='demo_stock_document' AND t_typ='t';
+    SELECT (('x'||right(id,4))::bit(16)::int)::text INTO STRICT document_id FROM a_type_map WHERE type_name='demo_purchase_receipt' AND t_typ='t';
     SELECT (('x'||right(id,4))::bit(16)::int)::text INTO STRICT sku_id FROM a_type_map WHERE type_name='demo_sku' AND t_typ='t';
     SELECT (('x'||right(id,4))::bit(16)::int)::text INTO STRICT request_id FROM a_type_map WHERE type_name='demo_request' AND t_typ='t';
     snapshot := a_capabilities(actor);
@@ -79,8 +79,8 @@ BEGIN
     IF a_capabilities(actor,snapshot->>'epoch') <> jsonb_build_object('epoch',snapshot->>'epoch') THEN
         RAISE EXCEPTION 'An unchanged epoch must return only its token';
     END IF;
-    SELECT ref$,version$ INTO STRICT ref,before_version FROM demo_stock_document
-        WHERE posted$ AND demo_stock_period_closed(ref$,date$,warehouse$,destination$) LIMIT 1;
+    SELECT ref$,version$ INTO STRICT ref,before_version FROM demo_purchase_receipt
+        WHERE posted$ AND demo_stock_period_closed(ref$,date$,warehouse$,NULL) LIMIT 1;
     result.failed := false;
     CALL a_call_www_get_obj(actor,result,jsonb_build_object('1',ref),response);
     IF result.failed OR (response->'4'->>'mask')::int IS DISTINCT FROM 3 OR response->'4'->>'reason' IS NULL THEN
@@ -88,7 +88,7 @@ BEGIN
     END IF;
     CALL a_call_www_save_obj(actor,result,jsonb_build_object('1',ref,'2',response->'1','3','[]'::jsonb,'4',NULL),response);
     IF NOT result.failed OR array_to_string(result.msg,' ') NOT LIKE '%Warehouse document permission is required%' OR
-        (SELECT version$ FROM demo_stock_document WHERE ref$=ref) <> before_version THEN
+        (SELECT version$ FROM demo_purchase_receipt WHERE ref$=ref) <> before_version THEN
         RAISE EXCEPTION 'Direct write did not enforce the warehouse permission: %',result.msg;
     END IF;
     -- Grant by group, then revoke by removing the member. Existing sessions observe each commit token.
@@ -113,7 +113,7 @@ BEGIN
     CALL a_call_www_get_obj(actor,result,jsonb_build_object('1',ref),response);
     CALL a_call_www_save_obj(actor,result,jsonb_build_object('1',ref,'2',response->'1','3','[]'::jsonb,'4',NULL),response);
     IF NOT result.failed OR array_to_string(result.msg,' ') NOT LIKE '%later posted audit%' OR
-        (SELECT version$ FROM demo_stock_document WHERE ref$=ref) <> before_version THEN
+        (SELECT version$ FROM demo_purchase_receipt WHERE ref$=ref) <> before_version THEN
         RAISE EXCEPTION 'A type grant bypassed the closed period: %',result.msg;
     END IF;
     CALL a_set_user_context(administrator);
@@ -179,7 +179,7 @@ BEGIN
                ((actual & 8)<>0) <> row.marked THEN RAISE EXCEPTION 'Wrong structural defaults for %',row.table_name; END IF;
         ELSIF actual IS NOT NULL THEN RAISE EXCEPTION 'Unexpected type outside this site'; END IF;
     END LOOP;
-    IF snapshot->'commands' <> '{"517":1}'::jsonb OR snapshot->>'system' <> '7' THEN RAISE EXCEPTION 'Default commands/system'; END IF;
+    IF snapshot->'commands' <> '{"517":1}'::jsonb OR snapshot->>'system' <> '15' THEN RAISE EXCEPTION 'Default commands/system'; END IF;
     actor.site := a_runtime_site_ref(1::smallint);
     IF a_capabilities(actor)->'commands' <> '{}'::jsonb THEN RAISE EXCEPTION 'Command crossed a site boundary'; END IF;
 END
@@ -194,8 +194,8 @@ BEGIN
     actor.request_mode := 'www';
     CALL a_set_user_context(actor);
     mask := (a_capabilities(actor)->>'system')::int;
-    IF (mask & 3) IS DISTINCT FROM 1 THEN
-        RAISE EXCEPTION 'A guest can browse All functions, but cannot delete marked objects';
+    IF (mask & 11) IS DISTINCT FROM 1 THEN
+        RAISE EXCEPTION 'A guest can browse All functions, but cannot delete marked objects or rebuild totals';
     END IF;
 END $guest$;
 DO $compaction$

@@ -3,11 +3,12 @@ import {createHash, randomBytes} from 'node:crypto';
 import {chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
     readdirSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import {createServer} from 'node:net';
+import {createRequire} from 'node:module';
 import path from 'node:path';
 import {tmpdir} from 'node:os';
 
 export function readJson(file) { return JSON.parse(readFileSync(file, 'utf8')); }
-export function writeJson(file, value) { writeFileSync(file, JSON.stringify(value, null, 2) + '\n', {mode: 0o600}); }
+export function writeJson(file, value, options = {}) { writeFileSync(file, JSON.stringify(value, null, 2) + '\n', {mode: 0o600, ...options}); }
 
 export function physicalPath(value) {
     const target = path.resolve(value);
@@ -118,14 +119,335 @@ export function makeRegistry(platform, plan) {
         schemas, assets: {}, applications};
 }
 
-function protectSecrets(directory) {
-    mkdirSync(directory, {mode: 0o700});
+export function protectSecrets(directory) {
+    if (!existsSync(directory)) mkdirSync(directory, {mode: 0o700});
+    else {
+        const info = lstatSync(directory);
+        if (info.isSymbolicLink() || !info.isDirectory() || path.relative(directory, realpathSync(directory)) !== '')
+            throw new Error('Expected secrets to be a physical directory without links or junctions: ' + directory);
+        if (process.platform !== 'win32') chmodSync(directory, 0o700);
+    }
     if (process.platform !== 'win32') return;
     const system = path.join(process.env.SystemRoot, 'System32');
     const identity = execFileSync(path.join(system, 'whoami.exe'), ['/user', '/fo', 'csv', '/nh'], {windowsHide: true}).toString('latin1');
     const sid = identity.match(/"(S-1-[\d-]+)"\s*$/i)?.[1];
     if (!sid) throw new Error('Could not identify the current Windows account for the secrets directory');
     execFileSync(path.join(system, 'icacls.exe'), [directory, '/inheritance:r', '/grant:r', '*' + sid + ':(OI)(CI)F', '/q'], {windowsHide: true});
+}
+
+export function inspectLocalEntry(root) {
+    const rootInfo = lstatSync(root, {throwIfNoEntry: false});
+    if (!rootInfo || !rootInfo.isDirectory()) return 'absent';
+    const localPath = path.join(root, '.local');
+    const info = lstatSync(localPath, {throwIfNoEntry: false});
+    if (!info) return 'absent';
+    if (info.isSymbolicLink() || !info.isDirectory() || path.relative(localPath, realpathSync(localPath)) !== '')
+        throw new Error('Expected .local to be a physical directory without links or junctions: ' + localPath);
+    return 'directory';
+}
+
+function physicalFileInRoot(root, relative, label) {
+    const target = path.resolve(root, relative);
+    const rel = path.relative(root, target);
+    if (!rel || rel.startsWith('..' + path.sep) || rel === '..' || path.isAbsolute(rel))
+        throw new Error('Expected ' + label + ' inside the application directory: ' + relative);
+    let cursor = root;
+    for (const part of rel.split(path.sep)) {
+        cursor = path.join(cursor, part);
+        const info = lstatSync(cursor, {throwIfNoEntry: false});
+        if (!info) return null;
+        if (info.isSymbolicLink() || path.relative(cursor, realpathSync(cursor)) !== '')
+            throw new Error('Expected ' + label + ' to be a physical path without links or junctions: ' + cursor);
+    }
+    const stat = lstatSync(target);
+    if (!stat.isFile()) throw new Error('Expected ' + label + ' to be a regular file: ' + target);
+    return target;
+}
+
+export function reservedRegistryPorts(registry) {
+    const used = new Set();
+    const authoringPort = registry?.environments?.dev?.authoringPort;
+    if (Number.isInteger(authoringPort) && authoringPort >= 1 && authoringPort <= 65535) used.add(authoringPort);
+    for (const app of Object.values(registry?.applications ?? {})) {
+        const port = app?.targets?.dev?.entryPointId;
+        if (!Number.isInteger(port) || port < 1 || port > 65535) continue;
+        used.add(port);
+        if (port + 1 <= 65535) used.add(port + 1);
+        if (app.requestMode !== 'dba' && port + 2 <= 65535) used.add(port + 2);
+    }
+    return used;
+}
+
+export async function allocateAuxiliaryPort(preferred, reserved) {
+    const start = Number.isInteger(preferred) && preferred >= 1024 && preferred <= 65000 ? preferred : 18040;
+    for (let offset = 0; offset < 4000; offset++) {
+        const candidate = start + offset <= 65535 ? start + offset : 18040 + ((start + offset) % 40000);
+        if (candidate < 1024 || candidate > 65535 || reserved.has(candidate)) continue;
+        if (await freePort(candidate)) return candidate;
+    }
+    throw new Error('Could not allocate a free local TCP port');
+}
+
+export function validateJavaModules(root, manifest) {
+    const groups = manifest.typeser?.javaModules;
+    if (groups === undefined || groups === null) return [];
+    if (typeof groups !== 'object' || Array.isArray(groups))
+        throw new Error('Expected package.json typeser.javaModules keyed by environment');
+    const modules = Object.hasOwn(groups, 'dev') ? groups.dev : [];
+    if (!Array.isArray(modules))
+        throw new Error('Expected a list of Java module JARs in package.json typeser.javaModules.dev');
+    const resolved = [];
+    for (const name of modules) {
+        if (typeof name !== 'string' || !/\.jar$/i.test(name) || path.isAbsolute(name) || name.includes(':') ||
+            name.split(/[/\\]/).some(part => !part || part === '..')) {
+            throw new Error('Expected an application-relative Java module JAR in package.json typeser.javaModules.dev: ' + name);
+        }
+        const normalized = name.replaceAll('\\', '/');
+        const target = physicalFileInRoot(root, name, 'Java module ' + name);
+        if (!target) {
+            if (normalized.startsWith('java/')) {
+                throw new Error(
+                    'Missing Java module JAR declared in package.json typeser.javaModules.dev: ' + name + '. ' +
+                    'Install project dependencies, build the module with a JDK 21–26 using "mvn package" in java/, and then run --setup.'
+                );
+            }
+            throw new Error(
+                'Missing Java module JAR declared in package.json typeser.javaModules.dev: ' + name + '. ' +
+                'Build or provide this JAR before running --setup.'
+            );
+        }
+        resolved.push(target);
+    }
+    return resolved;
+}
+
+function isPlainObject(value) {
+    return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isValidDatabaseName(value) {
+    return typeof value === 'string' && /^[a-z][a-z0-9_]{0,62}$/.test(value) && !['postgres', 'template0', 'template1'].includes(value);
+}
+
+// Mirror the binary launcher's nearest-package lookup. A partial local install
+// shadows a hoisted one, and global Node search paths are not project installs.
+function hasInstalledJavaHost(root) {
+    const name = '@typeser/java-host';
+    const require = createRequire(path.resolve(root, 'package.json'));
+    for (const modules of require.resolve.paths(name)) {
+        const relative = path.relative(path.dirname(modules), root);
+        if (!path.isAbsolute(modules) || path.basename(modules) !== 'node_modules' ||
+            path.isAbsolute(relative) || relative === '..' || relative.startsWith('..' + path.sep)) continue;
+        const directory = path.join(modules, name);
+        if (!lstatSync(directory, {throwIfNoEntry: false})) continue;
+        const complete = ['package.json', 'typeser-host.jar'].every(file => {
+            const target = path.join(directory, file);
+            return lstatSync(target, {throwIfNoEntry: false})?.isFile() && realpathSync(target) === target;
+        });
+        const platform = path.join(root, 'node_modules/typeser/package.json');
+        if (!complete || !existsSync(platform)) return false;
+        const expected = readJson(platform).typeserHost;
+        const installed = readJson(path.join(directory, 'package.json'));
+        return installed.name === name && (!expected || installed.version === expected);
+    }
+    return false;
+}
+
+export function inspectExistingProject(root, {strict = true} = {}) {
+    const fail = message => {
+        if (strict) throw new Error(message);
+        return null;
+    };
+    try {
+        if (!existsSync(root)) return fail('Directory does not exist. --setup requires an existing TypeSer application directory with package.json and typeser-apps.json: ' + root);
+        if (!statSync(root).isDirectory()) return fail('Expected an existing TypeSer application directory: ' + root);
+        const manifestFile = physicalFileInRoot(root, 'package.json', 'package.json');
+        const registryFile = physicalFileInRoot(root, 'typeser-apps.json', 'typeser-apps.json');
+        if (!manifestFile || !registryFile)
+            return fail('Directory is not an existing TypeSer application (expected package.json with a typeser dependency and typeser-apps.json): ' + root);
+        const manifest = readJson(manifestFile);
+        const registry = readJson(registryFile);
+        if (!isPlainObject(manifest) || !isPlainObject(manifest.dependencies) || typeof manifest.dependencies.typeser !== 'string' || !manifest.dependencies.typeser.trim())
+            return fail('package.json does not declare a typeser dependency: ' + manifestFile);
+        const javaHost = manifest.typeser?.javaHost ?? 'binary';
+        if (!['binary', 'source'].includes(javaHost))
+            return fail('Expected typeser.javaHost to be "binary" or "source" in package.json');
+        const withMcp = manifest.typeser?.mcp;
+        if (withMcp !== undefined && withMcp !== null && typeof withMcp !== 'boolean')
+            return fail('Expected boolean typeser.mcp in package.json');
+        if (!isPlainObject(registry) || registry.version !== 1)
+            return fail('Expected version 1 in typeser-apps.json');
+        const dev = registry.environments?.dev;
+        if (!isPlainObject(dev) || !isValidDatabaseName(dev.database))
+            return fail('Expected a valid environments.dev.database in typeser-apps.json');
+        if (!Number.isInteger(dev.authoringPort) || dev.authoringPort < 1 || dev.authoringPort > 65535)
+            return fail('Expected a valid environments.dev.authoringPort in typeser-apps.json');
+        if (!isPlainObject(registry.schemas) || !isPlainObject(registry.applications))
+            return fail('Expected schemas and applications in typeser-apps.json');
+        const dbaApps = Object.values(registry.applications).filter(app => isPlainObject(app) && app.requestMode === 'dba' && isPlainObject(app.targets?.dev));
+        if (!dbaApps.length)
+            return fail('Expected at least one dev configurator application (requestMode: "dba") in typeser-apps.json');
+        const schemas = [];
+        for (const app of dbaApps) {
+            if (typeof app.schema !== 'string' || !Object.hasOwn(registry.schemas, app.schema))
+                return fail('Configurator application references an unknown schema in typeser-apps.json: ' + app.schema);
+            if (!schemas.includes(app.schema)) schemas.push(app.schema);
+        }
+        const primarySchema = schemas.find(name => name !== 'demo_typeser') ?? schemas[0];
+        const withDemo = Object.hasOwn(registry.schemas, 'demo_typeser');
+        const reservedPorts = reservedRegistryPorts(registry);
+        if (strict) {
+            validateJavaModules(root, manifest);
+            const missingTypeser = !existsSync(path.join(root, 'node_modules/typeser/bin/typeser.mjs'));
+            const needsBinaryHost = javaHost === 'binary' && typeof manifest.dependencies['@typeser/java-host'] === 'string';
+            const missingHost = needsBinaryHost && !hasInstalledJavaHost(root);
+            if (missingTypeser || missingHost) {
+                for (const dep of ['typeser', ...(needsBinaryHost ? ['@typeser/java-host'] : [])]) {
+                    const spec = manifest.dependencies[dep];
+                    if (typeof spec === 'string' && spec.startsWith('file:')) {
+                        const target = path.resolve(root, spec.slice(5));
+                        if (!existsSync(target)) {
+                            throw new Error('Dependency "' + dep + '" in package.json points to a missing local path: ' + spec + '. Update package.json or provide the local archive before running --setup.');
+                        }
+                    }
+                }
+            }
+        }
+        const gitignoreWarnings = [];
+        const gitignoreFile = physicalFileInRoot(root, '.gitignore', '.gitignore');
+        if (!gitignoreFile) {
+            gitignoreWarnings.push('.gitignore is missing; ensure /.local/ and /secrets/ are ignored before committing.');
+        } else {
+            const lines = readFileSync(gitignoreFile, 'utf8').split(/\r?\n/).map(line => line.trim());
+            const ignoresLocal = lines.some(line => /^\/?\.local\/?$/.test(line));
+            const ignoresSecrets = lines.some(line => /^\/?secrets\/?$/.test(line));
+            if (!ignoresLocal || !ignoresSecrets) {
+                const missing = [!ignoresLocal && '/.local/', !ignoresSecrets && '/secrets/'].filter(Boolean).join(' and ');
+                gitignoreWarnings.push('.gitignore does not list ' + missing + '; add them so local setup files and secrets are not committed.');
+            }
+        }
+        return {
+            name: typeof manifest.name === 'string' && manifest.name.trim() ? manifest.name.trim() : path.basename(root),
+            manifest,
+            registry,
+            database: dev.database,
+            authoringPort: dev.authoringPort,
+            schemas,
+            primarySchema,
+            withDemo,
+            javaHost,
+            withMcp: typeof withMcp === 'boolean' ? withMcp : undefined,
+            reservedPorts,
+            gitignoreWarnings,
+        };
+    } catch (error) {
+        if (strict) throw error;
+        return null;
+    }
+}
+
+function parseJdbcPostgresUrl(url) {
+    if (typeof url !== 'string' || !url.trim() || /[\0\r\n]/.test(url))
+        throw new Error('Expected a single-line TYPESER_DATABASE_URL in secrets/dev-secrets.json');
+    const match = /^jdbc:postgresql:\/\/(\[[^\]]+\]|[^/?#:@]+)(?::(\d+))?\/([^/?#]+)(?:\?[^#]*)?$/.exec(url);
+    if (!match)
+        throw new Error('Expected a valid PostgreSQL JDBC URL (jdbc:postgresql://<host>[:<port>]/<database>) in secrets/dev-secrets.json');
+    const rawHost = match[1];
+    const host = rawHost.startsWith('[') && rawHost.endsWith(']') ? rawHost.slice(1, -1) : rawHost;
+    if (!['localhost', '127.0.0.1', '::1'].includes(host))
+        throw new Error('Existing secrets/dev-secrets.json must use a loopback database host (127.0.0.1, localhost or ::1): ' + host);
+    const port = match[2] ? Number(match[2]) : 5432;
+    if (!Number.isInteger(port) || port < 1 || port > 65535)
+        throw new Error('Expected a valid PostgreSQL port in secrets/dev-secrets.json');
+    const database = decodeURIComponent(match[3]);
+    return {host, port, database};
+}
+
+function isPlaceholder(value) {
+    return /^<[^>]+>$/.test(value.trim());
+}
+
+export function inspectExistingSecrets(root, expectedDatabase) {
+    const secretsDir = path.join(root, 'secrets');
+    const dirInfo = lstatSync(secretsDir, {throwIfNoEntry: false});
+    if (!dirInfo) return null;
+    if (dirInfo.isSymbolicLink() || !dirInfo.isDirectory() || path.relative(secretsDir, realpathSync(secretsDir)) !== '')
+        throw new Error('Expected secrets to be a physical directory without links or junctions: ' + secretsDir);
+    const secretFile = path.join(secretsDir, 'dev-secrets.json');
+    const fileInfo = lstatSync(secretFile, {throwIfNoEntry: false});
+    if (!fileInfo) return null;
+    if (fileInfo.isSymbolicLink() || !fileInfo.isFile() || path.relative(secretFile, realpathSync(secretFile)) !== '')
+        throw new Error('Expected secrets/dev-secrets.json to be a physical file without links or junctions: ' + secretFile);
+    const secret = readJson(secretFile);
+    if (!isPlainObject(secret)) throw new Error('Expected a JSON object in secrets/dev-secrets.json');
+    const {host, port, database} = parseJdbcPostgresUrl(secret.TYPESER_DATABASE_URL);
+    if (database !== expectedDatabase) {
+        throw new Error(
+            'Database "' + database + '" in secrets/dev-secrets.json does not match environments.dev.database ("' + expectedDatabase + '") in typeser-apps.json.'
+        );
+    }
+    const user = secret.TYPESER_DATABASE_USER;
+    if (typeof user !== 'string' || !user.trim() || /[\0\r\n]/.test(user) || Buffer.byteLength(user) > 63 ||
+        user === 'r1_runtime' || user.startsWith('pg_') || isPlaceholder(user)) {
+        throw new Error('Expected a valid PostgreSQL login role in TYPESER_DATABASE_USER in secrets/dev-secrets.json');
+    }
+    const password = secret.TYPESER_DATABASE_PASSWORD;
+    if (typeof password !== 'string' || !password.trim() || /[\0\r\n]/.test(password) || isPlaceholder(password)) {
+        throw new Error('Expected a nonblank, non-placeholder TYPESER_DATABASE_PASSWORD in secrets/dev-secrets.json');
+    }
+    const token = secret.TYPESER_DEPLOY_TOKEN;
+    if (typeof token !== 'string' || !token.trim() || /[\0\r\n]/.test(token) || isPlaceholder(token)) {
+        throw new Error('Expected a nonblank, non-placeholder TYPESER_DEPLOY_TOKEN in secrets/dev-secrets.json');
+    }
+    return {file: secretFile, host, port, database, user};
+}
+
+export function prepareExistingProject(root, project, plan, password, {reuseSecrets = false, onStep, onLocalCreated} = {}) {
+    const localDir = path.join(root, '.local');
+    try {
+        mkdirSync(localDir, {mode: 0o700});
+    } catch (error) {
+        if (error?.code === 'EEXIST') {
+            if (inspectLocalEntry(root) === 'directory') return {skipped: true};
+        }
+        throw error;
+    }
+    onLocalCreated?.();
+    const hasTypeser = existsSync(path.join(root, 'node_modules/typeser/bin/typeser.mjs'));
+    const needsBinaryHost = project.javaHost === 'binary' && typeof project.manifest.dependencies?.['@typeser/java-host'] === 'string';
+    const hasBinaryHost = !needsBinaryHost || hasInstalledJavaHost(root);
+    if (!hasTypeser || !hasBinaryHost) {
+        if (!process.env.npm_execpath) throw new Error('Start this installer with npm create typeser');
+        onStep?.('installing project dependencies');
+        console.log('Installing project dependencies...');
+        execFileSync(process.execPath, [process.env.npm_execpath, 'install', '--include=dev', '--workspaces=false', '--no-fund', '--no-audit'],
+            {cwd: root, windowsHide: true, stdio: 'inherit'});
+    }
+    onStep?.('verifying installed typeser dependency');
+    const platformManifest = path.join(root, 'node_modules/typeser/package.json');
+    if (!existsSync(path.join(root, 'node_modules/typeser/bin/typeser.mjs')) || !existsSync(platformManifest))
+        throw new Error('The installed typeser dependency is missing bin/typeser.mjs.');
+    const platform = readJson(platformManifest);
+    if (!platform.exports?.['./local-runtime'])
+        throw new Error('This initializer needs the platform-managed launcher from TypeSer 2.0. Upgrade typeser in package.json.');
+    if (needsBinaryHost && !hasInstalledJavaHost(root))
+        throw new Error('The installed @typeser/java-host dependency is missing or incompatible with typeser.');
+    if (!reuseSecrets) {
+        onStep?.('writing secrets/dev-secrets.json');
+        protectSecrets(path.join(root, 'secrets'));
+        const host = plan.host === '::1' ? '[::1]' : plan.host;
+        writeJson(path.join(root, 'secrets/dev-secrets.json'), {
+            TYPESER_DATABASE_URL: 'jdbc:postgresql://' + host + ':' + plan.port + '/' + plan.database,
+            TYPESER_DATABASE_USER: plan.user,
+            TYPESER_DATABASE_PASSWORD: password,
+            TYPESER_DEPLOY_TOKEN: randomBytes(32).toString('hex'),
+        }, {flag: 'wx'});
+    }
+    onStep?.('writing .local/create-typeser.json');
+    const state = path.join(localDir, 'create-typeser.json');
+    writeJson(state + '.next', plan);
+    renameSync(state + '.next', state);
+    return {skipped: false};
 }
 
 export function assertAvailable(root) {

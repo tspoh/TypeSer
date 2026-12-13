@@ -27,7 +27,7 @@ export function formCommands$(form$: RuntimeForm<any>) {
     const manager$ = managerFor$(form$)
     const root$: Md_root | undefined = manager$?.parameters$.classes$?.[0]
     if (!root$ || !manager$) return []
-    return manager$.configuration_commands_$ ??= configurationCommands$(root$)
+    return manager$.configuration_commands_$ ?? configurationCommands$(root$)
 }
 
 export function commandRequirement$(command$: Md_command): CapabilityRequirement$ {

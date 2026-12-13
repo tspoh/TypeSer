@@ -58,6 +58,8 @@ Dynamic lists also consult type permissions. A view-only list can open a saved r
 
 ### Live command permissions
 
+Navigation updates when access to a type or command changes. If rebuilding the menu fails, the previous entries remain visible while the application retries on the next refresh. Commands still check current permissions when you run them.
+
 The application manager receives a capability map during sign-in. PostgreSQL scopes it to the site, real account and effective user. Each persistent type uses its unsigned 16-bit metadata code. Each published command has an execute bit. The type and system masks use these values.
 
 | Bit | Type operation | System operation |
@@ -65,7 +67,7 @@ The application manager receives a capability map during sign-in. PostgreSQL sco
 | 1 | View | All functions |
 | 2 | Create | Delete marked objects |
 | 4 | Edit | Find references |
-| 8 | Mark for deletion | |
+| 8 | Mark for deletion | Recalculate totals |
 | 16 | Delete | |
 | 32 | Post | |
 | 64 | Undo posting | |
@@ -73,6 +75,8 @@ The application manager receives a capability map during sign-in. PostgreSQL sco
 The defaults follow published metadata and row-level security. Without a permissive `SELECT` policy on a persistent table, `a_capability_can_read` returns `false`, clearing the View bit (`0`) and hiding the object from navigation. A deletion mark requires the optional boolean standard field, permanent deletion is available for independent register records and objects with a BeforeDelete handler, and posting requires a document posting field. Recorder-owned registers support viewing. Hosted read-only policy also limits the projected actions. [How RLS drives navigation and initial list access](sql-triggers-and-rls.md#how-rls-drives-navigation-and-initial-list-access)
 
 In the returned JSON, the optional `object_types` array lists the numeric type codes with an object-level policy. The manager checks those open forms when permissions change.
+
+The sign-in and refresh responses keep the first three bits in `system` for clients that accept values up to 7. The optional `system_ext` carries the recalculation grant as bit 8. Older clients retain their existing commands. A server that omits this grant leaves recalculation unavailable. The configuration hook below uses the combined `system` mask.
 
 A configuration can define `on_resolve_capabilities(ctx a_ctx, defaults jsonb)` in OnConfigurationPrePolicies and return a JSON object with `types`, `commands` and `system`. Start with the supplied defaults and clear bits using the same predicates as the write handlers. Omitted grants are denied. To apply a change in an open session, call `a_invalidate_capabilities()` in the same database transaction as the permission change. The manager checks the epoch every two seconds and on window focus. An unchanged check returns only the epoch.
 
@@ -85,6 +89,8 @@ The Warehouse demo enables the ERP menu with `app_manager.Launcher$({system_menu
 **Copy link** and **Ctrl+F11** copy the selected list row or the open object's address. Recipients sign in with their own account. **Windows** lists the current tabs and can close the active tab, the others, or all of them. Home stays available and each edited form asks whether to save. **Settings** changes the theme or the navigation panel and resets saved list layouts and filters for the current configuration, site and user. **About** displays the installed TypeSer version and the configuration's publication counters.
 
 Open the gear menu and choose **All functions** to search the site's forms, catalogs and registers by caption. Press **Enter** or double-click a result to open it. By default this works for signed-in users and anonymous visitors. The tree includes entries outside the navigation menu and respects the user's type permissions. PostgreSQL applies the site's row policies when a list or settings record opens. **Service → Find references** starts with the active saved object or the selected reference in a list. It offers an object chooser when there is no reference.
+
+Administrators can open [Recalculate totals](registers-and-queries.md#recalculate-totals) from **Service** or **All functions → Standard**. Each path follows its own section switch. The system grant for recalculation is independent of the grant for deleting marked objects.
 
 A section option set to `false` hides that section. Omitted sections are enabled when a site supplies the options object. The Windows section also requires visible form tabs. For example, a site can hide administration and add its own command.
 
@@ -115,7 +121,7 @@ header_factory$: ({take_system_menu_$}) => {
 
 ## Keyboard shortcuts
 
-Tab into **All tabs** to open the list of pages. The up and down arrow keys move through it, Enter selects a page, and Escape returns focus. The same keys work in the application tab strip and inside forms.
+With two or more visible pages, tab into **All tabs** to open the list of pages. The up and down arrow keys move through it, Enter selects a page, and Escape returns focus. The same keys work in the application tab strip and inside forms.
 
 Set `shortcut$` on a form command. Set it on a button to override that command for this occurrence. Use the key name from a browser keyboard event and the modifiers `ctrl$`, `shift$` and `alt$`.
 
@@ -141,6 +147,12 @@ In this example the button runs on Ctrl+F8. Its tooltip reads **Recalculate (Ctr
 | Application shell | Ctrl+F11 copies the current link when the system menu enables links. Alt+Page Up and Alt+Page Down move between adjacent visible tabs. |
 
 The focused editor handles its own keys first. A table receives commands while focus is inside it. Register a table with `form$.set_main_item_$(table)` to make its shortcuts available from sibling controls. An available form command takes precedence over a shell shortcut. An owner-locked dialog suspends its owner’s commands. A whole-interface lock also suspends shell shortcuts. Text inputs keep their native selection, clipboard and editing keys, including Delete and Insert.
+
+When you type in a reference field, press **Escape** to close its suggestions. Press **Escape** again to restore the previous value, or choose **Undo input** in the suggestions. Other edits stay in the form.
+
+While a dialog blocks its list, the list's close icon is disabled on the tab and in **All tabs**. Close the dialog to enable the icon again.
+
+If you close a form while a reference or list field still needs a selection, **Keep editing** returns to the same field or table cell with your text intact. **Discard changes** closes the entire form without saving. The same question appears when switching sections would close the card. Saving and posting still require a valid selection.
 
 ## Standard object commands
 

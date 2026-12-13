@@ -475,6 +475,8 @@ button.navigationLink {
     position: fixed;
     background-color: light-dark(rgb(36 50 71 / 16%), color-mix(in oklab, #000, transparent 78%));
     cursor: not-allowed;
+    overscroll-behavior: contain;
+    touch-action: none;
 }
 
 .formWindow {
@@ -554,6 +556,7 @@ button.navigationLink {
     min-height: 0;
     flex: 1 1 auto;
     overflow: auto;
+    overscroll-behavior: contain;
     padding: 1rem;
 }
 

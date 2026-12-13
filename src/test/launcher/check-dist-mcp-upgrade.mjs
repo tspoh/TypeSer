@@ -13,14 +13,16 @@ const base = realpathSync.native(tmpdir());
 const root = mkdtempSync(path.join(base, 'typeser upgrade '));
 const platform = path.join(root, 'node_modules/typeser');
 const cli = path.join(platform, 'bin/typeser.mjs');
+const workspace = 'packages/application';
 const moduleName = 'dist/extension.jar';
+const obsoleteDemoAssets = ['typeser-v2.css', 'warehouse-links.js'];
 const distManifest = path.join(root, '.local/typeser-dist-files.json');
 const env = {...process.env};
 for (const name of Object.keys(env)) {
     if (/^(SPRING[._]|TYPESER[._]MCP[._]|JAVA_TOOL_OPTIONS$|JDK_JAVA_OPTIONS$|_JAVA_OPTIONS$)/i.test(name)) delete env[name];
 }
-function run(command, args, settings = {}, expected = 0) {
-    const result = spawnSync(command, args, {cwd: root, env: {...env, ...settings}, encoding: 'utf8',
+function run(command, args, settings = {}, expected = 0, cwd = root) {
+    const result = spawnSync(command, args, {cwd, env: {...env, ...settings}, encoding: 'utf8',
         timeout: 180000, windowsHide: true, maxBuffer: 8 * 1024 * 1024});
     if (result.error) throw result.error;
     assert.equal(result.status, expected, [path.basename(command), result.stdout, result.stderr].join('\n'));
@@ -51,7 +53,8 @@ try {
         if (name === 'qrcode' || name.startsWith('@modelcontextprotocol/')) template.dependencies[name] = version;
     }
     put('package.json', JSON.stringify({name: 'typeser-upgrade-fixture', version: '1.0.0', private: true,
-        dependencies: template.dependencies, devDependencies: template.devDependencies}));
+        workspaces: [workspace], dependencies: template.dependencies, devDependencies: template.devDependencies}));
+    put(workspace + '/package.json', JSON.stringify({name: 'typeser-upgrade-workspace', private: true, typeser: {mcp: false}}));
     put('typeser-apps.json', JSON.stringify({
         environments: {dev: {authoringProfile: 'dev', runtimeProfile: null}},
         schemas: {fixture: {sourcePath: 'schema'}},
@@ -83,6 +86,7 @@ try {
     assert.equal(existsSync(distManifest), false);
     const legacyChunk = readdirSync(path.join(root, 'dist')).find(name => /^index-.*\.mjs$/.test(name));
     assert.ok(legacyChunk);
+    const legacyBytes = readFileSync(path.join(root, 'dist', legacyChunk));
     // A valid empty JAR and an external resource share the legacy output directory.
     const emptyJar = Buffer.alloc(22);
     emptyJar.writeUInt32LE(0x06054b50);
@@ -90,12 +94,20 @@ try {
     put('dist/external.txt', 'desktop');
     install(candidate);
     setHost('binary');
-    run(process.execPath, build);
-    assert.ok(json(distManifest).files.includes('index.html'));
-    assert.ok(json(distManifest).files.includes(legacyChunk));
+    assert.doesNotMatch(run(process.execPath, build), /Invalid output options/);
+    const adopted = json(distManifest).files;
+    assert.ok(adopted.includes('index.html'));
+    const entryChunk = adopted.find(name => /^index-.*\.mjs$/.test(name));
+    assert.ok(entryChunk && readFileSync(path.join(root, 'dist/index.html'), 'utf8').includes(entryChunk));
+    if (entryChunk !== legacyChunk) {
+        assert.ok(!adopted.includes(legacyChunk), 'A legacy-only file has no recorded ownership');
+    }
     put('site/main.ts', 'console.log("upgrade-v2");\n');
     run(process.execPath, build);
-    assert.equal(existsSync(path.join(root, 'dist', legacyChunk)), false);
+    assert.equal(existsSync(path.join(root, 'dist', entryChunk)), false);
+    if (entryChunk !== legacyChunk) {
+        assert.deepEqual(readFileSync(path.join(root, 'dist', legacyChunk)), legacyBytes);
+    }
     assert.deepEqual(readFileSync(path.join(root, moduleName)), emptyJar);
     assert.equal(readFileSync(path.join(root, 'dist/external.txt'), 'utf8'), 'desktop');
     console.log('PASS MCP-R27: original build, upgrade and rebuild preserve other producers.');
@@ -117,17 +129,47 @@ try {
             assert.deepEqual(readFileSync(path.join(liveDist, 'index.html')), index);
             assert.equal(existsSync(distManifest), false);
             writeFileSync(landing, original);
-            const stylesheet = path.join(liveDist, 'typeser-v2.css');
-            const originalStyle = readFileSync(stylesheet);
-            writeFileSync(stylesheet, '/* local theme */');
-            assert.match(run(process.execPath, [cli, 'build', key], {}, 1), /dist\/landing\.html/);
-            assert.equal(readFileSync(stylesheet, 'utf8'), '/* local theme */');
+            for (const name of obsoleteDemoAssets) {
+                const file = path.join(liveDist, name);
+                const originalAsset = readFileSync(file);
+                writeFileSync(file, '/* local customization */');
+                assert.match(run(process.execPath, [cli, 'build', key], {}, 1), /dist\/landing\.html/);
+                assert.equal(readFileSync(file, 'utf8'), '/* local customization */');
+                assert.deepEqual(readFileSync(landing), original);
+                assert.equal(existsSync(distManifest), false);
+                writeFileSync(file, originalAsset);
+            }
+
+            const stockScript = path.join(liveDist, 'warehouse-links.js');
+            const renamedScript = path.join(liveDist, 'Warehouse-Links.js');
+            const scriptBytes = readFileSync(stockScript);
+            const customerPage = '<script src="./Warehouse-Links.js"></script>\n';
+            renameSync(stockScript, renamedScript);
+            put('dist/customer.html', customerPage);
+            const entries = readdirSync(liveDist).sort();
+            assert.ok(entries.includes('Warehouse-Links.js') && !entries.includes('warehouse-links.js'));
+            assert.match(run(process.execPath, [cli, 'build', key], {}, 1), /Refusing to overwrite unmanaged path\(s\) in dist: .*dist\/landing\.html/);
+            assert.deepEqual(readdirSync(liveDist).sort(), entries);
+            assert.deepEqual(readFileSync(renamedScript), scriptBytes);
+            assert.equal(readFileSync(path.join(liveDist, 'customer.html'), 'utf8'), customerPage);
             assert.deepEqual(readFileSync(landing), original);
+            assert.deepEqual(readFileSync(path.join(liveDist, 'index.html')), index);
             assert.equal(existsSync(distManifest), false);
-            writeFileSync(stylesheet, originalStyle);
+            renameSync(renamedScript, stockScript);
+            rmSync(path.join(liveDist, 'customer.html'));
         }
-        run(process.execPath, [cli, 'build', key]);
-        assert.ok(json(distManifest).files.includes('index.html'));
+        assert.doesNotMatch(run(process.execPath, [cli, 'build', key]), /Invalid output options/);
+        const files = json(distManifest).files;
+        assert.ok(files.includes('index.html'));
+        if (key === 'demo_typeser.app') {
+            for (const name of obsoleteDemoAssets) {
+                assert.equal(existsSync(path.join(liveDist, name)), false, 'Obsolete public asset remains in dist/' + name);
+                assert.ok(!files.includes(name), 'Obsolete public asset remains in the manifest: ' + name);
+            }
+            for (const name of ['typeser-v2-209.css', 'warehouse-links-210.js']) {
+                assert.ok(files.includes(name) && existsSync(path.join(liveDist, name)), 'Missing replacement public asset: ' + name);
+            }
+        }
         assert.deepEqual(readFileSync(path.join(root, moduleName)), emptyJar);
         assert.equal(readFileSync(path.join(liveDist, 'external.txt'), 'utf8'), 'desktop');
         rmSync(liveDist, {recursive: true});
@@ -153,6 +195,22 @@ try {
     put('matching.properties', 'typeser.mcp.enabled=true\n');
     const {typeserHost} = json(path.join(platform, 'package.json'));
     const hostJar = path.join(root, 'node_modules/@typeser/java-host/typeser-host.jar');
+    const workspaceRoot = path.join(root, workspace);
+    const localHost = workspace + '/node_modules/@typeser/java-host';
+    put(workspace + '/typeser-apps.json', JSON.stringify({environments: registry.environments}));
+    assert.equal(existsSync(path.join(root, localHost)), false);
+    // This override requires Spring resolution through the same hoisted host the launcher will use.
+    const springSettings = {SPRING_APPLICATION_JSON: jsonFlag(false)};
+    const hostDryRun = [cli, 'host', 'dev', '--dry-run'];
+    const hoisted = JSON.parse(run(process.execPath, hostDryRun, springSettings, 0, workspaceRoot));
+    assert.equal(hoisted.jar, hostJar);
+    assert.equal(hoisted.mcpEnabled, false);
+    put(localHost + '/package.json', JSON.stringify({name: '@typeser/java-host', version: '0.0.0'}));
+    put(localHost + '/typeser-host.jar', emptyJar);
+    assert.ok(run(process.execPath, hostDryRun, springSettings, 1, workspaceRoot)
+        .includes('npm install --save-exact @typeser/java-host@' + typeserHost));
+    console.log('PASS PUB209-05d: workspace launcher and Spring MCP resolver use the hoisted host and reject a wrong local version.');
+
     const classpathSetting = 'typeser.mcp.enabled=false\n';
     const {binaryHostArgs, sourceHostArgs} = await import(pathToFileURL(path.join(platform, 'src/tooling/application/java-launch.mjs')));
     for (const mode of ['binary', 'source']) {

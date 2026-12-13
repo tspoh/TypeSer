@@ -10,7 +10,38 @@ TypeSer builds a PostgreSQL schema and generates site-specific types from a shar
 
 ## Quick start
 
-With Node.js 24 or later, run these commands to create your application and start it alongside the Warehouse demo.
+Choose [Docker Compose](#with-docker-compose) or [npm](#with-npm). Both let you edit your own application and post documents in the Warehouse demo.
+
+### With Docker Compose
+
+**From Git** — run in an empty directory.
+
+~~~sh
+git clone https://github.com/tspoh/TypeSer.git .
+docker compose up -d
+~~~
+
+**Docker Hub (coming soon)**
+
+~~~sh
+docker compose -f oci://docker.io/typeser/demo:latest up -d
+~~~
+
+Allow a few minutes for the first start. Open each address in a browser tab.
+
+~~~text
+// Warehouse demo Configurator — saving is disabled
+open browser http://localhost:19551/?token=1
+
+// Warehouse demo
+open browser http://localhost:19571/home?token=1
+~~~
+
+[Docker guide](docs/docker-dev.md) · [Port conflicts](docs/docker-dev.md#port-conflicts-and-local-access)
+
+### With npm
+
+Use Node.js 24 or later. In Windows PowerShell, use `npm.cmd` for the first command.
 
 ~~~sh
 npm create typeser my-app -- --with-demo
@@ -18,13 +49,11 @@ cd my-app
 npm run dev
 ~~~
 
-The initializer can reuse an installed JDK (21–26) and PostgreSQL (18 or later). On Windows x64 and Linux x64 or arm64, choose `install` to download project-local copies under `.local/toolchains/`. On macOS, you can install missing tools with Homebrew.
-
-The Java host serves the application and handles calls to PostgreSQL. Open the application URL printed by `npm run dev`. In Windows PowerShell, use `npm.cmd` for the first command to preserve the arguments after `--`. [Build your first application](docs/getting-started.md)
+Open the URLs printed by `npm run dev`. [Build your first application](docs/getting-started.md#npm) · [Set up a cloned workspace](docs/getting-started.md#set-up-a-cloned-workspace)
 
 ## Try the demo
 
-The online Warehouse demo is read-only. Run it locally to post documents or change the model. [ERP workspace](https://typeser.com/home) · [Warehouse Portal](https://warehouse.typeser.com/home) · [Current limitations](docs/limitations.md)
+The online Warehouse demo is read-only; guests can walk through the January 2025 trading scenario without signing in, while edit and posting commands are shown in a local writable copy. Run it locally to post documents, test backdated-edit guards, or change the model. [ERP workspace](https://typeser.com/home) · [Warehouse Portal](https://warehouse.typeser.com/home) · [Trading & costing guide](docs/warehouse-commerce.md) · [Current limitations](docs/limitations.md)
 
 Open **Warehouse → Items (SKUs) → Pantry → Rolled oats**. The **Item kind** picker gets its catalog from this TypeScript declaration. The `$` suffix lets the production build shorten selected property names. TypeSer identifies the field by its numeric code. [Why field names end in a dollar sign](docs/faq.md#why-do-field-names-end-in-a-dollar-sign)
 
@@ -52,7 +81,7 @@ Showroom manages orders using its own TypeSer configuration. [Explore orders in 
 
 ## Warehouse in three views
 
-The ERP and portal screenshots show the same North warehouse balance for Rolled oats, 71 kg on hand against an 80 kg minimum. Receipt NTH000001 lists 100 kg of oats and 24 boxes of tea. Its print preview and Excel worksheet show two line items and preserve each quantity in its own unit.
+The ERP and portal views share the same North warehouse balance for Rolled oats — 71 kg on hand against an 80 kg minimum — alongside moving-average valuation (\$10.00/kg North, \$12.00/kg South, \$1,550.00 total inventory), counterparty settlements (\$100.00 receivable, \$760.00 payable), and a \$90.00 net Profit and loss report. Purchase receipt `NTH000001` lists 100 kg of oats at \$10.00 and 24 boxes of tea at \$25.00; its form, print preview, and Excel worksheet show 2 line items and \$1,600.00 USD without summing mixed units.
 
 ![SKU stock with Rolled oats selected in the North warehouse](docs/images/sku-stock.webp)
 
@@ -80,6 +109,7 @@ To test unpublished packages, [build the local archives](CONTRIBUTING.md#build-a
 | What you want to do | Start here |
 | --- | --- |
 | Understand why TypeSer exists in the age of coding agents | [Platform philosophy](docs/philosophy.md) |
+| Follow the trading, moving-average costing and P&L scenario | [Warehouse trading and costing](docs/warehouse-commerce.md) |
 | Choose types, declare fields and model relationships | [Model and types](docs/architecture.md) |
 | Bind a control to a field or react to a change | [Reactive forms](docs/reactive-forms.md) |
 | Compare references, classify metadata and write form actions | [Platform utilities](docs/platform-utilities.md) |

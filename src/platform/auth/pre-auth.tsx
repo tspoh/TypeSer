@@ -158,18 +158,19 @@ const AuthError = () => {
     const [popupError$, setPopupError$] = useState("");
     const messages$ = decodeOperationMessages$({msg}).filter(message$ => message$.level$ !== "debug").map(message$ => message$.text$)
     const requiresSignIn$ = messages$.includes("Browser session not found.");
+    const offerGuest$ = requiresSignIn$ && !requestedUserFromUrl$() && document.documentElement.dataset.guestAccess === "true"
     const resumeRequestedUser$ = requiresSignIn$ || (initResponse$.guest_request$ &&
         messages$.includes("User substitution was not authorized by the application configuration."));
     return (<div className={styles.containerNotAuthorized}>
         <p className={styles.messageNotAuthorized}>{requiresSignIn$
-            ? "Sign in to access this site."
+            ? offerGuest$ ? "To explore as a guest, choose “Continue without signing in” in the next window." : "Sign in to access this site."
             : "To access this resource, you must be authenticated and have the proper permissions."}</p>
         {typeof authOrigin === "string" && authOrigin
             ? <button className={styles.buttonNotAuthorized} onClick={() => {
                 setPopupError$("");
                 try { openAuth(undefined, resumeRequestedUser$); }
                 catch (error$) { setPopupError$(error$ instanceof Error ? error$.message : "Authentication failed."); }
-            }}>Log in</button>
+            }}>{offerGuest$ ? "Continue as guest or log in" : "Log in"}</button>
             : <p className={styles.messageNotAuthorized}>Authentication service is unavailable.</p>}
         {popupError$ && <p role="alert" className={styles.messageNotAuthorized}>{popupError$}</p>}
         {messages$.filter(text$ => text$ !== "Browser session not found.")

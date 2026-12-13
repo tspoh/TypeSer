@@ -1,14 +1,9 @@
 -- Search owns its request state independently of ordinary filter settings.
--- Tokens deliberately retain punctuation; default PostgreSQL linguistic parsing
--- would split article codes differently from the documented list-search rules.
-CREATE OR REPLACE FUNCTION a_search_vector(in_text text) RETURNS tsvector AS $$
-    SELECT array_to_tsvector(ARRAY(SELECT DISTINCT word FROM unnest(string_to_array(
-        upper(coalesce(in_text, '') COLLATE a_list_text), ' ')) words(word) WHERE word <> ''))
+-- Both arguments use a_list_text_expr. Split only on literal spaces so that
+-- article codes retain punctuation and multibyte words have no tsvector byte limit.
+CREATE OR REPLACE FUNCTION a_search_word_prefix(in_text text, in_prefix text) RETURNS boolean AS $$
+    SELECT EXISTS (SELECT FROM string_to_table(in_text, ' ') AS words(word) WHERE word ^@ in_prefix)
 $$ LANGUAGE sql IMMUTABLE PARALLEL SAFE;
-
-CREATE OR REPLACE FUNCTION a_search_prefix(in_text text) RETURNS tsquery AS $$
-    SELECT ('''' || replace(replace(upper(in_text COLLATE a_list_text), chr(92), chr(92)||chr(92)), '''', '''''') || ''':*')::tsquery
-$$ LANGUAGE sql IMMUTABLE STRICT PARALLEL SAFE;
 
 CREATE OR REPLACE PROCEDURE a_list_search_field(
     in_context jsonb, in_field jsonb, in_value jsonb, in_method integer,
@@ -71,8 +66,8 @@ BEGIN
             -- literally; wrapping the indexed expression in left() is not.
             clauses := clauses || format('(%s ^@ %s)', value_plan ->> 's', text_literal);
         ELSIF in_quick AND coalesce((in_context ->> 'full_text')::boolean, false) AND text_value <> '' THEN
-            clauses := clauses || format('(%I.a_search_vector(%s) @@ %I.a_search_prefix(%L))',
-                current_schema(), value_plan ->> 's', current_schema(), text_value);
+            clauses := clauses || format('%I.a_search_word_prefix(%s, %s)',
+                current_schema(), value_plan ->> 's', text_literal);
         ELSE
             clauses := clauses || format('(strpos(%s, %s) > 0)', value_plan ->> 's', text_literal);
         END IF;
@@ -144,9 +139,15 @@ DECLARE
     seen text[] := '{}';
     conditions jsonb := coalesce(in_search -> '3', '[]');
 BEGIN
-    PERFORM a_list_object(in_search, ARRAY['1','2','3','4','5']);
+    PERFORM a_list_object(in_search, ARRAY['1','2','3','4','5','6']);
     IF in_search ? '2' AND jsonb_typeof(in_search -> '2') <> 'string' THEN RAISE EXCEPTION 'Quick search must be text'; END IF;
     quick_text := coalesce(in_search ->> '2', '');
+    IF in_search ? '6' THEN
+        IF in_search -> '6' IS DISTINCT FROM 'true'::jsonb OR btrim(quick_text) = '' OR NOT (in_search ? '1') THEN
+            RAISE EXCEPTION 'Word search requires a quick search field and text';
+        END IF;
+        in_context := in_context || jsonb_build_object('full_text', true);
+    END IF;
     IF char_length(quick_text) > 1000 THEN RAISE EXCEPTION 'Search exceeds 1000 characters'; END IF;
     terms := ARRAY(SELECT word FROM unnest(string_to_array(quick_text, ' ')) words(word) WHERE word <> '');
     IF cardinality(terms) > 20 THEN RAISE EXCEPTION 'Search exceeds 20 words'; END IF;

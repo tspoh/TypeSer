@@ -48,8 +48,22 @@ export function prepareDatabase(root, plan, {dataPath, pgProgram, startDatabase,
         const provision = credentials => psql(program, plan, user, 'postgres', ['-v', 'database=' + plan.database, '-v', 'owner=' + plan.user,
             '-v', 'setup_id=' + plan.provisionId, '-f', fileURLToPath(new URL('./provision-server.sql', import.meta.url))],
             {...credentials, TYPESER_SETUP_VERIFIER: scramVerifier(password)});
-        if (adminPassword) privateFile(root, passLine(plan, user, adminPassword), file => provision({PGPASSFILE: file}));
-        else provision({});
+        try {
+            if (adminPassword) privateFile(root, passLine(plan, user, adminPassword), file => provision({PGPASSFILE: file}));
+            else provision({});
+        } catch (error) {
+            if (plan.attached) {
+                const stderr = String(error?.stderr ?? error?.message ?? '');
+                const conflict = /Database "([^"]+)" already exists/.exec(stderr);
+                if (conflict) {
+                    throw new Error(
+                        'Database "' + conflict[1] + '" already exists on the PostgreSQL server. ' +
+                        'The database name is fixed by typeser-apps.json; choose mode "new" or "existing" during initial --setup in a clone without .local.'
+                    );
+                }
+            }
+            throw error;
+        }
     }
     const data = plan.mode === 'new' ? dataPath(root) : undefined;
     if (plan.mode === 'new' && !existsSync(path.join(data, 'PG_VERSION'))) {

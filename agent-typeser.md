@@ -20,6 +20,8 @@ Keep work within the requested configuration and its documented source directori
 
 Keep secrets under ignored /secrets. Keep generated local toolchains/configuration/data/logs under ignored .local. Public examples contain setting names and placeholders only. Verify resolved write paths remain inside the project and reject links that escape it.
 
+When adding an import for a new file, create and save the target file first. Verify its exact path and filename, then add the import. Vite can reprocess the importing module as soon as it is saved and report an unresolved import if the target file is missing.
+
 Preserve unrelated changes. Never overwrite an existing different file simply because its target appears in a transfer manifest. Review hash drift and report the affected source map.
 
 ## Architecture

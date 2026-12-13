@@ -279,7 +279,10 @@ async function main() {
                 return;
             }
             check(fn.sql.includes('RETURNS SETOF ' + local(result.name) + ' LANGUAGE sql STABLE SECURITY INVOKER BEGIN ATOMIC '), 'Return type and SQL security/atomic body unchanged');
-            check(fn.sql.includes(' FROM ' + local(input.name) + ' AS source WHERE source."active$" AND ('), 'Exact executable relation and active predicate');
+            const movement = !before && fn.name === 'balance'
+                ? ' JOIN ' + local(input.name) + ' AS source ON source."active$" AND ('
+                : ' FROM ' + local(input.name) + ' AS source WHERE source."active$" AND (';
+            check(fn.sql.includes(movement), 'Exact executable relation and active predicate');
             const expectedSignature = qualified(fn.name) + '(' + [qualified(input.name), ...parameters.map(parameter => qualified(parameter.typeName)),
                 ...(fn.discriminatorName ? [qualified(fn.discriminatorName)] : [])].join(', ') + ')';
             same(fn.signature, expectedSignature, 'Qualified publication identity');
@@ -296,18 +299,17 @@ async function main() {
                     if (before) {
                         check(fn.sql.includes('sum(CASE WHEN source."is_debit$" THEN source."quantity$" ELSE -source."quantity$" END)'), 'Signed balance aggregate');
                     } else {
-                        check(fn.sql.includes('sum(CASE WHEN source."is_debit$" THEN source."quantity$"::numeric ELSE -(source."quantity$"::numeric) END)'),
+                        check(fn.sql.includes('THEN source."quantity$"::numeric ELSE -(source."quantity$"::numeric) END'),
                             'Signed balance aggregate widens operand to numeric before negation');
-                        check(fn.sql.includes('a_register_balance_totals_eligible(') && fn.sql.includes('SELECT source.* FROM ' + local(result.name)),
-                            'Compiled balance can read the maintained totals under equivalent policies');
+                        check(fn.sql.includes('a_register_balance_period(') && fn.sql.includes('source."period$" = (SELECT anchor FROM balance_source)'),
+                            'Compiled balance reads the calculated period under equivalent policies');
                         if (parameters.some(p => ['sys_timestamp','sys_register_boundary','sys_register_document_position'].includes(p.typeName))) {
                             check(fn.sql.includes('WITH balance_eligible AS MATERIALIZED (')
-                                && fn.sql.includes('a_register_balance_prefer_tail(')
-                                && fn.sql.includes('at_ts IS NULL FROM balance_source) AND source."period$" = timestamp \'3999-11-01\'')
+                                && fn.sql.includes('NOT use_tail AND NOT use_forward')
                                 && fn.sql.includes('THEN -(source."quantity$"::numeric) ELSE source."quantity$"::numeric END')
                                 && fn.sql.includes('FROM balance_source AS bs JOIN ')
-                                && fn.sql.includes('WHERE bs.at_ts IS NOT NULL AND NOT bs.use_tail'),
-                                'A dated balance chooses between totals-minus-tail and indexed forward movements via materialized eligibility and balance_source');
+                                && fn.sql.includes('bs.at_ts IS NOT NULL AND bs.use_forward'),
+                                'A dated balance has separate exact, reverse and forward arms');
                             if (parameters.some(p => p.typeName === 'sys_register_boundary')) {
                                 check(fn.sql.includes('(source."period$", source."recorder$") > (bs.at_ts, bs.rec_incl)')
                                     && fn.sql.includes('(source."period$", source."recorder$") < (bs.at_ts, bs.rec_excl)'),

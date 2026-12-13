@@ -1,0 +1,11 @@
+name: typeser-dev
+services:
+  dev:
+    extends:
+      file: docker/dev/compose.yaml
+      service: dev
+    # Build locally until the first verified Docker Hub release.
+    pull_policy: build
+
+volumes:
+  workspace:

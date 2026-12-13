@@ -770,6 +770,9 @@ $$ LANGUAGE plpgsql;
 DROP FUNCTION IF EXISTS a_list_window_query_expanded(
     jsonb, text, text, text, text, text, text, text, jsonb, boolean, text, boolean
 ) CASCADE;
+DROP FUNCTION IF EXISTS a_list_window_query_expanded(
+    jsonb, text, text, text, text, text, text, text, jsonb, boolean, text, boolean, text, text, text
+);
 CREATE OR REPLACE FUNCTION a_list_window_query_expanded(
     in_window jsonb, in_from text, in_filter text,
     in_ref text, in_key text, in_valid text, in_data text, in_source text,
@@ -777,7 +780,9 @@ CREATE OR REPLACE FUNCTION a_list_window_query_expanded(
     in_reuse_source boolean DEFAULT false,
     in_base_payload_sql text DEFAULT NULL,
     in_page_data_sql text DEFAULT NULL,
-    in_page_source_sql text DEFAULT NULL
+    in_page_source_sql text DEFAULT NULL,
+    in_report_sums text DEFAULT NULL,
+    in_report_ctes text DEFAULT NULL
 ) RETURNS text AS $$
 DECLARE
     mode integer;
@@ -841,7 +846,18 @@ DECLARE
     native_scalar_portion text;
     native_scalar_portions text := '';
     scalar_position_sql text;
+    report_stats_sql text := '';
+    report_result_sql text := '';
 BEGIN
+    -- Only compiler-generated expressions over the admitted projection reach here.
+    -- Group windows count headers or siblings, so their report covers the shared
+    -- qualifying source instead of those headers. Flat windows reuse the count scan.
+    IF in_report_ctes IS NOT NULL THEN
+        report_result_sql := ', ''report'', (SELECT totals FROM __report_totals)';
+    ELSIF in_report_sums IS NOT NULL THEN
+        report_stats_sql := format(', jsonb_build_array(%s) AS report_sums', in_report_sums);
+        report_result_sql := ', ''report'', jsonb_build_array(total, report_sums)';
+    END IF;
     PERFORM a_list_object(in_window, ARRAY['1','2','3','4','5']);
     mode := a_list_enum(in_window -> '1', -1430, ARRAY[1,2,3,4,5,6]);
     IF jsonb_typeof(in_window -> '4') IS DISTINCT FROM 'number'
@@ -890,7 +906,7 @@ BEGIN
     -- A single native reference order followed by the complete standard key
     -- admits a bounded top-K read per identity. Captions are not stored on the
     -- source table, so its FK index cannot satisfy a global presentation sort.
-    IF in_unique_ref AND jsonb_array_length(in_order_terms) >= 3
+    IF in_report_sums IS NULL AND in_unique_ref AND jsonb_array_length(in_order_terms) >= 3
        AND jsonb_typeof(in_order_terms #> '{0,reference_lookup}') = 'object'
        AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(in_order_terms) WITH ORDINALITY t(value,ordinality)
            WHERE ordinality > 2 AND value ->> 'slot' IS DISTINCT FROM 'key') THEN
@@ -991,12 +1007,12 @@ BEGIN
         AND in_order_terms #>> '{2,native_type}' = 'uuid'
         AND in_order_terms #>> '{2,direction}' = ' ASC';
     stats_sql := format('SELECT count(*)::integer AS total, coalesce(bool_and(b.key_valid), true) AS valid,
-        %s AS duplicated, %s AS anchor_position FROM __base AS b %s',
+        %s AS duplicated, %s AS anchor_position %s FROM __base AS b %s',
         CASE WHEN in_unique_ref THEN 'false' ELSE
             'count(*) <> count(DISTINCT b.ref_value) + CASE WHEN bool_or(b.ref_value IS NULL) THEN 1 ELSE 0 END' END,
         CASE WHEN mode IN (3,4,5) THEN format('CASE WHEN EXISTS (SELECT 1 FROM __anchor)
             THEN count(*) FILTER (WHERE %s) ELSE NULL::bigint END', preceding_sql) ELSE 'NULL::bigint' END,
-        CASE WHEN mode IN (3,4,5) THEN 'LEFT JOIN __anchor AS a ON true' ELSE '' END);
+        report_stats_sql, CASE WHEN mode IN (3,4,5) THEN 'LEFT JOIN __anchor AS a ON true' ELSE '' END);
     IF (jsonb_array_length(in_order_terms) = 1 AND native_anchor_sql <> '' OR native_scalar_seek)
         AND mode IN (3,4,5) THEN
         -- A scalar anchor InitPlan avoids joining the one-row CTE to every row
@@ -1008,8 +1024,8 @@ BEGIN
         END LOOP;
         stats_sql := format('SELECT count(*)::integer AS total, coalesce(bool_and(b.key_valid), true) AS valid,
             false AS duplicated, CASE WHEN EXISTS (SELECT 1 FROM __anchor)
-                THEN count(*) FILTER (WHERE %s) ELSE NULL::bigint END AS anchor_position FROM __base b',
-            scalar_position_sql);
+                THEN count(*) FILTER (WHERE %s) ELSE NULL::bigint END AS anchor_position %s FROM __base b',
+            scalar_position_sql, report_stats_sql);
     END IF;
     IF reference_lookup IS NOT NULL THEN
         -- The dictionary scan already counted and validated every qualifying
@@ -1163,11 +1179,11 @@ BEGIN
         ) ranked WHERE __retain
             AND NOT EXISTS (SELECT 1 FROM __selected s WHERE s.ref_value = ranked.ref_value)',
             forward_sql) END;
-    payload_projection_sql := CASE WHEN native_key_join_sql <> '' THEN ''
+    payload_projection_sql := CASE WHEN native_key_join_sql <> '' THEN coalesce(in_base_payload_sql, '')
         WHEN in_page_data_sql IS NOT NULL THEN
             format(', %s AS key_value%s%s', in_key, coalesce(in_base_payload_sql, ''),
                 CASE WHEN in_page_source_sql IS NULL THEN format(', %s AS source_value', in_source) ELSE '' END)
-        ELSE format(', %s AS key_value, %s AS data_value, %s AS source_value', in_key, in_data, in_source) END;
+        ELSE format(', %s AS key_value, %s AS data_value, %s AS source_value%s', in_key, in_data, in_source, in_base_payload_sql) END;
     page_sql := CASE WHEN native_key_join_sql <> '' THEN format(
         'SELECT %s AS key_value, __selected.key_valid %s, %s AS data_value, %s AS source_value
         FROM %s JOIN __selected ON %s WHERE %s AND (SELECT valid AND NOT duplicated FROM __bounds)',
@@ -1198,15 +1214,15 @@ BEGIN
                     'key', ref_value, 'position', retained_position) ORDER BY retained_position) FROM __retained), '[]'::jsonb),
                 'window', jsonb_build_object('1', start_position, '2', total - end_position,
                     '3', anchor_position IS NOT NULL, '4', coalesce(anchor_position, -1)),
-                'invalid', NOT valid, 'duplicated', duplicated)
+                'invalid', NOT valid, 'duplicated', duplicated %24$s)
         FROM __bounds
     $window$, in_ref, in_valid, projection_sql, base_from_sql, in_filter, anchor_sql, stats_sql,
         CASE WHEN mode IN (3,4,5) THEN 'true' ELSE 'false' END, start_sql, end_sql, selected_sql,
         in_key, page_order_sql, in_data, in_source, forward_sql, retained_sql,
         payload_projection_sql, page_sql,
-        CASE WHEN in_reuse_source THEN 'MATERIALIZED' ELSE 'NOT MATERIALIZED' END, reference_ctes_sql,
+        CASE WHEN in_reuse_source THEN 'MATERIALIZED' ELSE 'NOT MATERIALIZED' END, coalesce(in_report_ctes, '') || reference_ctes_sql,
         coalesce(fallback_start_sql, '0'), CASE WHEN fallback_start_sql IS NULL THEN '0'
-            ELSE format('least(total, (%s) + %s)', fallback_start_sql, page_size) END);
+            ELSE format('least(total, (%s) + %s)', fallback_start_sql, page_size) END, report_result_sql);
 END;
 $$ LANGUAGE plpgsql;
 

@@ -32,7 +32,7 @@ END $$;
 
 DO $writes$
 DECLARE a uuid := pg_temp.fixture_doc('prr_document_a'); b uuid := pg_temp.fixture_doc('prr_document_b');
-    foreign_doc uuid := pg_temp.fixture_doc('demo_stock_document'); warehouse uuid;
+    foreign_doc uuid := pg_temp.fixture_doc('demo_purchase_receipt'); warehouse uuid;
     ctx a_ctx := pg_temp.fixture_context(); result a_result; reg text; bad uuid; mode text;
     movement jsonb; extra jsonb; reply jsonb; typed prr_stock[]; at_time timestamp := '2040-01-02 12:00:00.123';
 BEGIN
@@ -98,7 +98,7 @@ BEGIN
             SELECT * INTO STRICT decoded FROM a_register_decode_query_boundary(tid,'balance',kind,raw);
             ASSERT decoded.out_recorder=doc AND decoded.out_period=t AND decoded.out_inclusive=(kind='boundary'), 'Decoded boundary';
         END LOOP;
-        FOREACH doc IN ARRAY ARRAY[pg_temp.fixture_doc('demo_stock_document'),'00000000-0000-0000-0000-000000000000'::uuid,
+        FOREACH doc IN ARRAY ARRAY[pg_temp.fixture_doc('demo_purchase_receipt'),'00000000-0000-0000-0000-000000000000'::uuid,
             ('00000000-0000-0000-0000-00000000'||right(b::text,4))::uuid] LOOP
             BEGIN
                 PERFORM a_register_decode_query_boundary(tid,'balance',kind,raw||jsonb_build_object('2',doc));

@@ -40,7 +40,7 @@ END $$;
 UPDATE a_type_map
    SET before_delete = ARRAY['event_pub05_before_delete'],
        on_delete = ARRAY['event_pub05_on_delete']
- WHERE type_name IN ('demo_warehouse', 'demo_feature_ticket', 'demo_sku', 'demo_sku_property', 'demo_attachment', 'demo_stock_document', 'demo_sku_kind', 'demo_sku_kind_property');
+ WHERE type_name IN ('demo_warehouse', 'demo_feature_ticket', 'demo_sku', 'demo_sku_property', 'demo_attachment', 'demo_purchase_receipt', 'demo_sku_kind', 'demo_sku_kind_property');
 
 UPDATE a_type_map
    SET before_write = ARRAY['event_pub05_reg_before_write'],
@@ -241,7 +241,7 @@ DECLARE
     sku_id text := (SELECT id FROM a_type_map WHERE type_name = 'demo_sku');
     prop_id text := (SELECT id FROM a_type_map WHERE type_name = 'demo_sku_property');
     att_id text := (SELECT id FROM a_type_map WHERE type_name = 'demo_attachment');
-    doc_id text := (SELECT id FROM a_type_map WHERE type_name = 'demo_stock_document');
+    doc_id text := (SELECT id FROM a_type_map WHERE type_name = 'demo_purchase_receipt');
     tariff_id text := (SELECT id FROM a_type_map WHERE type_name = 'demo_feat_tariff');
     sku_val_id text := (SELECT id FROM a_type_map WHERE type_name = 'demo_sku_value');
     saved jsonb;
@@ -251,7 +251,7 @@ DECLARE
     wh_row demo_warehouse;
     sku_row demo_sku;
     prop_row demo_sku_property;
-    doc_row demo_stock_document;
+    doc_row demo_purchase_receipt;
     log_entries text[];
     shared_reg_id text := '13996';
     shared_union_id text := '3997';
@@ -404,7 +404,7 @@ BEGIN
     JOIN pg_attribute a ON a.attrelid = 'p05_shared_master'::regclass AND a.attname = v.fname;
 
     prop_ref := (SELECT ref$::uuid FROM demo_sku_property LIMIT 1);
-    SELECT * INTO STRICT doc_row FROM demo_stock_document LIMIT 1;
+    SELECT * INTO STRICT doc_row FROM demo_purchase_receipt LIMIT 1;
     doc_row.ref$ := NULL; doc_row.version$ := 0; doc_row.code$ := ''; doc_row.posted$ := false; doc_row.is_deleted$ := false;
     r := NULL; r.failed := false;
     CALL a_call_save_obj(actor, r, doc_row);
@@ -571,7 +571,7 @@ BEGIN
         enum_ref uuid;
         site_app_ref uuid := a_runtime_site_ref(2::smallint);
         site_admin_ref uuid := a_runtime_site_ref(1::smallint);
-        enum_id text := (SELECT id FROM a_type_map WHERE type_name = 'demo_stock_kind' AND t_typ = 't');
+        enum_id text := (SELECT id FROM a_type_map WHERE type_name = 'demo_payment_kind' AND t_typ = 't');
         site_id text := (SELECT id FROM a_type_map WHERE type_name = 'app_site' AND t_typ = 't');
         any_ref_id text := (SELECT id FROM a_type_map WHERE type_name = 'sys_any_ref');
         mixed_union_id text := '3994';
@@ -582,7 +582,7 @@ BEGIN
         bogus_type uuid := a_uuid_v7('ffff'::a_table_id_domain);
         editor_res jsonb;
     BEGIN
-        SELECT ref$ INTO STRICT enum_ref FROM demo_stock_kind WHERE predefined_name$ = 'transfer$';
+        SELECT ref$ INTO STRICT enum_ref FROM demo_payment_kind WHERE predefined_name$ = 'supplier_payment$';
         EXECUTE format('CREATE DOMAIN p10_mixed_ref AS uuid CHECK (VALUE::text ~ ''(%s|%s|%s)$'')', right(wh_id, 4), right(enum_id, 4), right(site_id, 4));
         INSERT INTO a_type_map(id, t_typ, typ, type_name, pg_object_kind, sites, reference_type_ids, before_write, on_write, before_delete, on_delete)
         VALUES (mixed_union_id, 'u', 'md_ref_union', 'p10_mixed_ref', 'domain', ARRAY[actor.site], ARRAY[wh_id, enum_id, site_id], '{}', '{}', '{}', '{}');
@@ -829,8 +829,8 @@ BEGIN
         union_sub_ref_id text := '399b';
         site_sub_id text := '1399c';
         site_sub_ref_id text := '399c';
-        enum_ref_type_id text := (SELECT id FROM a_type_map WHERE type_name = 'demo_stock_kind$_ref');
-        enum_type_id text := (SELECT id FROM a_type_map WHERE type_name = 'demo_stock_kind' AND t_typ = 't');
+        enum_ref_type_id text := (SELECT id FROM a_type_map WHERE type_name = 'demo_payment_kind$_ref');
+        enum_type_id text := (SELECT id FROM a_type_map WHERE type_name = 'demo_payment_kind' AND t_typ = 't');
         site_ref_type_id text := (SELECT id FROM a_type_map WHERE type_name = 'app_site$_ref');
         site_type_id text := (SELECT id FROM a_type_map WHERE type_name = 'app_site' AND t_typ = 't');
         ver_type_id text := (SELECT field_type_id FROM a_type_field_map WHERE owner_name = 'demo_feature_ticket' AND field_name = 'version$');
@@ -848,14 +848,14 @@ BEGIN
         u_sub_ref uuid;
         u_ver bigint;
     BEGIN
-        SELECT ref$ INTO STRICT transfer_ref FROM demo_stock_kind WHERE predefined_name$ = 'transfer$';
-        SELECT ref$ INTO STRICT receipt_ref FROM demo_stock_kind WHERE predefined_name$ = 'receipt$';
+        SELECT ref$ INTO STRICT transfer_ref FROM demo_payment_kind WHERE predefined_name$ = 'supplier_payment$';
+        SELECT ref$ INTO STRICT receipt_ref FROM demo_payment_kind WHERE predefined_name$ = 'customer_payment$';
 
         CREATE DOMAIN "p18_enum_sub$_ref" AS uuid CHECK (VALUE::text ~ '399a$');
         INSERT INTO a_type_map(id, t_typ, typ, type_name, pg_object_kind, sites, reference_type_ids, before_write, on_write, before_delete, on_delete)
         VALUES (enum_sub_ref_id, 'f', 'md_catalog', 'p18_enum_sub$_ref', 'domain', ARRAY[actor.site], ARRAY[enum_sub_id], '{}', '{}', '{}', '{}');
         EXECUTE format(
-            'CREATE TABLE p18_enum_sub ("ref$" "p18_enum_sub$_ref" PRIMARY KEY, "version$" %I NOT NULL DEFAULT 0, "description$" sys_string100 NOT NULL DEFAULT '''', "owner$" "demo_stock_kind$_ref" NOT NULL)',
+            'CREATE TABLE p18_enum_sub ("ref$" "p18_enum_sub$_ref" PRIMARY KEY, "version$" %I NOT NULL DEFAULT 0, "description$" sys_string100 NOT NULL DEFAULT '''', "owner$" "demo_payment_kind$_ref" NOT NULL)',
             ver_type_name);
         CREATE FUNCTION presentation(r p18_enum_sub) RETURNS text LANGUAGE sql IMMUTABLE AS $p$ SELECT r."description$"::text $p$;
         INSERT INTO a_type_map(id, t_typ, typ, type_name, sites, class_oid, pg_object_kind, before_write, on_write, before_delete, on_delete)
@@ -868,7 +868,7 @@ BEGIN
             ('-1', 'ref$', enum_sub_ref_id, 'p18_enum_sub$_ref', 'f'::a_t_typ, 'md_catalog'::a_type_typ),
             ('-16', 'version$', ver_type_id, ver_type_name, 'd'::a_t_typ, 'md_number'::a_type_typ),
             ('-2', 'description$', str100_id, 'sys_string100', 'd'::a_t_typ, 'md_string'::a_type_typ),
-            ('-8', 'owner$', enum_ref_type_id, 'demo_stock_kind$_ref', 'f'::a_t_typ, 'md_enum'::a_type_typ)
+            ('-8', 'owner$', enum_ref_type_id, 'demo_payment_kind$_ref', 'f'::a_t_typ, 'md_enum'::a_type_typ)
         ) v(fid, fname, tid, tname, ttyp, mtyp)
         JOIN pg_attribute a ON a.attrelid = 'p18_enum_sub'::regclass AND a.attname = v.fname;
 
@@ -1190,14 +1190,14 @@ BEGIN
     BEGIN
         SELECT ref$ INTO STRICT mv_wh FROM demo_warehouse WHERE NOT coalesce(is_group$, false) ORDER BY ref$ LIMIT 1;
         SELECT ref$ INTO STRICT mv_sku FROM demo_sku WHERE NOT coalesce(is_group$, false) ORDER BY ref$ LIMIT 1;
-        SELECT d.* INTO STRICT doc_row FROM demo_stock_document d LIMIT 1;
+        SELECT d.* INTO STRICT doc_row FROM demo_purchase_receipt d LIMIT 1;
         doc_row.ref$ := NULL;
         doc_row.version$ := 0;
         doc_row.code$ := NULL;
         doc_row.predefined_name$ := NULL;
         doc_row.posted$ := false;
         doc_row.is_deleted$ := false;
-        SELECT greatest(localtimestamp, max(date$) + interval '1 day') INTO doc_row.date$ FROM demo_stock_document;
+        SELECT greatest(localtimestamp, max(date$) + interval '1 day') INTO doc_row.date$ FROM demo_purchase_receipt;
         r := NULL; r.failed := false;
         CALL a_call_save_obj(actor, r, doc_row);
         ASSERT NOT r.failed, format('Creating test document for POST208-24 failed: %s', r.msg);
@@ -1238,7 +1238,7 @@ BEGIN
         DELETE FROM pub05_on_delete_movement;
         ASSERT r.failed AND NOT removed AND r.msg::text LIKE '%recorder was deleted or does not exist%',
             format('Ordinary OnDelete writing recorder movements must refuse atomically: %s', r.msg);
-        ASSERT EXISTS (SELECT FROM demo_stock_document WHERE ref$ = doc_ref)
+        ASSERT EXISTS (SELECT FROM demo_purchase_receipt WHERE ref$ = doc_ref)
            AND NOT EXISTS (SELECT FROM demo_sku_stock WHERE recorder$ = doc_ref)
            AND coalesce((SELECT quantity$::numeric FROM "demo_sku_stock$balance" WHERE warehouse$ = mv_wh AND sku$ = mv_sku), 0) = base_bal
            AND NOT EXISTS (SELECT FROM pub05_audit WHERE event = '_$Data$_.Delete'),
@@ -1253,7 +1253,7 @@ BEGIN
         DELETE FROM pub05_on_delete_movement;
         ASSERT r.failed AND NOT removed AND r.msg::text LIKE '%register movements for a deleted recorder%',
             format('Load-mode OnDelete writing recorder movements must refuse atomically: %s', r.msg);
-        ASSERT EXISTS (SELECT FROM demo_stock_document WHERE ref$ = doc_ref),
+        ASSERT EXISTS (SELECT FROM demo_purchase_receipt WHERE ref$ = doc_ref),
             'Rolled-back document must remain physically present';
         ASSERT NOT EXISTS (SELECT FROM demo_sku_stock WHERE recorder$ = doc_ref),
             'Rolled-back OnDelete movement must not persist';
@@ -1267,7 +1267,7 @@ BEGIN
         r := NULL; r.failed := false;
         CALL a_call_delete_obj(actor, r, doc_row, removed);
         ASSERT NOT r.failed AND removed, format('Clean document delete failed: %s', r.msg);
-        ASSERT NOT EXISTS (SELECT FROM demo_stock_document WHERE ref$ = doc_ref),
+        ASSERT NOT EXISTS (SELECT FROM demo_purchase_receipt WHERE ref$ = doc_ref),
             'Cleanly deleted document must be physically absent';
         ASSERT NOT EXISTS (SELECT FROM demo_sku_stock WHERE recorder$ = doc_ref),
             'Cleanly deleted document must have zero movements';

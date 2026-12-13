@@ -5,6 +5,7 @@ import {confirmObjectAction$} from "./standard-object-actions"
 import {changeReferenceMark$, chooseReference$, notifyReferenceWrite$, openReferenceObject$, openReferenceSource$,
     referenceRequest$, referenceType$, type MarkedObject, type ReferenceHit, type ReferenceTypeOption} from "./reference-tools"
 import styles from "./reference-panels.module.css"
+export {renderRegisterTotals$} from "./register-totals-panel"
 
 type Form = RuntimeForm<any>
 

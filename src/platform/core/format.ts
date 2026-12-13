@@ -206,7 +206,10 @@ export function formatTemporal$(value$: Date, type$: Md_temporal, editing$: bool
     if (value$.getTime() === type$.empty_value_$!.getTime()) return ""
     const {kind$, iso$, formatter$} = temporalFormat$(type$, editing$ === true ? type$.edit_format$ : type$.format$, editing$ === true)
     if (iso$ && editing$ !== "table") return new Date(value$.getTime()).toISOString()
-    const text$ = formatter$.format(value$.getTime())
+    const text$ = iso$ && editing$ === "table" && !value$.getUTCMilliseconds()
+        ? formatter$.formatToParts(value$.getTime()).filter((part$, index$, parts$) =>
+            part$.type !== "fractionalSecond" && !(part$.type === "literal" && parts$[index$ + 1]?.type === "fractionalSecond")).map(part$ => part$.value).join("")
+        : formatter$.format(value$.getTime())
     return kind$ !== undefined && kind$ === kind$.metadata_$.values_$.quarter$ ? `Q${Math.floor(value$.getUTCMonth() / 3) + 1} ${text$}` : text$
 }
 

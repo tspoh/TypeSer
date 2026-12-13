@@ -213,7 +213,7 @@ DECLARE
     hierarchy record;
     bindings jsonb := '{}';
 BEGIN
-    PERFORM a_list_object(in_json, ARRAY['type', 'text', 'anchor', 'parameters', 'folders_and_items', 'exclude_subtree', 'predefined_description']);
+    PERFORM a_list_object(in_json, ARRAY['type', 'text', 'anchor', 'parameters', 'folders_and_items', 'exclude_subtree', 'predefined_description', 'word_search']);
     IF jsonb_typeof(in_json -> 'type') IS DISTINCT FROM 'string'
        OR (in_json ->> 'type') !~ '^[0-9a-f]{4}$'
        OR jsonb_typeof(in_json -> 'text') IS DISTINCT FROM 'string'
@@ -244,6 +244,12 @@ BEGIN
     IF source_type.id IS NULL OR ref_name IS NULL OR version_name IS NULL THEN RAISE EXCEPTION 'Reference choice source is unavailable'; END IF;
     context := jsonb_build_object('custom', false, 'site', ctx.site, 'v_main_type_id', source_id,
         'main_table', source_type.type_name, 'ref_field', ref_name, 'v_source_relation_oid', source_type.class_oid);
+    IF in_json ? 'word_search' THEN
+        IF in_json -> 'word_search' IS DISTINCT FROM 'true'::jsonb OR search_text = '' THEN
+            RAISE EXCEPTION 'Word search requires nonempty reference text';
+        END IF;
+        context := context || jsonb_build_object('full_text', true);
+    END IF;
     CALL a_choice_parameters(context, in_json -> 'parameters', plan, parameter_sql);
     IF in_json ? 'predefined_description' THEN
         IF in_json->'predefined_description' IS DISTINCT FROM 'true'::jsonb OR source_type.typ <> 'md_characteristic_type_plan'
@@ -256,7 +262,7 @@ BEGIN
         parameter_sql := format('(%s) AND (r)."predefined_name$" IS NOT NULL', parameter_sql);
     END IF;
     IF in_json ?| ARRAY['folders_and_items','exclude_subtree'] THEN
-        SELECT * INTO STRICT hierarchy FROM a_choice_hierarchy_plan(source_id,in_json - ARRAY['type','text','anchor','parameters','predefined_description'],false);
+        SELECT * INTO STRICT hierarchy FROM a_choice_hierarchy_plan(source_id,in_json - ARRAY['type','text','anchor','parameters','predefined_description','word_search'],false);
         parameter_sql := format('(%s) AND (%s)',parameter_sql,hierarchy.predicate);
         bindings := hierarchy.bindings;
     END IF;
@@ -297,7 +303,8 @@ BEGIN
     FOREACH search_word IN ARRAY words LOOP
         alternatives := '{}';
         FOREACH field IN ARRAY search_fields LOOP
-            CALL a_list_search_field(context, field, jsonb_build_array(3, search_word), 1, true, 0, plan, expression);
+            CALL a_list_search_field(context, field, jsonb_build_array(3, search_word),
+                CASE WHEN in_json ? 'word_search' THEN 2 ELSE 1 END, true, 0, plan, expression);
             alternatives := alternatives || expression;
         END LOOP;
         clauses := clauses || ('(' || coalesce(nullif(array_to_string(alternatives, ' OR '), ''), 'false') || ')');

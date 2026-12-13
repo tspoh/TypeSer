@@ -16,6 +16,8 @@ DECLARE
     hours numeric := 0;
     cost numeric := 0;
     visible integer;
+    invalid_sku integer;
+    line_index integer := 0;
     allocation uuid := predefined_value_$('demo_feat_entry_kind.allocation$');
     work uuid := predefined_value_$('demo_feat_entry_kind.work$');
     policy uuid := predefined_value_$('demo_feat_entry_kind.policy$');
@@ -48,19 +50,20 @@ BEGIN
         CALL a_log_error(result.msg, result.failed, 'Add at least one work line.');
         RETURN;
     END IF;
+    IF entry.kind$ = work THEN
+        invalid_sku := demo_stock_first_invalid_sku(ARRAY(
+            SELECT l.sku$::uuid FROM unnest(entry.lines$) WITH ORDINALITY l ORDER BY l.ordinality
+        ));
+    END IF;
     FOREACH line IN ARRAY coalesce(entry.lines$, ARRAY[]::demo_feat_work_line[]) LOOP
+        line_index := line_index + 1;
         IF line.hours$ IS NULL OR line.hours$ <= 0 OR line.rate$ IS NULL OR line.rate$ < 0 THEN
             CALL a_log_error(result.msg, result.failed, 'Enter positive hours and a nonnegative hourly rate on each line.');
             RETURN;
         END IF;
-        IF entry.kind$ = work THEN
-            SELECT q.row_count INTO STRICT visible FROM a_execute_rls_list_query(
-                'SELECT count(*)::integer, NULL::jsonb FROM demo_sku WHERE ref$ = $1 AND NOT is_group$',
-                line.sku$, current_schema()) q;
-            IF visible <> 1 THEN
-                CALL a_log_error(result.msg, result.failed, 'Each time entry line needs an existing SKU.');
-                RETURN;
-            END IF;
+        IF line_index = invalid_sku THEN
+            CALL a_log_error(result.msg, result.failed, format('Each time entry line needs an existing SKU. Check line %s.', line_index));
+            RETURN;
         END IF;
         line.amount$ := round(line.hours$ * line.rate$, 2);
         hours := hours + line.hours$;

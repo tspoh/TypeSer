@@ -45,6 +45,25 @@ SELECT current_schema() AS test_schema,
 \setenv TYPESER_W2_SCHEMA :test_schema
 \set generated_main `node src/test/postgres/check-b1p1-04-05-06.mjs --emit-sql`
 :generated_main
+SAVEPOINT original_register_fixture;
+-- The original single-period checks also run on databases that already
+-- have a calculated range. Restore it before the calendar tests below.
+SELECT id AS stock_id FROM a_type_map WHERE class_oid='bt_compare_stock'::regclass AND t_typ='t' \gset
+CALL a_set_register_balance_totals(:'stock_id',NULL);
+
+-- The relational selector used to execute while building SQL. Its metadata
+-- reads now appear in EXPLAIN. Account for them separately, keeping both
+-- the input-table budgets and the once-per-query selector limit.
+CREATE FUNCTION pg_temp.balance_selector_buffers(plan jsonb) RETURNS numeric LANGUAGE plpgsql AS $$
+DECLARE blocks numeric; calls numeric;
+BEGIN
+    SELECT sum((n->>'Shared Hit Blocks')::numeric + (n->>'Shared Read Blocks')::numeric),
+           sum((n->>'Actual Loops')::numeric)
+      INTO blocks,calls
+      FROM jsonb_path_query(plan, 'strict $.** ? (@."Function Name" == "a_register_balance_period")') AS nodes(n);
+    ASSERT calls = 1 AND blocks <= 200, format('Balance period calls=%s buffers=%s',calls,blocks);
+    RETURN blocks;
+END $$;
 
 -- ============================================================================
 -- 1. B1P1-04: Once-per-query RLS InitPlan, full-access no-per-row check,
@@ -80,8 +99,8 @@ BEGIN
         'a_register_recorder_value must be PARALLEL RESTRICTED';
     ASSERT (SELECT proparallel = 'r' FROM pg_proc WHERE oid = 'a_register_balance_totals_eligible(oid,oid)'::regprocedure),
         'a_register_balance_totals_eligible must be PARALLEL RESTRICTED';
-    ASSERT (SELECT proparallel = 'r' AND NOT prosecdef FROM pg_proc WHERE oid = 'a_register_balance_prefer_tail(oid,oid,timestamp without time zone,uuid,boolean)'::regprocedure),
-        'a_register_balance_prefer_tail must be PARALLEL RESTRICTED and SECURITY INVOKER';
+    ASSERT (SELECT proparallel = 'r' AND NOT prosecdef FROM pg_proc WHERE oid = 'a_register_balance_period(oid,oid,timestamp without time zone,uuid,boolean)'::regprocedure),
+        'a_register_balance_period must be PARALLEL RESTRICTED and SECURITY INVOKER';
 
     -- 1b. Full-access role (table owner / DBA without r1_runtime): zero user-context Filter / InitPlan.
     EXECUTE 'EXPLAIN (ANALYZE, FORMAT JSON) SELECT count(*) FROM bt_compare_stock' INTO v_plan;
@@ -361,7 +380,7 @@ END $b1p1_05$;
 
 -- ============================================================================
 -- 2b. W2R-20 (dev_p1 clean state, before Section 3 mutates bt_compare_stock):
---     Short tail across the 257 threshold over 17,548 totals rows:
+--     Short tail on either side of the former 257-row threshold over 17,548 totals rows:
 --       (1) 2025-05-16 03:45 (0199bb10-0004-7000-8000-000026f509fa, Excl): 255 tail rows
 --       (2) 2025-05-16 03:30 (0199bb10-0004-7000-8000-000026f409fa, Excl): 261 tail rows (> 257!)
 --     Both compiled Balance and relational plan must pick tail with 0/0 parity.
@@ -420,9 +439,9 @@ BEGIN
         v_rel_exec := replace(v_rel_sql, '$2', quote_literal(v_rel_bind::text) || '::jsonb');
 
         SET LOCAL ROLE r1_runtime;
-        v_pref := a_register_balance_prefer_tail(v_stock_oid, v_stock_bal_oid, v_at, v_rec_u, false);
-        ASSERT v_pref IS TRUE, format('W2R-20 %s expected prefer_tail=true, got %s', v_case.label, v_pref);
-        EXECUTE 'EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT a_register_balance_prefer_tail($1, $2, $3, $4, false)'
+        v_pref := (a_register_balance_period(v_stock_oid, v_stock_bal_oid, v_at, v_rec_u, false)).use_tail;
+        ASSERT v_pref IS TRUE, format('W2R-20 %s expected use_tail=true, got %s', v_case.label, v_pref);
+        EXECUTE 'EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT a_register_balance_period($1, $2, $3, $4, false)'
           INTO v_plan USING v_stock_oid, v_stock_bal_oid, v_at, v_rec_u;
         v_pref_ms := (v_plan #>> '{0,Execution Time}')::numeric;
         v_pref_buf := coalesce((v_plan #>> '{0,Plan,Shared Hit Blocks}')::numeric, 0) + coalesce((v_plan #>> '{0,Plan,Shared Read Blocks}')::numeric, 0);
@@ -453,7 +472,7 @@ BEGIN
           FROM jsonb_path_query(v_plan, 'strict $.** ? (@."Index Name" == $idx && @."Actual Loops" > 0)', jsonb_build_object('idx', v_stock_idx_name)) nodes(n);
         SELECT coalesce(sum((n->>'Rows Removed by Filter')::numeric), 0) INTO v_rel_rem_filter
           FROM jsonb_path_query(v_plan, 'strict $.** ? (@."Relation Name" == "bt_compare_stock" && @."Actual Loops" > 0)') nodes(n);
-        ASSERT v_bal_loops = 1 AND v_rel_mov_rows = v_exp_tail AND v_rel_rem_filter = 0 AND v_rel_buf <= 500,
+        ASSERT v_bal_loops = 1 AND v_rel_mov_rows = v_exp_tail AND v_rel_rem_filter = 0 AND v_rel_buf - pg_temp.balance_selector_buffers(v_plan) <= 500,
             format('W2R-20 %s relational failed (bal=%s/%s mov_rows=%s exp=%s rem=%s buf=%s)',
                    v_case.label, v_rel_bal_rows, v_bal_loops, v_rel_mov_rows, v_exp_tail, v_rel_rem_filter, v_rel_buf);
 
@@ -477,7 +496,7 @@ BEGIN
             v_rel_exec, v_at, v_rec_u, v_disc_bt_bnd_all, v_at, v_at, v_rec_u
         ) INTO v_diff;
         ASSERT v_diff = 0, format('W2R-20 %s EXCEPT ALL mismatch: %s', v_case.label, v_diff);
-        RAISE NOTICE 'W2R-20 %: prefer_tail(% ms, % buf), compiled(out=%, bal=%, mov=%, % ms, % buf), relational(bal=%, mov=%, % ms, % buf), EXCEPT ALL=0/0',
+        RAISE NOTICE 'W2R-20 %: use_tail(% ms, % buf), compiled(out=%, bal=%, mov=%, % ms, % buf), relational(bal=%, mov=%, % ms, % buf), EXCEPT ALL=0/0',
             v_case.label, v_pref_ms, v_pref_buf, v_cnt, v_bal_rows, v_mov_rows, v_cmp_ms, v_cmp_buf,
             v_rel_bal_rows, v_rel_mov_rows, v_rel_ms, v_rel_buf;
         RESET ROLE;
@@ -692,15 +711,23 @@ BEGIN
     ), 'Balance() without date must read bt_compare_stock$balance';
     RESET ROLE;
 
+    -- Monthly totals are initially absent. The reference always uses current
+    -- totals in this mode. Exercise indexed prefix scans with present totals
+    -- explicitly disabled, then restore the default for the remaining cases.
     -- 3e. W2R-02: Direction choice across before-first, early-nonempty, middle, late-middle, after-last, NULL!
     FOREACH v_at IN ARRAY ARRAY[
         '2025-01-01 00:00:00'::timestamp, -- before first movement (2025-01-06): forward, 0 rows, 0 $balance loops
         '2025-02-02 00:00:00'::timestamp, -- start of non-empty history: forward, short prefix, 0 $balance loops
-        '2025-03-31 23:59:59'::timestamp, -- middle (Q1): forward
+        '2025-03-31 23:59:59'::timestamp, -- middle (Q1): current minus tail
         '2025-04-20 00:00:00'::timestamp, -- late-middle: totals - tail
         '2025-06-30 23:59:59'::timestamp, -- after last movement: totals - empty tail
         NULL::timestamp                   -- unbounded: direct totals, 0 movement loops
     ] LOOP
+        IF v_at = timestamp '2025-01-01' THEN
+            CALL a_set_register_balance_totals(v_stock_id,NULL,NULL,false);
+        ELSIF v_at = timestamp '2025-03-31 23:59:59' THEN
+            CALL a_set_register_balance_totals(v_stock_id,NULL);
+        END IF;
         SELECT out_sql, out_bindings INTO STRICT v_rel_sql, v_rel_bind
           FROM a_register_balance_relational_plan(
               v_bal_id, v_at, NULL::uuid, CASE WHEN v_at IS NULL THEN NULL ELSE false END,
@@ -999,7 +1026,7 @@ BEGIN
     ASSERT (SELECT quantity$ FROM "uuid_lab_stock$balance" WHERE external_id$ = v_ext_exp) = 2147483638;
     ASSERT NOT EXISTS (SELECT 1 FROM "uuid_lab_stock$balance" WHERE external_id$ = v_ext_can);
 
-    -- Check BOTH tail-eligible mode (May 2 12:00 -> prefer_tail=true) AND fallback movement mode (non-projectable policy)!
+    -- Check BOTH tail-eligible mode (May 2 12:00 -> use_tail=true) AND fallback movement mode (non-projectable policy)!
     FOR v_inc IN SELECT unnest(ARRAY[true, false]) LOOP
         IF NOT v_inc THEN
             CREATE POLICY w2r01_force_fallback ON uuid_lab_stock AS RESTRICTIVE FOR SELECT TO r1_runtime USING (rn$ > 0);
@@ -1011,7 +1038,7 @@ BEGIN
         SET LOCAL ROLE r1_runtime;
         ASSERT (SELECT a_register_balance_totals_eligible('uuid_lab_stock'::regclass, '"uuid_lab_stock$balance"'::regclass)) = v_inc;
         IF v_inc THEN
-            ASSERT a_register_balance_prefer_tail('uuid_lab_stock'::regclass, '"uuid_lab_stock$balance"'::regclass, timestamp '2025-05-02 12:00:00') IS TRUE,
+            ASSERT (a_register_balance_period('uuid_lab_stock'::regclass, '"uuid_lab_stock$balance"'::regclass, timestamp '2025-05-02 12:00:00', NULL, false)).use_tail IS TRUE,
                 'W2R-01: May 2 12:00 must exercise totals-minus-tail path';
         END IF;
         EXECUTE format(
@@ -1209,7 +1236,7 @@ END $w2r06_attnum$;
 
 -- ============================================================================
 -- 5. W2R-11: Verify compiled Balance calls a_register_balance_totals_eligible
---    strictly ONCE and a_register_balance_prefer_tail at most ONCE per source
+--    strictly ONCE and a_register_balance_period at most ONCE per source
 --    using pg_stat_xact_user_functions (early, late, V6, and NULL boundary).
 -- ============================================================================
 DO $w2r11_calls$
@@ -1222,7 +1249,7 @@ DECLARE
     v_v6_disc text;
     v_q2_bind jsonb;
     v_elig_oid oid := 'a_register_balance_totals_eligible(oid,oid)'::regprocedure;
-    v_pref_oid oid := 'a_register_balance_prefer_tail(oid,oid,timestamp without time zone,uuid,boolean)'::regprocedure;
+    v_pref_oid oid := 'a_register_balance_period(oid,oid,timestamp without time zone,uuid,boolean)'::regprocedure;
     v_e0 bigint;
     v_p0 bigint;
     v_e1 bigint;
@@ -1253,7 +1280,7 @@ BEGIN
     SET LOCAL track_functions = 'all';
     SET LOCAL ROLE r1_runtime;
 
-    -- 5a. Early dated Balance (2025-01-01): eligible=1, prefer_tail=1
+    -- 5a. Early dated Balance (2025-01-01): eligible=1, use_tail=1
     SELECT coalesce((SELECT calls FROM pg_stat_xact_user_functions WHERE funcid = v_elig_oid), 0),
            coalesce((SELECT calls FROM pg_stat_xact_user_functions WHERE funcid = v_pref_oid), 0)
       INTO v_e0, v_p0;
@@ -1264,10 +1291,10 @@ BEGIN
       INTO v_e1, v_p1;
     v_de_early := v_e1 - v_e0;
     v_dp_early := v_p1 - v_p0;
-    ASSERT v_de_early = 1 AND v_dp_early <= 1,
-        format('W2R-11 early Balance call counts mismatch: eligible=%s prefer_tail=%s', v_de_early, v_dp_early);
+    ASSERT v_de_early = 1 AND v_dp_early = 1,
+        format('W2R-11 early Balance call counts mismatch: eligible=%s use_tail=%s', v_de_early, v_dp_early);
 
-    -- 5b. Late dated Balance (2025-06-30): eligible=1, prefer_tail=1
+    -- 5b. Late dated Balance (2025-06-30): eligible=1, use_tail=1
     v_e0 := v_e1; v_p0 := v_p1;
     EXECUTE format('SELECT count(*) FROM balance(NULL::bt_compare_stock, timestamp ''2025-06-30 23:59:59''::sys_timestamp, $1::"bt_compare_warehouse$_ref"[], TRUE::%s)', v_v6_disc)
       INTO v_cnt USING ARRAY[v_nth, v_sth];
@@ -1276,10 +1303,10 @@ BEGIN
       INTO v_e1, v_p1;
     v_de_late := v_e1 - v_e0;
     v_dp_late := v_p1 - v_p0;
-    ASSERT v_de_late = 1 AND v_dp_late <= 1,
-        format('W2R-11 late Balance call counts mismatch: eligible=%s prefer_tail=%s', v_de_late, v_dp_late);
+    ASSERT v_de_late = 1 AND v_dp_late = 1,
+        format('W2R-11 late Balance call counts mismatch: eligible=%s use_tail=%s', v_de_late, v_dp_late);
 
-    -- 5c. Full published V6 (Balance x Turnovers): eligible=1, prefer_tail=1
+    -- 5c. Full published V6 (Balance x Turnovers): eligible=1, use_tail=1
     v_e0 := v_e1; v_p0 := v_p1;
     EXECUTE format('SELECT count(*) FROM (%s) q',
         replace(v_v6_sql, '$2', quote_literal(v_q2_bind::text) || '::jsonb')) INTO v_cnt;
@@ -1288,10 +1315,10 @@ BEGIN
       INTO v_e1, v_p1;
     v_de_v6 := v_e1 - v_e0;
     v_dp_v6 := v_p1 - v_p0;
-    ASSERT v_de_v6 = 1 AND v_dp_v6 <= 1,
-        format('W2R-11 V6 call counts mismatch: eligible=%s prefer_tail=%s', v_de_v6, v_dp_v6);
+    ASSERT v_de_v6 = 1 AND v_dp_v6 = 1,
+        format('W2R-11 V6 call counts mismatch: eligible=%s use_tail=%s', v_de_v6, v_dp_v6);
 
-    -- 5d. Unbounded Balance(NULL): eligible=1, prefer_tail=0
+    -- 5d. Unbounded Balance(NULL): eligible=1, selector=1
     v_e0 := v_e1; v_p0 := v_p1;
     EXECUTE format('SELECT count(*) FROM balance(NULL::bt_compare_stock, NULL::sys_timestamp, $1::"bt_compare_warehouse$_ref"[], TRUE::%s)', v_v6_disc)
       INTO v_cnt USING ARRAY[v_nth, v_sth];
@@ -1300,12 +1327,12 @@ BEGIN
       INTO v_e1, v_p1;
     v_de_null := v_e1 - v_e0;
     v_dp_null := v_p1 - v_p0;
-    ASSERT v_de_null = 1 AND v_dp_null = 0,
-        format('W2R-11 Balance(NULL) call counts mismatch: eligible=%s prefer_tail=%s', v_de_null, v_dp_null);
+    ASSERT v_de_null = 1 AND v_dp_null = 1,
+        format('W2R-11 Balance(NULL) call counts mismatch: eligible=%s use_tail=%s', v_de_null, v_dp_null);
 
     RESET ROLE;
     RESET track_functions;
-    RAISE NOTICE 'W2R-11 call counts (eligible/prefer_tail): early=%/%, late=%/%, V6=%/%, NULL=%/%',
+    RAISE NOTICE 'W2R-11 call counts (eligible/use_tail): early=%/%, late=%/%, V6=%/%, NULL=%/%',
         v_de_early, v_dp_early, v_de_late, v_dp_late, v_de_v6, v_dp_v6, v_de_null, v_dp_null;
 END $w2r11_calls$;
 
@@ -1328,7 +1355,7 @@ DECLARE
     v_disc_boundary text;
     v_disc_pos text;
     v_pol text;
-    v_pref_oid oid := 'a_register_balance_prefer_tail(oid,oid,timestamp without time zone,uuid,boolean)'::regprocedure;
+    v_pref_oid oid := 'a_register_balance_period(oid,oid,timestamp without time zone,uuid,boolean)'::regprocedure;
     v_pref_def text;
     v_before_1 boolean;
     v_before_2 boolean;
@@ -1377,13 +1404,13 @@ BEGIN
     -- ------------------------------------------------------------------------
     v_pref_def := regexp_replace(pg_get_functiondef(v_pref_oid), '--[^\n]*', '', 'g');
     ASSERT (SELECT NOT prosecdef AND proparallel = 'r' FROM pg_proc WHERE oid = v_pref_oid),
-        'W2R-08: a_register_balance_prefer_tail must be SECURITY INVOKER and PARALLEL RESTRICTED';
+        'W2R-08: a_register_balance_period must be SECURITY INVOKER and PARALLEL RESTRICTED';
     ASSERT has_function_privilege('r1_runtime', v_pref_oid, 'EXECUTE'),
-        'W2R-08: r1_runtime must have EXECUTE on SECURITY INVOKER a_register_balance_prefer_tail';
+        'W2R-08: r1_runtime must have EXECUTE on SECURITY INVOKER a_register_balance_period';
     ASSERT NOT has_function_privilege('public', v_pref_oid, 'EXECUTE'),
-        'W2R-08: PUBLIC must NOT have EXECUTE on a_register_balance_prefer_tail';
+        'W2R-08: PUBLIC must NOT have EXECUTE on a_register_balance_period';
     ASSERT position('pg_statistic' IN v_pref_def) = 0 AND position('pg_stats' IN v_pref_def) = 0,
-        'W2R-08/07: a_register_balance_prefer_tail executable body must not read pg_statistic or pg_stats';
+        'W2R-08/07: a_register_balance_period executable body must not read pg_statistic or pg_stats';
 
     FOR v_pol IN SELECT polname FROM pg_policy WHERE polrelid = 'rrw_stock'::regclass LOOP
         EXECUTE format('DROP POLICY %I ON rrw_stock', v_pol);
@@ -1416,11 +1443,11 @@ BEGIN
 
     SET LOCAL ROLE r1_runtime;
     PERFORM set_config('r1.current_user_ref', v_user_a::text, true);
-    v_before_1 := a_register_balance_prefer_tail('rrw_stock'::regclass, '"rrw_stock$balance"'::regclass, timestamp '2025-01-10 00:00:00', NULL, false);
-    v_before_2 := a_register_balance_prefer_tail('rrw_stock'::regclass, '"rrw_stock$balance"'::regclass, timestamp '2025-02-01 00:00:00', NULL, false);
-    v_before_3 := a_register_balance_prefer_tail('rrw_stock'::regclass, '"rrw_stock$balance"'::regclass, timestamp '2025-02-15 00:00:00', NULL, false);
-    v_before_4 := a_register_balance_prefer_tail('rrw_stock'::regclass, '"rrw_stock$balance"'::regclass, timestamp '2025-03-15 00:00:00', NULL, false);
-    ASSERT v_before_1 IS FALSE AND v_before_3 IS TRUE AND v_before_4 IS TRUE,
+    v_before_1 := (a_register_balance_period('rrw_stock'::regclass, '"rrw_stock$balance"'::regclass, timestamp '2025-01-10 00:00:00', NULL, false)).use_tail;
+    v_before_2 := (a_register_balance_period('rrw_stock'::regclass, '"rrw_stock$balance"'::regclass, timestamp '2025-02-01 00:00:00', NULL, false)).use_tail;
+    v_before_3 := (a_register_balance_period('rrw_stock'::regclass, '"rrw_stock$balance"'::regclass, timestamp '2025-02-15 00:00:00', NULL, false)).use_tail;
+    v_before_4 := (a_register_balance_period('rrw_stock'::regclass, '"rrw_stock$balance"'::regclass, timestamp '2025-03-15 00:00:00', NULL, false)).use_tail;
+    ASSERT v_before_1 IS TRUE AND v_before_2 IS TRUE AND v_before_3 IS TRUE AND v_before_4 IS TRUE,
         format('W2R-08 baseline decisions for user A unexpected: %s/%s/%s/%s', v_before_1, v_before_2, v_before_3, v_before_4);
     RESET ROLE;
 
@@ -1437,19 +1464,19 @@ BEGIN
     -- User A's visible-history decisions MUST remain 100% identical despite 5,000 new rows in closed WH-B!
     SET LOCAL ROLE r1_runtime;
     PERFORM set_config('r1.current_user_ref', v_user_a::text, true);
-    v_after_1 := a_register_balance_prefer_tail('rrw_stock'::regclass, '"rrw_stock$balance"'::regclass, timestamp '2025-01-10 00:00:00', NULL, false);
-    v_after_2 := a_register_balance_prefer_tail('rrw_stock'::regclass, '"rrw_stock$balance"'::regclass, timestamp '2025-02-01 00:00:00', NULL, false);
-    v_after_3 := a_register_balance_prefer_tail('rrw_stock'::regclass, '"rrw_stock$balance"'::regclass, timestamp '2025-02-15 00:00:00', NULL, false);
-    v_after_4 := a_register_balance_prefer_tail('rrw_stock'::regclass, '"rrw_stock$balance"'::regclass, timestamp '2025-03-15 00:00:00', NULL, false);
+    v_after_1 := (a_register_balance_period('rrw_stock'::regclass, '"rrw_stock$balance"'::regclass, timestamp '2025-01-10 00:00:00', NULL, false)).use_tail;
+    v_after_2 := (a_register_balance_period('rrw_stock'::regclass, '"rrw_stock$balance"'::regclass, timestamp '2025-02-01 00:00:00', NULL, false)).use_tail;
+    v_after_3 := (a_register_balance_period('rrw_stock'::regclass, '"rrw_stock$balance"'::regclass, timestamp '2025-02-15 00:00:00', NULL, false)).use_tail;
+    v_after_4 := (a_register_balance_period('rrw_stock'::regclass, '"rrw_stock$balance"'::regclass, timestamp '2025-03-15 00:00:00', NULL, false)).use_tail;
     ASSERT v_after_1 = v_before_1 AND v_after_2 = v_before_2 AND v_after_3 = v_before_3 AND v_after_4 = v_before_4,
-        format('W2R-08 RLS leak: mutating closed WH-B changed user A prefer_tail from %s/%s/%s/%s to %s/%s/%s/%s',
+        format('W2R-08 RLS leak: mutating closed WH-B changed user A use_tail from %s/%s/%s/%s to %s/%s/%s/%s',
                v_before_1, v_before_2, v_before_3, v_before_4, v_after_1, v_after_2, v_after_3, v_after_4);
 
-    -- Meanwhile User B's own visible history now spans Jan..Dec 2025 (Feb 15 -> false, Dec 01 -> true).
+    -- A different visible history cannot change the calculated period.
     PERFORM set_config('r1.current_user_ref', v_user_b::text, true);
-    v_b_feb := a_register_balance_prefer_tail('rrw_stock'::regclass, '"rrw_stock$balance"'::regclass, timestamp '2025-02-15 00:00:00', NULL, false);
-    v_b_dec := a_register_balance_prefer_tail('rrw_stock'::regclass, '"rrw_stock$balance"'::regclass, timestamp '2025-12-01 00:00:00', NULL, false);
-    ASSERT v_b_feb IS FALSE AND v_b_dec IS TRUE,
+    v_b_feb := (a_register_balance_period('rrw_stock'::regclass, '"rrw_stock$balance"'::regclass, timestamp '2025-02-15 00:00:00', NULL, false)).use_tail;
+    v_b_dec := (a_register_balance_period('rrw_stock'::regclass, '"rrw_stock$balance"'::regclass, timestamp '2025-12-01 00:00:00', NULL, false)).use_tail;
+    ASSERT v_b_feb IS TRUE AND v_b_dec IS TRUE,
         format('W2R-08 user B own history evaluation mismatch: feb15=%s dec01=%s', v_b_feb, v_b_dec);
     RESET ROLE;
 
@@ -1498,7 +1525,9 @@ BEGIN
         USING ((SELECT a_current_user_ref()) IS NOT NULL);
     CALL a_call_conf_publish_balance_policies();
 
-    TRUNCATE rrw_stock;
+    -- Reset both heaps before each synthetic case. Dead totals from a larger
+    -- preceding case otherwise count against the single-key buffer budget.
+    TRUNCATE rrw_stock, "rrw_stock$balance";
     INSERT INTO rrw_stock(period$, recorder$, rn$, active$, is_debit$, warehouse$, quantity$)
     SELECT timestamp '2025-05-01 10:00:00',
            ('00000000-0000-4000-8000-' || lpad(g::text, 8, '0') || v_doc_suffix)::"rrw_document$_ref",
@@ -1514,6 +1543,7 @@ BEGIN
     v_d19998 := ('00000000-0000-4000-8000-00019998' || v_doc_suffix)::uuid;
     v_d20000 := ('00000000-0000-4000-8000-00020000' || v_doc_suffix)::uuid;
 
+    CALL a_set_register_balance_totals(v_rrw_id,NULL,NULL,false);
     -- 6b-1. Balance(timestamp '2025-05-01 10:00:00') (Excluding): 0 rows, index checks empty range (0 mov rows, 0 bal loops)!
     SELECT out_sql, out_bindings INTO STRICT v_rel_sql, v_rel_bind
       FROM a_register_balance_relational_plan(v_rrw_bal_id, timestamp '2025-05-01 10:00:00', NULL::uuid, false, '{}'::jsonb, NULL::text);
@@ -1558,6 +1588,7 @@ BEGIN
     RAISE NOTICE 'W2R-09 Balance(ts Excl) relational: mov(rows=%, loops=%, buf=%), bal(rows=%, loops=%, buf=%)',
         v_mov_rows, v_mov_loops, v_mov_buf, v_bal_rows, v_bal_loops, v_bal_buf;
     RESET ROLE;
+    CALL a_set_register_balance_totals(v_rrw_id,NULL);
 
     -- 6b-2. Including date Boundary('2025-05-01 10:00:00', NULL, true): 20,000 via 1 totals row + 0 tail rows!
     SELECT out_sql, out_bindings INTO STRICT v_rel_sql, v_rel_bind
@@ -1598,6 +1629,7 @@ BEGIN
         v_mov_rows, v_mov_loops, v_mov_buf, v_bal_rows, v_bal_loops, v_bal_buf;
     RESET ROLE;
 
+    CALL a_set_register_balance_totals(v_rrw_id,NULL,NULL,false);
     -- 6b-3. Start of batch: d_1 Excl (0 rows, 0 mov, 0 bal) & d_3 Excl (qty=2, 2 mov, 0 bal)
     SELECT out_sql, out_bindings INTO STRICT v_rel_sql, v_rel_bind
       FROM a_register_balance_relational_plan(v_rrw_bal_id, timestamp '2025-05-01 10:00:00', v_d3, false, '{}'::jsonb, NULL::text);
@@ -1634,6 +1666,7 @@ BEGIN
     RAISE NOTICE 'W2R-09 Start PointInTime(d_3 Excl) relational: mov(rows=%, loops=%, buf=%), bal_loops=%',
         v_mov_rows, v_mov_loops, v_mov_buf, v_bal_loops;
     RESET ROLE;
+    CALL a_set_register_balance_totals(v_rrw_id,NULL);
 
     -- 6b-4. End of batch: d_20000 Incl (qty=20000, 1 bal + 0 mov) & d_19998 Incl (qty=19998, 1 bal + 2 mov)
     SELECT out_sql, out_bindings INTO STRICT v_rel_sql, v_rel_bind
@@ -1683,7 +1716,7 @@ BEGIN
     --     read EXACTLY 3 index rows with 0 Rows Removed by Filter.
     -- ------------------------------------------------------------------------
     v_doc_mid := ('00000000-0000-4000-8000-00050000' || v_doc_suffix)::uuid;
-    TRUNCATE rrw_stock;
+    TRUNCATE rrw_stock, "rrw_stock$balance";
     -- 3 rows before doc_mid (sum = 30)
     INSERT INTO rrw_stock(period$, recorder$, rn$, active$, is_debit$, warehouse$, quantity$)
     SELECT timestamp '2025-05-10 12:00:00',
@@ -1750,6 +1783,7 @@ BEGIN
         v_mov_rows, v_rem_filter, v_idx_cond, v_rel_idx_rows, v_rel_rem_filter, v_rel_idx_cond;
     RESET ROLE;
 
+    CALL a_set_register_balance_totals(v_rrw_id,NULL,NULL,false);
     -- 6c-2. Forward Excluding (strict <): expected balance 30, index reads 3 rows, 0 filtered!
     SELECT out_sql, out_bindings INTO STRICT v_rel_sql, v_rel_bind
       FROM a_register_balance_relational_plan(v_rrw_bal_id, timestamp '2025-05-10 12:00:00', v_doc_mid, false, '{}'::jsonb, NULL::text);
@@ -1797,31 +1831,32 @@ BEGIN
     RAISE NOTICE 'W2R-10 4000-row single-doc Forward Excluding (<): compiled(rows=%, rem=%, cond=%) vs relational(rows=%, rem=%, cond=%)',
         v_mov_rows, v_rem_filter, v_idx_cond, v_rel_idx_rows, v_rel_rem_filter, v_rel_idx_cond;
     RESET ROLE;
+    CALL a_set_register_balance_totals(v_rrw_id,NULL);
 END $w2r_08_09_10$;
 
 -- ============================================================================
 -- 7. W2R-14, W2R-15, W2R-16:
---    - W2R-14: Empty mandatory positive list short-circuits BEFORE prefer_tail
+--    - W2R-14: Empty mandatory positive list short-circuits BEFORE use_tail
 --              with zero movement/totals scans in V6, prepared generic balance,
 --              and relational planner; NOT IN & OR parity verified.
---    - W2R-15: Bounded index-ordered probes inside a_register_balance_prefer_tail:
+--    - W2R-15: No movement probes in the period selector:
 --              0 Seq Scan on dev_p1 (2025-03-31) and O(1) bounded work across
 --              4,000 and 40,000 inactive June movements.
 --    - W2R-16: Single-timestamp skewed recorder distribution (300 / 30,000 / 3
 --              and symmetric 30,000 / 3 / 300): reads 300 rows on Excluding,
 --              3 rows + 1 totals on Including, strict Index Cond, EXCEPT ALL 0/0.
 --    - W2R-17: Multi-day skewed batch (1 extra row on adjacent day): both paths
---              still pick the 301-row short side with strict Index Cond, EXCEPT ALL 0/0.
+--              read the configured 301-row side with strict Index Cond, EXCEPT ALL 0/0.
 --    - W2R-18 / W2R-21: OR of two positive IN lists through ONE prepared generic plan
 --              (generic_plans=4, custom_plans=0): 0 rows, 0 helpers, 0/0/0/0 scans when both
 --              empty; all 4 empty/non-empty combinations verified via two-way EXCEPT ALL 0/0.
 --    - W2R-20: Short tail over large totals table (dev_p1 03:45 = 255 tail, dev_p1 03:30 = 261
 --              tail over 17,548 totals, and synthetic 80,000 fwd / 4,200 totals / 300 tail):
---              both compiled and relational pick tail with bounded prefer_tail cost and 0/0 parity.
---    - W2R-24: Saturated boundary doc jump (80,000+4,097+3,000 -> tail) and totals-cost
---              accounting (4,200+1+2,000 unique keys -> forward).
+--              both paths use the tail without probing movements to choose the period.
+--    - W2R-24: Large boundary document with current totals (80,000+4,097+3,000)
+--              and unique keys without current totals (4,200+1+2,000).
 --    - W2R-26: Disjoint UUIDv7 recorder groups with large gap (1 early + 4,800 late at one
---              timestamp): numeric budget comparison avoids 22003 bigint overflow on both
+--              timestamp): compare UUIDs directly without bigint arithmetic for both
 --              Boundary(Incl/Excl) and DocumentPosition (4,501 / 4,500), EXCEPT ALL 0/0.
 -- ============================================================================
 DO $w2r_14_15_16$
@@ -1851,7 +1886,7 @@ DECLARE
     v_rrw_oid oid := 'rrw_stock'::regclass;
     v_rrw_bal_oid oid := '"rrw_stock$balance"'::regclass;
     v_elig_oid oid := 'a_register_balance_totals_eligible(oid,oid)'::regprocedure;
-    v_pref_oid oid := 'a_register_balance_prefer_tail(oid,oid,timestamp without time zone,uuid,boolean)'::regprocedure;
+    v_pref_oid oid := 'a_register_balance_period(oid,oid,timestamp without time zone,uuid,boolean)'::regprocedure;
     v_e0 bigint; v_p0 bigint; v_e1 bigint; v_p1 bigint;
     v_ms0 bigint; v_mt0 bigint; v_mi0 bigint; v_mf0 bigint;
     v_bs0 bigint; v_bt0 bigint; v_bi0 bigint; v_bf0 bigint;
@@ -1916,7 +1951,7 @@ BEGIN
     SET LOCAL track_functions = 'all';
 
     -- ------------------------------------------------------------------------
-    -- 7a. W2R-14: Empty positive list -> 0 rows, 0 prefer_tail, 0 table scans!
+    -- 7a. W2R-14: Empty positive list -> 0 rows, 0 use_tail, 0 table scans!
     -- ------------------------------------------------------------------------
     -- 7a-1. Published V6 for Q1 with warehouses = '{}'
     v_empty_bind := jsonb_build_object(
@@ -2080,7 +2115,7 @@ BEGIN
     ) INTO v_cnt, v_diff;
     ASSERT v_cnt > 0 AND v_diff = 0, format('W2R-14 OR with empty IN branch failed: cnt=%s diff=%s', v_cnt, v_diff);
     RESET ROLE;
-    RAISE NOTICE 'W2R-14 empty-list short-circuit checks: ALL PASS (V6/generic/relational = 0 scans & 0 prefer_tail; NOT IN & OR = 0/0 parity, OR rows=%)', v_cnt;
+    RAISE NOTICE 'W2R-14 empty-list short-circuit checks: ALL PASS (V6/generic/relational = 0 scans & 0 use_tail; NOT IN & OR = 0/0 parity, OR rows=%)', v_cnt;
 
     -- 7a-5. W2R-18 / W2R-21: OR of two positive IN lists executed across all 4 combinations
     --       through ONE prepared generic statement (verified via pg_prepared_statements: 4 / 0).
@@ -2181,8 +2216,8 @@ BEGIN
         v_gen_plans, v_cust_plans, v_cnt0, v_cnt1, v_cnt2, v_cnt;
 
     -- ------------------------------------------------------------------------
-    -- 7b. W2R-15: Bounded index probes (0 Seq Scan on dev_p1 2025-03-31,
-    --     and O(1) work across 4,000 vs 40,000 inactive June movements).
+    -- 7b. W2R-15: Period selection must not probe movements, even with
+    --     4,000 or 40,000 inactive June rows.
     -- ------------------------------------------------------------------------
     SET LOCAL ROLE r1_runtime;
     SELECT coalesce((SELECT seq_scan FROM pg_stat_xact_user_tables WHERE relid = v_stock_oid), 0),
@@ -2190,26 +2225,27 @@ BEGIN
            coalesce((SELECT idx_scan FROM pg_stat_xact_user_tables WHERE relid = v_stock_oid), 0),
            coalesce((SELECT idx_tup_fetch FROM pg_stat_xact_user_tables WHERE relid = v_stock_oid), 0)
       INTO v_ms0, v_mt0, v_mi0, v_mf0;
-    v_pref := a_register_balance_prefer_tail(v_stock_oid, v_stock_bal_oid, timestamp '2025-03-31 23:59:59', NULL, false);
+    v_pref := (a_register_balance_period(v_stock_oid, v_stock_bal_oid, timestamp '2025-03-31 23:59:59', NULL, false)).use_tail;
     SELECT coalesce((SELECT seq_scan FROM pg_stat_xact_user_tables WHERE relid = v_stock_oid), 0),
            coalesce((SELECT seq_tup_read FROM pg_stat_xact_user_tables WHERE relid = v_stock_oid), 0),
            coalesce((SELECT idx_scan FROM pg_stat_xact_user_tables WHERE relid = v_stock_oid), 0),
            coalesce((SELECT idx_tup_fetch FROM pg_stat_xact_user_tables WHERE relid = v_stock_oid), 0)
       INTO v_ms1, v_mt1, v_mi1, v_mf1;
-    ASSERT v_pref IS FALSE AND (v_ms1 - v_ms0) = 0 AND (v_mt1 - v_mt0) = 0 AND (v_mf1 - v_mf0) <= 600,
-        format('W2R-15 dev_p1 2025-03-31 prefer_tail regressed: pref=%s seq=%s/%s idx=%s/%s',
+    ASSERT v_pref IS TRUE AND (v_ms1 - v_ms0) = 0 AND (v_mt1 - v_mt0) = 0 AND (v_mf1 - v_mf0) = 0,
+        format('W2R-15 dev_p1 2025-03-31 use_tail regressed: pref=%s seq=%s/%s idx=%s/%s',
                v_pref, v_ms1 - v_ms0, v_mt1 - v_mt0, v_mi1 - v_mi0, v_mf1 - v_mf0);
-    RAISE NOTICE 'W2R-15 dev_p1 2025-03-31 prefer_tail: result=%, seq_scan=%/% rows, idx_scan=%/% fetches',
+    RAISE NOTICE 'W2R-15 dev_p1 2025-03-31 use_tail: result=%, seq_scan=%/% rows, idx_scan=%/% fetches',
         v_pref, v_ms1 - v_ms0, v_mt1 - v_mt0, v_mi1 - v_mi0, v_mf1 - v_mf0;
     RESET ROLE;
 
+    CALL a_set_register_balance_totals(v_rrw_id,NULL,NULL,false);
     -- Synthetic fixture on rrw_stock: 1 active Jan row + N inactive June rows (N = 4,000 and 40,000)
     DECLARE
         v_pref_buf_4k numeric := 0;
         v_cmp_buf_4k numeric := 0;
     BEGIN
     FOREACH v_size IN ARRAY ARRAY[4000, 40000] LOOP
-        TRUNCATE rrw_stock;
+        TRUNCATE rrw_stock, "rrw_stock$balance";
         INSERT INTO rrw_stock(period$, recorder$, rn$, active$, is_debit$, warehouse$, quantity$) VALUES
             ('2025-01-15 10:00:00', ('00000000-0000-4000-8000-00000001' || v_doc_suffix)::"rrw_document$_ref", 1, true, true, 'W15', 1);
         INSERT INTO rrw_stock(period$, recorder$, rn$, active$, is_debit$, warehouse$, quantity$)
@@ -2227,20 +2263,20 @@ BEGIN
 
         SET LOCAL ROLE r1_runtime;
         -- Warm relcache after ANALYZE so buffer measurements reflect steady-state execution.
-        v_pref := a_register_balance_prefer_tail(v_rrw_oid, v_rrw_bal_oid, timestamp '2025-02-01 00:00:00', NULL, false);
-        ASSERT v_pref IS FALSE, format('W2R-15 N=%s expected prefer_tail=false, got %s', v_size, v_pref);
+        v_pref := (a_register_balance_period(v_rrw_oid, v_rrw_bal_oid, timestamp '2025-02-01 00:00:00', NULL, false)).use_tail;
+        ASSERT v_pref IS FALSE, format('W2R-15 N=%s expected use_tail=false, got %s', v_size, v_pref);
 
         SELECT coalesce((SELECT seq_scan FROM pg_stat_xact_user_tables WHERE relid = v_rrw_oid), 0),
                coalesce((SELECT idx_tup_fetch FROM pg_stat_xact_user_tables WHERE relid = v_rrw_oid), 0)
           INTO v_ms0, v_mf0;
-        EXECUTE 'EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT a_register_balance_prefer_tail($1, $2, timestamp ''2025-02-01 00:00:00'', NULL, false)'
+        EXECUTE 'EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT a_register_balance_period($1, $2, timestamp ''2025-02-01 00:00:00'', NULL, false)'
           INTO v_plan USING v_rrw_oid, v_rrw_bal_oid;
         v_pref_buf := coalesce((v_plan #>> '{0,Plan,Shared Hit Blocks}')::numeric, 0) + coalesce((v_plan #>> '{0,Plan,Shared Read Blocks}')::numeric, 0);
         SELECT coalesce((SELECT seq_scan FROM pg_stat_xact_user_tables WHERE relid = v_rrw_oid), 0),
                coalesce((SELECT idx_tup_fetch FROM pg_stat_xact_user_tables WHERE relid = v_rrw_oid), 0)
           INTO v_ms1, v_mf1;
-        ASSERT (v_ms1 - v_ms0) = 0 AND (v_mf1 - v_mf0) <= 4 AND v_pref_buf <= 200,
-            format('W2R-15 N=%s prefer_tail scanned too much: seq=%s fetch=%s buf=%s',
+        ASSERT (v_ms1 - v_ms0) = 0 AND (v_mf1 - v_mf0) = 0 AND v_pref_buf <= 200,
+            format('W2R-15 N=%s use_tail scanned too much: seq=%s fetch=%s buf=%s',
                    v_size, v_ms1 - v_ms0, v_mf1 - v_mf0, v_pref_buf);
 
         -- Warm compiled balance once after ANALYZE so catalog/relcache buffers are steady-state.
@@ -2260,7 +2296,8 @@ BEGIN
           FROM jsonb_path_query(v_plan, 'strict $.** ? (@."Relation Name" == "rrw_stock$balance" && @."Actual Loops" > 0)') nodes(n);
         SELECT coalesce(sum((n->>'Actual Rows')::numeric), -1) INTO v_rel_mov_rows
           FROM jsonb_path_query(v_plan, 'strict $.** ? (@."Index Name" == "ri_09ec_period_rec" && @."Actual Loops" > 0)') nodes(n);
-        ASSERT v_bal_loops = 0 AND v_rel_mov_rows = 1 AND v_rel_buf <= 15,
+        -- The selector now runs in the reading statement. Preserve the 15-buffer data budget.
+        ASSERT v_bal_loops = 0 AND v_rel_mov_rows = 1 AND v_rel_buf - pg_temp.balance_selector_buffers(v_plan) <= 15,
             format('W2R-15 N=%s relational Balance regressed (bal_loops=%s mov_rows=%s buf=%s)', v_size, v_bal_loops, v_rel_mov_rows, v_rel_buf);
 
         IF v_size = 4000 THEN
@@ -2289,12 +2326,13 @@ BEGIN
             v_rel_exec, v_disc_rrw_ts
         ) INTO v_diff;
         ASSERT v_diff = 0, format('W2R-15 N=%s EXCEPT ALL mismatch: %s', v_size, v_diff);
-        RAISE NOTICE 'W2R-15 inactive=%: prefer_tail(buf=%, fetches=%), compiled(mov_rows=%, buf=%), relational(mov_rows=%, buf=%), EXCEPT ALL=0/0',
+        RAISE NOTICE 'W2R-15 inactive=%: use_tail(buf=%, fetches=%), compiled(mov_rows=%, buf=%), relational(mov_rows=%, buf=%), EXCEPT ALL=0/0',
             v_size, v_pref_buf, (v_mf1 - v_mf0), v_mov_rows, v_cmp_buf, v_rel_mov_rows, v_rel_buf;
         RESET ROLE;
     END LOOP;
     END;
 
+    CALL a_set_register_balance_totals(v_rrw_id,NULL);
     -- ------------------------------------------------------------------------
     -- 7c. W2R-16: Skewed single-timestamp recorder distribution
     --     (1) Short prefix: doc1=300, doc2=30,000 (UUID near doc3), doc3=3
@@ -2303,7 +2341,7 @@ BEGIN
     v_d1 := ('00000000-0000-4000-8000-00000001' || v_doc_suffix)::uuid;
     v_d2 := ('ffffffff-ffff-4fff-bfff-fffffffe' || v_doc_suffix)::uuid;
     v_d3 := ('ffffffff-ffff-4fff-bfff-ffffffff' || v_doc_suffix)::uuid;
-    TRUNCATE rrw_stock;
+    TRUNCATE rrw_stock, "rrw_stock$balance";
     INSERT INTO rrw_stock(period$, recorder$, rn$, active$, is_debit$, warehouse$, quantity$)
     SELECT timestamp '2025-05-01 10:00:00', v_d1::"rrw_document$_ref", g, true, true, 'SKEW-P', 1 FROM generate_series(1, 300) g
     UNION ALL
@@ -2315,6 +2353,7 @@ BEGIN
     ANALYZE "rrw_stock$balance";
     ASSERT (SELECT quantity$ FROM "rrw_stock$balance" WHERE warehouse$ = 'SKEW-P') = 30303;
 
+    CALL a_set_register_balance_totals(v_rrw_id,NULL,NULL,false);
     -- 7c-1. Boundary(doc2, Excluding): MUST choose forward (~300 rows, strict <, 0 filtered, bal_loops=0)!
     SELECT out_sql, out_bindings INTO STRICT v_rel_sql, v_rel_bind
       FROM a_register_balance_relational_plan(v_rrw_bal_id, timestamp '2025-05-01 10:00:00', v_d2, false, '{}'::jsonb, NULL::text);
@@ -2368,6 +2407,7 @@ BEGIN
     RAISE NOTICE 'W2R-16 short-prefix (300/30000/3) Excl: compiled(rows=%, rem=%, buf=%), relational(rows=%, rem=%, buf=%), EXCEPT ALL=0/0',
         v_mov_rows, v_rem_filter, v_cmp_buf, v_rel_mov_rows, v_rel_rem_filter, v_rel_buf;
     RESET ROLE;
+    CALL a_set_register_balance_totals(v_rrw_id,NULL);
 
     -- 7c-2. Same doc2 with Including: MUST choose tail (1 totals row + 3 tail rows, strict >, 0 filtered)!
     SELECT out_sql, out_bindings INTO STRICT v_rel_sql, v_rel_bind
@@ -2424,7 +2464,7 @@ BEGIN
     v_d1 := ('00000000-0000-4000-8000-00000001' || v_doc_suffix)::uuid;
     v_d2 := ('00000000-0000-4000-8000-00000002' || v_doc_suffix)::uuid;
     v_d3 := ('ffffffff-ffff-4fff-bfff-ffffffff' || v_doc_suffix)::uuid;
-    TRUNCATE rrw_stock;
+    TRUNCATE rrw_stock, "rrw_stock$balance";
     INSERT INTO rrw_stock(period$, recorder$, rn$, active$, is_debit$, warehouse$, quantity$)
     SELECT timestamp '2025-05-01 10:00:00', v_d1::"rrw_document$_ref", g, true, true, 'SKEW-T', 1 FROM generate_series(1, 30000) g
     UNION ALL
@@ -2496,7 +2536,7 @@ BEGIN
     v_d1 := ('00000000-0000-4000-8000-00000001' || v_doc_suffix)::uuid;
     v_d2 := ('ffffffff-ffff-4fff-bfff-fffffffe' || v_doc_suffix)::uuid;
     v_d3 := ('ffffffff-ffff-4fff-bfff-ffffffff' || v_doc_suffix)::uuid;
-    TRUNCATE rrw_stock;
+    TRUNCATE rrw_stock, "rrw_stock$balance";
     INSERT INTO rrw_stock(period$, recorder$, rn$, active$, is_debit$, warehouse$, quantity$)
     SELECT timestamp '2025-04-30 10:00:00', v_d_adj::"rrw_document$_ref", 1, true, true, 'SKEW-MD-P', 1
     UNION ALL
@@ -2509,6 +2549,7 @@ BEGIN
     ANALYZE rrw_stock;
     ANALYZE "rrw_stock$balance";
     ASSERT (SELECT quantity$ FROM "rrw_stock$balance" WHERE warehouse$ = 'SKEW-MD-P') = 30304;
+    CALL a_set_register_balance_totals(v_rrw_id,NULL,NULL,false);
 
     SELECT out_sql, out_bindings INTO STRICT v_rel_sql, v_rel_bind
       FROM a_register_balance_relational_plan(v_rrw_bal_id, timestamp '2025-05-01 10:00:00', v_d2, false, '{}'::jsonb, NULL::text);
@@ -2539,7 +2580,7 @@ BEGIN
       FROM jsonb_path_query(v_plan, 'strict $.** ? (@."Index Name" == "ri_09ec_period_rec" && @."Actual Loops" > 0)') nodes(n);
     SELECT coalesce(sum((n->>'Rows Removed by Filter')::numeric), 0) INTO v_rel_rem_filter
       FROM jsonb_path_query(v_plan, 'strict $.** ? (@."Relation Name" == "rrw_stock" && @."Actual Loops" > 0)') nodes(n);
-    ASSERT v_qty_rel = 301 AND v_bal_loops = 0 AND v_rel_mov_rows = 301 AND v_rel_rem_filter = 0 AND v_rel_idx_cond LIKE '%< ROW(%' AND v_rel_buf <= 30,
+    ASSERT v_qty_rel = 301 AND v_bal_loops = 0 AND v_rel_mov_rows = 301 AND v_rel_rem_filter = 0 AND v_rel_idx_cond LIKE '%< ROW(%' AND v_rel_buf - pg_temp.balance_selector_buffers(v_plan) <= 30,
         format('W2R-17 multi-day relational Excl failed (qty=%s bal_loops=%s rows=%s rem=%s buf=%s cond=%s)',
                v_qty_rel, v_bal_loops, v_rel_mov_rows, v_rel_rem_filter, v_rel_buf, v_rel_idx_cond);
 
@@ -2567,12 +2608,13 @@ BEGIN
     RAISE NOTICE 'W2R-17 multi-day prev-row (1+300/30000/3) Excl: qty=%, compiled(rows=%, rem=%, buf=%), relational(rows=%, rem=%, buf=%), EXCEPT ALL=0/0',
         v_qty_cmp, v_mov_rows, v_rem_filter, v_cmp_buf, v_rel_mov_rows, v_rel_rem_filter, v_rel_buf;
     RESET ROLE;
+    CALL a_set_register_balance_totals(v_rrw_id,NULL);
 
     -- 7d-2. 30,000 / 3 / 300 + 1 row a day after (2025-05-02), Boundary(2025-05-01, doc2, Including)
     v_d1 := ('00000000-0000-4000-8000-00000001' || v_doc_suffix)::uuid;
     v_d2 := ('00000000-0000-4000-8000-00000002' || v_doc_suffix)::uuid;
     v_d3 := ('ffffffff-ffff-4fff-bfff-ffffffff' || v_doc_suffix)::uuid;
-    TRUNCATE rrw_stock;
+    TRUNCATE rrw_stock, "rrw_stock$balance";
     INSERT INTO rrw_stock(period$, recorder$, rn$, active$, is_debit$, warehouse$, quantity$)
     SELECT timestamp '2025-05-01 10:00:00', v_d1::"rrw_document$_ref", g, true, true, 'SKEW-MD-T', 1 FROM generate_series(1, 30000) g
     UNION ALL
@@ -2614,7 +2656,7 @@ BEGIN
       FROM jsonb_path_query(v_plan, 'strict $.** ? (@."Index Name" == "ri_09ec_period_rec" && @."Actual Loops" > 0)') nodes(n);
     SELECT coalesce(sum((n->>'Rows Removed by Filter')::numeric), 0) INTO v_rel_rem_filter
       FROM jsonb_path_query(v_plan, 'strict $.** ? (@."Relation Name" == "rrw_stock" && @."Actual Loops" > 0)') nodes(n);
-    ASSERT v_qty_rel = 30003 AND v_bal_loops = 1 AND v_bal_rows = 1 AND v_rel_mov_rows = 301 AND v_rel_rem_filter = 0 AND v_rel_idx_cond LIKE '%> ROW(%' AND v_rel_buf <= 30,
+    ASSERT v_qty_rel = 30003 AND v_bal_loops = 1 AND v_bal_rows = 1 AND v_rel_mov_rows = 301 AND v_rel_rem_filter = 0 AND v_rel_idx_cond LIKE '%> ROW(%' AND v_rel_buf - pg_temp.balance_selector_buffers(v_plan) <= 30,
         format('W2R-17 multi-day relational Incl failed (qty=%s bal=%s/%s rows=%s rem=%s buf=%s cond=%s)',
                v_qty_rel, v_bal_rows, v_bal_loops, v_rel_mov_rows, v_rel_rem_filter, v_rel_buf, v_rel_idx_cond);
 
@@ -2648,7 +2690,7 @@ BEGIN
     v_d1 := ('00000000-0000-4000-8000-00000001' || v_doc_suffix)::uuid;
     v_d2 := ('00000000-0000-4000-8000-00000002' || v_doc_suffix)::uuid;
     v_d3 := ('00000000-0000-4000-8000-00000003' || v_doc_suffix)::uuid;
-    TRUNCATE rrw_stock;
+    TRUNCATE rrw_stock, "rrw_stock$balance";
     INSERT INTO rrw_stock(period$, recorder$, rn$, active$, is_debit$, warehouse$, quantity$)
     SELECT timestamp '2025-04-30 10:00:00', v_d1::"rrw_document$_ref", g, true, true,
            'W20-' || lpad((((g - 1) % 4200) + 1)::text, 4, '0'), 1
@@ -2669,9 +2711,9 @@ BEGIN
       FROM a_register_balance_relational_plan(v_rrw_bal_id, timestamp '2025-05-01 10:00:00', v_d2, true, '{}'::jsonb, NULL::text);
     v_rel_exec := replace(v_rel_sql, '$2', quote_literal(v_rel_bind::text) || '::jsonb');
     SET LOCAL ROLE r1_runtime;
-    v_pref := a_register_balance_prefer_tail(v_rrw_oid, v_rrw_bal_oid, timestamp '2025-05-01 10:00:00', v_d2, true);
-    ASSERT v_pref IS TRUE, format('W2R-20 synthetic 4200-totals expected prefer_tail=true, got %s', v_pref);
-    EXECUTE 'EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT a_register_balance_prefer_tail($1, $2, timestamp ''2025-05-01 10:00:00'', $3, true)'
+    v_pref := (a_register_balance_period(v_rrw_oid, v_rrw_bal_oid, timestamp '2025-05-01 10:00:00', v_d2, true)).use_tail;
+    ASSERT v_pref IS TRUE, format('W2R-20 synthetic 4200-totals expected use_tail=true, got %s', v_pref);
+    EXECUTE 'EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT a_register_balance_period($1, $2, timestamp ''2025-05-01 10:00:00'', $3, true)'
       INTO v_plan USING v_rrw_oid, v_rrw_bal_oid, v_d2;
     v_pref_ms := (v_plan #>> '{0,Execution Time}')::numeric;
     v_pref_buf := coalesce((v_plan #>> '{0,Plan,Shared Hit Blocks}')::numeric, 0) + coalesce((v_plan #>> '{0,Plan,Shared Read Blocks}')::numeric, 0);
@@ -2702,7 +2744,7 @@ BEGIN
       FROM jsonb_path_query(v_plan, 'strict $.** ? (@."Index Name" == "ri_09ec_period_rec" && @."Actual Loops" > 0)') nodes(n);
     SELECT coalesce(sum((n->>'Rows Removed by Filter')::numeric), 0) INTO v_rel_rem_filter
       FROM jsonb_path_query(v_plan, 'strict $.** ? (@."Relation Name" == "rrw_stock" && @."Actual Loops" > 0)') nodes(n);
-    ASSERT v_cnt = 4200 AND v_bal_loops = 1 AND v_rel_bal_rows = 4200 AND v_rel_mov_rows = 300 AND v_rel_rem_filter = 0 AND v_rel_idx_cond LIKE '%> ROW(%' AND v_rel_buf <= 120,
+    ASSERT v_cnt = 4200 AND v_bal_loops = 1 AND v_rel_bal_rows = 4200 AND v_rel_mov_rows = 300 AND v_rel_rem_filter = 0 AND v_rel_idx_cond LIKE '%> ROW(%' AND v_rel_buf - pg_temp.balance_selector_buffers(v_plan) <= 120,
         format('W2R-20 synthetic relational failed (cnt=%s bal=%s/%s mov=%s rem=%s buf=%s cond=%s)',
                v_cnt, v_rel_bal_rows, v_bal_loops, v_rel_mov_rows, v_rel_rem_filter, v_rel_buf, v_rel_idx_cond);
 
@@ -2724,7 +2766,7 @@ BEGIN
         v_rel_exec, v_d2, v_disc_rrw_bnd, v_d2
     ) INTO v_diff;
     ASSERT v_diff = 0, format('W2R-20 synthetic 4200-totals EXCEPT ALL mismatch: %s', v_diff);
-    RAISE NOTICE 'W2R-20 synthetic 4200-totals (80000+1+300) Incl: prefer_tail(% ms, % buf), compiled(bal=%, mov=%, % ms, % buf), relational(bal=%, mov=%, % ms, % buf), EXCEPT ALL=0/0',
+    RAISE NOTICE 'W2R-20 synthetic 4200-totals (80000+1+300) Incl: use_tail(% ms, % buf), compiled(bal=%, mov=%, % ms, % buf), relational(bal=%, mov=%, % ms, % buf), EXCEPT ALL=0/0',
         v_pref_ms, v_pref_buf, v_bal_rows, v_mov_rows, v_cmp_ms, v_cmp_buf,
         v_rel_bal_rows, v_rel_mov_rows, v_rel_ms, v_rel_buf;
     RESET ROLE;
@@ -2733,10 +2775,10 @@ BEGIN
     -- 7f. W2R-24:
     --     (1) Saturated single boundary doc (4,097 rows) over 80,000 prior movements
     --         and 3,000 tail movements (4,200 totals keys), Boundary(doc2, Incl)
-    --         -> MUST jump past boundary doc and pick tail (3,000 mov + 4,200 totals)!
+    --         -> skip the boundary doc and subtract the 3,000 later movements.
     --     (2) All-unique keys (4,200 early + 1 boundary doc + 2,000 later = 6,201 totals),
-    --         Boundary(doc2, Incl) -> MUST account for totals scan cost and pick forward
-    --         (4,201 movements, 0 totals)!
+    --         Boundary(doc2, Incl) without current totals -> read the indexed prefix
+    --         (4,201 movements, 0 totals).
     -- ------------------------------------------------------------------------
     -- 7f-1. W2R-24a: 80,000 prior + 4,097 boundary doc + 3,000 tail (4,200 totals keys)
     TRUNCATE rrw_stock, "rrw_stock$balance";
@@ -2761,9 +2803,9 @@ BEGIN
       FROM a_register_balance_relational_plan(v_rrw_bal_id, timestamp '2025-05-01 10:00:00', v_d2, true, '{}'::jsonb, NULL::text);
     v_rel_exec := replace(v_rel_sql, '$2', quote_literal(v_rel_bind::text) || '::jsonb');
     SET LOCAL ROLE r1_runtime;
-    v_pref := a_register_balance_prefer_tail(v_rrw_oid, v_rrw_bal_oid, timestamp '2025-05-01 10:00:00', v_d2, true);
-    ASSERT v_pref IS TRUE, format('W2R-24a saturated boundary doc expected prefer_tail=true, got %s', v_pref);
-    EXECUTE 'EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT a_register_balance_prefer_tail($1, $2, timestamp ''2025-05-01 10:00:00'', $3, true)'
+    v_pref := (a_register_balance_period(v_rrw_oid, v_rrw_bal_oid, timestamp '2025-05-01 10:00:00', v_d2, true)).use_tail;
+    ASSERT v_pref IS TRUE, format('W2R-24a saturated boundary doc expected use_tail=true, got %s', v_pref);
+    EXECUTE 'EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT a_register_balance_period($1, $2, timestamp ''2025-05-01 10:00:00'', $3, true)'
       INTO v_plan USING v_rrw_oid, v_rrw_bal_oid, v_d2;
     v_pref_ms := (v_plan #>> '{0,Execution Time}')::numeric;
     v_pref_buf := coalesce((v_plan #>> '{0,Plan,Shared Hit Blocks}')::numeric, 0) + coalesce((v_plan #>> '{0,Plan,Shared Read Blocks}')::numeric, 0);
@@ -2794,7 +2836,7 @@ BEGIN
       FROM jsonb_path_query(v_plan, 'strict $.** ? (@."Index Name" == "ri_09ec_period_rec" && @."Actual Loops" > 0)') nodes(n);
     SELECT coalesce(sum((n->>'Rows Removed by Filter')::numeric), 0) INTO v_rel_rem_filter
       FROM jsonb_path_query(v_plan, 'strict $.** ? (@."Relation Name" == "rrw_stock" && @."Actual Loops" > 0)') nodes(n);
-    ASSERT v_cnt = 4200 AND v_bal_loops = 1 AND v_rel_bal_rows = 4200 AND v_rel_mov_rows = 3000 AND v_rel_rem_filter = 0 AND v_rel_idx_cond LIKE '%> ROW(%' AND v_rel_buf <= 250,
+    ASSERT v_cnt = 4200 AND v_bal_loops = 1 AND v_rel_bal_rows = 4200 AND v_rel_mov_rows = 3000 AND v_rel_rem_filter = 0 AND v_rel_idx_cond LIKE '%> ROW(%' AND v_rel_buf - pg_temp.balance_selector_buffers(v_plan) <= 250,
         format('W2R-24a relational failed (cnt=%s bal=%s/%s mov=%s rem=%s buf=%s cond=%s)',
                v_cnt, v_rel_bal_rows, v_bal_loops, v_rel_mov_rows, v_rel_rem_filter, v_rel_buf, v_rel_idx_cond);
 
@@ -2816,12 +2858,12 @@ BEGIN
         v_rel_exec, v_d2, v_disc_rrw_bnd, v_d2
     ) INTO v_diff;
     ASSERT v_diff = 0, format('W2R-24a EXCEPT ALL mismatch: %s', v_diff);
-    RAISE NOTICE 'W2R-24a saturated boundary doc (80000+4097+3000, 4200 tot) Incl: prefer_tail(% ms, % buf), compiled(bal=%, mov=%, % ms, % buf), relational(bal=%, mov=%, % ms, % buf), EXCEPT ALL=0/0',
+    RAISE NOTICE 'W2R-24a saturated boundary doc (80000+4097+3000, 4200 tot) Incl: use_tail(% ms, % buf), compiled(bal=%, mov=%, % ms, % buf), relational(bal=%, mov=%, % ms, % buf), EXCEPT ALL=0/0',
         v_pref_ms, v_pref_buf, v_bal_rows, v_mov_rows, v_cmp_ms, v_cmp_buf,
         v_rel_bal_rows, v_rel_mov_rows, v_rel_ms, v_rel_buf;
     RESET ROLE;
 
-    -- 7f-2. W2R-24b: 6,201 all-unique keys (4,200 early + 1 boundary doc + 2,000 later) -> MUST pick forward (4,201 mov, 0 totals)!
+    -- 7f-2. W2R-24b: 6,201 all-unique keys, explicitly request the indexed forward path without present totals.
     TRUNCATE rrw_stock, "rrw_stock$balance";
     INSERT INTO rrw_stock(period$, recorder$, rn$, active$, is_debit$, warehouse$, quantity$)
     SELECT timestamp '2025-04-30 10:00:00', v_d1::"rrw_document$_ref", g, true, true,
@@ -2837,14 +2879,15 @@ BEGIN
     ANALYZE rrw_stock;
     ANALYZE "rrw_stock$balance";
     ASSERT (SELECT count(*) FROM "rrw_stock$balance") = 6201;
+    CALL a_set_register_balance_totals(v_rrw_id,NULL,NULL,false);
 
     SELECT out_sql, out_bindings INTO STRICT v_rel_sql, v_rel_bind
       FROM a_register_balance_relational_plan(v_rrw_bal_id, timestamp '2025-05-01 10:00:00', v_d2, true, '{}'::jsonb, NULL::text);
     v_rel_exec := replace(v_rel_sql, '$2', quote_literal(v_rel_bind::text) || '::jsonb');
     SET LOCAL ROLE r1_runtime;
-    v_pref := a_register_balance_prefer_tail(v_rrw_oid, v_rrw_bal_oid, timestamp '2025-05-01 10:00:00', v_d2, true);
-    ASSERT v_pref IS FALSE, format('W2R-24b unique-key 6201 totals expected prefer_tail=false, got %s', v_pref);
-    EXECUTE 'EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT a_register_balance_prefer_tail($1, $2, timestamp ''2025-05-01 10:00:00'', $3, true)'
+    v_pref := (a_register_balance_period(v_rrw_oid, v_rrw_bal_oid, timestamp '2025-05-01 10:00:00', v_d2, true)).use_tail;
+    ASSERT v_pref IS FALSE, format('W2R-24b unique-key 6201 totals expected use_tail=false, got %s', v_pref);
+    EXECUTE 'EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT a_register_balance_period($1, $2, timestamp ''2025-05-01 10:00:00'', $3, true)'
       INTO v_plan USING v_rrw_oid, v_rrw_bal_oid, v_d2;
     v_pref_ms := (v_plan #>> '{0,Execution Time}')::numeric;
     v_pref_buf := coalesce((v_plan #>> '{0,Plan,Shared Hit Blocks}')::numeric, 0) + coalesce((v_plan #>> '{0,Plan,Shared Read Blocks}')::numeric, 0);
@@ -2875,7 +2918,7 @@ BEGIN
       FROM jsonb_path_query(v_plan, 'strict $.** ? (@."Index Name" == "ri_09ec_period_rec" && @."Actual Loops" > 0)') nodes(n);
     SELECT coalesce(sum((n->>'Rows Removed by Filter')::numeric), 0) INTO v_rel_rem_filter
       FROM jsonb_path_query(v_plan, 'strict $.** ? (@."Relation Name" == "rrw_stock" && @."Actual Loops" > 0)') nodes(n);
-    ASSERT v_cnt = 4201 AND v_bal_loops = 0 AND v_rel_mov_rows = 4201 AND v_rel_rem_filter = 0 AND v_rel_idx_cond LIKE '%<= ROW(%' AND v_rel_buf <= 150,
+    ASSERT v_cnt = 4201 AND v_bal_loops = 0 AND v_rel_mov_rows = 4201 AND v_rel_rem_filter = 0 AND v_rel_idx_cond LIKE '%<= ROW(%' AND v_rel_buf - pg_temp.balance_selector_buffers(v_plan) <= 150,
         format('W2R-24b relational failed (cnt=%s bal_loops=%s mov=%s rem=%s buf=%s cond=%s)',
                v_cnt, v_bal_loops, v_rel_mov_rows, v_rel_rem_filter, v_rel_buf, v_rel_idx_cond);
 
@@ -2897,10 +2940,11 @@ BEGIN
         v_rel_exec, v_d2, v_disc_rrw_bnd, v_d2
     ) INTO v_diff;
     ASSERT v_diff = 0, format('W2R-24b EXCEPT ALL mismatch: %s', v_diff);
-    RAISE NOTICE 'W2R-24b unique-key (4200+1+2000, 6201 tot) Incl: prefer_tail(% ms, % buf), compiled(bal_loops=0, mov=%, % ms, % buf), relational(bal_loops=0, mov=%, % ms, % buf), EXCEPT ALL=0/0',
+    RAISE NOTICE 'W2R-24b unique-key (4200+1+2000, 6201 tot) Incl: use_tail(% ms, % buf), compiled(bal_loops=0, mov=%, % ms, % buf), relational(bal_loops=0, mov=%, % ms, % buf), EXCEPT ALL=0/0',
         v_pref_ms, v_pref_buf, v_mov_rows, v_cmp_ms, v_cmp_buf,
         v_rel_mov_rows, v_rel_ms, v_rel_buf;
     RESET ROLE;
+    CALL a_set_register_balance_totals(v_rrw_id,NULL);
 
     -- ------------------------------------------------------------------------
     -- 7g. W2R-26: Disjoint UUIDv7 recorder prefixes at one timestamp (gap > bigint)
@@ -2910,7 +2954,7 @@ BEGIN
     --       - Boundary(Incl): qty=4,501 (tail: 300 mov + 1 total)
     --       - Boundary(Excl): qty=4,500 (tail: 301 mov + 1 total)
     --       - DocumentPosition: qty=4,500 (tail: 301 mov + 1 total)
-    --     Must NEVER raise 22003 bigint out of range in prefer_tail, compiled Balance,
+    --     Must NEVER raise 22003 bigint out of range in use_tail, compiled Balance,
     --     or a_register_balance_relational_plan, with two-way EXCEPT ALL = 0/0.
     -- ------------------------------------------------------------------------
     v_d1 := ('01900000-0000-7000-8000-00000001' || v_doc_suffix)::uuid;
@@ -2933,9 +2977,9 @@ BEGIN
       FROM a_register_balance_relational_plan(v_rrw_bal_id, timestamp '2025-05-01 12:00:00', v_d2, true, '{}'::jsonb, NULL::text);
     v_rel_exec := replace(v_rel_sql, '$2', quote_literal(v_rel_bind::text) || '::jsonb');
     SET LOCAL ROLE r1_runtime;
-    v_pref := a_register_balance_prefer_tail(v_rrw_oid, v_rrw_bal_oid, timestamp '2025-05-01 12:00:00', v_d2, true);
-    ASSERT v_pref IS TRUE, format('W2R-26 Incl expected prefer_tail=true, got %s', v_pref);
-    EXECUTE 'EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT a_register_balance_prefer_tail($1, $2, timestamp ''2025-05-01 12:00:00'', $3, true)'
+    v_pref := (a_register_balance_period(v_rrw_oid, v_rrw_bal_oid, timestamp '2025-05-01 12:00:00', v_d2, true)).use_tail;
+    ASSERT v_pref IS TRUE, format('W2R-26 Incl expected use_tail=true, got %s', v_pref);
+    EXECUTE 'EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT a_register_balance_period($1, $2, timestamp ''2025-05-01 12:00:00'', $3, true)'
       INTO v_plan USING v_rrw_oid, v_rrw_bal_oid, v_d2;
     v_pref_ms := (v_plan #>> '{0,Execution Time}')::numeric;
     v_pref_buf := coalesce((v_plan #>> '{0,Plan,Shared Hit Blocks}')::numeric, 0) + coalesce((v_plan #>> '{0,Plan,Shared Read Blocks}')::numeric, 0);
@@ -2966,7 +3010,7 @@ BEGIN
       FROM jsonb_path_query(v_plan, 'strict $.** ? (@."Index Name" == "ri_09ec_period_rec" && @."Actual Loops" > 0)') nodes(n);
     SELECT coalesce(sum((n->>'Rows Removed by Filter')::numeric), 0) INTO v_rel_rem_filter
       FROM jsonb_path_query(v_plan, 'strict $.** ? (@."Relation Name" == "rrw_stock" && @."Actual Loops" > 0)') nodes(n);
-    ASSERT v_qty_rel = 4501 AND v_bal_loops = 1 AND v_rel_bal_rows = 1 AND v_rel_mov_rows = 300 AND v_rel_rem_filter = 0 AND v_rel_idx_cond LIKE '%> ROW(%' AND v_pref_buf <= 350 AND v_rel_buf <= 30,
+    ASSERT v_qty_rel = 4501 AND v_bal_loops = 1 AND v_rel_bal_rows = 1 AND v_rel_mov_rows = 300 AND v_rel_rem_filter = 0 AND v_rel_idx_cond LIKE '%> ROW(%' AND v_pref_buf <= 350 AND v_rel_buf - pg_temp.balance_selector_buffers(v_plan) <= 30,
         format('W2R-26 Incl relational failed (qty=%s bal=%s/%s mov=%s rem=%s pref_buf=%s rel_buf=%s cond=%s)',
                v_qty_rel, v_rel_bal_rows, v_bal_loops, v_rel_mov_rows, v_rel_rem_filter, v_pref_buf, v_rel_buf, v_rel_idx_cond);
 
@@ -2988,7 +3032,7 @@ BEGIN
         v_rel_exec, v_d2, v_disc_rrw_bnd, v_d2
     ) INTO v_diff;
     ASSERT v_diff = 0, format('W2R-26 Incl EXCEPT ALL mismatch: %s', v_diff);
-    RAISE NOTICE 'W2R-26 UUIDv7-gap Incl (qty=4501): prefer_tail(% ms, % buf), compiled(bal=%, mov=%, % ms, % buf), relational(bal=%, mov=%, % ms, % buf), EXCEPT ALL=0/0',
+    RAISE NOTICE 'W2R-26 UUIDv7-gap Incl (qty=4501): use_tail(% ms, % buf), compiled(bal=%, mov=%, % ms, % buf), relational(bal=%, mov=%, % ms, % buf), EXCEPT ALL=0/0',
         v_pref_ms, v_pref_buf, v_bal_rows, v_mov_rows, v_cmp_ms, v_cmp_buf,
         v_rel_bal_rows, v_rel_mov_rows, v_rel_ms, v_rel_buf;
     RESET ROLE;
@@ -2998,9 +3042,9 @@ BEGIN
       FROM a_register_balance_relational_plan(v_rrw_bal_id, timestamp '2025-05-01 12:00:00', v_d2, false, '{}'::jsonb, NULL::text);
     v_rel_exec := replace(v_rel_sql, '$2', quote_literal(v_rel_bind::text) || '::jsonb');
     SET LOCAL ROLE r1_runtime;
-    v_pref := a_register_balance_prefer_tail(v_rrw_oid, v_rrw_bal_oid, timestamp '2025-05-01 12:00:00', v_d2, false);
-    ASSERT v_pref IS TRUE, format('W2R-26 Excl expected prefer_tail=true, got %s', v_pref);
-    EXECUTE 'EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT a_register_balance_prefer_tail($1, $2, timestamp ''2025-05-01 12:00:00'', $3, false)'
+    v_pref := (a_register_balance_period(v_rrw_oid, v_rrw_bal_oid, timestamp '2025-05-01 12:00:00', v_d2, false)).use_tail;
+    ASSERT v_pref IS TRUE, format('W2R-26 Excl expected use_tail=true, got %s', v_pref);
+    EXECUTE 'EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT a_register_balance_period($1, $2, timestamp ''2025-05-01 12:00:00'', $3, false)'
       INTO v_plan USING v_rrw_oid, v_rrw_bal_oid, v_d2;
     v_pref_ms := (v_plan #>> '{0,Execution Time}')::numeric;
     v_pref_buf := coalesce((v_plan #>> '{0,Plan,Shared Hit Blocks}')::numeric, 0) + coalesce((v_plan #>> '{0,Plan,Shared Read Blocks}')::numeric, 0);
@@ -3031,7 +3075,7 @@ BEGIN
       FROM jsonb_path_query(v_plan, 'strict $.** ? (@."Index Name" == "ri_09ec_period_rec" && @."Actual Loops" > 0)') nodes(n);
     SELECT coalesce(sum((n->>'Rows Removed by Filter')::numeric), 0) INTO v_rel_rem_filter
       FROM jsonb_path_query(v_plan, 'strict $.** ? (@."Relation Name" == "rrw_stock" && @."Actual Loops" > 0)') nodes(n);
-    ASSERT v_qty_rel = 4500 AND v_bal_loops = 1 AND v_rel_bal_rows = 1 AND v_rel_mov_rows = 301 AND v_rel_rem_filter = 0 AND v_rel_idx_cond LIKE '%>= ROW(%' AND v_pref_buf <= 350 AND v_rel_buf <= 30,
+    ASSERT v_qty_rel = 4500 AND v_bal_loops = 1 AND v_rel_bal_rows = 1 AND v_rel_mov_rows = 301 AND v_rel_rem_filter = 0 AND v_rel_idx_cond LIKE '%>= ROW(%' AND v_pref_buf <= 350 AND v_rel_buf - pg_temp.balance_selector_buffers(v_plan) <= 30,
         format('W2R-26 Excl relational failed (qty=%s bal=%s/%s mov=%s rem=%s pref_buf=%s rel_buf=%s cond=%s)',
                v_qty_rel, v_rel_bal_rows, v_bal_loops, v_rel_mov_rows, v_rel_rem_filter, v_pref_buf, v_rel_buf, v_rel_idx_cond);
 
@@ -3060,11 +3104,13 @@ BEGIN
         v_rel_exec, v_d2, v_disc_rrw_bnd, v_d2, v_disc_rrw_pos, v_d2
     ) INTO v_diff;
     ASSERT v_diff = 0, format('W2R-26 Excl/DocumentPosition EXCEPT ALL mismatch: %s', v_diff);
-    RAISE NOTICE 'W2R-26 UUIDv7-gap Excl+DocPos (qty=4500): prefer_tail(% ms, % buf), compiled(bal=%, mov=%, % ms, % buf), relational(bal=%, mov=%, % ms, % buf), DocPos=4500, EXCEPT ALL=0/0',
+    RAISE NOTICE 'W2R-26 UUIDv7-gap Excl+DocPos (qty=4500): use_tail(% ms, % buf), compiled(bal=%, mov=%, % ms, % buf), relational(bal=%, mov=%, % ms, % buf), DocPos=4500, EXCEPT ALL=0/0',
         v_pref_ms, v_pref_buf, v_bal_rows, v_mov_rows, v_cmp_ms, v_cmp_buf,
         v_rel_bal_rows, v_rel_mov_rows, v_rel_ms, v_rel_buf;
     RESET ROLE;
     RESET track_functions;
 END $w2r_14_15_16$;
 
+ROLLBACK TO original_register_fixture;
+\ir check-b1p1-15.sql
 ROLLBACK;

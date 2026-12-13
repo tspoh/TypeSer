@@ -3,16 +3,16 @@ import receiptTemplateSource from "./templates/demo_stock_document$receipt.tsdoc
 import expenseTemplateSource from "./templates/demo_stock_document$expense.tsdoc.json?raw";
 import transferTemplateSource from "./templates/demo_stock_document$transfer.tsdoc.json?raw";
 import auditTemplateSource from "./templates/demo_stock_document$audit.tsdoc.json?raw";
+import write_offTemplateSource from "./templates/demo_stock_document$write_off.tsdoc.json?raw";
 import sku_stockTemplateSource from "./templates/sku_stock.tsdoc.json?raw";
 
 import {warehousePrint$} from "./shared-ui/printing/warehouse-print";
 
 
 /*<<MD*/
-import {attr_memory, attr_ref, attr_ref_list, attr_scalar, attr_scalar_ref_union, attr_standard, attr_table, md_accumulation_register, md_blob, md_boolean, md_catalog, md_characteristic_type_plan, md_command, md_document, md_enum, md_independent_info_register, md_info_register, md_memory_object, md_memory_union, md_metadata, md_number, md_ref_union, md_scalar_ref_union, md_settings, md_site, md_string, md_style, md_subsystem, md_template, md_temporal, md_trigger, md_turnover_register, sys_any_number, sys_any_scalar_ref_union, sys_attribute_use, sys_bool, sys_codes_series, sys_command_group, sys_command_parameter_usage_mode, sys_data_time, sys_field_indexing, sys_include_in_interface, sys_info_register_field_kind, sys_info_register_periodicity, sys_integer, sys_mime_type, sys_number_mode, sys_sql_library, sys_string, sys_string100, sys_string_mode, sys_temporal_kind, sys_timestamp, sys_trigger_type, ui_enum_folders_and_items} from "src/platform/metadata/metadata";
-import type {CommandHandler$, CommandContext$} from "src/platform/metadata/metadata";
+import {attr_memory, attr_ref, attr_ref_list, attr_ref_union, attr_ref_union_list, attr_scalar, attr_scalar_ref_union, attr_standard, attr_table, md_accumulation_register, md_blob, md_boolean, md_catalog, md_characteristic_type_plan, md_command, md_document, md_enum, md_independent_info_register, md_info_register, md_memory_object, md_memory_union, md_metadata, md_number, md_ref_union, md_scalar_ref_union, md_settings, md_site, md_string, md_style, md_subsystem, md_template, md_temporal, md_trigger, md_turnover_register, sys_any_number, sys_any_scalar_ref_union, sys_attribute_use, sys_bool, sys_codes_series, sys_command_group, sys_command_parameter_usage_mode, sys_data_time, sys_field_indexing, sys_include_in_interface, sys_info_register_field_kind, sys_info_register_periodicity, sys_integer, sys_mime_type, sys_number_mode, sys_sql_library, sys_string, sys_string100, sys_string_mode, sys_temporal_kind, sys_timestamp, sys_trigger_type, ui_enum_folders_and_items} from "src/platform/metadata/metadata";
+import type {CommandHandler$} from "src/platform/metadata/metadata";
 import type {Ref} from "src/platform/runtime/impl-ref";
-import {sameRef$} from "src/platform/runtime/impl-ref";
 import mdStyles$ from "./md-styles.module.css";
 import mdStylesSource$ from "./md-styles.module.css?raw";
 import {readCellStyle} from "src/platform/styles/cell-style";
@@ -73,7 +73,6 @@ import demo_sku_property$read_handler$ from "./triggers/demo_sku_property$read-r
 import demo_sku_kind_property$read_handler$ from "./triggers/demo_sku_kind_property$read-rls_select_permissive.sql?raw";
 import demo_sku$read_handler$ from "./triggers/demo_sku$read-rls_select_permissive.sql?raw";
 import demo_sku_value$read_handler$ from "./triggers/demo_sku_value$read-rls_select_permissive.sql?raw";
-import demo_stock_document$read_handler$ from "./triggers/demo_stock_document$read-rls_select_permissive.sql?raw";
 import demo_sku_stock$read_handler$ from "./triggers/demo_sku_stock$read-rls_select_permissive.sql?raw";
 import demo_sku_minimum$read_handler$ from "./triggers/demo_sku_minimum$read-rls_select_permissive.sql?raw";
 import demo_stock_access$read_handler$ from "./triggers/demo_stock_access$read-rls_select_permissive.sql?raw";
@@ -81,9 +80,30 @@ import demo_sku_value$insert_handler$ from "./triggers/demo_sku_value$insert-rls
 import demo_sku_value$update_handler$ from "./triggers/demo_sku_value$update-rls_update_permissive.sql?raw";
 import demo_sku_value$delete_handler$ from "./triggers/demo_sku_value$delete-rls_delete_permissive.sql?raw";
 import demo_stock_catalog_write_handler$ from "./triggers/demo_stock_catalog_write-before_write.sql?raw";
-import demo_stock_document$prepare_handler$ from "./triggers/demo_stock_document$prepare-before_write.sql?raw";
-import demo_stock_document$post_handler$ from "./triggers/demo_stock_document$post-on_write.sql?raw";
-import demo_stock_document$delete_handler$ from "./triggers/demo_stock_document$delete-before_delete.sql?raw";
+import demo_purchase_receipt$read_handler$ from "./triggers/demo_purchase_receipt$read-rls_select_permissive.sql?raw";
+import demo_purchase_receipt$prepare_handler$ from "./triggers/demo_purchase_receipt$prepare-before_write.sql?raw";
+import demo_purchase_receipt$post_handler$ from "./triggers/demo_purchase_receipt$post-on_write.sql?raw";
+import demo_purchase_receipt$delete_handler$ from "./triggers/demo_purchase_receipt$delete-before_delete.sql?raw";
+import demo_sales_invoice$read_handler$ from "./triggers/demo_sales_invoice$read-rls_select_permissive.sql?raw";
+import demo_sales_invoice$prepare_handler$ from "./triggers/demo_sales_invoice$prepare-before_write.sql?raw";
+import demo_sales_invoice$post_handler$ from "./triggers/demo_sales_invoice$post-on_write.sql?raw";
+import demo_sales_invoice$delete_handler$ from "./triggers/demo_sales_invoice$delete-before_delete.sql?raw";
+import demo_stock_transfer$read_handler$ from "./triggers/demo_stock_transfer$read-rls_select_permissive.sql?raw";
+import demo_stock_transfer$prepare_handler$ from "./triggers/demo_stock_transfer$prepare-before_write.sql?raw";
+import demo_stock_transfer$post_handler$ from "./triggers/demo_stock_transfer$post-on_write.sql?raw";
+import demo_stock_transfer$delete_handler$ from "./triggers/demo_stock_transfer$delete-before_delete.sql?raw";
+import demo_stock_write_off$read_handler$ from "./triggers/demo_stock_write_off$read-rls_select_permissive.sql?raw";
+import demo_stock_write_off$prepare_handler$ from "./triggers/demo_stock_write_off$prepare-before_write.sql?raw";
+import demo_stock_write_off$post_handler$ from "./triggers/demo_stock_write_off$post-on_write.sql?raw";
+import demo_stock_write_off$delete_handler$ from "./triggers/demo_stock_write_off$delete-before_delete.sql?raw";
+import demo_warehouse_audit$read_handler$ from "./triggers/demo_warehouse_audit$read-rls_select_permissive.sql?raw";
+import demo_warehouse_audit$prepare_handler$ from "./triggers/demo_warehouse_audit$prepare-before_write.sql?raw";
+import demo_warehouse_audit$post_handler$ from "./triggers/demo_warehouse_audit$post-on_write.sql?raw";
+import demo_warehouse_audit$delete_handler$ from "./triggers/demo_warehouse_audit$delete-before_delete.sql?raw";
+import demo_minimum_stock$read_handler$ from "./triggers/demo_minimum_stock$read-rls_select_permissive.sql?raw";
+import demo_minimum_stock$prepare_handler$ from "./triggers/demo_minimum_stock$prepare-before_write.sql?raw";
+import demo_minimum_stock$post_handler$ from "./triggers/demo_minimum_stock$post-on_write.sql?raw";
+import demo_minimum_stock$delete_handler$ from "./triggers/demo_minimum_stock$delete-before_delete.sql?raw";
 import demo_stock_access$changed_handler$ from "./triggers/demo_stock_access$changed-on_write.sql?raw";
 import demo_stock_access$write_handler$ from "./triggers/demo_stock_access$write-before_write.sql?raw";
 import demo_stock_print_handler$ from "./triggers/demo_stock_print-custom_trigger.sql?raw";
@@ -93,18 +113,35 @@ import demo_stock_pack_load_handler$ from "./triggers/demo_stock_pack_load-custo
 import demo_stock_pack_status_handler$ from "./triggers/demo_stock_pack_status-custom_trigger.sql?raw";
 import demo_stock_rules_handler$ from "./triggers/demo_stock_rules-on_configuration_pre_policies.sql?raw";
 import demo_stock_initialize_handler$ from "./triggers/demo_stock_initialize-on_configuration_saved.sql?raw";
+import demo_counterparty$read_handler$ from "./triggers/demo_counterparty$read-rls_select_permissive.sql?raw";
+import demo_expense_category$read_handler$ from "./triggers/demo_expense_category$read-rls_select_permissive.sql?raw";
+import demo_payment$read_handler$ from "./triggers/demo_payment$read-rls_select_permissive.sql?raw";
+import demo_payment$prepare_handler$ from "./triggers/demo_payment$prepare-before_write.sql?raw";
+import demo_payment$post_handler$ from "./triggers/demo_payment$post-on_write.sql?raw";
+import demo_payment$delete_handler$ from "./triggers/demo_payment$delete-before_delete.sql?raw";
+import demo_sku_cost$read_handler$ from "./triggers/demo_sku_cost$read-rls_select_permissive.sql?raw";
+import demo_settlement$read_handler$ from "./triggers/demo_settlement$read-rls_select_permissive.sql?raw";
+import demo_sales$read_handler$ from "./triggers/demo_sales$read-rls_select_permissive.sql?raw";
+import demo_expenses$read_handler$ from "./triggers/demo_expenses$read-rls_select_permissive.sql?raw";
+import demo_stock_document_valuation_handler$ from "./triggers/demo_stock_document_valuation-custom_trigger.sql?raw";
+import demo_counterparty_balance_handler$ from "./triggers/demo_counterparty_balance-custom_trigger.sql?raw";
+import demo_profit_loss_report_handler$ from "./triggers/demo_profit_loss_report-custom_trigger.sql?raw";
+import demo_walkthrough_links_handler$ from "./triggers/demo_walkthrough_links-custom_trigger.sql?raw";
 
 export type Configuration = typeof configuration
 export class configuration extends md_metadata {
     static override get templates_$() { return {sku_stock_template$: sku_stock_template} as const }
     static spec_$: any = {
-        staticFieldValues$: () => ({code$: 201, description$: "Demo application"} as const satisfies SpecStaticValues<Configuration>),
+        staticFieldValues$: () => ({code$: 201, description$: "TypeSer"} as const satisfies SpecStaticValues<Configuration>),
         children$: () => ([
             app_site,
             demo_subsystems,
             low_stock,
             sku_stock_template,
             demo_stock_quantity,
+            demo_money,
+            demo_price,
+            demo_percent,
             demo_feat_decimal,
             demo_feat_ui_hours,
             demo_field_notes,
@@ -116,10 +153,19 @@ export class configuration extends md_metadata {
             demo_feat_ui_date,
             demo_attachment_file,
             demo_attachment_owner,
+            demo_stock_recorder,
+            demo_warehouse_document_ref,
+            demo_settlement_recorder,
+            demo_expenses_recorder,
             demo_feat_ui_action,
             demo_sku_property_value,
             demo_field_value,
-            demo_stock_line,
+            demo_purchase_receipt_line,
+            demo_sales_invoice_line,
+            demo_stock_transfer_line,
+            demo_stock_write_off_line,
+            demo_warehouse_audit_line,
+            demo_minimum_stock_line,
             demo_stock_balance_row,
             demo_print_request,
             demo_print_line,
@@ -133,6 +179,17 @@ export class configuration extends md_metadata {
             demo_warehouse_overview,
             demo_stock_pack_input,
             demo_stock_pack_result,
+            demo_doc_valuation_input,
+            demo_doc_valuation_line,
+            demo_doc_valuation_result,
+            demo_counterparty_balance_input,
+            demo_counterparty_balance_result,
+            demo_profit_loss_input,
+            demo_profit_loss_expense,
+            demo_profit_loss_doc,
+            demo_profit_loss_result,
+            demo_walkthrough_input,
+            demo_walkthrough_result,
             demo_link_input,
             demo_link_result,
             demo_widget_input,
@@ -164,14 +221,23 @@ export class configuration extends md_metadata {
             demo_sku_kind,
             demo_sku_kind_property,
             demo_sku,
+            demo_counterparty,
+            demo_expense_category,
             demo_stock_access,
             demo_feature_ticket,
             app_user,
             demo_request,
             demo_attachment,
-            demo_stock_document,
+            demo_purchase_receipt,
+            demo_sales_invoice,
+            demo_stock_transfer,
+            demo_stock_write_off,
+            demo_warehouse_audit,
+            demo_minimum_stock,
+            demo_payment,
             demo_feat_work_entry,
-            demo_stock_kind,
+            demo_debt_kind,
+            demo_payment_kind,
             demo_stock_pack_size,
             view_ai_transport,
             demo_feat_entry_kind,
@@ -186,7 +252,11 @@ export class configuration extends md_metadata {
             demo_import_receipt,
             demo_request_permission,
             demo_sku_stock,
+            demo_sku_cost,
+            demo_settlement,
             demo_feat_capacity,
+            demo_sales,
+            demo_expenses,
             demo_feat_time,
         ] satisfies SpecChildren<Configuration>),
     } as const satisfies MdModelClassSpec<Configuration>
@@ -200,7 +270,7 @@ export class app_site extends md_site {
     declare static readonly warehouse$: app_site
     static spec_$: any = {
         staticFieldValues$: () => ({code$: 202, description$: "Sites"} as const satisfies SpecStaticValues<App_site>),
-        values$: () => ({admin$: {ref$: 1, description$: "Configurator"}, app$: {ref$: 2, description$: "Demo application"}, integration$: {ref$: 3, description$: "Integration"}, warehouse$: {ref$: 4, description$: "Warehouse"}} as const satisfies SpecValues<App_site>),
+        values$: () => ({admin$: {ref$: 1, description$: "Configurator"}, app$: {ref$: 2, description$: "Workspace"}, integration$: {ref$: 3, description$: "Integration"}, warehouse$: {ref$: 4, description$: "Warehouse"}} as const satisfies SpecValues<App_site>),
     } as const satisfies MdModelClassSpec<App_site>
 }
 
@@ -209,6 +279,7 @@ export class demo_subsystems extends md_subsystem {
     declare static readonly warehouse$: demo_subsystems
     declare static readonly stock_documents$: demo_subsystems
     declare static readonly stock_catalogs$: demo_subsystems
+    declare static readonly finance$: demo_subsystems
     declare static readonly features$: demo_subsystems
     declare static readonly ledger$: demo_subsystems
     declare static readonly views$: demo_subsystems
@@ -219,7 +290,7 @@ export class demo_subsystems extends md_subsystem {
     declare static readonly connections$: demo_subsystems
     static spec_$: any = {
         staticFieldValues$: () => ({code$: 2121, description$: "Demo sections"} as const satisfies SpecStaticValues<Demo_subsystems>),
-        values$: () => ({warehouse$: {description$: "Warehouse", navigation_text$: "Inventory, documents, catalogs and stock balances"}, stock_documents$: {description$: "Documents", navigation_text$: "Posting, attachments, inventory close and printing", parent$: demo_subsystems.warehouse$}, stock_catalogs$: {description$: "Catalogs", navigation_text$: "SKUs, characteristics, attachments and permissions", parent$: demo_subsystems.warehouse$}, features$: {description$: "Platform features", navigation_text$: "Developer examples and source guides"}, ledger$: {description$: "Documents, registers & print", navigation_text$: "Follow a posted document into balances, turnovers, dated rates and a printable workbook.", parent$: demo_subsystems.features$}, views$: {description$: "Lists, queries & AI views", navigation_text$: "Page through large lists, group records and turn an instruction into checked view settings.", parent$: demo_subsystems.features$}, developer$: {description$: "Multi-site, MCP & real-time", navigation_text$: "Expose a warehouse portal, an MCP tool and a live notification from one configuration.", parent$: demo_subsystems.features$}, security$: {description$: "Access, RLS & files", navigation_text$: "Compare two managers, inspect folder grants and open files owned by a document.", parent$: demo_subsystems.features$}, model$: {description$: "Model, characteristics & PostgreSQL", navigation_text$: "Add a typed item property, inspect storage and reproduce a stale write.", parent$: demo_subsystems.features$}, forms$: {description$: "Managed forms, UX & maps", navigation_text$: "Edit union values, react to a field change, use a shortcut and locate a warehouse on a map.", parent$: demo_subsystems.features$}, connections$: {description$: "Integrations", navigation_text$: "Requests, OAuth and MCP Apps"}} as const satisfies SpecValues<Demo_subsystems>),
+        values$: () => ({warehouse$: {description$: "Warehouse", navigation_text$: "Inventory, documents, catalogs, valuation, sales margin, and stock balances"}, stock_documents$: {description$: "Documents", navigation_text$: "Purchase receipts, sales invoices, transfers, write-offs, audits, minimums, and payments", parent$: demo_subsystems.warehouse$}, stock_catalogs$: {description$: "Catalogs", navigation_text$: "Warehouses, SKUs, suppliers, customers, expense categories, characteristics, attachments, and permissions", parent$: demo_subsystems.warehouse$}, finance$: {description$: "Finance", navigation_text$: "Receivables, payables, expenses by category, and profit and loss"}, features$: {description$: "Platform features", navigation_text$: "Developer examples and source guides"}, ledger$: {description$: "Documents, registers & print", navigation_text$: "Follow a posted document into balances, turnovers, dated rates and a printable workbook.", parent$: demo_subsystems.features$}, views$: {description$: "Lists, queries & AI views", navigation_text$: "Page through large lists, group records and turn an instruction into checked view settings.", parent$: demo_subsystems.features$}, developer$: {description$: "Multi-site, MCP & real-time", navigation_text$: "Expose a warehouse portal, an MCP tool and a live notification from one configuration.", parent$: demo_subsystems.features$}, security$: {description$: "Access, RLS & files", navigation_text$: "Compare two managers, inspect folder grants and open files owned by a document.", parent$: demo_subsystems.features$}, model$: {description$: "Model, characteristics & PostgreSQL", navigation_text$: "Add a typed item property, inspect storage and reproduce a stale write.", parent$: demo_subsystems.features$}, forms$: {description$: "Managed forms, UX & maps", navigation_text$: "Edit union values, react to a field change, use a shortcut and locate a warehouse on a map.", parent$: demo_subsystems.features$}, connections$: {description$: "Integrations", navigation_text$: "Requests, OAuth and MCP Apps"}} as const satisfies SpecValues<Demo_subsystems>),
     } as const satisfies MdModelClassSpec<Demo_subsystems>
 }
 
@@ -243,6 +314,27 @@ export class demo_stock_quantity extends md_number {
     static spec_$: any = {
         staticFieldValues$: () => ({digit_count$: 15, precision$: 3, sites$: [app_site.app$, app_site.warehouse$], code$: 3444, description$: "Stock quantity"} as const satisfies SpecStaticValues<Demo_stock_quantity>),
     } as const satisfies MdModelClassSpec<Demo_stock_quantity>
+}
+
+export type Demo_money = typeof demo_money
+export class demo_money extends md_number {
+    static spec_$: any = {
+        staticFieldValues$: () => ({digit_count$: 15, precision$: 2, sites$: [app_site.app$, app_site.warehouse$], code$: 3501, description$: "Money (USD)"} as const satisfies SpecStaticValues<Demo_money>),
+    } as const satisfies MdModelClassSpec<Demo_money>
+}
+
+export type Demo_price = typeof demo_price
+export class demo_price extends md_number {
+    static spec_$: any = {
+        staticFieldValues$: () => ({digit_count$: 15, precision$: 2, mode$: sys_number_mode.unsigned$, sites$: [app_site.app$, app_site.warehouse$], code$: 3502, description$: "Unit price (USD)"} as const satisfies SpecStaticValues<Demo_price>),
+    } as const satisfies MdModelClassSpec<Demo_price>
+}
+
+export type Demo_percent = typeof demo_percent
+export class demo_percent extends md_number {
+    static spec_$: any = {
+        staticFieldValues$: () => ({digit_count$: 7, precision$: 2, sites$: [app_site.app$], code$: 3503, description$: "Percent"} as const satisfies SpecStaticValues<Demo_percent>),
+    } as const satisfies MdModelClassSpec<Demo_percent>
 }
 
 export type Demo_feat_decimal = typeof demo_feat_decimal
@@ -317,11 +409,47 @@ export class demo_attachment_file extends md_blob {
 
 export type Demo_attachment_owner = typeof demo_attachment_owner
 export class demo_attachment_owner extends md_ref_union {
-    declare static types$: (typeof demo_stock_document | typeof demo_sku)
+    declare static types$: (typeof demo_purchase_receipt | typeof demo_sales_invoice | typeof demo_stock_transfer | typeof demo_stock_write_off | typeof demo_warehouse_audit | typeof demo_minimum_stock | typeof demo_payment | typeof demo_sku)
     static spec_$: any = {
         staticFieldValues$: () => ({sites$: [app_site.app$], code$: 2108, description$: "Attachment owner"} as const satisfies SpecStaticValues<Demo_attachment_owner>),
-        types$: () => ([demo_stock_document, demo_sku] as const satisfies SpecTypes<Demo_attachment_owner>),
+        types$: () => ([demo_purchase_receipt, demo_sales_invoice, demo_stock_transfer, demo_stock_write_off, demo_warehouse_audit, demo_minimum_stock, demo_payment, demo_sku] as const satisfies SpecTypes<Demo_attachment_owner>),
     } as const satisfies MdModelClassSpec<Demo_attachment_owner>
+}
+
+export type Demo_stock_recorder = typeof demo_stock_recorder
+export class demo_stock_recorder extends md_ref_union {
+    declare static types$: (typeof demo_purchase_receipt | typeof demo_sales_invoice | typeof demo_stock_transfer | typeof demo_stock_write_off | typeof demo_warehouse_audit)
+    static spec_$: any = {
+        staticFieldValues$: () => ({sites$: [app_site.app$, app_site.warehouse$], code$: 3546, description$: "Stock and cost recorder"} as const satisfies SpecStaticValues<Demo_stock_recorder>),
+        types$: () => ([demo_purchase_receipt, demo_sales_invoice, demo_stock_transfer, demo_stock_write_off, demo_warehouse_audit] as const satisfies SpecTypes<Demo_stock_recorder>),
+    } as const satisfies MdModelClassSpec<Demo_stock_recorder>
+}
+
+export type Demo_warehouse_document_ref = typeof demo_warehouse_document_ref
+export class demo_warehouse_document_ref extends md_ref_union {
+    declare static types$: (typeof demo_purchase_receipt | typeof demo_sales_invoice | typeof demo_stock_transfer | typeof demo_stock_write_off | typeof demo_warehouse_audit | typeof demo_minimum_stock)
+    static spec_$: any = {
+        staticFieldValues$: () => ({sites$: [app_site.app$, app_site.warehouse$], code$: 3547, description$: "Warehouse document"} as const satisfies SpecStaticValues<Demo_warehouse_document_ref>),
+        types$: () => ([demo_purchase_receipt, demo_sales_invoice, demo_stock_transfer, demo_stock_write_off, demo_warehouse_audit, demo_minimum_stock] as const satisfies SpecTypes<Demo_warehouse_document_ref>),
+    } as const satisfies MdModelClassSpec<Demo_warehouse_document_ref>
+}
+
+export type Demo_settlement_recorder = typeof demo_settlement_recorder
+export class demo_settlement_recorder extends md_ref_union {
+    declare static types$: (typeof demo_purchase_receipt | typeof demo_sales_invoice | typeof demo_payment)
+    static spec_$: any = {
+        staticFieldValues$: () => ({sites$: [app_site.app$], code$: 3504, description$: "Settlement recorder"} as const satisfies SpecStaticValues<Demo_settlement_recorder>),
+        types$: () => ([demo_purchase_receipt, demo_sales_invoice, demo_payment] as const satisfies SpecTypes<Demo_settlement_recorder>),
+    } as const satisfies MdModelClassSpec<Demo_settlement_recorder>
+}
+
+export type Demo_expenses_recorder = typeof demo_expenses_recorder
+export class demo_expenses_recorder extends md_ref_union {
+    declare static types$: (typeof demo_stock_write_off | typeof demo_warehouse_audit)
+    static spec_$: any = {
+        staticFieldValues$: () => ({sites$: [app_site.app$], code$: 3548, description$: "Expense recorder"} as const satisfies SpecStaticValues<Demo_expenses_recorder>),
+        types$: () => ([demo_stock_write_off, demo_warehouse_audit] as const satisfies SpecTypes<Demo_expenses_recorder>),
+    } as const satisfies MdModelClassSpec<Demo_expenses_recorder>
 }
 
 export type Demo_feat_ui_action = typeof demo_feat_ui_action
@@ -351,16 +479,71 @@ export class demo_field_value extends md_scalar_ref_union {
     } as const satisfies MdModelClassSpec<Demo_field_value>
 }
 
-export type Demo_stock_line = typeof demo_stock_line
-export class demo_stock_line extends md_memory_object {
+export type Demo_purchase_receipt_line = typeof demo_purchase_receipt_line
+export class demo_purchase_receipt_line extends md_memory_object {
     declare sku$: Ref<demo_sku>
     declare quantity$: number
+    declare price$: number
+    declare amount$: number
+    static spec_$: any = {
+        staticFieldValues$: () => ({sites$: [app_site.app$, app_site.warehouse$], code$: 3540, description$: "Purchase receipt line"} as const satisfies SpecStaticValues<Demo_purchase_receipt_line>),
+        instanceFields$: () => ({sku$: {role: attr_ref, type: demo_sku, code$: 1, description$: "SKU"}, quantity$: {role: attr_scalar, type: demo_stock_quantity, code$: 2, description$: "Quantity"}, price$: {role: attr_scalar, type: demo_price, code$: 3, description$: "Unit price"}, amount$: {role: attr_scalar, type: demo_money, code$: 4, description$: "Amount"}} as const satisfies SpecFields<Demo_purchase_receipt_line>),
+    } as const satisfies MdModelClassSpec<Demo_purchase_receipt_line>
+}
+
+export type Demo_sales_invoice_line = typeof demo_sales_invoice_line
+export class demo_sales_invoice_line extends md_memory_object {
+    declare sku$: Ref<demo_sku>
+    declare quantity$: number
+    declare price$: number
+    declare amount$: number
+    static spec_$: any = {
+        staticFieldValues$: () => ({sites$: [app_site.app$, app_site.warehouse$], code$: 3541, description$: "Sales invoice line"} as const satisfies SpecStaticValues<Demo_sales_invoice_line>),
+        instanceFields$: () => ({sku$: {role: attr_ref, type: demo_sku, code$: 1, description$: "SKU"}, quantity$: {role: attr_scalar, type: demo_stock_quantity, code$: 2, description$: "Quantity"}, price$: {role: attr_scalar, type: demo_price, code$: 3, description$: "Unit price"}, amount$: {role: attr_scalar, type: demo_money, code$: 4, description$: "Amount"}} as const satisfies SpecFields<Demo_sales_invoice_line>),
+    } as const satisfies MdModelClassSpec<Demo_sales_invoice_line>
+}
+
+export type Demo_stock_transfer_line = typeof demo_stock_transfer_line
+export class demo_stock_transfer_line extends md_memory_object {
+    declare sku$: Ref<demo_sku>
+    declare quantity$: number
+    static spec_$: any = {
+        staticFieldValues$: () => ({sites$: [app_site.app$, app_site.warehouse$], code$: 3542, description$: "Stock transfer line"} as const satisfies SpecStaticValues<Demo_stock_transfer_line>),
+        instanceFields$: () => ({sku$: {role: attr_ref, type: demo_sku, code$: 1, description$: "SKU"}, quantity$: {role: attr_scalar, type: demo_stock_quantity, code$: 2, description$: "Quantity"}} as const satisfies SpecFields<Demo_stock_transfer_line>),
+    } as const satisfies MdModelClassSpec<Demo_stock_transfer_line>
+}
+
+export type Demo_stock_write_off_line = typeof demo_stock_write_off_line
+export class demo_stock_write_off_line extends md_memory_object {
+    declare sku$: Ref<demo_sku>
+    declare expense_category$: Ref<demo_expense_category>
+    declare quantity$: number
+    static spec_$: any = {
+        staticFieldValues$: () => ({sites$: [app_site.app$, app_site.warehouse$], code$: 3543, description$: "Stock write-off line"} as const satisfies SpecStaticValues<Demo_stock_write_off_line>),
+        instanceFields$: () => ({sku$: {role: attr_ref, type: demo_sku, code$: 1, description$: "SKU"}, expense_category$: {role: attr_ref, type: demo_expense_category, code$: 2, description$: "Expense category"}, quantity$: {role: attr_scalar, type: demo_stock_quantity, code$: 3, description$: "Quantity"}} as const satisfies SpecFields<Demo_stock_write_off_line>),
+    } as const satisfies MdModelClassSpec<Demo_stock_write_off_line>
+}
+
+export type Demo_warehouse_audit_line = typeof demo_warehouse_audit_line
+export class demo_warehouse_audit_line extends md_memory_object {
+    declare sku$: Ref<demo_sku>
     declare plan$: number
     declare actual$: number
+    declare surplus_price$: number
     static spec_$: any = {
-        staticFieldValues$: () => ({sites$: [app_site.app$, app_site.warehouse$], code$: 3455, description$: "Warehouse document line"} as const satisfies SpecStaticValues<Demo_stock_line>),
-        instanceFields$: () => ({sku$: {role: attr_ref, type: demo_sku, code$: 1, description$: "SKU"}, quantity$: {role: attr_scalar, type: demo_stock_quantity, code$: 2, description$: "Quantity"}, plan$: {role: attr_scalar, type: demo_stock_quantity, code$: 3, description$: "Quantity plan"}, actual$: {role: attr_scalar, type: demo_stock_quantity, code$: 4, description$: "Quantity fact"}} as const satisfies SpecFields<Demo_stock_line>),
-    } as const satisfies MdModelClassSpec<Demo_stock_line>
+        staticFieldValues$: () => ({sites$: [app_site.app$, app_site.warehouse$], code$: 3544, description$: "Warehouse audit line"} as const satisfies SpecStaticValues<Demo_warehouse_audit_line>),
+        instanceFields$: () => ({sku$: {role: attr_ref, type: demo_sku, code$: 1, description$: "SKU"}, plan$: {role: attr_scalar, type: demo_stock_quantity, code$: 2, description$: "Quantity plan"}, actual$: {role: attr_scalar, type: demo_stock_quantity, code$: 3, description$: "Quantity fact"}, surplus_price$: {role: attr_scalar, type: demo_price, code$: 4, description$: "Surplus price"}} as const satisfies SpecFields<Demo_warehouse_audit_line>),
+    } as const satisfies MdModelClassSpec<Demo_warehouse_audit_line>
+}
+
+export type Demo_minimum_stock_line = typeof demo_minimum_stock_line
+export class demo_minimum_stock_line extends md_memory_object {
+    declare sku$: Ref<demo_sku>
+    declare minimum$: number
+    static spec_$: any = {
+        staticFieldValues$: () => ({sites$: [app_site.app$, app_site.warehouse$], code$: 3545, description$: "Minimum stock line"} as const satisfies SpecStaticValues<Demo_minimum_stock_line>),
+        instanceFields$: () => ({sku$: {role: attr_ref, type: demo_sku, code$: 1, description$: "SKU"}, minimum$: {role: attr_scalar, type: demo_stock_quantity, code$: 2, description$: "Minimum stock"}} as const satisfies SpecFields<Demo_minimum_stock_line>),
+    } as const satisfies MdModelClassSpec<Demo_minimum_stock_line>
 }
 
 export type Demo_stock_balance_row = typeof demo_stock_balance_row
@@ -381,10 +564,10 @@ export class demo_stock_balance_row extends md_memory_object {
 
 export type Demo_print_request = typeof demo_print_request
 export class demo_print_request extends md_memory_object {
-    declare documents$: attr_list_wrapper<typeof demo_stock_document>
+    declare documents$: attr_list_wrapper<typeof demo_warehouse_document_ref>
     static spec_$: any = {
         staticFieldValues$: () => ({sites$: [app_site.app$, app_site.warehouse$], code$: 3472, description$: "Warehouse print request"} as const satisfies SpecStaticValues<Demo_print_request>),
-        instanceFields$: () => ({documents$: {role: attr_ref_list, type: demo_stock_document, code$: 1}} as const satisfies SpecFields<Demo_print_request>),
+        instanceFields$: () => ({documents$: {role: attr_ref_union_list, type: demo_warehouse_document_ref, code$: 1}} as const satisfies SpecFields<Demo_print_request>),
     } as const satisfies MdModelClassSpec<Demo_print_request>
 }
 
@@ -397,15 +580,21 @@ export class demo_print_line extends md_memory_object {
     declare quantity$: number
     declare plan$: number
     declare actual$: number
+    declare price$: number
+    declare amount$: number
+    declare cost$: number
+    declare profit$: number
+    declare surplus$: number
+    declare expense_category$: string
     static spec_$: any = {
         staticFieldValues$: () => ({sites$: [app_site.app$, app_site.warehouse$], code$: 3473, description$: "Warehouse print line"} as const satisfies SpecStaticValues<Demo_print_line>),
-        instanceFields$: () => ({sku$: {role: attr_ref, type: demo_sku, code$: 1}, sku_code$: {role: attr_scalar, type: sys_integer, code$: 2}, sku_name$: {role: attr_scalar, type: sys_string, code$: 3}, unit$: {role: attr_scalar, type: sys_string, code$: 4}, quantity$: {role: attr_scalar, type: demo_stock_quantity, code$: 5}, plan$: {role: attr_scalar, type: demo_stock_quantity, code$: 6}, actual$: {role: attr_scalar, type: demo_stock_quantity, code$: 7}} as const satisfies SpecFields<Demo_print_line>),
+        instanceFields$: () => ({sku$: {role: attr_ref, type: demo_sku, code$: 1}, sku_code$: {role: attr_scalar, type: sys_integer, code$: 2}, sku_name$: {role: attr_scalar, type: sys_string, code$: 3}, unit$: {role: attr_scalar, type: sys_string, code$: 4}, quantity$: {role: attr_scalar, type: demo_stock_quantity, code$: 5}, plan$: {role: attr_scalar, type: demo_stock_quantity, code$: 6}, actual$: {role: attr_scalar, type: demo_stock_quantity, code$: 7}, price$: {role: attr_scalar, type: demo_money, code$: 8}, amount$: {role: attr_scalar, type: demo_money, code$: 9}, cost$: {role: attr_scalar, type: demo_money, code$: 10}, profit$: {role: attr_scalar, type: demo_money, code$: 11}, surplus$: {role: attr_scalar, type: demo_money, code$: 12}, expense_category$: {role: attr_scalar, type: sys_string, code$: 13}} as const satisfies SpecFields<Demo_print_line>),
     } as const satisfies MdModelClassSpec<Demo_print_line>
 }
 
 export type Demo_print_document = typeof demo_print_document
 export class demo_print_document extends md_memory_object {
-    declare document_ref$: Ref<demo_stock_document>
+    declare document_ref$: RU<typeof demo_warehouse_document_ref>
     declare kind_name$: string
     declare number$: string
     declare date$: Date
@@ -413,9 +602,16 @@ export class demo_print_document extends md_memory_object {
     declare warehouse_name$: string
     declare destination_name$: string
     declare lines$: attr_table_wrapper<demo_print_line>
+    declare counterparty_name$: string
+    declare comment$: string
+    declare total_amount$: number
+    declare total_cost$: number
+    declare gross_profit$: number
+    declare total_surplus$: number
+    declare show_finance$: boolean
     static spec_$: any = {
         staticFieldValues$: () => ({sites$: [app_site.app$, app_site.warehouse$], code$: 3474, description$: "Warehouse print document"} as const satisfies SpecStaticValues<Demo_print_document>),
-        instanceFields$: () => ({document_ref$: {role: attr_ref, type: demo_stock_document, code$: 1}, kind_name$: {role: attr_scalar, type: sys_string, code$: 2}, number$: {role: attr_scalar, type: sys_string100, code$: 3}, date$: {role: attr_scalar, type: sys_data_time, code$: 4}, posted$: {role: attr_scalar, type: sys_bool, code$: 5}, warehouse_name$: {role: attr_scalar, type: sys_string, code$: 6}, destination_name$: {role: attr_scalar, type: sys_string, code$: 7}, lines$: {role: attr_table, type: demo_print_line, code$: 8}} as const satisfies SpecFields<Demo_print_document>),
+        instanceFields$: () => ({document_ref$: {role: attr_ref_union, type: demo_warehouse_document_ref, code$: 1}, kind_name$: {role: attr_scalar, type: sys_string, code$: 2}, number$: {role: attr_scalar, type: sys_string100, code$: 3}, date$: {role: attr_scalar, type: sys_data_time, code$: 4}, posted$: {role: attr_scalar, type: sys_bool, code$: 5}, warehouse_name$: {role: attr_scalar, type: sys_string, code$: 6}, destination_name$: {role: attr_scalar, type: sys_string, code$: 7}, lines$: {role: attr_table, type: demo_print_line, code$: 8}, counterparty_name$: {role: attr_scalar, type: sys_string, code$: 9}, comment$: {role: attr_scalar, type: sys_string, code$: 10}, total_amount$: {role: attr_scalar, type: demo_money, code$: 11}, total_cost$: {role: attr_scalar, type: demo_money, code$: 12}, gross_profit$: {role: attr_scalar, type: demo_money, code$: 13}, total_surplus$: {role: attr_scalar, type: demo_money, code$: 14}, show_finance$: {role: attr_scalar, type: sys_bool, code$: 15}} as const satisfies SpecFields<Demo_print_document>),
     } as const satisfies MdModelClassSpec<Demo_print_document>
 }
 
@@ -431,11 +627,11 @@ export class demo_print_batch extends md_memory_object {
 export type Demo_stock_balance_input = typeof demo_stock_balance_input
 export class demo_stock_balance_input extends md_memory_object {
     declare warehouse$: Ref<demo_warehouse>
-    declare audit$: Ref<demo_stock_document>
+    declare audit$: Ref<demo_warehouse_audit>
     declare as_of$: Date
     static spec_$: any = {
         staticFieldValues$: () => ({sites$: [app_site.app$, app_site.warehouse$], code$: 3459, description$: "Stock selection"} as const satisfies SpecStaticValues<Demo_stock_balance_input>),
-        instanceFields$: () => ({warehouse$: {role: attr_ref, type: demo_warehouse, code$: 1, description$: "Warehouse"}, audit$: {role: attr_ref, type: demo_stock_document, code$: 2, description$: "Exclude this audit"}, as_of$: {role: attr_scalar, type: sys_timestamp, code$: 3, description$: "Balance at"}} as const satisfies SpecFields<Demo_stock_balance_input>),
+        instanceFields$: () => ({warehouse$: {role: attr_ref, type: demo_warehouse, code$: 1, description$: "Warehouse"}, audit$: {role: attr_ref, type: demo_warehouse_audit, code$: 2, description$: "Exclude this audit"}, as_of$: {role: attr_scalar, type: sys_timestamp, code$: 3, description$: "Balance at"}} as const satisfies SpecFields<Demo_stock_balance_input>),
     } as const satisfies MdModelClassSpec<Demo_stock_balance_input>
 }
 
@@ -478,7 +674,7 @@ export class demo_warehouse_position extends md_memory_object {
 
 export type Demo_warehouse_entry = typeof demo_warehouse_entry
 export class demo_warehouse_entry extends md_memory_object {
-    declare document$: Ref<demo_stock_document>
+    declare document$: RU<typeof demo_warehouse_document_ref>
     declare number$: string
     declare kind$: string
     declare date$: Date
@@ -489,7 +685,7 @@ export class demo_warehouse_entry extends md_memory_object {
     declare quantity$: number
     static spec_$: any = {
         staticFieldValues$: () => ({sites$: [app_site.warehouse$], code$: 3488, description$: "Warehouse entry"} as const satisfies SpecStaticValues<Demo_warehouse_entry>),
-        instanceFields$: () => ({document$: {role: attr_ref, type: demo_stock_document, code$: 1}, number$: {role: attr_scalar, type: sys_string100, code$: 2}, kind$: {role: attr_scalar, type: sys_string100, code$: 3}, date$: {role: attr_scalar, type: sys_timestamp, code$: 4}, warehouse$: {role: attr_scalar, type: sys_string100, code$: 5}, destination$: {role: attr_scalar, type: sys_string100, code$: 6}, posted$: {role: attr_scalar, type: sys_bool, code$: 7}, label$: {role: attr_scalar, type: sys_string100, code$: 8}, quantity$: {role: attr_scalar, type: demo_stock_quantity, code$: 9}} as const satisfies SpecFields<Demo_warehouse_entry>),
+        instanceFields$: () => ({document$: {role: attr_ref_union, type: demo_warehouse_document_ref, code$: 1}, number$: {role: attr_scalar, type: sys_string100, code$: 2}, kind$: {role: attr_scalar, type: sys_string100, code$: 3}, date$: {role: attr_scalar, type: sys_timestamp, code$: 4}, warehouse$: {role: attr_scalar, type: sys_string100, code$: 5}, destination$: {role: attr_scalar, type: sys_string100, code$: 6}, posted$: {role: attr_scalar, type: sys_bool, code$: 7}, label$: {role: attr_scalar, type: sys_string100, code$: 8}, quantity$: {role: attr_scalar, type: demo_stock_quantity, code$: 9}} as const satisfies SpecFields<Demo_warehouse_entry>),
     } as const satisfies MdModelClassSpec<Demo_warehouse_entry>
 }
 
@@ -522,10 +718,164 @@ export class demo_stock_pack_result extends md_memory_object {
     declare documents$: number
     declare can_load$: boolean
     declare minimum_documents$: number
+    declare counterparties$: number
+    declare payments$: number
+    declare start_date$: string
     static spec_$: any = {
         staticFieldValues$: () => ({sites$: [app_site.app$], code$: 3470, description$: "Warehouse pack progress"} as const satisfies SpecStaticValues<Demo_stock_pack_result>),
-        instanceFields$: () => ({small_kinds$: {role: attr_scalar, type: sys_integer, code$: 1, description$: "Kinds with the small assortment"}, large_kinds$: {role: attr_scalar, type: sys_integer, code$: 2, description$: "Kinds with the full assortment"}, documents$: {role: attr_scalar, type: sys_integer, code$: 3, description$: "Documents loaded"}, can_load$: {role: attr_scalar, type: sys_bool, code$: 4, description$: "Can load a pack"}, minimum_documents$: {role: attr_scalar, type: sys_integer, code$: 5, description$: "Minimum stock documents loaded"}} as const satisfies SpecFields<Demo_stock_pack_result>),
+        instanceFields$: () => ({small_kinds$: {role: attr_scalar, type: sys_integer, code$: 1, description$: "Kinds with the small assortment"}, large_kinds$: {role: attr_scalar, type: sys_integer, code$: 2, description$: "Kinds with the full assortment"}, documents$: {role: attr_scalar, type: sys_integer, code$: 3, description$: "Documents loaded"}, can_load$: {role: attr_scalar, type: sys_bool, code$: 4, description$: "Can load a pack"}, minimum_documents$: {role: attr_scalar, type: sys_integer, code$: 5, description$: "Minimum stock documents loaded"}, counterparties$: {role: attr_scalar, type: sys_integer, code$: 6, description$: "Counterparties loaded"}, payments$: {role: attr_scalar, type: sys_integer, code$: 7, description$: "Payments loaded"}, start_date$: {role: attr_scalar, type: sys_string, code$: 8, description$: "Pack start date"}} as const satisfies SpecFields<Demo_stock_pack_result>),
     } as const satisfies MdModelClassSpec<Demo_stock_pack_result>
+}
+
+export type Demo_doc_valuation_input = typeof demo_doc_valuation_input
+export class demo_doc_valuation_input extends md_memory_object {
+    declare document$: RU<typeof demo_stock_recorder>
+    static spec_$: any = {
+        staticFieldValues$: () => ({sites$: [app_site.app$], code$: 3505, description$: "Document valuation input"} as const satisfies SpecStaticValues<Demo_doc_valuation_input>),
+        instanceFields$: () => ({document$: {role: attr_ref_union, type: demo_stock_recorder, code$: 1}} as const satisfies SpecFields<Demo_doc_valuation_input>),
+    } as const satisfies MdModelClassSpec<Demo_doc_valuation_input>
+}
+
+export type Demo_doc_valuation_line = typeof demo_doc_valuation_line
+export class demo_doc_valuation_line extends md_memory_object {
+    declare line_no$: number
+    declare revenue$: number
+    declare cost$: number
+    declare profit$: number
+    declare surplus$: number
+    static spec_$: any = {
+        staticFieldValues$: () => ({sites$: [app_site.app$], code$: 3506, description$: "Document valuation line"} as const satisfies SpecStaticValues<Demo_doc_valuation_line>),
+        instanceFields$: () => ({line_no$: {role: attr_scalar, type: sys_integer, code$: 1}, revenue$: {role: attr_scalar, type: demo_money, code$: 2}, cost$: {role: attr_scalar, type: demo_money, code$: 3}, profit$: {role: attr_scalar, type: demo_money, code$: 4}, surplus$: {role: attr_scalar, type: demo_money, code$: 5}} as const satisfies SpecFields<Demo_doc_valuation_line>),
+    } as const satisfies MdModelClassSpec<Demo_doc_valuation_line>
+}
+
+export type Demo_doc_valuation_result = typeof demo_doc_valuation_result
+export class demo_doc_valuation_result extends md_memory_object {
+    declare visible$: boolean
+    declare total_revenue$: number
+    declare total_cost$: number
+    declare total_profit$: number
+    declare total_surplus$: number
+    declare lines$: attr_table_wrapper<demo_doc_valuation_line>
+    static spec_$: any = {
+        staticFieldValues$: () => ({sites$: [app_site.app$], code$: 3507, description$: "Document valuation"} as const satisfies SpecStaticValues<Demo_doc_valuation_result>),
+        instanceFields$: () => ({visible$: {role: attr_scalar, type: sys_bool, code$: 1}, total_revenue$: {role: attr_scalar, type: demo_money, code$: 2}, total_cost$: {role: attr_scalar, type: demo_money, code$: 3}, total_profit$: {role: attr_scalar, type: demo_money, code$: 4}, total_surplus$: {role: attr_scalar, type: demo_money, code$: 5}, lines$: {role: attr_table, type: demo_doc_valuation_line, code$: 6}} as const satisfies SpecFields<Demo_doc_valuation_result>),
+    } as const satisfies MdModelClassSpec<Demo_doc_valuation_result>
+}
+
+export type Demo_counterparty_balance_input = typeof demo_counterparty_balance_input
+export class demo_counterparty_balance_input extends md_memory_object {
+    declare counterparty$: Ref<demo_counterparty>
+    declare debt_kind$: Ref<demo_debt_kind>
+    declare as_of$: Date
+    declare exclude_payment$: Ref<demo_payment>
+    static spec_$: any = {
+        staticFieldValues$: () => ({sites$: [app_site.app$], code$: 3508, description$: "Counterparty balance request"} as const satisfies SpecStaticValues<Demo_counterparty_balance_input>),
+        instanceFields$: () => ({counterparty$: {role: attr_ref, type: demo_counterparty, code$: 1}, debt_kind$: {role: attr_ref, type: demo_debt_kind, code$: 2}, as_of$: {role: attr_scalar, type: sys_timestamp, code$: 3}, exclude_payment$: {role: attr_ref, type: demo_payment, code$: 4}} as const satisfies SpecFields<Demo_counterparty_balance_input>),
+    } as const satisfies MdModelClassSpec<Demo_counterparty_balance_input>
+}
+
+export type Demo_counterparty_balance_result = typeof demo_counterparty_balance_result
+export class demo_counterparty_balance_result extends md_memory_object {
+    declare visible$: boolean
+    declare balance$: number
+    static spec_$: any = {
+        staticFieldValues$: () => ({sites$: [app_site.app$], code$: 3509, description$: "Counterparty balance"} as const satisfies SpecStaticValues<Demo_counterparty_balance_result>),
+        instanceFields$: () => ({visible$: {role: attr_scalar, type: sys_bool, code$: 1}, balance$: {role: attr_scalar, type: demo_money, code$: 2}} as const satisfies SpecFields<Demo_counterparty_balance_result>),
+    } as const satisfies MdModelClassSpec<Demo_counterparty_balance_result>
+}
+
+export type Demo_profit_loss_input = typeof demo_profit_loss_input
+export class demo_profit_loss_input extends md_memory_object {
+    declare begin$: Date
+    declare end$: Date
+    declare warehouse$: Ref<demo_warehouse>
+    static spec_$: any = {
+        staticFieldValues$: () => ({sites$: [app_site.app$], code$: 3510, description$: "Profit and loss parameters"} as const satisfies SpecStaticValues<Demo_profit_loss_input>),
+        instanceFields$: () => ({begin$: {role: attr_scalar, type: sys_timestamp, code$: 1, description$: "Period start"}, end$: {role: attr_scalar, type: sys_timestamp, code$: 2, description$: "Period end"}, warehouse$: {role: attr_ref, type: demo_warehouse, code$: 3, description$: "Warehouse"}} as const satisfies SpecFields<Demo_profit_loss_input>),
+    } as const satisfies MdModelClassSpec<Demo_profit_loss_input>
+}
+
+export type Demo_profit_loss_expense = typeof demo_profit_loss_expense
+export class demo_profit_loss_expense extends md_memory_object {
+    declare category$: Ref<demo_expense_category>
+    declare category_name$: string
+    declare amount$: number
+    static spec_$: any = {
+        staticFieldValues$: () => ({sites$: [app_site.app$], code$: 3511, description$: "Profit and loss expense line"} as const satisfies SpecStaticValues<Demo_profit_loss_expense>),
+        instanceFields$: () => ({category$: {role: attr_ref, type: demo_expense_category, code$: 1, description$: "Expense category"}, category_name$: {role: attr_scalar, type: sys_string100, code$: 2, description$: "Category"}, amount$: {role: attr_scalar, type: demo_money, code$: 3, description$: "Amount (USD)"}} as const satisfies SpecFields<Demo_profit_loss_expense>),
+    } as const satisfies MdModelClassSpec<Demo_profit_loss_expense>
+}
+
+export type Demo_profit_loss_doc = typeof demo_profit_loss_doc
+export class demo_profit_loss_doc extends md_memory_object {
+    declare document$: RU<typeof demo_stock_recorder>
+    declare number$: string
+    declare kind_name$: string
+    declare date$: Date
+    declare warehouse_name$: string
+    declare counterparty_name$: string
+    declare revenue$: number
+    declare cogs$: number
+    declare other_income$: number
+    declare expense$: number
+    declare net_effect$: number
+    static spec_$: any = {
+        staticFieldValues$: () => ({sites$: [app_site.app$], code$: 3512, description$: "Profit and loss document row"} as const satisfies SpecStaticValues<Demo_profit_loss_doc>),
+        instanceFields$: () => ({document$: {role: attr_ref_union, type: demo_stock_recorder, code$: 1, description$: "Document"}, number$: {role: attr_scalar, type: sys_string100, code$: 2, description$: "Number"}, kind_name$: {role: attr_scalar, type: sys_string100, code$: 3, description$: "Type"}, date$: {role: attr_scalar, type: sys_data_time, code$: 4, description$: "Date"}, warehouse_name$: {role: attr_scalar, type: sys_string100, code$: 5, description$: "Warehouse"}, counterparty_name$: {role: attr_scalar, type: sys_string100, code$: 6, description$: "Counterparty"}, revenue$: {role: attr_scalar, type: demo_money, code$: 7, description$: "Revenue"}, cogs$: {role: attr_scalar, type: demo_money, code$: 8, description$: "COGS"}, other_income$: {role: attr_scalar, type: demo_money, code$: 9, description$: "Other income"}, expense$: {role: attr_scalar, type: demo_money, code$: 10, description$: "Expenses"}, net_effect$: {role: attr_scalar, type: demo_money, code$: 11, description$: "Net effect"}} as const satisfies SpecFields<Demo_profit_loss_doc>),
+    } as const satisfies MdModelClassSpec<Demo_profit_loss_doc>
+}
+
+export type Demo_profit_loss_result = typeof demo_profit_loss_result
+export class demo_profit_loss_result extends md_memory_object {
+    declare revenue$: number
+    declare cogs$: number
+    declare gross_profit$: number
+    declare has_revenue$: boolean
+    declare margin_pct$: number
+    declare other_income$: number
+    declare total_expenses$: number
+    declare net_profit$: number
+    declare expenses$: attr_table_wrapper<demo_profit_loss_expense>
+    declare documents$: attr_table_wrapper<demo_profit_loss_doc>
+    static spec_$: any = {
+        staticFieldValues$: () => ({sites$: [app_site.app$], code$: 3513, description$: "Profit and loss statement"} as const satisfies SpecStaticValues<Demo_profit_loss_result>),
+        instanceFields$: () => ({revenue$: {role: attr_scalar, type: demo_money, code$: 1, description$: "Revenue"}, cogs$: {role: attr_scalar, type: demo_money, code$: 2, description$: "Cost of goods sold"}, gross_profit$: {role: attr_scalar, type: demo_money, code$: 3, description$: "Gross profit"}, has_revenue$: {role: attr_scalar, type: sys_bool, code$: 4}, margin_pct$: {role: attr_scalar, type: demo_percent, code$: 5, description$: "Gross margin (%)"}, other_income$: {role: attr_scalar, type: demo_money, code$: 6, description$: "Other income (surplus)"}, total_expenses$: {role: attr_scalar, type: demo_money, code$: 7, description$: "Operating expenses"}, net_profit$: {role: attr_scalar, type: demo_money, code$: 8, description$: "Financial result"}, expenses$: {role: attr_table, type: demo_profit_loss_expense, code$: 9, description$: "Expenses by category"}, documents$: {role: attr_table, type: demo_profit_loss_doc, code$: 10, description$: "Source documents"}} as const satisfies SpecFields<Demo_profit_loss_result>),
+    } as const satisfies MdModelClassSpec<Demo_profit_loss_result>
+}
+
+export type Demo_walkthrough_input = typeof demo_walkthrough_input
+export class demo_walkthrough_input extends md_memory_object {
+    declare anchor$: string
+    static spec_$: any = {
+        staticFieldValues$: () => ({sites$: [app_site.app$], code$: 3514, description$: "Walkthrough input"} as const satisfies SpecStaticValues<Demo_walkthrough_input>),
+        instanceFields$: () => ({anchor$: {role: attr_scalar, type: sys_string100, code$: 1}} as const satisfies SpecFields<Demo_walkthrough_input>),
+    } as const satisfies MdModelClassSpec<Demo_walkthrough_input>
+}
+
+export type Demo_walkthrough_result = typeof demo_walkthrough_result
+export class demo_walkthrough_result extends md_memory_object {
+    declare receipt1$: Ref<demo_purchase_receipt>
+    declare sale1$: Ref<demo_sales_invoice>
+    declare transfer1$: Ref<demo_stock_transfer>
+    declare audit1$: Ref<demo_warehouse_audit>
+    declare receipt2$: Ref<demo_purchase_receipt>
+    declare sale2$: Ref<demo_sales_invoice>
+    declare writeoff1$: Ref<demo_stock_write_off>
+    declare payment1$: Ref<demo_payment>
+    declare payment2$: Ref<demo_payment>
+    declare inventory_value$: number
+    declare receivable$: number
+    declare payable$: number
+    declare gross_profit$: number
+    declare net_profit$: number
+    declare revenue$: number
+    declare expenses$: number
+    declare pnl_docs$: attr_table_wrapper<demo_profit_loss_doc>
+    static spec_$: any = {
+        staticFieldValues$: () => ({sites$: [app_site.app$], code$: 3515, description$: "Walkthrough links"} as const satisfies SpecStaticValues<Demo_walkthrough_result>),
+        instanceFields$: () => ({receipt1$: {role: attr_ref, type: demo_purchase_receipt, code$: 1}, sale1$: {role: attr_ref, type: demo_sales_invoice, code$: 2}, transfer1$: {role: attr_ref, type: demo_stock_transfer, code$: 3}, audit1$: {role: attr_ref, type: demo_warehouse_audit, code$: 4}, receipt2$: {role: attr_ref, type: demo_purchase_receipt, code$: 5}, sale2$: {role: attr_ref, type: demo_sales_invoice, code$: 6}, writeoff1$: {role: attr_ref, type: demo_stock_write_off, code$: 7}, payment1$: {role: attr_ref, type: demo_payment, code$: 8}, payment2$: {role: attr_ref, type: demo_payment, code$: 9}, inventory_value$: {role: attr_scalar, type: demo_money, code$: 10}, receivable$: {role: attr_scalar, type: demo_money, code$: 11}, payable$: {role: attr_scalar, type: demo_money, code$: 12}, gross_profit$: {role: attr_scalar, type: demo_money, code$: 13}, net_profit$: {role: attr_scalar, type: demo_money, code$: 14}, revenue$: {role: attr_scalar, type: demo_money, code$: 15}, expenses$: {role: attr_scalar, type: demo_money, code$: 16}, pnl_docs$: {role: attr_table, type: demo_profit_loss_doc, code$: 17}} as const satisfies SpecFields<Demo_walkthrough_result>),
+    } as const satisfies MdModelClassSpec<Demo_walkthrough_result>
 }
 
 export type Demo_link_input = typeof demo_link_input
@@ -791,6 +1141,10 @@ export class trigger extends md_trigger {
     declare static readonly demo_stock_balance$: trigger & {readonly in_type$: typeof demo_stock_balance_input; readonly out_type$: typeof demo_stock_balance_result}
     declare static readonly demo_stock_pack_load$: trigger & {readonly in_type$: typeof demo_stock_pack_input; readonly out_type$: typeof demo_stock_pack_result}
     declare static readonly demo_stock_pack_status$: trigger & {readonly in_type$: typeof demo_stock_pack_input; readonly out_type$: typeof demo_stock_pack_result}
+    declare static readonly demo_stock_document_valuation$: trigger & {readonly in_type$: typeof demo_doc_valuation_input; readonly out_type$: typeof demo_doc_valuation_result}
+    declare static readonly demo_counterparty_balance$: trigger & {readonly in_type$: typeof demo_counterparty_balance_input; readonly out_type$: typeof demo_counterparty_balance_result}
+    declare static readonly demo_profit_loss_report$: trigger & {readonly in_type$: typeof demo_profit_loss_input; readonly out_type$: typeof demo_profit_loss_result}
+    declare static readonly demo_walkthrough_links$: trigger & {readonly in_type$: typeof demo_walkthrough_input; readonly out_type$: typeof demo_walkthrough_result}
     declare static readonly demo_stock_rules$: trigger
     declare static readonly demo_stock_initialize$: trigger
     declare static readonly feature_socket$: trigger & {readonly in_type$: typeof demo_link_input; readonly out_type$: typeof demo_link_result}
@@ -812,6 +1166,8 @@ export class trigger extends md_trigger {
     declare static readonly demo_sku_kind$read$: trigger
     declare static readonly demo_sku_kind_property$read$: trigger
     declare static readonly demo_sku$read$: trigger
+    declare static readonly demo_counterparty$read$: trigger
+    declare static readonly demo_expense_category$read$: trigger
     declare static readonly demo_stock_access$read$: trigger
     declare static readonly demo_stock_access$changed$: trigger
     declare static readonly demo_stock_access$write$: trigger
@@ -824,10 +1180,34 @@ export class trigger extends md_trigger {
     declare static readonly demo_attachment$delete$: trigger
     declare static readonly demo_attachment$write$: trigger
     declare static readonly demo_attachment$file$: trigger
-    declare static readonly demo_stock_document$read$: trigger
-    declare static readonly demo_stock_document$prepare$: trigger
-    declare static readonly demo_stock_document$post$: trigger
-    declare static readonly demo_stock_document$delete$: trigger
+    declare static readonly demo_purchase_receipt$read$: trigger
+    declare static readonly demo_purchase_receipt$prepare$: trigger
+    declare static readonly demo_purchase_receipt$post$: trigger
+    declare static readonly demo_purchase_receipt$delete$: trigger
+    declare static readonly demo_sales_invoice$read$: trigger
+    declare static readonly demo_sales_invoice$prepare$: trigger
+    declare static readonly demo_sales_invoice$post$: trigger
+    declare static readonly demo_sales_invoice$delete$: trigger
+    declare static readonly demo_stock_transfer$read$: trigger
+    declare static readonly demo_stock_transfer$prepare$: trigger
+    declare static readonly demo_stock_transfer$post$: trigger
+    declare static readonly demo_stock_transfer$delete$: trigger
+    declare static readonly demo_stock_write_off$read$: trigger
+    declare static readonly demo_stock_write_off$prepare$: trigger
+    declare static readonly demo_stock_write_off$post$: trigger
+    declare static readonly demo_stock_write_off$delete$: trigger
+    declare static readonly demo_warehouse_audit$read$: trigger
+    declare static readonly demo_warehouse_audit$prepare$: trigger
+    declare static readonly demo_warehouse_audit$post$: trigger
+    declare static readonly demo_warehouse_audit$delete$: trigger
+    declare static readonly demo_minimum_stock$read$: trigger
+    declare static readonly demo_minimum_stock$prepare$: trigger
+    declare static readonly demo_minimum_stock$post$: trigger
+    declare static readonly demo_minimum_stock$delete$: trigger
+    declare static readonly demo_payment$read$: trigger
+    declare static readonly demo_payment$prepare$: trigger
+    declare static readonly demo_payment$post$: trigger
+    declare static readonly demo_payment$delete$: trigger
     declare static readonly demo_feat_work_entry$prepare$: trigger
     declare static readonly demo_feat_work_entry$post$: trigger
     declare static readonly demo_feat_work_entry$retain$: trigger
@@ -849,12 +1229,16 @@ export class trigger extends md_trigger {
     declare static readonly demo_request_permission$read$: trigger
     declare static readonly demo_request_permission$write$: trigger
     declare static readonly demo_sku_stock$read$: trigger
+    declare static readonly demo_sku_cost$read$: trigger
+    declare static readonly demo_settlement$read$: trigger
     declare static readonly demo_feat_capacity$read$: trigger
     declare static readonly demo_feat_capacity$check_balance$: trigger
+    declare static readonly demo_sales$read$: trigger
+    declare static readonly demo_expenses$read$: trigger
     declare static readonly demo_feat_time$read$: trigger
     static spec_$: any = {
         staticFieldValues$: () => ({code$: 203, description$: "Configuration triggers"} as const satisfies SpecStaticValues<Trigger>),
-        values$: () => ({demo_stock_catalog_write$: {code$: 111, event_source$: [demo_warehouse, demo_uom, demo_sku_kind, demo_sku_property, demo_sku_kind_property, demo_sku], sites$: [], handler$: __IS_DEV__ ? demo_stock_catalog_write_handler$ : ""}, demo_stock_print$: {code$: 121, trigger_type$: sys_trigger_type.custom_trigger$, event_source$: [], sites$: [app_site.app$, app_site.warehouse$], in_type$: demo_print_request, out_type$: demo_print_batch, handler$: __IS_DEV__ ? demo_stock_print_handler$ : ""}, demo_warehouse_overview$: {code$: 124, trigger_type$: sys_trigger_type.custom_trigger$, event_source$: [], sites$: [app_site.warehouse$], in_type$: demo_stock_balance_input, out_type$: demo_warehouse_overview, handler$: __IS_DEV__ ? demo_warehouse_overview_handler$ : ""}, demo_stock_balance$: {code$: 116, trigger_type$: sys_trigger_type.custom_trigger$, event_source$: [], sites$: [app_site.app$, app_site.warehouse$], in_type$: demo_stock_balance_input, out_type$: demo_stock_balance_result, handler$: __IS_DEV__ ? demo_stock_balance_handler$ : ""}, demo_stock_pack_load$: {code$: 119, trigger_type$: sys_trigger_type.custom_trigger$, event_source$: [], sites$: [app_site.app$], in_type$: demo_stock_pack_input, out_type$: demo_stock_pack_result, handler$: __IS_DEV__ ? demo_stock_pack_load_handler$ : ""}, demo_stock_pack_status$: {code$: 120, trigger_type$: sys_trigger_type.custom_trigger$, event_source$: [], sites$: [app_site.app$], in_type$: demo_stock_pack_input, out_type$: demo_stock_pack_result, handler$: __IS_DEV__ ? demo_stock_pack_status_handler$ : ""}, demo_stock_rules$: {code$: 117, trigger_type$: sys_trigger_type.on_configuration_pre_policies$, event_source$: [], sites$: [], handler$: __IS_DEV__ ? demo_stock_rules_handler$ : ""}, demo_stock_initialize$: {code$: 118, trigger_type$: sys_trigger_type.on_configuration_saved$, event_source$: [], sites$: [], handler$: __IS_DEV__ ? demo_stock_initialize_handler$ : ""}, feature_socket$: {code$: 80, trigger_type$: sys_trigger_type.custom_trigger$, event_source$: [], sites$: [app_site.app$], in_type$: demo_link_input, out_type$: demo_link_result, handler$: __IS_DEV__ ? feature_socket_handler$ : ""}, demo_feat_work_summary$: {code$: 58, trigger_type$: sys_trigger_type.custom_trigger$, event_source$: [], sites$: [app_site.app$], in_type$: demo_feat_ledger_input, out_type$: demo_feat_ledger_result, handler$: __IS_DEV__ ? demo_feat_work_summary_handler$ : ""}, feature_journal$: {code$: 81, trigger_type$: sys_trigger_type.custom_trigger$, event_source$: [], sites$: [app_site.app$], in_type$: demo_link_input, out_type$: demo_link_result, handler$: __IS_DEV__ ? feature_journal_handler$ : ""}, feature_import$: {code$: 82, trigger_type$: sys_trigger_type.custom_trigger$, event_source$: [], sites$: [app_site.app$], in_type$: demo_link_input, out_type$: demo_link_result, handler$: __IS_DEV__ ? feature_import_handler$ : ""}, feature_contracts$: {code$: 83, trigger_type$: sys_trigger_type.custom_trigger$, event_source$: [], sites$: [app_site.app$], in_type$: demo_link_input, out_type$: demo_link_result, handler$: __IS_DEV__ ? feature_contracts_handler$ : ""}, feature_view_ai$: {code$: 85, trigger_type$: sys_trigger_type.on_configuration_pre_policies$, event_source$: [], sites$: [], sql_library$: sys_sql_library.view_ai$, handler$: __IS_DEV__ ? feature_view_ai_handler$ : ""}, feature_text$: {code$: 86, trigger_type$: sys_trigger_type.before_view$, event_source$: [], sites$: [app_site.app$], handler$: __IS_DEV__ ? feature_text_handler$ : ""}, initialize$: {code$: 1, trigger_type$: sys_trigger_type.on_configuration_saved$, event_source$: [], sites$: [], handler$: __IS_DEV__ ? initialize_handler$ : ""}, allow_local_substitution$: {code$: 2, trigger_type$: sys_trigger_type.on_user_request$, event_source$: [], sites$: [], handler$: __IS_DEV__ ? allow_local_substitution_handler$ : ""}, hosted_demo_access$: {code$: 97, trigger_type$: sys_trigger_type.on_user_request$, event_source$: [], sites$: [], handler$: __IS_DEV__ ? hosted_demo_access_handler$ : ""}, mcp_install$: {code$: 9, trigger_type$: sys_trigger_type.on_configuration_pre_policies$, event_source$: [], sites$: [], sql_library$: sys_sql_library.mcp$, handler$: __IS_DEV__ ? mcp_install_handler$ : ""}, mcp_finalize$: {code$: 10, trigger_type$: sys_trigger_type.on_configuration_saved$, event_source$: [], sites$: [], sql_library$: sys_sql_library.mcp_finalize$, handler$: __IS_DEV__ ? mcp_finalize_handler$ : ""}, mcp$: {code$: 11, trigger_type$: sys_trigger_type.custom_trigger$, event_source$: [], in_type$: site_http_request, out_type$: site_http_response, sites$: [app_site.admin$, app_site.integration$], handler$: __IS_DEV__ ? mcp_handler$ : ""}, demo_practice_write$: {code$: 125, event_source$: [demo_feature_ticket, demo_practice_settings], sites$: [], handler$: __IS_DEV__ ? demo_practice_write_handler$ : ""}, demo_warehouse$read$: {code$: 98, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_warehouse], sites$: [], handler$: __IS_DEV__ ? demo_warehouse$read_handler$ : ""}, demo_uom$read$: {code$: 99, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_uom], sites$: [], handler$: __IS_DEV__ ? demo_uom$read_handler$ : ""}, demo_sku_kind$read$: {code$: 100, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_sku_kind], sites$: [], handler$: __IS_DEV__ ? demo_sku_kind$read_handler$ : ""}, demo_sku_kind_property$read$: {code$: 102, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_sku_kind_property], sites$: [], handler$: __IS_DEV__ ? demo_sku_kind_property$read_handler$ : ""}, demo_sku$read$: {code$: 103, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_sku], sites$: [], handler$: __IS_DEV__ ? demo_sku$read_handler$ : ""}, demo_stock_access$read$: {code$: 107, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_stock_access], sites$: [], handler$: __IS_DEV__ ? demo_stock_access$read_handler$ : ""}, demo_stock_access$changed$: {code$: 123, trigger_type$: sys_trigger_type.on_write$, event_source$: [demo_stock_access], sites$: [], handler$: __IS_DEV__ ? demo_stock_access$changed_handler$ : ""}, demo_stock_access$write$: {code$: 115, event_source$: [demo_stock_access], sites$: [], handler$: __IS_DEV__ ? demo_stock_access$write_handler$ : ""}, demo_feature_ticket$read$: {code$: 38, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_feature_ticket], sites$: [], handler$: __IS_DEV__ ? demo_feature_ticket$read_handler$ : ""}, app_user$read$: {code$: 3, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [app_user], sites$: [], handler$: __IS_DEV__ ? app_user$read_handler$ : ""}, app_user$write$: {code$: 4, event_source$: [app_user], sites$: [], handler$: __IS_DEV__ ? app_user$write_handler$ : ""}, demo_request$read$: {code$: 5, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_request], sites$: [], handler$: __IS_DEV__ ? demo_request$read_handler$ : ""}, demo_request$write$: {code$: 6, event_source$: [demo_request], sites$: [], handler$: __IS_DEV__ ? demo_request$write_handler$ : ""}, demo_attachment$read$: {code$: 29, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_attachment], sites$: [], handler$: __IS_DEV__ ? demo_attachment$read_handler$ : ""}, demo_attachment$delete$: {code$: 126, trigger_type$: sys_trigger_type.before_delete$, event_source$: [demo_attachment], sites$: [], handler$: __IS_DEV__ ? demo_attachment$delete_handler$ : ""}, demo_attachment$write$: {code$: 30, event_source$: [demo_attachment], sites$: [], handler$: __IS_DEV__ ? demo_attachment$write_handler$ : ""}, demo_attachment$file$: {code$: 31, trigger_type$: sys_trigger_type.on_write$, event_source$: [demo_attachment], sites$: [], handler$: __IS_DEV__ ? demo_attachment$file_handler$ : ""}, demo_stock_document$read$: {code$: 105, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_stock_document], sites$: [], handler$: __IS_DEV__ ? demo_stock_document$read_handler$ : ""}, demo_stock_document$prepare$: {code$: 112, event_source$: [demo_stock_document], sites$: [], handler$: __IS_DEV__ ? demo_stock_document$prepare_handler$ : ""}, demo_stock_document$post$: {code$: 113, trigger_type$: sys_trigger_type.on_write$, event_source$: [demo_stock_document], sites$: [], handler$: __IS_DEV__ ? demo_stock_document$post_handler$ : ""}, demo_stock_document$delete$: {code$: 114, trigger_type$: sys_trigger_type.before_delete$, event_source$: [demo_stock_document], sites$: [], handler$: __IS_DEV__ ? demo_stock_document$delete_handler$ : ""}, demo_feat_work_entry$prepare$: {code$: 50, event_source$: [demo_feat_work_entry], sites$: [], handler$: __IS_DEV__ ? demo_feat_work_entry$prepare_handler$ : ""}, demo_feat_work_entry$post$: {code$: 51, trigger_type$: sys_trigger_type.on_write$, event_source$: [demo_feat_work_entry], sites$: [], handler$: __IS_DEV__ ? demo_feat_work_entry$post_handler$ : ""}, demo_feat_work_entry$retain$: {code$: 52, trigger_type$: sys_trigger_type.before_delete$, event_source$: [demo_feat_work_entry], sites$: [], handler$: __IS_DEV__ ? demo_feat_work_entry$retain_handler$ : ""}, demo_feat_work_entry$read$: {code$: 53, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_feat_work_entry], sites$: [], handler$: __IS_DEV__ ? demo_feat_work_entry$read_handler$ : ""}, demo_feat_entry_kind$read$: {code$: 57, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_feat_entry_kind], sites$: [], handler$: __IS_DEV__ ? demo_feat_entry_kind$read_handler$ : ""}, demo_sku_property$read$: {code$: 101, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_sku_property], sites$: [], handler$: __IS_DEV__ ? demo_sku_property$read_handler$ : ""}, demo_feat_service_policy$read$: {code$: 56, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_feat_service_policy], sites$: [], handler$: __IS_DEV__ ? demo_feat_service_policy$read_handler$ : ""}, demo_sku_minimum$read$: {code$: 122, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_sku_minimum], sites$: [], handler$: __IS_DEV__ ? demo_sku_minimum$read_handler$ : ""}, demo_feat_tariff$read$: {code$: 127, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_feat_tariff], sites$: [], handler$: __IS_DEV__ ? demo_feat_tariff$read_handler$ : ""}, demo_feat_tariff$write$: {code$: 128, event_source$: [demo_feat_tariff], sites$: [], handler$: __IS_DEV__ ? demo_feat_tariff$write_handler$ : ""}, demo_feat_tariff$insert$: {code$: 129, trigger_type$: sys_trigger_type.rls_insert_permissive$, event_source$: [demo_feat_tariff], sites$: [], handler$: __IS_DEV__ ? demo_feat_tariff$insert_handler$ : ""}, demo_feat_tariff$update$: {code$: 130, trigger_type$: sys_trigger_type.rls_update_permissive$, event_source$: [demo_feat_tariff], sites$: [], handler$: __IS_DEV__ ? demo_feat_tariff$update_handler$ : ""}, demo_feat_tariff$delete$: {code$: 131, trigger_type$: sys_trigger_type.rls_delete_permissive$, event_source$: [demo_feat_tariff], sites$: [], handler$: __IS_DEV__ ? demo_feat_tariff$delete_handler$ : ""}, demo_sku_value$read$: {code$: 104, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_sku_value], sites$: [], handler$: __IS_DEV__ ? demo_sku_value$read_handler$ : ""}, demo_sku_value$insert$: {code$: 108, trigger_type$: sys_trigger_type.rls_insert_permissive$, event_source$: [demo_sku_value], sites$: [], handler$: __IS_DEV__ ? demo_sku_value$insert_handler$ : ""}, demo_sku_value$update$: {code$: 109, trigger_type$: sys_trigger_type.rls_update_permissive$, event_source$: [demo_sku_value], sites$: [], handler$: __IS_DEV__ ? demo_sku_value$update_handler$ : ""}, demo_sku_value$delete$: {code$: 110, trigger_type$: sys_trigger_type.rls_delete_permissive$, event_source$: [demo_sku_value], sites$: [], handler$: __IS_DEV__ ? demo_sku_value$delete_handler$ : ""}, app_web_socket$read$: {code$: 84, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [app_web_socket], sites$: [], handler$: __IS_DEV__ ? app_web_socket$read_handler$ : ""}, demo_request_permission$read$: {code$: 7, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_request_permission], sites$: [], handler$: __IS_DEV__ ? demo_request_permission$read_handler$ : ""}, demo_request_permission$write$: {code$: 8, event_source$: [demo_request_permission], sites$: [], handler$: __IS_DEV__ ? demo_request_permission$write_handler$ : ""}, demo_sku_stock$read$: {code$: 106, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_sku_stock], sites$: [], handler$: __IS_DEV__ ? demo_sku_stock$read_handler$ : ""}, demo_feat_capacity$read$: {code$: 54, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_feat_capacity], sites$: [], handler$: __IS_DEV__ ? demo_feat_capacity$read_handler$ : ""}, demo_feat_capacity$check_balance$: {code$: 132, trigger_type$: sys_trigger_type.on_write$, event_source$: [demo_feat_capacity], sites$: [], handler$: __IS_DEV__ ? demo_feat_capacity$check_balance_handler$ : ""}, demo_feat_time$read$: {code$: 55, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_feat_time], sites$: [], handler$: __IS_DEV__ ? demo_feat_time$read_handler$ : ""}} as const satisfies SpecValues<Trigger>),
+        values$: () => ({demo_stock_catalog_write$: {code$: 111, event_source$: [demo_warehouse, demo_uom, demo_sku_kind, demo_sku_property, demo_sku_kind_property, demo_sku, demo_counterparty, demo_expense_category], sites$: [], handler$: __IS_DEV__ ? demo_stock_catalog_write_handler$ : ""}, demo_stock_print$: {code$: 121, trigger_type$: sys_trigger_type.custom_trigger$, event_source$: [], sites$: [app_site.app$, app_site.warehouse$], in_type$: demo_print_request, out_type$: demo_print_batch, handler$: __IS_DEV__ ? demo_stock_print_handler$ : ""}, demo_warehouse_overview$: {code$: 124, trigger_type$: sys_trigger_type.custom_trigger$, event_source$: [], sites$: [app_site.warehouse$], in_type$: demo_stock_balance_input, out_type$: demo_warehouse_overview, handler$: __IS_DEV__ ? demo_warehouse_overview_handler$ : ""}, demo_stock_balance$: {code$: 116, trigger_type$: sys_trigger_type.custom_trigger$, event_source$: [], sites$: [app_site.app$, app_site.warehouse$], in_type$: demo_stock_balance_input, out_type$: demo_stock_balance_result, handler$: __IS_DEV__ ? demo_stock_balance_handler$ : ""}, demo_stock_pack_load$: {code$: 119, trigger_type$: sys_trigger_type.custom_trigger$, event_source$: [], sites$: [app_site.app$], in_type$: demo_stock_pack_input, out_type$: demo_stock_pack_result, handler$: __IS_DEV__ ? demo_stock_pack_load_handler$ : ""}, demo_stock_pack_status$: {code$: 120, trigger_type$: sys_trigger_type.custom_trigger$, event_source$: [], sites$: [app_site.app$], in_type$: demo_stock_pack_input, out_type$: demo_stock_pack_result, handler$: __IS_DEV__ ? demo_stock_pack_status_handler$ : ""}, demo_stock_document_valuation$: {code$: 133, trigger_type$: sys_trigger_type.custom_trigger$, event_source$: [], sites$: [app_site.app$], in_type$: demo_doc_valuation_input, out_type$: demo_doc_valuation_result, handler$: __IS_DEV__ ? demo_stock_document_valuation_handler$ : ""}, demo_counterparty_balance$: {code$: 134, trigger_type$: sys_trigger_type.custom_trigger$, event_source$: [], sites$: [app_site.app$], in_type$: demo_counterparty_balance_input, out_type$: demo_counterparty_balance_result, handler$: __IS_DEV__ ? demo_counterparty_balance_handler$ : ""}, demo_profit_loss_report$: {code$: 135, trigger_type$: sys_trigger_type.custom_trigger$, event_source$: [], sites$: [app_site.app$], in_type$: demo_profit_loss_input, out_type$: demo_profit_loss_result, handler$: __IS_DEV__ ? demo_profit_loss_report_handler$ : ""}, demo_walkthrough_links$: {code$: 136, trigger_type$: sys_trigger_type.custom_trigger$, event_source$: [], sites$: [app_site.app$], in_type$: demo_walkthrough_input, out_type$: demo_walkthrough_result, handler$: __IS_DEV__ ? demo_walkthrough_links_handler$ : ""}, demo_stock_rules$: {code$: 117, trigger_type$: sys_trigger_type.on_configuration_pre_policies$, event_source$: [], sites$: [], handler$: __IS_DEV__ ? demo_stock_rules_handler$ : ""}, demo_stock_initialize$: {code$: 118, trigger_type$: sys_trigger_type.on_configuration_saved$, event_source$: [], sites$: [], handler$: __IS_DEV__ ? demo_stock_initialize_handler$ : ""}, feature_socket$: {code$: 80, trigger_type$: sys_trigger_type.custom_trigger$, event_source$: [], sites$: [app_site.app$], in_type$: demo_link_input, out_type$: demo_link_result, handler$: __IS_DEV__ ? feature_socket_handler$ : ""}, demo_feat_work_summary$: {code$: 58, trigger_type$: sys_trigger_type.custom_trigger$, event_source$: [], sites$: [app_site.app$], in_type$: demo_feat_ledger_input, out_type$: demo_feat_ledger_result, handler$: __IS_DEV__ ? demo_feat_work_summary_handler$ : ""}, feature_journal$: {code$: 81, trigger_type$: sys_trigger_type.custom_trigger$, event_source$: [], sites$: [app_site.app$], in_type$: demo_link_input, out_type$: demo_link_result, handler$: __IS_DEV__ ? feature_journal_handler$ : ""}, feature_import$: {code$: 82, trigger_type$: sys_trigger_type.custom_trigger$, event_source$: [], sites$: [app_site.app$], in_type$: demo_link_input, out_type$: demo_link_result, handler$: __IS_DEV__ ? feature_import_handler$ : ""}, feature_contracts$: {code$: 83, trigger_type$: sys_trigger_type.custom_trigger$, event_source$: [], sites$: [app_site.app$], in_type$: demo_link_input, out_type$: demo_link_result, handler$: __IS_DEV__ ? feature_contracts_handler$ : ""}, feature_view_ai$: {code$: 85, trigger_type$: sys_trigger_type.on_configuration_pre_policies$, event_source$: [], sites$: [], sql_library$: sys_sql_library.view_ai$, handler$: __IS_DEV__ ? feature_view_ai_handler$ : ""}, feature_text$: {code$: 86, trigger_type$: sys_trigger_type.before_view$, event_source$: [], sites$: [app_site.app$], handler$: __IS_DEV__ ? feature_text_handler$ : ""}, initialize$: {code$: 1, trigger_type$: sys_trigger_type.on_configuration_saved$, event_source$: [], sites$: [], handler$: __IS_DEV__ ? initialize_handler$ : ""}, allow_local_substitution$: {code$: 2, trigger_type$: sys_trigger_type.on_user_request$, event_source$: [], sites$: [], handler$: __IS_DEV__ ? allow_local_substitution_handler$ : ""}, hosted_demo_access$: {code$: 97, trigger_type$: sys_trigger_type.on_user_request$, event_source$: [], sites$: [], handler$: __IS_DEV__ ? hosted_demo_access_handler$ : ""}, mcp_install$: {code$: 9, trigger_type$: sys_trigger_type.on_configuration_pre_policies$, event_source$: [], sites$: [], sql_library$: sys_sql_library.mcp$, handler$: __IS_DEV__ ? mcp_install_handler$ : ""}, mcp_finalize$: {code$: 10, trigger_type$: sys_trigger_type.on_configuration_saved$, event_source$: [], sites$: [], sql_library$: sys_sql_library.mcp_finalize$, handler$: __IS_DEV__ ? mcp_finalize_handler$ : ""}, mcp$: {code$: 11, trigger_type$: sys_trigger_type.custom_trigger$, event_source$: [], in_type$: site_http_request, out_type$: site_http_response, sites$: [app_site.admin$, app_site.integration$], handler$: __IS_DEV__ ? mcp_handler$ : ""}, demo_practice_write$: {code$: 125, event_source$: [demo_feature_ticket, demo_practice_settings], sites$: [], handler$: __IS_DEV__ ? demo_practice_write_handler$ : ""}, demo_warehouse$read$: {code$: 98, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_warehouse], sites$: [], handler$: __IS_DEV__ ? demo_warehouse$read_handler$ : ""}, demo_uom$read$: {code$: 99, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_uom], sites$: [], handler$: __IS_DEV__ ? demo_uom$read_handler$ : ""}, demo_sku_kind$read$: {code$: 100, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_sku_kind], sites$: [], handler$: __IS_DEV__ ? demo_sku_kind$read_handler$ : ""}, demo_sku_kind_property$read$: {code$: 102, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_sku_kind_property], sites$: [], handler$: __IS_DEV__ ? demo_sku_kind_property$read_handler$ : ""}, demo_sku$read$: {code$: 103, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_sku], sites$: [], handler$: __IS_DEV__ ? demo_sku$read_handler$ : ""}, demo_counterparty$read$: {code$: 137, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_counterparty], sites$: [], handler$: __IS_DEV__ ? demo_counterparty$read_handler$ : ""}, demo_expense_category$read$: {code$: 138, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_expense_category], sites$: [], handler$: __IS_DEV__ ? demo_expense_category$read_handler$ : ""}, demo_stock_access$read$: {code$: 107, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_stock_access], sites$: [], handler$: __IS_DEV__ ? demo_stock_access$read_handler$ : ""}, demo_stock_access$changed$: {code$: 123, trigger_type$: sys_trigger_type.on_write$, event_source$: [demo_stock_access], sites$: [], handler$: __IS_DEV__ ? demo_stock_access$changed_handler$ : ""}, demo_stock_access$write$: {code$: 115, event_source$: [demo_stock_access], sites$: [], handler$: __IS_DEV__ ? demo_stock_access$write_handler$ : ""}, demo_feature_ticket$read$: {code$: 38, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_feature_ticket], sites$: [], handler$: __IS_DEV__ ? demo_feature_ticket$read_handler$ : ""}, app_user$read$: {code$: 3, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [app_user], sites$: [], handler$: __IS_DEV__ ? app_user$read_handler$ : ""}, app_user$write$: {code$: 4, event_source$: [app_user], sites$: [], handler$: __IS_DEV__ ? app_user$write_handler$ : ""}, demo_request$read$: {code$: 5, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_request], sites$: [], handler$: __IS_DEV__ ? demo_request$read_handler$ : ""}, demo_request$write$: {code$: 6, event_source$: [demo_request], sites$: [], handler$: __IS_DEV__ ? demo_request$write_handler$ : ""}, demo_attachment$read$: {code$: 29, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_attachment], sites$: [], handler$: __IS_DEV__ ? demo_attachment$read_handler$ : ""}, demo_attachment$delete$: {code$: 126, trigger_type$: sys_trigger_type.before_delete$, event_source$: [demo_attachment], sites$: [], handler$: __IS_DEV__ ? demo_attachment$delete_handler$ : ""}, demo_attachment$write$: {code$: 30, event_source$: [demo_attachment], sites$: [], handler$: __IS_DEV__ ? demo_attachment$write_handler$ : ""}, demo_attachment$file$: {code$: 31, trigger_type$: sys_trigger_type.on_write$, event_source$: [demo_attachment], sites$: [], handler$: __IS_DEV__ ? demo_attachment$file_handler$ : ""}, demo_purchase_receipt$read$: {code$: 147, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_purchase_receipt], sites$: [], handler$: __IS_DEV__ ? demo_purchase_receipt$read_handler$ : ""}, demo_purchase_receipt$prepare$: {code$: 148, event_source$: [demo_purchase_receipt], sites$: [], handler$: __IS_DEV__ ? demo_purchase_receipt$prepare_handler$ : ""}, demo_purchase_receipt$post$: {code$: 149, trigger_type$: sys_trigger_type.on_write$, event_source$: [demo_purchase_receipt], sites$: [], handler$: __IS_DEV__ ? demo_purchase_receipt$post_handler$ : ""}, demo_purchase_receipt$delete$: {code$: 150, trigger_type$: sys_trigger_type.before_delete$, event_source$: [demo_purchase_receipt], sites$: [], handler$: __IS_DEV__ ? demo_purchase_receipt$delete_handler$ : ""}, demo_sales_invoice$read$: {code$: 151, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_sales_invoice], sites$: [], handler$: __IS_DEV__ ? demo_sales_invoice$read_handler$ : ""}, demo_sales_invoice$prepare$: {code$: 152, event_source$: [demo_sales_invoice], sites$: [], handler$: __IS_DEV__ ? demo_sales_invoice$prepare_handler$ : ""}, demo_sales_invoice$post$: {code$: 153, trigger_type$: sys_trigger_type.on_write$, event_source$: [demo_sales_invoice], sites$: [], handler$: __IS_DEV__ ? demo_sales_invoice$post_handler$ : ""}, demo_sales_invoice$delete$: {code$: 154, trigger_type$: sys_trigger_type.before_delete$, event_source$: [demo_sales_invoice], sites$: [], handler$: __IS_DEV__ ? demo_sales_invoice$delete_handler$ : ""}, demo_stock_transfer$read$: {code$: 155, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_stock_transfer], sites$: [], handler$: __IS_DEV__ ? demo_stock_transfer$read_handler$ : ""}, demo_stock_transfer$prepare$: {code$: 156, event_source$: [demo_stock_transfer], sites$: [], handler$: __IS_DEV__ ? demo_stock_transfer$prepare_handler$ : ""}, demo_stock_transfer$post$: {code$: 157, trigger_type$: sys_trigger_type.on_write$, event_source$: [demo_stock_transfer], sites$: [], handler$: __IS_DEV__ ? demo_stock_transfer$post_handler$ : ""}, demo_stock_transfer$delete$: {code$: 158, trigger_type$: sys_trigger_type.before_delete$, event_source$: [demo_stock_transfer], sites$: [], handler$: __IS_DEV__ ? demo_stock_transfer$delete_handler$ : ""}, demo_stock_write_off$read$: {code$: 159, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_stock_write_off], sites$: [], handler$: __IS_DEV__ ? demo_stock_write_off$read_handler$ : ""}, demo_stock_write_off$prepare$: {code$: 160, event_source$: [demo_stock_write_off], sites$: [], handler$: __IS_DEV__ ? demo_stock_write_off$prepare_handler$ : ""}, demo_stock_write_off$post$: {code$: 161, trigger_type$: sys_trigger_type.on_write$, event_source$: [demo_stock_write_off], sites$: [], handler$: __IS_DEV__ ? demo_stock_write_off$post_handler$ : ""}, demo_stock_write_off$delete$: {code$: 162, trigger_type$: sys_trigger_type.before_delete$, event_source$: [demo_stock_write_off], sites$: [], handler$: __IS_DEV__ ? demo_stock_write_off$delete_handler$ : ""}, demo_warehouse_audit$read$: {code$: 163, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_warehouse_audit], sites$: [], handler$: __IS_DEV__ ? demo_warehouse_audit$read_handler$ : ""}, demo_warehouse_audit$prepare$: {code$: 164, event_source$: [demo_warehouse_audit], sites$: [], handler$: __IS_DEV__ ? demo_warehouse_audit$prepare_handler$ : ""}, demo_warehouse_audit$post$: {code$: 165, trigger_type$: sys_trigger_type.on_write$, event_source$: [demo_warehouse_audit], sites$: [], handler$: __IS_DEV__ ? demo_warehouse_audit$post_handler$ : ""}, demo_warehouse_audit$delete$: {code$: 166, trigger_type$: sys_trigger_type.before_delete$, event_source$: [demo_warehouse_audit], sites$: [], handler$: __IS_DEV__ ? demo_warehouse_audit$delete_handler$ : ""}, demo_minimum_stock$read$: {code$: 167, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_minimum_stock], sites$: [], handler$: __IS_DEV__ ? demo_minimum_stock$read_handler$ : ""}, demo_minimum_stock$prepare$: {code$: 168, event_source$: [demo_minimum_stock], sites$: [], handler$: __IS_DEV__ ? demo_minimum_stock$prepare_handler$ : ""}, demo_minimum_stock$post$: {code$: 169, trigger_type$: sys_trigger_type.on_write$, event_source$: [demo_minimum_stock], sites$: [], handler$: __IS_DEV__ ? demo_minimum_stock$post_handler$ : ""}, demo_minimum_stock$delete$: {code$: 170, trigger_type$: sys_trigger_type.before_delete$, event_source$: [demo_minimum_stock], sites$: [], handler$: __IS_DEV__ ? demo_minimum_stock$delete_handler$ : ""}, demo_payment$read$: {code$: 139, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_payment], sites$: [], handler$: __IS_DEV__ ? demo_payment$read_handler$ : ""}, demo_payment$prepare$: {code$: 140, event_source$: [demo_payment], sites$: [], handler$: __IS_DEV__ ? demo_payment$prepare_handler$ : ""}, demo_payment$post$: {code$: 141, trigger_type$: sys_trigger_type.on_write$, event_source$: [demo_payment], sites$: [], handler$: __IS_DEV__ ? demo_payment$post_handler$ : ""}, demo_payment$delete$: {code$: 142, trigger_type$: sys_trigger_type.before_delete$, event_source$: [demo_payment], sites$: [], handler$: __IS_DEV__ ? demo_payment$delete_handler$ : ""}, demo_feat_work_entry$prepare$: {code$: 50, event_source$: [demo_feat_work_entry], sites$: [], handler$: __IS_DEV__ ? demo_feat_work_entry$prepare_handler$ : ""}, demo_feat_work_entry$post$: {code$: 51, trigger_type$: sys_trigger_type.on_write$, event_source$: [demo_feat_work_entry], sites$: [], handler$: __IS_DEV__ ? demo_feat_work_entry$post_handler$ : ""}, demo_feat_work_entry$retain$: {code$: 52, trigger_type$: sys_trigger_type.before_delete$, event_source$: [demo_feat_work_entry], sites$: [], handler$: __IS_DEV__ ? demo_feat_work_entry$retain_handler$ : ""}, demo_feat_work_entry$read$: {code$: 53, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_feat_work_entry], sites$: [], handler$: __IS_DEV__ ? demo_feat_work_entry$read_handler$ : ""}, demo_feat_entry_kind$read$: {code$: 57, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_feat_entry_kind], sites$: [], handler$: __IS_DEV__ ? demo_feat_entry_kind$read_handler$ : ""}, demo_sku_property$read$: {code$: 101, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_sku_property], sites$: [], handler$: __IS_DEV__ ? demo_sku_property$read_handler$ : ""}, demo_feat_service_policy$read$: {code$: 56, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_feat_service_policy], sites$: [], handler$: __IS_DEV__ ? demo_feat_service_policy$read_handler$ : ""}, demo_sku_minimum$read$: {code$: 122, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_sku_minimum], sites$: [], handler$: __IS_DEV__ ? demo_sku_minimum$read_handler$ : ""}, demo_feat_tariff$read$: {code$: 127, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_feat_tariff], sites$: [], handler$: __IS_DEV__ ? demo_feat_tariff$read_handler$ : ""}, demo_feat_tariff$write$: {code$: 128, event_source$: [demo_feat_tariff], sites$: [], handler$: __IS_DEV__ ? demo_feat_tariff$write_handler$ : ""}, demo_feat_tariff$insert$: {code$: 129, trigger_type$: sys_trigger_type.rls_insert_permissive$, event_source$: [demo_feat_tariff], sites$: [], handler$: __IS_DEV__ ? demo_feat_tariff$insert_handler$ : ""}, demo_feat_tariff$update$: {code$: 130, trigger_type$: sys_trigger_type.rls_update_permissive$, event_source$: [demo_feat_tariff], sites$: [], handler$: __IS_DEV__ ? demo_feat_tariff$update_handler$ : ""}, demo_feat_tariff$delete$: {code$: 131, trigger_type$: sys_trigger_type.rls_delete_permissive$, event_source$: [demo_feat_tariff], sites$: [], handler$: __IS_DEV__ ? demo_feat_tariff$delete_handler$ : ""}, demo_sku_value$read$: {code$: 104, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_sku_value], sites$: [], handler$: __IS_DEV__ ? demo_sku_value$read_handler$ : ""}, demo_sku_value$insert$: {code$: 108, trigger_type$: sys_trigger_type.rls_insert_permissive$, event_source$: [demo_sku_value], sites$: [], handler$: __IS_DEV__ ? demo_sku_value$insert_handler$ : ""}, demo_sku_value$update$: {code$: 109, trigger_type$: sys_trigger_type.rls_update_permissive$, event_source$: [demo_sku_value], sites$: [], handler$: __IS_DEV__ ? demo_sku_value$update_handler$ : ""}, demo_sku_value$delete$: {code$: 110, trigger_type$: sys_trigger_type.rls_delete_permissive$, event_source$: [demo_sku_value], sites$: [], handler$: __IS_DEV__ ? demo_sku_value$delete_handler$ : ""}, app_web_socket$read$: {code$: 84, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [app_web_socket], sites$: [], handler$: __IS_DEV__ ? app_web_socket$read_handler$ : ""}, demo_request_permission$read$: {code$: 7, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_request_permission], sites$: [], handler$: __IS_DEV__ ? demo_request_permission$read_handler$ : ""}, demo_request_permission$write$: {code$: 8, event_source$: [demo_request_permission], sites$: [], handler$: __IS_DEV__ ? demo_request_permission$write_handler$ : ""}, demo_sku_stock$read$: {code$: 106, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_sku_stock], sites$: [], handler$: __IS_DEV__ ? demo_sku_stock$read_handler$ : ""}, demo_sku_cost$read$: {code$: 143, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_sku_cost], sites$: [], handler$: __IS_DEV__ ? demo_sku_cost$read_handler$ : ""}, demo_settlement$read$: {code$: 144, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_settlement], sites$: [], handler$: __IS_DEV__ ? demo_settlement$read_handler$ : ""}, demo_feat_capacity$read$: {code$: 54, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_feat_capacity], sites$: [], handler$: __IS_DEV__ ? demo_feat_capacity$read_handler$ : ""}, demo_feat_capacity$check_balance$: {code$: 132, trigger_type$: sys_trigger_type.on_write$, event_source$: [demo_feat_capacity], sites$: [], handler$: __IS_DEV__ ? demo_feat_capacity$check_balance_handler$ : ""}, demo_sales$read$: {code$: 145, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_sales], sites$: [], handler$: __IS_DEV__ ? demo_sales$read_handler$ : ""}, demo_expenses$read$: {code$: 146, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_expenses], sites$: [], handler$: __IS_DEV__ ? demo_expenses$read_handler$ : ""}, demo_feat_time$read$: {code$: 55, trigger_type$: sys_trigger_type.rls_select_permissive$, event_source$: [demo_feat_time], sites$: [], handler$: __IS_DEV__ ? demo_feat_time$read_handler$ : ""}} as const satisfies SpecValues<Trigger>),
     } as const satisfies MdModelClassSpec<Trigger>
 }
 
@@ -931,6 +1315,7 @@ export class demo_sku_kind extends md_catalog {
     declare static readonly material$: demo_sku_kind
     declare static readonly good$: demo_sku_kind
     static spec_$: any = {
+        static$: () => ({word_search_$: true} as const satisfies SpecStatic<Demo_sku_kind>),
         staticFieldValues$: () => ({include_in_interface$: sys_include_in_interface.yes$, sub_system$: demo_subsystems.stock_catalogs$, sites$: [app_site.app$, app_site.warehouse$], route_path$: "item-kinds", navigation_text$: "Item classification, properties by kind", code$: 3448, description$: "Item kinds"} as const satisfies SpecStaticValues<Demo_sku_kind>),
         instanceFields$: () => ({description$: {role: attr_standard, type: sys_string100, description$: "Item kind", included_in_representation$: true}} as const satisfies SpecFields<Demo_sku_kind>),
         values$: () => ({ingredient$: {ref$: 1, description$: "Ingredient"}, product$: {ref$: 2, description$: "Finished product"}, material$: {ref$: 3, description$: "Packaging material"}, good$: {ref$: 4, description$: "Trade good"}} as const satisfies SpecValues<Demo_sku_kind>),
@@ -962,6 +1347,8 @@ export class demo_sku extends md_catalog {
     declare is_deleted$: boolean
     declare kind$: Ref<demo_sku_kind>
     declare uom$: Ref<demo_uom>
+    declare purchase_price$: number
+    declare sales_price$: number
     declare static readonly pantry$: demo_sku
     declare static readonly supplies$: demo_sku
     declare static readonly oats$: demo_sku
@@ -969,9 +1356,13 @@ export class demo_sku extends md_catalog {
     declare static readonly carton$: demo_sku
     static spec_$: any = {
         staticFieldValues$: () => ({object_presentation$: "SKU", include_in_interface$: sys_include_in_interface.yes$, sub_system$: demo_subsystems.stock_catalogs$, sites$: [app_site.app$, app_site.warehouse$], characteristic_columns$: true, route_path$: "items", navigation_text$: "Hierarchy groups and items, runtime characteristics, tree filter", code$: 3451, description$: "Items (SKUs)"} as const satisfies SpecStaticValues<Demo_sku>),
-        instanceFields$: () => ({description$: {role: attr_standard, type: sys_string100, description$: "Item name", included_in_representation$: true}, code$: {role: attr_standard, type: sys_integer, description$: "SKU code"}, parent$: {role: attr_standard, type: demo_sku, description$: "Item folder"}, is_group$: {role: attr_standard, type: sys_bool, description$: "Folder"}, is_deleted$: {role: attr_standard, type: sys_bool, description$: "Marked for deletion"}, kind$: {role: attr_ref, type: demo_sku_kind, code$: 1, description$: "Item kind"}, uom$: {role: attr_ref, type: demo_uom, code$: 2, description$: "Unit of measure"}} as const satisfies SpecFields<Demo_sku>),
-        values$: () => ({pantry$: {ref$: 1, description$: "Pantry", code$: 100, is_group$: true}, supplies$: {ref$: 2, description$: "Supplies", code$: 200, is_group$: true}, oats$: {ref$: 3, description$: "Rolled oats", code$: 101, parent$: demo_sku.pantry$, kind$: demo_sku_kind.ingredient$, uom$: demo_uom.kg$}, tea$: {ref$: 4, description$: "Black tea", code$: 102, parent$: demo_sku.pantry$, kind$: demo_sku_kind.product$, uom$: demo_uom.box$}, carton$: {ref$: 5, description$: "Shipping carton", code$: 201, parent$: demo_sku.supplies$, kind$: demo_sku_kind.material$, uom$: demo_uom.piece$}} as const satisfies SpecValues<Demo_sku>),
-        static$: () => ({characteristics_binding_$: () => ({
+        instanceFields$: () => ({description$: {role: attr_standard, type: sys_string100, description$: "Item name", included_in_representation$: true}, code$: {role: attr_standard, type: sys_integer, description$: "SKU code", included_in_search_representation$: true}, parent$: {role: attr_standard, type: demo_sku, description$: "Item folder"}, is_group$: {role: attr_standard, type: sys_bool, description$: "Folder"}, is_deleted$: {role: attr_standard, type: sys_bool, description$: "Marked for deletion"}, kind$: {role: attr_ref, type: demo_sku_kind, code$: 1, description$: "Item kind"}, uom$: {role: attr_ref, type: demo_uom, code$: 2, description$: "Unit of measure"}, purchase_price$: {role: attr_scalar, type: demo_price, code$: 3, description$: "Default purchase price"}, sales_price$: {role: attr_scalar, type: demo_price, code$: 4, description$: "Default sales price"}} as const satisfies SpecFields<Demo_sku>),
+        values$: () => ({pantry$: {ref$: 1, description$: "Pantry", code$: 100, is_group$: true}, supplies$: {ref$: 2, description$: "Supplies", code$: 200, is_group$: true}, oats$: {ref$: 3, description$: "Rolled oats", code$: 101, parent$: demo_sku.pantry$, kind$: demo_sku_kind.ingredient$, uom$: demo_uom.kg$, purchase_price$: 10, sales_price$: 20}, tea$: {ref$: 4, description$: "Black tea", code$: 102, parent$: demo_sku.pantry$, kind$: demo_sku_kind.product$, uom$: demo_uom.box$, purchase_price$: 25, sales_price$: 40}, carton$: {ref$: 5, description$: "Shipping carton", code$: 201, parent$: demo_sku.supplies$, kind$: demo_sku_kind.material$, uom$: demo_uom.piece$, purchase_price$: 2, sales_price$: 4}} as const satisfies SpecValues<Demo_sku>),
+        static$: () => ({
+            word_search_$: true,
+            choice_empty_hint_$: "Try a word from the item name or the SKU code before creating an item.",
+            default_list_guide_$: () => ({title$: "Search Item name by word, for example oats. To find 101, select SKU code in the search menu."}),
+            characteristics_binding_$: () => ({
             id$: 1, definition_type$: demo_sku_property, definition_key$: demo_sku_property.fields_$.ref$,
             value_register$: demo_sku_value, register_object$: demo_sku_value.fields_$.sku$,
             register_property$: demo_sku_value.fields_$.property$, register_value$: demo_sku_value.fields_$.value$,
@@ -979,6 +1370,47 @@ export class demo_sku extends md_catalog {
                 membership_kind$: demo_sku_kind_property.fields_$.owner$, membership_property$: demo_sku_kind_property.fields_$.property$},
         })} as const satisfies SpecStatic<Demo_sku>)
     } as const satisfies MdModelClassSpec<Demo_sku>
+}
+
+export type Demo_counterparty = typeof demo_counterparty
+export class demo_counterparty extends md_catalog {
+    declare description$: string
+    declare code$: string
+    declare is_deleted$: boolean
+    declare is_supplier$: boolean
+    declare is_customer$: boolean
+    declare public$: boolean
+    declare scope_warehouse$: Ref<demo_warehouse>
+    declare static readonly meadow_foods$: demo_counterparty
+    declare static readonly northside_bakery$: demo_counterparty
+    declare static readonly packworks_supply$: demo_counterparty
+    declare static readonly west_supplier$: demo_counterparty
+    declare static readonly west_customer$: demo_counterparty
+    declare static readonly east_supplier$: demo_counterparty
+    declare static readonly east_customer$: demo_counterparty
+    static spec_$: any = {
+        staticFieldValues$: () => ({object_presentation$: "Counterparty", list_presentation$: "Counterparties", include_in_interface$: sys_include_in_interface.route_only$, sites$: [app_site.app$, app_site.warehouse$], route_path$: "counterparties", navigation_text$: "Suppliers and customers for purchases, sales, and settlements", code$: 3516, description$: "Counterparties"} as const satisfies SpecStaticValues<Demo_counterparty>),
+        instanceFields$: () => ({description$: {role: attr_standard, type: sys_string100, description$: "Counterparty name", included_in_representation$: true}, code$: {role: attr_standard, type: sys_string100, description$: "Code", indexing$: sys_field_indexing.yes$, included_in_search_representation$: true}, is_deleted$: {role: attr_standard, type: sys_bool, description$: "Marked for deletion"}, is_supplier$: {role: attr_scalar, type: sys_bool, code$: 1, description$: "Supplier"}, is_customer$: {role: attr_scalar, type: sys_bool, code$: 2, description$: "Customer"}, public$: {role: attr_scalar, type: sys_bool, code$: 3, description$: "Public demo counterparty"}, scope_warehouse$: {role: attr_ref, type: demo_warehouse, code$: 4, description$: "Scope warehouse"}} as const satisfies SpecFields<Demo_counterparty>),
+        values$: () => ({meadow_foods$: {ref$: 1, description$: "Meadow Foods", code$: "SUP-001", is_supplier$: true, public$: true}, northside_bakery$: {ref$: 2, description$: "Northside Bakery", code$: "CUS-001", is_customer$: true, public$: true}, packworks_supply$: {ref$: 3, description$: "PackWorks Supply", code$: "SUP-002", is_supplier$: true, public$: true}, west_supplier$: {ref$: 4, description$: "ColdLine Farms", code$: "SUP-W01", is_supplier$: true, scope_warehouse$: demo_warehouse.west$}, west_customer$: {ref$: 5, description$: "Westside Market", code$: "CUS-W01", is_customer$: true, scope_warehouse$: demo_warehouse.west$}, east_supplier$: {ref$: 6, description$: "East Harbor Supply", code$: "SUP-E01", is_supplier$: true, scope_warehouse$: demo_warehouse.east$}, east_customer$: {ref$: 7, description$: "Eastside Bistro", code$: "CUS-E01", is_customer$: true, scope_warehouse$: demo_warehouse.east$}} as const satisfies SpecValues<Demo_counterparty>),
+    } as const satisfies MdModelClassSpec<Demo_counterparty>
+}
+
+export type Demo_expense_category = typeof demo_expense_category
+export class demo_expense_category extends md_catalog {
+    declare description$: string
+    declare code$: string
+    declare is_deleted$: boolean
+    declare static readonly inventory_shortages$: demo_expense_category
+    declare static readonly damaged_goods$: demo_expense_category
+    declare static readonly customer_samples$: demo_expense_category
+    declare static readonly internal_consumption$: demo_expense_category
+    declare static readonly marketing$: demo_expense_category
+    declare static readonly other_expenses$: demo_expense_category
+    static spec_$: any = {
+        staticFieldValues$: () => ({object_presentation$: "Expense category", list_presentation$: "Expense categories", include_in_interface$: sys_include_in_interface.yes$, sub_system$: demo_subsystems.stock_catalogs$, sites$: [app_site.app$, app_site.warehouse$], route_path$: "expense-categories", navigation_text$: "Categories for stock write-offs and inventory shortages", code$: 3517, description$: "Expense categories"} as const satisfies SpecStaticValues<Demo_expense_category>),
+        instanceFields$: () => ({description$: {role: attr_standard, type: sys_string100, description$: "Expense category", included_in_representation$: true}, code$: {role: attr_standard, type: sys_string100, description$: "Code", indexing$: sys_field_indexing.yes$, included_in_search_representation$: true}, is_deleted$: {role: attr_standard, type: sys_bool, description$: "Marked for deletion"}} as const satisfies SpecFields<Demo_expense_category>),
+        values$: () => ({inventory_shortages$: {ref$: 1, description$: "Inventory shortages", code$: "EXP-01"}, damaged_goods$: {ref$: 2, description$: "Damaged goods", code$: "EXP-02"}, customer_samples$: {ref$: 3, description$: "Customer samples", code$: "EXP-03"}, internal_consumption$: {ref$: 4, description$: "Internal consumption", code$: "EXP-04"}, marketing$: {ref$: 5, description$: "Marketing", code$: "EXP-05"}, other_expenses$: {ref$: 6, description$: "Other expenses", code$: "EXP-06"}} as const satisfies SpecValues<Demo_expense_category>),
+    } as const satisfies MdModelClassSpec<Demo_expense_category>
 }
 
 export type Demo_stock_access = typeof demo_stock_access
@@ -991,9 +1423,11 @@ export class demo_stock_access extends md_catalog {
     declare members$: attr_list_wrapper<typeof app_user>
     declare warehouses$: attr_list_wrapper<typeof demo_warehouse>
     declare all_warehouses$: boolean
+    declare finance$: boolean
     static spec_$: any = {
+        static$: () => ({default_list_guide_$: () => ({title$: "Explore warehouse access and row-level security", link$: "/feature-grant-paths"})} as const satisfies SpecStatic<Demo_stock_access>),
         staticFieldValues$: () => ({include_in_interface$: sys_include_in_interface.yes$, sub_system$: demo_subsystems.stock_catalogs$, sites$: [app_site.app$], route_path$: "warehouse-access", navigation_text$: "PostgreSQL RLS, folder grants, live capabilities", code$: 3453, description$: "Warehouse access"} as const satisfies SpecStaticValues<Demo_stock_access>),
-        instanceFields$: () => ({description$: {role: attr_standard, type: sys_string100, description$: "Account or group", included_in_representation$: true}, account$: {role: attr_ref, type: app_user, code$: 1, description$: "Account"}, catalogs$: {role: attr_scalar, type: sys_bool, code$: 2, description$: "Edit warehouse catalogs"}, documents$: {role: attr_scalar, type: sys_bool, code$: 3, description$: "Edit warehouse documents"}, group$: {role: attr_scalar, type: sys_bool, code$: 4, description$: "Access group"}, members$: {role: attr_ref_list, type: app_user, code$: 5, description$: "Group members"}, warehouses$: {role: attr_ref_list, type: demo_warehouse, code$: 6, description$: "Warehouses and folders", choice_folders_and_items$: ui_enum_folders_and_items.folders_and_items$}, all_warehouses$: {role: attr_scalar, type: sys_bool, code$: 7, description$: "Access all warehouses"}} as const satisfies SpecFields<Demo_stock_access>),
+        instanceFields$: () => ({description$: {role: attr_standard, type: sys_string100, description$: "Account or group", included_in_representation$: true}, account$: {role: attr_ref, type: app_user, code$: 1, description$: "Account"}, catalogs$: {role: attr_scalar, type: sys_bool, code$: 2, description$: "Edit warehouse catalogs"}, documents$: {role: attr_scalar, type: sys_bool, code$: 3, description$: "Edit warehouse documents"}, group$: {role: attr_scalar, type: sys_bool, code$: 4, description$: "Access group"}, members$: {role: attr_ref_list, type: app_user, code$: 5, description$: "Group members"}, warehouses$: {role: attr_ref_list, type: demo_warehouse, code$: 6, description$: "Warehouses and folders", choice_folders_and_items$: ui_enum_folders_and_items.folders_and_items$}, all_warehouses$: {role: attr_scalar, type: sys_bool, code$: 7, description$: "Access all warehouses"}, finance$: {role: attr_scalar, type: sys_bool, code$: 8, description$: "View and edit finance"}} as const satisfies SpecFields<Demo_stock_access>),
     } as const satisfies MdModelClassSpec<Demo_stock_access>
 }
 
@@ -1023,6 +1457,7 @@ export class demo_request extends md_catalog {
     declare state$: Ref<demo_request_state>
     declare requested_by$: Ref<app_user>
     static spec_$: any = {
+        static$: () => ({default_list_guide_$: () => ({title$: "Your personal request journal shows requests for your account. Creating requests requires write access."})} as const satisfies SpecStatic<Demo_request>),
         staticFieldValues$: () => ({object_presentation$: "Request", list_presentation$: "Requests", include_in_interface$: sys_include_in_interface.yes$, sub_system$: demo_subsystems.connections$, sites$: [app_site.app$, app_site.integration$], route_path$: "requests", navigation_text$: "Idempotent requests, OAuth and MCP widget", code$: 206, description$: "Requests"} as const satisfies SpecStaticValues<Demo_request>),
         instanceFields$: () => ({description$: {role: attr_standard, type: sys_string100, description$: "Title", included_in_representation$: true}, state$: {role: attr_ref, type: demo_request_state, code$: 1, description$: "Status", default_value$: sys_any_scalar_ref_union.adjust_value$(demo_request_state.new$.ref$)}, requested_by$: {role: attr_ref, type: app_user, code$: 2, description$: "Requested by"}} as const satisfies SpecFields<Demo_request>),
     } as const satisfies MdModelClassSpec<Demo_request>
@@ -1039,100 +1474,241 @@ export class demo_attachment extends md_catalog {
     declare updated_by$: Ref<app_user>
     declare updated_at$: Date
     static spec_$: any = {
+        static$: () => ({default_hidden_list_fields_$: () => [demo_attachment.fields_$.created_by$, demo_attachment.fields_$.updated_by$]} as const satisfies SpecStatic<Demo_attachment>),
         staticFieldValues$: () => ({object_presentation$: "Attachment", list_presentation$: "Attachments", include_in_interface$: sys_include_in_interface.yes$, sub_system$: demo_subsystems.stock_catalogs$, sites$: [app_site.app$], route_path$: "attachments", navigation_text$: "Typed BLOB storage, PDF and image preview, reference union owner, inherited RLS", code$: 2110, description$: "Attachments"} as const satisfies SpecStaticValues<Demo_attachment>),
         instanceFields$: () => ({description$: {role: attr_standard, type: sys_string100, description$: "Name", included_in_representation$: true}, owner$: {role: attr_standard, type: demo_attachment_owner, description$: "Attached to"}, file$: {role: attr_scalar, type: demo_attachment_file, code$: 1, description$: "File"}, file_name$: {role: attr_scalar, type: demo_attachment_name, code$: 6, description$: "File name"}, created_by$: {role: attr_ref, type: app_user, code$: 2, description$: "Added by"}, created_at$: {role: attr_scalar, type: sys_timestamp, code$: 3, description$: "Added at"}, updated_by$: {role: attr_ref, type: app_user, code$: 4, description$: "Last changed by"}, updated_at$: {role: attr_scalar, type: sys_timestamp, code$: 5, description$: "Last changed at"}} as const satisfies SpecFields<Demo_attachment>),
     } as const satisfies MdModelClassSpec<Demo_attachment>
 }
 
-export type Demo_stock_document$print = typeof demo_stock_document$print
-export class demo_stock_document$print extends md_command {
-    declare static readonly parameter_types$: attr_type_list_wrapper<typeof demo_stock_document>
+export type Demo_purchase_receipt$print = typeof demo_purchase_receipt$print
+export class demo_purchase_receipt$print extends md_command {
+    declare static readonly parameter_types$: attr_type_list_wrapper<typeof demo_purchase_receipt>
     declare static readonly parameter_usage_mode$: typeof sys_command_parameter_usage_mode.multi_row$
     static spec_$: any = {
-        staticFieldValues$: () => ({group$: sys_command_group.print$, sites$: [app_site.app$], parameter_types$: [demo_stock_document], parameter_usage_mode$: sys_command_parameter_usage_mode.multi_row$, code$: 3481, description$: "Warehouse document"} as const satisfies SpecStaticValues<Demo_stock_document$print>),
-    } as const satisfies MdModelClassSpec<Demo_stock_document$print>
-    static templateForKind$(kind: string | demo_stock_document["kind$"]) {
-        const templates = demo_stock_document.templates_$
-        const bindings = [
-            ["receipt$", demo_stock_kind.receipt$, templates.receipt$],
-            ["expense$", demo_stock_kind.expense$, templates.expense$],
-            ["transfer$", demo_stock_kind.transfer$, templates.transfer$],
-            ["audit$", demo_stock_kind.audit$, templates.audit$],
-            ["minimum$", demo_stock_kind.minimum$, templates.minimum$],
-        ] as const
-        return bindings.find(([name, ref]) => typeof kind === "string" ? kind === name : sameRef$(kind, ref))?.[2]
-    }
-    static title_for$(ctx: CommandContext$) {
-        const object=ctx.form$.parameters$.main$
-        const titles: Record<string,string>={"goods-receipts":"Goods receipt note","goods-expenses":"Goods issue note","warehouse-transfers":"Warehouse transfer note","warehouse-audits":"Warehouse audit sheet","minimum-stock-levels":"Minimum stock levels"}
-        return object instanceof demo_stock_document ? demo_stock_document$print.templateForKind$(object.kind$)?.description$ ?? "Warehouse document" : titles[ctx.form$.form_class_$.route_path$] ?? "Warehouse documents"
-    }
-    static execute$: CommandHandler$<typeof demo_stock_document$print> = (refs,ctx) => warehousePrint$(refs,ctx.form$,demo_print_request,trigger.demo_stock_print$,demo_stock_document$print.templateForKind$)
+        staticFieldValues$: () => ({group$: sys_command_group.print$, sites$: [app_site.app$], parameter_types$: [demo_purchase_receipt], parameter_usage_mode$: sys_command_parameter_usage_mode.multi_row$, code$: 3551, description$: "Purchase receipt"} as const satisfies SpecStaticValues<Demo_purchase_receipt$print>),
+    } as const satisfies MdModelClassSpec<Demo_purchase_receipt$print>
+    static execute$: CommandHandler$<typeof demo_purchase_receipt$print> = (refs, ctx) => warehousePrint$(refs, ctx.form$, demo_print_request, trigger.demo_stock_print$, () => demo_purchase_receipt$receipt)
 }
 
-export type Demo_stock_document$receipt = typeof demo_stock_document$receipt
-export class demo_stock_document$receipt extends md_template {
+export type Demo_purchase_receipt$receipt = typeof demo_purchase_receipt$receipt
+export class demo_purchase_receipt$receipt extends md_template {
     static spec_$: any = {
-        staticFieldValues$: () => ({sites$: [app_site.app$], code$: 3476, description$: "Goods receipt note"} as const satisfies SpecStaticValues<Demo_stock_document$receipt>),
-    } as const satisfies MdModelClassSpec<Demo_stock_document$receipt>
+        staticFieldValues$: () => ({sites$: [app_site.app$], code$: 3552, description$: "Purchase receipt"} as const satisfies SpecStaticValues<Demo_purchase_receipt$receipt>),
+    } as const satisfies MdModelClassSpec<Demo_purchase_receipt$receipt>
     static source$(): unknown {return JSON.parse(receiptTemplateSource)}
 }
 
-export type Demo_stock_document$expense = typeof demo_stock_document$expense
-export class demo_stock_document$expense extends md_template {
-    static spec_$: any = {
-        staticFieldValues$: () => ({sites$: [app_site.app$], code$: 3477, description$: "Goods issue note"} as const satisfies SpecStaticValues<Demo_stock_document$expense>),
-    } as const satisfies MdModelClassSpec<Demo_stock_document$expense>
-    static source$(): unknown {return JSON.parse(expenseTemplateSource)}
-}
-
-export type Demo_stock_document$transfer = typeof demo_stock_document$transfer
-export class demo_stock_document$transfer extends md_template {
-    static spec_$: any = {
-        staticFieldValues$: () => ({sites$: [app_site.app$], code$: 3478, description$: "Warehouse transfer note"} as const satisfies SpecStaticValues<Demo_stock_document$transfer>),
-    } as const satisfies MdModelClassSpec<Demo_stock_document$transfer>
-    static source$(): unknown {return JSON.parse(transferTemplateSource)}
-}
-
-export type Demo_stock_document$audit = typeof demo_stock_document$audit
-export class demo_stock_document$audit extends md_template {
-    static spec_$: any = {
-        staticFieldValues$: () => ({sites$: [app_site.app$], code$: 3479, description$: "Warehouse audit sheet"} as const satisfies SpecStaticValues<Demo_stock_document$audit>),
-    } as const satisfies MdModelClassSpec<Demo_stock_document$audit>
-    static source$(): unknown {return JSON.parse(auditTemplateSource)}
-}
-
-export type Demo_stock_document$minimum = typeof demo_stock_document$minimum
-export class demo_stock_document$minimum extends md_template {
-    static spec_$: any = {
-        staticFieldValues$: () => ({sites$: [app_site.app$], code$: 3482, description$: "Goods minimum note"} as const satisfies SpecStaticValues<Demo_stock_document$minimum>),
-    } as const satisfies MdModelClassSpec<Demo_stock_document$minimum>
-    static source$(): unknown {return JSON.parse(minimumTemplateSource)}
-}
-
-export type Demo_stock_document = typeof demo_stock_document
-export class demo_stock_document extends md_document {
-    static override get templates_$() { return {receipt$: demo_stock_document$receipt, expense$: demo_stock_document$expense, transfer$: demo_stock_document$transfer, audit$: demo_stock_document$audit, minimum$: demo_stock_document$minimum} as const }
+export type Demo_purchase_receipt = typeof demo_purchase_receipt
+export class demo_purchase_receipt extends md_document {
+    static override get templates_$() { return {receipt$: demo_purchase_receipt$receipt} as const }
     declare code$: string
     declare date$: Date
     declare is_deleted$: boolean
-    declare kind$: Ref<demo_stock_kind>
+    declare supplier$: Ref<demo_counterparty>
+    declare warehouse$: Ref<demo_warehouse>
+    declare total_amount$: number
+    declare posted$: boolean
+    declare comment$: string
+    declare lines$: attr_table_wrapper<demo_purchase_receipt_line>
+    static spec_$: any = {
+        staticFieldValues$: () => ({object_presentation$: "Purchase receipt", list_presentation$: "Purchase receipts", include_in_interface$: sys_include_in_interface.yes$, sub_system$: demo_subsystems.stock_documents$, sites$: [app_site.app$, app_site.warehouse$], route_path$: "goods-receipts", navigation_text$: "Supplier goods receipts with purchase prices, inventory valuation, and payables", code$: 3550, description$: "Purchase receipts"} as const satisfies SpecStaticValues<Demo_purchase_receipt>),
+        instanceFields$: () => ({code$: {role: attr_standard, type: sys_string100, description$: "Number"}, date$: {role: attr_standard, type: sys_data_time, description$: "Date"}, is_deleted$: {role: attr_standard, type: sys_bool, description$: "Marked for deletion"}, supplier$: {role: attr_ref, type: demo_counterparty, code$: 1, description$: "Supplier"}, warehouse$: {role: attr_ref, type: demo_warehouse, code$: 2, description$: "Warehouse"}, total_amount$: {role: attr_scalar, type: demo_money, code$: 3, description$: "Total (USD)"}, posted$: {role: attr_scalar, type: sys_bool, code$: 4, description$: "Posted"}, comment$: {role: attr_scalar, type: sys_string, code$: 5, description$: "Comment"}, lines$: {role: attr_table, type: demo_purchase_receipt_line, code$: 6, description$: "Items"}} as const satisfies SpecFields<Demo_purchase_receipt>),
+        children$: () => ([demo_purchase_receipt$print, demo_purchase_receipt$receipt] satisfies SpecChildren<Demo_purchase_receipt>),
+    } as const satisfies MdModelClassSpec<Demo_purchase_receipt>
+}
+
+export type Demo_sales_invoice$print = typeof demo_sales_invoice$print
+export class demo_sales_invoice$print extends md_command {
+    declare static readonly parameter_types$: attr_type_list_wrapper<typeof demo_sales_invoice>
+    declare static readonly parameter_usage_mode$: typeof sys_command_parameter_usage_mode.multi_row$
+    static spec_$: any = {
+        staticFieldValues$: () => ({group$: sys_command_group.print$, sites$: [app_site.app$], parameter_types$: [demo_sales_invoice], parameter_usage_mode$: sys_command_parameter_usage_mode.multi_row$, code$: 3554, description$: "Sales invoice"} as const satisfies SpecStaticValues<Demo_sales_invoice$print>),
+    } as const satisfies MdModelClassSpec<Demo_sales_invoice$print>
+    static execute$: CommandHandler$<typeof demo_sales_invoice$print> = (refs, ctx) => warehousePrint$(refs, ctx.form$, demo_print_request, trigger.demo_stock_print$, () => demo_sales_invoice$expense)
+}
+
+export type Demo_sales_invoice$expense = typeof demo_sales_invoice$expense
+export class demo_sales_invoice$expense extends md_template {
+    static spec_$: any = {
+        staticFieldValues$: () => ({sites$: [app_site.app$], code$: 3555, description$: "Sales invoice"} as const satisfies SpecStaticValues<Demo_sales_invoice$expense>),
+    } as const satisfies MdModelClassSpec<Demo_sales_invoice$expense>
+    static source$(): unknown {return JSON.parse(expenseTemplateSource)}
+}
+
+export type Demo_sales_invoice = typeof demo_sales_invoice
+export class demo_sales_invoice extends md_document {
+    static override get templates_$() { return {expense$: demo_sales_invoice$expense} as const }
+    declare code$: string
+    declare date$: Date
+    declare is_deleted$: boolean
+    declare customer$: Ref<demo_counterparty>
+    declare warehouse$: Ref<demo_warehouse>
+    declare total_amount$: number
+    declare posted$: boolean
+    declare comment$: string
+    declare lines$: attr_table_wrapper<demo_sales_invoice_line>
+    static spec_$: any = {
+        staticFieldValues$: () => ({object_presentation$: "Sales invoice", list_presentation$: "Sales invoices", include_in_interface$: sys_include_in_interface.yes$, sub_system$: demo_subsystems.stock_documents$, sites$: [app_site.app$, app_site.warehouse$], route_path$: "goods-expenses", navigation_text$: "Customer sales invoices with moving-average COGS, gross profit, and receivables", code$: 3553, description$: "Sales invoices"} as const satisfies SpecStaticValues<Demo_sales_invoice>),
+        instanceFields$: () => ({code$: {role: attr_standard, type: sys_string100, description$: "Number"}, date$: {role: attr_standard, type: sys_data_time, description$: "Date"}, is_deleted$: {role: attr_standard, type: sys_bool, description$: "Marked for deletion"}, customer$: {role: attr_ref, type: demo_counterparty, code$: 1, description$: "Customer"}, warehouse$: {role: attr_ref, type: demo_warehouse, code$: 2, description$: "Warehouse"}, total_amount$: {role: attr_scalar, type: demo_money, code$: 3, description$: "Total (USD)"}, posted$: {role: attr_scalar, type: sys_bool, code$: 4, description$: "Posted"}, comment$: {role: attr_scalar, type: sys_string, code$: 5, description$: "Comment"}, lines$: {role: attr_table, type: demo_sales_invoice_line, code$: 6, description$: "Items"}} as const satisfies SpecFields<Demo_sales_invoice>),
+        children$: () => ([demo_sales_invoice$print, demo_sales_invoice$expense] satisfies SpecChildren<Demo_sales_invoice>),
+    } as const satisfies MdModelClassSpec<Demo_sales_invoice>
+}
+
+export type Demo_stock_transfer$print = typeof demo_stock_transfer$print
+export class demo_stock_transfer$print extends md_command {
+    declare static readonly parameter_types$: attr_type_list_wrapper<typeof demo_stock_transfer>
+    declare static readonly parameter_usage_mode$: typeof sys_command_parameter_usage_mode.multi_row$
+    static spec_$: any = {
+        staticFieldValues$: () => ({group$: sys_command_group.print$, sites$: [app_site.app$], parameter_types$: [demo_stock_transfer], parameter_usage_mode$: sys_command_parameter_usage_mode.multi_row$, code$: 3557, description$: "Stock transfer note"} as const satisfies SpecStaticValues<Demo_stock_transfer$print>),
+    } as const satisfies MdModelClassSpec<Demo_stock_transfer$print>
+    static execute$: CommandHandler$<typeof demo_stock_transfer$print> = (refs, ctx) => warehousePrint$(refs, ctx.form$, demo_print_request, trigger.demo_stock_print$, () => demo_stock_transfer$transfer)
+}
+
+export type Demo_stock_transfer$transfer = typeof demo_stock_transfer$transfer
+export class demo_stock_transfer$transfer extends md_template {
+    static spec_$: any = {
+        staticFieldValues$: () => ({sites$: [app_site.app$], code$: 3558, description$: "Stock transfer note"} as const satisfies SpecStaticValues<Demo_stock_transfer$transfer>),
+    } as const satisfies MdModelClassSpec<Demo_stock_transfer$transfer>
+    static source$(): unknown {return JSON.parse(transferTemplateSource)}
+}
+
+export type Demo_stock_transfer = typeof demo_stock_transfer
+export class demo_stock_transfer extends md_document {
+    static override get templates_$() { return {transfer$: demo_stock_transfer$transfer} as const }
+    declare code$: string
+    declare date$: Date
+    declare is_deleted$: boolean
     declare warehouse$: Ref<demo_warehouse>
     declare destination$: Ref<demo_warehouse>
     declare posted$: boolean
-    declare lines$: attr_table_wrapper<demo_stock_line>
+    declare comment$: string
+    declare lines$: attr_table_wrapper<demo_stock_transfer_line>
     static spec_$: any = {
-        staticFieldValues$: () => ({include_in_interface$: sys_include_in_interface.no$, sites$: [app_site.app$, app_site.warehouse$], route_path$: "warehouse-documents", code$: 3456, description$: "Warehouse document"} as const satisfies SpecStaticValues<Demo_stock_document>),
-        instanceFields$: () => ({code$: {role: attr_standard, type: sys_string100, description$: "Document number"}, date$: {role: attr_standard, type: sys_data_time, description$: "Date"}, is_deleted$: {role: attr_standard, type: sys_bool, description$: "Marked for deletion"}, kind$: {role: attr_ref, type: demo_stock_kind, code$: 1, description$: "Document type"}, warehouse$: {role: attr_ref, type: demo_warehouse, code$: 2, description$: "Warehouse"}, destination$: {role: attr_ref, type: demo_warehouse, code$: 3, description$: "To warehouse"}, posted$: {role: attr_scalar, type: sys_bool, code$: 4, description$: "Posted"}, lines$: {role: attr_table, type: demo_stock_line, code$: 5, description$: "Items"}} as const satisfies SpecFields<Demo_stock_document>),
-        children$: () => ([
-            demo_stock_document$print,
-            demo_stock_document$receipt,
-            demo_stock_document$expense,
-            demo_stock_document$transfer,
-            demo_stock_document$audit,
-            demo_stock_document$minimum,
-        ] satisfies SpecChildren<Demo_stock_document>),
-    } as const satisfies MdModelClassSpec<Demo_stock_document>
+        staticFieldValues$: () => ({object_presentation$: "Stock transfer", list_presentation$: "Stock transfers", include_in_interface$: sys_include_in_interface.yes$, sub_system$: demo_subsystems.stock_documents$, sites$: [app_site.app$, app_site.warehouse$], route_path$: "warehouse-transfers", navigation_text$: "Inter-warehouse stock and moving-average cost transfers", code$: 3556, description$: "Stock transfers"} as const satisfies SpecStaticValues<Demo_stock_transfer>),
+        instanceFields$: () => ({code$: {role: attr_standard, type: sys_string100, description$: "Number"}, date$: {role: attr_standard, type: sys_data_time, description$: "Date"}, is_deleted$: {role: attr_standard, type: sys_bool, description$: "Marked for deletion"}, warehouse$: {role: attr_ref, type: demo_warehouse, code$: 1, description$: "From warehouse"}, destination$: {role: attr_ref, type: demo_warehouse, code$: 2, description$: "To warehouse"}, posted$: {role: attr_scalar, type: sys_bool, code$: 3, description$: "Posted"}, comment$: {role: attr_scalar, type: sys_string, code$: 4, description$: "Comment"}, lines$: {role: attr_table, type: demo_stock_transfer_line, code$: 5, description$: "Items"}} as const satisfies SpecFields<Demo_stock_transfer>),
+        children$: () => ([demo_stock_transfer$print, demo_stock_transfer$transfer] satisfies SpecChildren<Demo_stock_transfer>),
+    } as const satisfies MdModelClassSpec<Demo_stock_transfer>
+}
+
+export type Demo_stock_write_off$print = typeof demo_stock_write_off$print
+export class demo_stock_write_off$print extends md_command {
+    declare static readonly parameter_types$: attr_type_list_wrapper<typeof demo_stock_write_off>
+    declare static readonly parameter_usage_mode$: typeof sys_command_parameter_usage_mode.multi_row$
+    static spec_$: any = {
+        staticFieldValues$: () => ({group$: sys_command_group.print$, sites$: [app_site.app$], parameter_types$: [demo_stock_write_off], parameter_usage_mode$: sys_command_parameter_usage_mode.multi_row$, code$: 3560, description$: "Stock write-off note"} as const satisfies SpecStaticValues<Demo_stock_write_off$print>),
+    } as const satisfies MdModelClassSpec<Demo_stock_write_off$print>
+    static execute$: CommandHandler$<typeof demo_stock_write_off$print> = (refs, ctx) => warehousePrint$(refs, ctx.form$, demo_print_request, trigger.demo_stock_print$, () => demo_stock_write_off$write_off)
+}
+
+export type Demo_stock_write_off$write_off = typeof demo_stock_write_off$write_off
+export class demo_stock_write_off$write_off extends md_template {
+    static spec_$: any = {
+        staticFieldValues$: () => ({sites$: [app_site.app$], code$: 3561, description$: "Stock write-off note"} as const satisfies SpecStaticValues<Demo_stock_write_off$write_off>),
+    } as const satisfies MdModelClassSpec<Demo_stock_write_off$write_off>
+    static source$(): unknown {return JSON.parse(write_offTemplateSource)}
+}
+
+export type Demo_stock_write_off = typeof demo_stock_write_off
+export class demo_stock_write_off extends md_document {
+    static override get templates_$() { return {write_off$: demo_stock_write_off$write_off} as const }
+    declare code$: string
+    declare date$: Date
+    declare is_deleted$: boolean
+    declare warehouse$: Ref<demo_warehouse>
+    declare posted$: boolean
+    declare comment$: string
+    declare lines$: attr_table_wrapper<demo_stock_write_off_line>
+    static spec_$: any = {
+        staticFieldValues$: () => ({object_presentation$: "Stock write-off", list_presentation$: "Stock write-offs", include_in_interface$: sys_include_in_interface.yes$, sub_system$: demo_subsystems.stock_documents$, sites$: [app_site.app$, app_site.warehouse$], route_path$: "stock-write-offs", navigation_text$: "Internal consumption, sample, and damage stock write-offs by expense category", code$: 3559, description$: "Stock write-offs"} as const satisfies SpecStaticValues<Demo_stock_write_off>),
+        instanceFields$: () => ({code$: {role: attr_standard, type: sys_string100, description$: "Number"}, date$: {role: attr_standard, type: sys_data_time, description$: "Date"}, is_deleted$: {role: attr_standard, type: sys_bool, description$: "Marked for deletion"}, warehouse$: {role: attr_ref, type: demo_warehouse, code$: 1, description$: "Warehouse"}, posted$: {role: attr_scalar, type: sys_bool, code$: 2, description$: "Posted"}, comment$: {role: attr_scalar, type: sys_string, code$: 3, description$: "Comment"}, lines$: {role: attr_table, type: demo_stock_write_off_line, code$: 4, description$: "Items"}} as const satisfies SpecFields<Demo_stock_write_off>),
+        children$: () => ([demo_stock_write_off$print, demo_stock_write_off$write_off] satisfies SpecChildren<Demo_stock_write_off>),
+    } as const satisfies MdModelClassSpec<Demo_stock_write_off>
+}
+
+export type Demo_warehouse_audit$print = typeof demo_warehouse_audit$print
+export class demo_warehouse_audit$print extends md_command {
+    declare static readonly parameter_types$: attr_type_list_wrapper<typeof demo_warehouse_audit>
+    declare static readonly parameter_usage_mode$: typeof sys_command_parameter_usage_mode.multi_row$
+    static spec_$: any = {
+        staticFieldValues$: () => ({group$: sys_command_group.print$, sites$: [app_site.app$], parameter_types$: [demo_warehouse_audit], parameter_usage_mode$: sys_command_parameter_usage_mode.multi_row$, code$: 3563, description$: "Warehouse audit sheet"} as const satisfies SpecStaticValues<Demo_warehouse_audit$print>),
+    } as const satisfies MdModelClassSpec<Demo_warehouse_audit$print>
+    static execute$: CommandHandler$<typeof demo_warehouse_audit$print> = (refs, ctx) => warehousePrint$(refs, ctx.form$, demo_print_request, trigger.demo_stock_print$, () => demo_warehouse_audit$audit)
+}
+
+export type Demo_warehouse_audit$audit = typeof demo_warehouse_audit$audit
+export class demo_warehouse_audit$audit extends md_template {
+    static spec_$: any = {
+        staticFieldValues$: () => ({sites$: [app_site.app$], code$: 3564, description$: "Warehouse audit sheet"} as const satisfies SpecStaticValues<Demo_warehouse_audit$audit>),
+    } as const satisfies MdModelClassSpec<Demo_warehouse_audit$audit>
+    static source$(): unknown {return JSON.parse(auditTemplateSource)}
+}
+
+export type Demo_warehouse_audit = typeof demo_warehouse_audit
+export class demo_warehouse_audit extends md_document {
+    static override get templates_$() { return {audit$: demo_warehouse_audit$audit} as const }
+    declare code$: string
+    declare date$: Date
+    declare is_deleted$: boolean
+    declare warehouse$: Ref<demo_warehouse>
+    declare posted$: boolean
+    declare comment$: string
+    declare lines$: attr_table_wrapper<demo_warehouse_audit_line>
+    static spec_$: any = {
+        staticFieldValues$: () => ({object_presentation$: "Warehouse audit", list_presentation$: "Warehouse audits", include_in_interface$: sys_include_in_interface.yes$, sub_system$: demo_subsystems.stock_documents$, sites$: [app_site.app$, app_site.warehouse$], route_path$: "warehouse-audits", navigation_text$: "Stock count documents posting inventory shortages and surpluses and closing earlier periods", code$: 3562, description$: "Warehouse audits"} as const satisfies SpecStaticValues<Demo_warehouse_audit>),
+        instanceFields$: () => ({code$: {role: attr_standard, type: sys_string100, description$: "Number"}, date$: {role: attr_standard, type: sys_data_time, description$: "Date"}, is_deleted$: {role: attr_standard, type: sys_bool, description$: "Marked for deletion"}, warehouse$: {role: attr_ref, type: demo_warehouse, code$: 1, description$: "Warehouse"}, posted$: {role: attr_scalar, type: sys_bool, code$: 2, description$: "Posted"}, comment$: {role: attr_scalar, type: sys_string, code$: 3, description$: "Comment"}, lines$: {role: attr_table, type: demo_warehouse_audit_line, code$: 4, description$: "Items"}} as const satisfies SpecFields<Demo_warehouse_audit>),
+        children$: () => ([demo_warehouse_audit$print, demo_warehouse_audit$audit] satisfies SpecChildren<Demo_warehouse_audit>),
+    } as const satisfies MdModelClassSpec<Demo_warehouse_audit>
+}
+
+export type Demo_minimum_stock$print = typeof demo_minimum_stock$print
+export class demo_minimum_stock$print extends md_command {
+    declare static readonly parameter_types$: attr_type_list_wrapper<typeof demo_minimum_stock>
+    declare static readonly parameter_usage_mode$: typeof sys_command_parameter_usage_mode.multi_row$
+    static spec_$: any = {
+        staticFieldValues$: () => ({group$: sys_command_group.print$, sites$: [app_site.app$], parameter_types$: [demo_minimum_stock], parameter_usage_mode$: sys_command_parameter_usage_mode.multi_row$, code$: 3566, description$: "Minimum stock levels"} as const satisfies SpecStaticValues<Demo_minimum_stock$print>),
+    } as const satisfies MdModelClassSpec<Demo_minimum_stock$print>
+    static execute$: CommandHandler$<typeof demo_minimum_stock$print> = (refs, ctx) => warehousePrint$(refs, ctx.form$, demo_print_request, trigger.demo_stock_print$, () => demo_minimum_stock$minimum)
+}
+
+export type Demo_minimum_stock$minimum = typeof demo_minimum_stock$minimum
+export class demo_minimum_stock$minimum extends md_template {
+    static spec_$: any = {
+        staticFieldValues$: () => ({sites$: [app_site.app$], code$: 3567, description$: "Minimum stock levels"} as const satisfies SpecStaticValues<Demo_minimum_stock$minimum>),
+    } as const satisfies MdModelClassSpec<Demo_minimum_stock$minimum>
+    static source$(): unknown {return JSON.parse(minimumTemplateSource)}
+}
+
+export type Demo_minimum_stock = typeof demo_minimum_stock
+export class demo_minimum_stock extends md_document {
+    static override get templates_$() { return {minimum$: demo_minimum_stock$minimum} as const }
+    declare code$: string
+    declare date$: Date
+    declare is_deleted$: boolean
+    declare warehouse$: Ref<demo_warehouse>
+    declare posted$: boolean
+    declare comment$: string
+    declare lines$: attr_table_wrapper<demo_minimum_stock_line>
+    static spec_$: any = {
+        staticFieldValues$: () => ({object_presentation$: "Minimum stock level", list_presentation$: "Minimum stock levels", include_in_interface$: sys_include_in_interface.yes$, sub_system$: demo_subsystems.stock_documents$, sites$: [app_site.app$, app_site.warehouse$], route_path$: "minimum-stock-levels", navigation_text$: "Dated minimum stock thresholds per warehouse and SKU", code$: 3565, description$: "Minimum stock levels"} as const satisfies SpecStaticValues<Demo_minimum_stock>),
+        instanceFields$: () => ({code$: {role: attr_standard, type: sys_string100, description$: "Number"}, date$: {role: attr_standard, type: sys_data_time, description$: "Date"}, is_deleted$: {role: attr_standard, type: sys_bool, description$: "Marked for deletion"}, warehouse$: {role: attr_ref, type: demo_warehouse, code$: 1, description$: "Warehouse"}, posted$: {role: attr_scalar, type: sys_bool, code$: 2, description$: "Posted"}, comment$: {role: attr_scalar, type: sys_string, code$: 3, description$: "Comment"}, lines$: {role: attr_table, type: demo_minimum_stock_line, code$: 4, description$: "Items"}} as const satisfies SpecFields<Demo_minimum_stock>),
+        children$: () => ([demo_minimum_stock$print, demo_minimum_stock$minimum] satisfies SpecChildren<Demo_minimum_stock>),
+    } as const satisfies MdModelClassSpec<Demo_minimum_stock>
+}
+
+export type Demo_payment = typeof demo_payment
+export class demo_payment extends md_document {
+    declare code$: string
+    declare date$: Date
+    declare is_deleted$: boolean
+    declare operation$: Ref<demo_payment_kind>
+    declare counterparty$: Ref<demo_counterparty>
+    declare amount$: number
+    declare posted$: boolean
+    declare comment$: string
+    static spec_$: any = {
+        staticFieldValues$: () => ({object_presentation$: "Payment", list_presentation$: "Payments", include_in_interface$: sys_include_in_interface.yes$, sub_system$: demo_subsystems.stock_documents$, sites$: [app_site.app$], route_path$: "payments", navigation_text$: "Customer receipts and supplier payments", code$: 3519, description$: "Payments"} as const satisfies SpecStaticValues<Demo_payment>),
+        instanceFields$: () => ({code$: {role: attr_standard, type: sys_string100, description$: "Payment number"}, date$: {role: attr_standard, type: sys_data_time, description$: "Date"}, is_deleted$: {role: attr_standard, type: sys_bool, description$: "Marked for deletion"}, operation$: {role: attr_ref, type: demo_payment_kind, code$: 1, description$: "Operation"}, counterparty$: {role: attr_ref, type: demo_counterparty, code$: 2, description$: "Counterparty"}, amount$: {role: attr_scalar, type: demo_money, code$: 3, description$: "Amount (USD)"}, posted$: {role: attr_scalar, type: sys_bool, code$: 4, description$: "Posted"}, comment$: {role: attr_scalar, type: sys_string, code$: 5, description$: "Comment"}} as const satisfies SpecFields<Demo_payment>),
+    } as const satisfies MdModelClassSpec<Demo_payment>
 }
 
 export type Demo_feat_work_entry = typeof demo_feat_work_entry
@@ -1153,19 +1729,28 @@ export class demo_feat_work_entry extends md_document {
     } as const satisfies MdModelClassSpec<Demo_feat_work_entry>
 }
 
-export type Demo_stock_kind = typeof demo_stock_kind
-export class demo_stock_kind extends md_enum {
+export type Demo_debt_kind = typeof demo_debt_kind
+export class demo_debt_kind extends md_enum {
     declare description$: string
-    declare static readonly receipt$: demo_stock_kind
-    declare static readonly expense$: demo_stock_kind
-    declare static readonly transfer$: demo_stock_kind
-    declare static readonly audit$: demo_stock_kind
-    declare static readonly minimum$: demo_stock_kind
+    declare static readonly receivable$: demo_debt_kind
+    declare static readonly payable$: demo_debt_kind
     static spec_$: any = {
-        staticFieldValues$: () => ({sites$: [app_site.app$, app_site.warehouse$], code$: 3454, description$: "Warehouse document type"} as const satisfies SpecStaticValues<Demo_stock_kind>),
-        instanceFields$: () => ({description$: {role: attr_standard, type: sys_string100}} as const satisfies SpecFields<Demo_stock_kind>),
-        values$: () => ({receipt$: {ref$: 1, description$: "Goods receipt"}, expense$: {ref$: 2, description$: "Goods expense"}, transfer$: {ref$: 3, description$: "Transfer between warehouses"}, audit$: {ref$: 4, description$: "Warehouse audit"}, minimum$: {ref$: 5, description$: "Minimum stock level"}} as const satisfies SpecValues<Demo_stock_kind>),
-    } as const satisfies MdModelClassSpec<Demo_stock_kind>
+        staticFieldValues$: () => ({sites$: [app_site.app$], code$: 3520, description$: "Settlement debt kind"} as const satisfies SpecStaticValues<Demo_debt_kind>),
+        instanceFields$: () => ({description$: {role: attr_standard, type: sys_string100}} as const satisfies SpecFields<Demo_debt_kind>),
+        values$: () => ({receivable$: {ref$: 1, description$: "Receivable"}, payable$: {ref$: 2, description$: "Payable"}} as const satisfies SpecValues<Demo_debt_kind>),
+    } as const satisfies MdModelClassSpec<Demo_debt_kind>
+}
+
+export type Demo_payment_kind = typeof demo_payment_kind
+export class demo_payment_kind extends md_enum {
+    declare description$: string
+    declare static readonly customer_payment$: demo_payment_kind
+    declare static readonly supplier_payment$: demo_payment_kind
+    static spec_$: any = {
+        staticFieldValues$: () => ({sites$: [app_site.app$], code$: 3521, description$: "Payment operation"} as const satisfies SpecStaticValues<Demo_payment_kind>),
+        instanceFields$: () => ({description$: {role: attr_standard, type: sys_string100}} as const satisfies SpecFields<Demo_payment_kind>),
+        values$: () => ({customer_payment$: {ref$: 1, description$: "Customer payment"}, supplier_payment$: {ref$: 2, description$: "Supplier payment"}} as const satisfies SpecValues<Demo_payment_kind>),
+    } as const satisfies MdModelClassSpec<Demo_payment_kind>
 }
 
 export type Demo_stock_pack_size = typeof demo_stock_pack_size
@@ -1265,13 +1850,13 @@ export class demo_sku_minimum extends md_info_register {
     declare active$: boolean
     declare rn$: number
     declare period$: Date
-    declare recorder$: Ref<demo_stock_document>
+    declare recorder$: Ref<demo_minimum_stock>
     declare warehouse$: Ref<demo_warehouse>
     declare sku$: Ref<demo_sku>
     declare minimum$: number
     static spec_$: any = {
         staticFieldValues$: () => ({route_path$: "-", sites$: [app_site.app$, app_site.warehouse$], periodicity$: sys_info_register_periodicity.day$, enable_totals_slice_last$: true, code$: 3484, description$: "Minimum stock by warehouse and SKU"} as const satisfies SpecStaticValues<Demo_sku_minimum>),
-        instanceFields$: () => ({active$: {role: attr_standard, type: sys_bool}, rn$: {role: attr_standard, type: sys_integer}, period$: {role: attr_standard, type: sys_timestamp}, recorder$: {role: attr_standard, type: demo_stock_document}, warehouse$: {role: attr_ref, type: demo_warehouse, code$: 1, description$: "Warehouse", info_register_kind$: sys_info_register_field_kind.dimension$}, sku$: {role: attr_ref, type: demo_sku, code$: 2, description$: "SKU", info_register_kind$: sys_info_register_field_kind.dimension$}, minimum$: {role: attr_scalar, type: demo_stock_quantity, code$: 3, description$: "Minimum stock", info_register_kind$: sys_info_register_field_kind.resource$}} as const satisfies SpecFields<Demo_sku_minimum>),
+        instanceFields$: () => ({active$: {role: attr_standard, type: sys_bool}, rn$: {role: attr_standard, type: sys_integer}, period$: {role: attr_standard, type: sys_timestamp}, recorder$: {role: attr_standard, type: demo_minimum_stock}, warehouse$: {role: attr_ref, type: demo_warehouse, code$: 1, description$: "Warehouse", info_register_kind$: sys_info_register_field_kind.dimension$}, sku$: {role: attr_ref, type: demo_sku, code$: 2, description$: "SKU", info_register_kind$: sys_info_register_field_kind.dimension$}, minimum$: {role: attr_scalar, type: demo_stock_quantity, code$: 3, description$: "Minimum stock", info_register_kind$: sys_info_register_field_kind.resource$}} as const satisfies SpecFields<Demo_sku_minimum>),
     } as const satisfies MdModelClassSpec<Demo_sku_minimum>
 }
 
@@ -1337,14 +1922,49 @@ export class demo_sku_stock extends md_accumulation_register {
     declare active$: boolean
     declare rn$: number
     declare period$: Date
-    declare recorder$: Ref<demo_stock_document>
+    declare recorder$: RU<typeof demo_stock_recorder>
     declare warehouse$: Ref<demo_warehouse>
     declare sku$: Ref<demo_sku>
     declare quantity$: number
+    declare line_no$: number
     static spec_$: any = {
         staticFieldValues$: () => ({route_path$: "stock-movements", include_in_interface$: sys_include_in_interface.yes$, sub_system$: demo_subsystems.warehouse$, sites$: [app_site.app$, app_site.warehouse$], navigation_text$: "Accumulation register ledger, recorder drill-down", code$: 3457, description$: "Stock movements"} as const satisfies SpecStaticValues<Demo_sku_stock>),
-        instanceFields$: () => ({is_debit$: {role: attr_standard, type: md_boolean}, active$: {role: attr_standard, type: sys_bool}, rn$: {role: attr_standard, type: sys_integer}, period$: {role: attr_standard, type: sys_timestamp}, recorder$: {role: attr_standard, type: demo_stock_document, description$: "Document"}, warehouse$: {role: attr_ref, type: demo_warehouse, code$: 1, description$: "Warehouse", info_register_kind$: sys_info_register_field_kind.dimension$}, sku$: {role: attr_ref, type: demo_sku, code$: 2, description$: "SKU", info_register_kind$: sys_info_register_field_kind.dimension$}, quantity$: {role: attr_scalar, type: demo_stock_quantity, code$: 3, description$: "Quantity", info_register_kind$: sys_info_register_field_kind.resource$}} as const satisfies SpecFields<Demo_sku_stock>),
+        instanceFields$: () => ({is_debit$: {role: attr_standard, type: md_boolean}, active$: {role: attr_standard, type: sys_bool}, rn$: {role: attr_standard, type: sys_integer}, period$: {role: attr_standard, type: sys_timestamp}, recorder$: {role: attr_standard, type: demo_stock_recorder, description$: "Document"}, warehouse$: {role: attr_ref, type: demo_warehouse, code$: 1, description$: "Warehouse", info_register_kind$: sys_info_register_field_kind.dimension$}, sku$: {role: attr_ref, type: demo_sku, code$: 2, description$: "SKU", info_register_kind$: sys_info_register_field_kind.dimension$}, quantity$: {role: attr_scalar, type: demo_stock_quantity, code$: 3, description$: "Quantity", info_register_kind$: sys_info_register_field_kind.resource$}, line_no$: {role: attr_scalar, type: sys_integer, code$: 4, description$: "Line"}} as const satisfies SpecFields<Demo_sku_stock>),
     } as const satisfies MdModelClassSpec<Demo_sku_stock>
+}
+
+export type Demo_sku_cost = typeof demo_sku_cost
+export class demo_sku_cost extends md_accumulation_register {
+    declare is_debit$: boolean
+    declare active$: boolean
+    declare rn$: number
+    declare period$: Date
+    declare recorder$: RU<typeof demo_stock_recorder>
+    declare cost$: number
+    declare warehouse$: Ref<demo_warehouse>
+    declare sku$: Ref<demo_sku>
+    declare line_no$: number
+    static spec_$: any = {
+        static$: () => ({default_hidden_list_fields_$: () => [demo_sku_cost.fields_$.active$, demo_sku_cost.fields_$.rn$, demo_sku_cost.fields_$.period$, demo_sku_cost.fields_$.recorder$, demo_sku_cost.fields_$.line_no$]} as const satisfies SpecStatic<Demo_sku_cost>),
+        staticFieldValues$: () => ({route_path$: "-", sites$: [app_site.app$], code$: 3522, description$: "Inventory cost movements"} as const satisfies SpecStaticValues<Demo_sku_cost>),
+        instanceFields$: () => ({is_debit$: {role: attr_standard, type: md_boolean, description$: "Inbound"}, active$: {role: attr_standard, type: sys_bool}, rn$: {role: attr_standard, type: sys_integer}, period$: {role: attr_standard, type: sys_timestamp}, recorder$: {role: attr_standard, type: demo_stock_recorder, description$: "Document"}, cost$: {role: attr_scalar, type: demo_money, code$: 3, description$: "Cost (USD)", info_register_kind$: sys_info_register_field_kind.resource$}, warehouse$: {role: attr_ref, type: demo_warehouse, code$: 1, description$: "Warehouse", info_register_kind$: sys_info_register_field_kind.dimension$}, sku$: {role: attr_ref, type: demo_sku, code$: 2, description$: "SKU", info_register_kind$: sys_info_register_field_kind.dimension$}, line_no$: {role: attr_scalar, type: sys_integer, code$: 4, description$: "Line"}} as const satisfies SpecFields<Demo_sku_cost>),
+    } as const satisfies MdModelClassSpec<Demo_sku_cost>
+}
+
+export type Demo_settlement = typeof demo_settlement
+export class demo_settlement extends md_accumulation_register {
+    declare is_debit$: boolean
+    declare active$: boolean
+    declare rn$: number
+    declare period$: Date
+    declare recorder$: RU<typeof demo_settlement_recorder>
+    declare counterparty$: Ref<demo_counterparty>
+    declare debt_kind$: Ref<demo_debt_kind>
+    declare amount$: number
+    static spec_$: any = {
+        staticFieldValues$: () => ({route_path$: "-", sites$: [app_site.app$], code$: 3523, description$: "Counterparty settlement movements"} as const satisfies SpecStaticValues<Demo_settlement>),
+        instanceFields$: () => ({is_debit$: {role: attr_standard, type: md_boolean}, active$: {role: attr_standard, type: sys_bool}, rn$: {role: attr_standard, type: sys_integer}, period$: {role: attr_standard, type: sys_timestamp}, recorder$: {role: attr_standard, type: demo_settlement_recorder, description$: "Document"}, counterparty$: {role: attr_ref, type: demo_counterparty, code$: 1, description$: "Counterparty", info_register_kind$: sys_info_register_field_kind.dimension$}, debt_kind$: {role: attr_ref, type: demo_debt_kind, code$: 2, description$: "Debt kind", info_register_kind$: sys_info_register_field_kind.dimension$}, amount$: {role: attr_scalar, type: demo_money, code$: 3, description$: "Amount (USD)", info_register_kind$: sys_info_register_field_kind.resource$}} as const satisfies SpecFields<Demo_settlement>),
+    } as const satisfies MdModelClassSpec<Demo_settlement>
 }
 
 export type Demo_feat_capacity = typeof demo_feat_capacity
@@ -1361,6 +1981,44 @@ export class demo_feat_capacity extends md_accumulation_register {
         staticFieldValues$: () => ({route_path$: "-", sites$: [app_site.app$], code$: 2404, description$: "Capacity movements"} as const satisfies SpecStaticValues<Demo_feat_capacity>),
         instanceFields$: () => ({is_debit$: {role: attr_standard, type: md_boolean}, active$: {role: attr_standard, type: sys_bool}, rn$: {role: attr_standard, type: sys_integer}, period$: {role: attr_standard, type: sys_timestamp}, recorder$: {role: attr_standard, type: demo_feat_work_entry}, warehouse$: {role: attr_ref, type: demo_warehouse, code$: 1, description$: "Warehouse", info_register_kind$: sys_info_register_field_kind.dimension$}, author$: {role: attr_ref, type: app_user, code$: 2, description$: "Person", info_register_kind$: sys_info_register_field_kind.dimension$}, hours$: {role: attr_scalar, type: demo_feat_decimal, code$: 3, description$: "Hours", info_register_kind$: sys_info_register_field_kind.resource$}} as const satisfies SpecFields<Demo_feat_capacity>),
     } as const satisfies MdModelClassSpec<Demo_feat_capacity>
+}
+
+export type Demo_sales = typeof demo_sales
+export class demo_sales extends md_turnover_register {
+    declare active$: boolean
+    declare rn$: number
+    declare period$: Date
+    declare recorder$: Ref<demo_sales_invoice>
+    declare customer$: Ref<demo_counterparty>
+    declare warehouse$: Ref<demo_warehouse>
+    declare sku$: Ref<demo_sku>
+    declare quantity$: number
+    declare revenue$: number
+    declare cost$: number
+    declare line_no$: number
+    static spec_$: any = {
+        static$: () => ({default_hidden_list_fields_$: () => [demo_sales.fields_$.active$, demo_sales.fields_$.rn$]} as const satisfies SpecStatic<Demo_sales>),
+        staticFieldValues$: () => ({route_path$: "-", sites$: [app_site.app$], code$: 3524, description$: "Sales and cost of goods sold"} as const satisfies SpecStaticValues<Demo_sales>),
+        instanceFields$: () => ({active$: {role: attr_standard, type: sys_bool}, rn$: {role: attr_standard, type: sys_integer}, period$: {role: attr_standard, type: sys_timestamp}, recorder$: {role: attr_standard, type: demo_sales_invoice, description$: "Invoice"}, customer$: {role: attr_ref, type: demo_counterparty, code$: 1, description$: "Customer", info_register_kind$: sys_info_register_field_kind.dimension$}, warehouse$: {role: attr_ref, type: demo_warehouse, code$: 2, description$: "Warehouse", info_register_kind$: sys_info_register_field_kind.dimension$}, sku$: {role: attr_ref, type: demo_sku, code$: 3, description$: "SKU", info_register_kind$: sys_info_register_field_kind.dimension$}, quantity$: {role: attr_scalar, type: demo_stock_quantity, code$: 4, description$: "Quantity", info_register_kind$: sys_info_register_field_kind.resource$}, revenue$: {role: attr_scalar, type: demo_money, code$: 5, description$: "Revenue (USD)", info_register_kind$: sys_info_register_field_kind.resource$}, cost$: {role: attr_scalar, type: demo_money, code$: 6, description$: "COGS (USD)", info_register_kind$: sys_info_register_field_kind.resource$}, line_no$: {role: attr_scalar, type: sys_integer, code$: 7, description$: "Line"}} as const satisfies SpecFields<Demo_sales>),
+    } as const satisfies MdModelClassSpec<Demo_sales>
+}
+
+export type Demo_expenses = typeof demo_expenses
+export class demo_expenses extends md_turnover_register {
+    declare active$: boolean
+    declare rn$: number
+    declare period$: Date
+    declare recorder$: RU<typeof demo_expenses_recorder>
+    declare category$: Ref<demo_expense_category>
+    declare warehouse$: Ref<demo_warehouse>
+    declare sku$: Ref<demo_sku>
+    declare quantity$: number
+    declare amount$: number
+    declare line_no$: number
+    static spec_$: any = {
+        staticFieldValues$: () => ({route_path$: "-", sites$: [app_site.app$], code$: 3525, description$: "Operating expenses"} as const satisfies SpecStaticValues<Demo_expenses>),
+        instanceFields$: () => ({active$: {role: attr_standard, type: sys_bool}, rn$: {role: attr_standard, type: sys_integer}, period$: {role: attr_standard, type: sys_timestamp}, recorder$: {role: attr_standard, type: demo_expenses_recorder, description$: "Document"}, category$: {role: attr_ref, type: demo_expense_category, code$: 1, description$: "Expense category", info_register_kind$: sys_info_register_field_kind.dimension$}, warehouse$: {role: attr_ref, type: demo_warehouse, code$: 2, description$: "Warehouse", info_register_kind$: sys_info_register_field_kind.dimension$}, sku$: {role: attr_ref, type: demo_sku, code$: 3, description$: "SKU", info_register_kind$: sys_info_register_field_kind.dimension$}, quantity$: {role: attr_scalar, type: demo_stock_quantity, code$: 4, description$: "Quantity", info_register_kind$: sys_info_register_field_kind.resource$}, amount$: {role: attr_scalar, type: demo_money, code$: 5, description$: "Amount (USD)", info_register_kind$: sys_info_register_field_kind.resource$}, line_no$: {role: attr_scalar, type: sys_integer, code$: 6, description$: "Line"}} as const satisfies SpecFields<Demo_expenses>),
+    } as const satisfies MdModelClassSpec<Demo_expenses>
 }
 
 export type Demo_feat_time = typeof demo_feat_time

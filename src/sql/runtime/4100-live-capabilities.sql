@@ -130,7 +130,8 @@ BEGIN
     SELECT coalesce(jsonb_object_agg(code, CASE WHEN writable OR NOT modifies_data THEN 1 ELSE 0 END),'{}')
         INTO commands FROM a_site_commands(ctx.site);
     -- All functions (1) and Find references (4) browse data visible to the session.
-    system_mask := 1 | 4 | CASE WHEN admin AND writable THEN 2 ELSE 0 END;
+    -- Delete marked objects (2) and Recalculate totals (8) are independent grants.
+    system_mask := 1 | 4 | CASE WHEN admin AND writable THEN 2 | 8 ELSE 0 END;
     resolved := on_resolve_capabilities(ctx,jsonb_build_object('types',types,'commands',commands,'system',system_mask,'object_types','[]'::jsonb));
     -- Only published keys survive. Omitted grants in a configured policy fail closed.
     SELECT coalesce(jsonb_object_agg(key, CASE WHEN (coalesce((resolved->'types'->>key)::int,0) & 1)=0 THEN 0
@@ -144,6 +145,21 @@ BEGIN
             (SELECT coalesce(jsonb_agg(key::int ORDER BY key::int),'[]') FROM jsonb_object_keys(types) key
              WHERE resolved->'object_types' @> jsonb_build_array(key::int))) ELSE '{}'::jsonb END;
 END $$;
+
+-- Legacy clients reject the whole snapshot when system exceeds seven.
+-- Keep one mask for policies and authorization. Split only the wire response.
+CREATE OR REPLACE FUNCTION a_www_capabilities(ctx a_ctx, known_epoch text DEFAULT NULL)
+RETURNS jsonb LANGUAGE plpgsql STABLE AS $wire$
+DECLARE
+    snapshot jsonb := a_capabilities(ctx,known_epoch);
+    mask int := (snapshot->>'system')::int;
+BEGIN
+    IF mask > 7 THEN
+        RETURN snapshot || jsonb_build_object('system',mask & 7,'system_ext',mask & ~7);
+    END IF;
+    RETURN snapshot;
+END $wire$;
+REVOKE ALL ON FUNCTION a_www_capabilities(a_ctx,text) FROM PUBLIC,r1_runtime;
 
 CREATE OR REPLACE FUNCTION a_object_capabilities(ctx a_ctx, type_id text, object_ref uuid)
 RETURNS jsonb LANGUAGE plpgsql STABLE AS $$

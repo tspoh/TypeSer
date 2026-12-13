@@ -73,7 +73,10 @@ BEGIN
         IF (view_ctx.subscriber_state->>'pending_ai') = 'true' AND (ctx.hook).response IS NULL THEN RETURN; END IF;
     ELSE
         view_ctx.outcome := 'refusal';
-        view_ctx.summary := 'This view changes only how records are displayed. Choose a supported instruction.'; RETURN;
+        view_ctx.summary := CASE WHEN phrase = 'delete all items'
+            THEN 'Blocked. List instructions cannot delete records.'
+            ELSE 'Unsupported phrase. Try “Ingredients sorted by code” or choose a preset.' END;
+        RETURN;
     END IF;
     CALL a_view_ai_accept(ctx, view_ctx, proposal, result);
 END;

@@ -242,7 +242,7 @@ async function checkBrowser() {
             return
         }
         if (process.argv.includes("--published-empty-home") || publishedDemo) {
-            const homeText = publishedDemo ? "Compare warehouse access" : "Blank application"
+            const homeText = publishedDemo ? "One model, three sites" : "Blank application"
             const origin = new URL(demoOrigin).origin
             assert.ok(["127.0.0.1", "localhost", "[::1]"].includes(new URL(origin).hostname))
             const bootstrap = process.env.TYPESER_TEST_AUTH_BOOTSTRAP

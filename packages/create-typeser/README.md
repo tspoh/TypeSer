@@ -41,7 +41,7 @@ On Windows, `new` starts `postgres.exe` directly as your desktop user during set
 
 For **server** and **existing**, the selected directory only needs the PostgreSQL 18+ client (`psql`). In **server** mode, enter the loopback host, port (usually `5432`), an unused database name and the administrator login and password (press Enter for trust authentication). On macOS the default login is the OS user; elsewhere it is `postgres`. The wizard creates the database and a dedicated application login, provisions or verifies the shared `r1_runtime` role, and runs the bootstrap as the application login. The plan retains the administrator login for retries. The administrator password is discarded after provisioning. The PostgreSQL service keeps running when the wizard or development session exits.
 
-If setup is interrupted, rerun the same command in the parent directory and supply the administrator password again. The wizard recognizes its own database and skips committed publications. A project already created in another database mode keeps that choice. To try `server` after an interrupted `new` setup, choose a fresh project directory.
+If ordinary project creation is interrupted, rerun the creation command in the parent directory and supply the administrator password again if prompted. The wizard recognizes its own database, skips committed publications and keeps the database mode it recorded. For a cloned project's `--setup`, see [the existing `.local` rule below](#set-up-a-cloned-application).
 
 Edit your metadata, app entry, forms and SQL handlers in `solutions/<configuration>/`. The registry and optional `java/pom.xml` belong to your project. On macOS the wizard detects Homebrew and system JDKs. If needed, run `brew install openjdk@21 postgresql@18` and retry.
 
@@ -61,6 +61,25 @@ The development command starts the project database, Java host and three Vite si
 | `npm run save:pg` | Publishes the configuration to the registered development schema. |
 | `npm run build` | Builds the browser application into the project's `dist/` directory. |
 
-Run the three save commands in a second terminal while the development host is running. The browser build works with the host stopped. For an interrupted setup, run the same local `npm create typeser` command again with the same project directory.
+Run the three save commands in a second terminal while the development host is running. The browser build works with the host stopped.
+
+## Set up a cloned application
+
+Because `/.local/` and `/secrets/` are ignored by Git, a fresh clone needs a one-time local setup before `npm run dev`. Run `--setup` inside the cloned directory (or pass its path from the parent directory):
+
+~~~sh
+git clone <repo-url> my-app
+cd my-app
+npm create typeser . -- --setup
+npm run dev
+~~~
+
+On Windows PowerShell use `npm.cmd create typeser . -- --setup` to forward `--setup` past `--`. The command works both before and after `npm install`.
+
+- **Project files:** `--setup` keeps `typeser-apps.json`, `package.json`, `solutions/`, `tsconfig.json`, `java/` and `.gitignore` unchanged. When dependencies are not installed yet, `npm install` may create or update `package-lock.json`.
+- **Existing `.local` skips setup:** if `.local` already exists as a directory — including an empty directory, an existing cluster, a completed plan, or files left by an interrupted `--setup` run — `--setup` prints `Setup skipped because .local already exists.` and exits with code `0` without reading plans or secrets, prompting, running npm or touching the database.
+- Setup reads the database name and development configurator schemas from `typeser-apps.json`. It reuses a valid `secrets/dev-secrets.json` without overwriting it or asking for connection details. Its PostgreSQL URL must point to a loopback host and the registered database. With saved secrets, choose `existing` or choose `new` to initialize a cluster on an available port at `127.0.0.1`. The `server` mode provisions its own login and requires a clone without saved dev secrets.
+- In `new` and `server` modes, setup runs a source-preserving first **Save to PG** for each registered `dev` configurator schema. The project's `typeser` dependency must support `save-to-pg --first-publication-only`. In `existing` mode, setup checks the prepared database. Run `npm run save:pg` explicitly when you want to publish or synchronize Dynamic View fields with the form sources.
+- **Custom Java modules:** if `package.json` declares `typeser.javaModules.dev` JARs that are absent after cloning, install dependencies and build those JARs first (for example `mvn package` in `java/` with JDK 21–26) before running `--setup`.
 
 Source builds on minimal Linux require `unzip` for the checksummed Maven distribution. On Windows choose a project path without apostrophes or closing parentheses. After stopping all project hosts and builds, run the wrapper’s `clean` goal from `java/` to clear cached builds and receipts.

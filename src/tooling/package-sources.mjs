@@ -2,6 +2,7 @@ import {fileURLToPath} from 'node:url';
 import {createRequire} from 'node:module';
 import {existsSync} from 'node:fs';
 import path from 'node:path';
+import {minify} from 'terser';
 
 import {configurationSqlBoundary} from './configuration-sql-boundary.mjs';
 import {MCP_DISABLED_MESSAGE, isMcpPackageInstalled, isProjectMcpEnabled, mcpDisabledHtml, mcpPackageName} from './application/mcp.mjs';
@@ -27,14 +28,80 @@ function checkLauncherImports() {
     };
 }
 
+/** Every chunk must avoid public keys used anywhere in the same build. */
+export function runtimePropertyNames() {
+    const reserved = new Set(['$']);
+    const uses = new Map();
+    let options;
+    function record(key, rank, computed = false) {
+        const name = key.type === 'Identifier' && !computed ? key.name : key.type === 'Literal' ? key.value : undefined;
+        if (typeof name !== 'string') return;
+        if (!name.endsWith('$')) reserved.add(name);
+        else if (rank && /^[a-zA-Z_]\w*\$$/.test(name)) uses.set(name, (uses.get(name) ?? 0) + 1);
+    }
+    // Use the running Vite instance's AST. Importing another Vite here locks its native binding on Windows.
+    function visit(node, rank) {
+        if (!node?.type) return;
+        switch (node.type) {
+            case 'MemberExpression': record(node.property, rank, node.computed); break;
+            case 'Property':
+            case 'MethodDefinition':
+            case 'PropertyDefinition': record(node.key, rank, node.computed); break;
+            case 'BinaryExpression':
+                if (node.operator === 'in') record(node.left, rank, true);
+                break;
+            case 'CallExpression':
+                if (node.callee.type === 'MemberExpression' && node.callee.property.name === 'defineProperty' && node.arguments[1])
+                    record(node.arguments[1], rank, true);
+                break;
+        }
+        for (const child of Object.values(node)) {
+            if (Array.isArray(child)) {
+                for (const item of child) visit(item, rank);
+            } else if (child?.type) visit(child, rank);
+        }
+    }
+    return {
+        name: 'typeser-runtime-property-names', apply: 'build', enforce: 'post',
+        configResolved({build}) {
+            const config = build.terserOptions;
+            if (build.minify === 'terser' && config.nameCache && config.mangle?.properties?.regex) options = config;
+        },
+        transform(code, id, {moduleType}) {
+            if (!options || (!/^[jt]sx?$/.test(moduleType) && !/\.[cm]?[jt]sx?(?:\?|$)/.test(id))) return;
+            // Only rank application and platform fields, but reserve ordinary keys even in dependencies.
+            const vendor = /[\\/]node_modules[\\/](?!typeser[\\/])/.test(id);
+            visit(this.parse(code), !vendor);
+        },
+        async buildEnd(error) {
+            if (error || !options) return;
+            const properties = options.mangle.properties;
+            for (const key of properties.reserved ?? []) reserved.add(key);
+            properties.reserved = [...reserved].sort();
+            if (!uses.size) return;
+            // Prioritize frequent fields for compression. Reservations apply to every field, including the rest.
+            const common = [...uses.keys()].sort((a, b) => uses.get(b) - uses.get(a) || (a < b ? -1 : a > b ? 1 : 0))
+                .slice(0, 256);
+            await minify('fields({' + common.join(',') + '})', {
+                compress: false, nameCache: options.nameCache, mangle: {properties},
+            });
+        },
+    };
+}
+
 /** One property dictionary is shared by all chunks in this build. */
 export function runtimeBuild() {
     return {
         target: 'esnext', assetsDir: '', assetsInlineLimit: 0, modulePreload: false,
-        minify: 'terser', terserOptions: {nameCache: {}, compress: {passes: 2}, mangle: {properties: {regex: /\$$/}}},
+        minify: 'terser', terserOptions: {
+            nameCache: {},
+            compress: {passes: 2, reduce_funcs: false, collapse_vars: false, sequences: false, join_vars: false,
+                arrows: false, typeofs: false, comparisons: false},
+            mangle: {properties: {regex: /\$$/}},
+        },
         rolldownOptions: {output: {entryFileNames: '[name]-[hash].mjs',
-            // Simplify the linked chunks before Terser applies the shared property dictionary.
-            minify: {syntax: true, identifiers: false, whitespace: false},
+            // Rolldown minifies the linked chunks first. Terser then mangles $ properties with the shared name cache.
+            minify: true,
             plugins: [checkLauncherImports()],
             codeSplitting: {groups: [
                 // Assign third-party modules before the launcher claims its platform dependencies.
@@ -61,9 +128,9 @@ function optionalQr() {
     return {
         name: 'typeser-optional-qrcode', enforce: 'pre',
         config(config, {command}) {
-            // The browser build of qrcode uses CommonJS even when the consumer imports it lazily.
+            // Both the public browser entry and its matrix encoder use CommonJS.
             if (command === 'serve' && installed(path.resolve(config.root ?? '.', 'package.json')))
-                return {optimizeDeps: {include: ['qrcode']}};
+                return {optimizeDeps: {include: ['qrcode', 'qrcode/lib/core/qrcode.js']}};
         },
         configResolved(config) { importer = path.join(config.root, 'package.json'); },
         async resolveId(id, _importer, options) {
@@ -208,12 +275,17 @@ export function staticFrontPage(requestMode) {
     };
 }
 
+export function configuratorSourceDefines(sourcePath) {
+    // The platform may be installed in node_modules while the user's configuration is editable.
+    return {'import.meta.env.TYPESER_CONFIG_IN_NODE_MODULES': sourcePath.split('/').includes('node_modules')};
+}
+
 /** Browser runtime defaults and source resolution for a TypeSer application. */
 export function typeSerSources({configurator = false, projectRoot, mcpEnabled, mcpSite = false, profile} = {}) {
     return {
         define: {__IS_DEV__: 0, __DEV_TOKEN__: '""'},
         build: runtimeBuild(),
-        plugins: [configurationSqlBoundary(configurator), optionalQr(), optionalMcp({projectRoot, mcpEnabled, mcpSite, profile})],
+        plugins: [runtimePropertyNames(), configurationSqlBoundary(configurator), optionalQr(), optionalMcp({projectRoot, mcpEnabled, mcpSite, profile})],
         resolve: {
             alias: {
                 'src/platform': fileURLToPath(new URL('../platform', import.meta.url)),

@@ -12,10 +12,11 @@ export type CorpButtonProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "chi
     elementRef$?: Ref<HTMLButtonElement>
     register_interaction_$?: (element$: HTMLButtonElement, in_menu$: boolean) => () => void
     intent_form_$?: RuntimeForm<any>
+    close_form_$?: boolean
     intent_action_$?: (signal$: AbortSignal, current$: () => boolean) => Promise<boolean>
 }
 
-export function CorpButton(this: RuntimeItem<CorpButtonProps>|void, {keepMenuPortalOpenOnClick$, onClick$, closeAction$, elementRef$, register_interaction_$, intent_form_$, intent_action_$, ...props}: CorpButtonProps) {
+export function CorpButton(this: RuntimeItem<CorpButtonProps>|void, {keepMenuPortalOpenOnClick$, onClick$, closeAction$, elementRef$, register_interaction_$, intent_form_$, intent_action_$, close_form_$, ...props}: CorpButtonProps) {
     const ownRef$ = useRef<HTMLButtonElement | null>(null)
     const intentAction$ = useRef({intent_action_$, keepMenuPortalOpenOnClick$})
     intentAction$.current = {intent_action_$, keepMenuPortalOpenOnClick$}
@@ -33,7 +34,7 @@ export function CorpButton(this: RuntimeItem<CorpButtonProps>|void, {keepMenuPor
         const element$ = ownRef$.current
         if (!show$ || !element$) return
         let live$ = true
-        const remove$ = registerNativeUiTarget$(element$, {form$: intent_form_$,
+        const remove$ = registerNativeUiTarget$(element$, {form$: intent_form_$, close_form$: close_form_$,
             current_$: () => live$ && ownRef$.current === element$ && element$.isConnected && !element$.disabled && !!element$.getClientRects().length && uiElementExposed$(element$),
             activate_$: signal$ => {
                 if (!live$ || signal$.aborted || ownRef$.current !== element$ || element$.disabled) return false
@@ -47,7 +48,7 @@ export function CorpButton(this: RuntimeItem<CorpButtonProps>|void, {keepMenuPor
                 return true
             }})
         return () => {live$ = false; remove$()}
-    }, [show$, intent_form_$])
+    }, [show$, intent_form_$, close_form_$])
     if (!show$) return null
     return <button {...buttonProps$} ref={setRef$} title={title} onClick={event$ => {
         if (!keepMenuPortalOpenOnClick$) closeAllPortals$()

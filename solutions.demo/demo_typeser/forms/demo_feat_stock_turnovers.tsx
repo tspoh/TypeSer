@@ -1,8 +1,9 @@
-import {attr_dynamic_view, attr_ref, attr_scalar, attr_unknown, md_form, sys_include_in_interface, sys_integer, sys_register_boundary, sys_string, sys_timestamp, value_list_item_any} from "src/platform/metadata/metadata";
+import {reportDayEnd$} from "../shared-ui/commerce-format";
+import {attr_dynamic_view, attr_ref, attr_ref_union, attr_scalar, attr_unknown, md_form, sys_include_in_interface, sys_integer, sys_register_boundary, sys_string, sys_timestamp, value_list_item_any} from "src/platform/metadata/metadata";
 import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "src/platform/types/types";
 import type {FForm, Sys_ui_event} from "src/platform/ui/contracts/types-ui";
 import type {Ref} from "src/platform/runtime/impl-ref";
-import {app_site, demo_sku, demo_sku_stock, demo_stock_document, demo_stock_quantity, demo_subsystems, demo_warehouse} from "../md";
+import {app_site, demo_sku, demo_sku_stock, demo_stock_quantity, demo_stock_recorder, demo_subsystems, demo_warehouse} from "../md";
 import {keyNames$} from "src/platform/core/key-names";
 import type {DynamicViewResultRow} from "src/platform/query/dynamic-view";
 import {md_dynamic_view, q_dynamic_list_key_type, q_dynamic_query_language, q_register_virtual_operation} from "src/platform/query/dynamic-view";
@@ -48,7 +49,7 @@ function periodic$() {
         register_operation$: q_register_virtual_operation.balance_and_turnovers$,
         key_type$: q_dynamic_list_key_type.row_key$,
         key_fields$: [{path$: [1]}, {path$: [2]}, {path$: [3]}, {path$: [9]}],
-        fields$: [{field$: {field$: keyNames$.period$ as "period$", title$: "Period", value_role$: attr_scalar, value_type$: sys_timestamp}}, {field$: {field$: keyNames$.warehouse$ as "warehouse$", title$: "Warehouse", value_role$: attr_ref, value_type$: demo_warehouse}}, {field$: {field$: keyNames$.sku$ as "sku$", title$: "SKU", value_role$: attr_ref, value_type$: demo_sku}}, {field$: {field$: keyNames$.quantity_opening_balance$ as "quantity_opening_balance$", title$: "Opening", value_role$: attr_scalar, value_type$: demo_stock_quantity}}, {field$: {field$: keyNames$.quantity_receipt$ as "quantity_receipt$", title$: "Receipt", value_role$: attr_scalar, value_type$: demo_stock_quantity}}, {field$: {field$: keyNames$.quantity_expense$ as "quantity_expense$", title$: "Expense", value_role$: attr_scalar, value_type$: demo_stock_quantity}}, {field$: {field$: keyNames$.quantity_turnover$ as "quantity_turnover$", title$: "Net turnover", value_role$: attr_scalar, value_type$: demo_stock_quantity}}, {field$: {field$: keyNames$.quantity_closing_balance$ as "quantity_closing_balance$", title$: "Closing balance", value_role$: attr_scalar, value_type$: demo_stock_quantity}}, {field$: {field$: keyNames$.recorder$ as "recorder$", title$: "Document", value_role$: attr_ref, value_type$: demo_stock_document}}, {field$: {field$: keyNames$.rn$ as "rn$", title$: "Line", value_role$: attr_scalar, value_type$: sys_integer}}, {field$: {field$: keyNames$.second_period$ as "second_period$", value_role$: attr_scalar, value_type$: sys_timestamp}}, {field$: {field$: keyNames$.minute_period$ as "minute_period$", value_role$: attr_scalar, value_type$: sys_timestamp}}, {field$: {field$: keyNames$.hour_period$ as "hour_period$", value_role$: attr_scalar, value_type$: sys_timestamp}}, {field$: {field$: keyNames$.day_period$ as "day_period$", value_role$: attr_scalar, value_type$: sys_timestamp}}, {field$: {field$: keyNames$.week_period$ as "week_period$", value_role$: attr_scalar, value_type$: sys_timestamp}}, {field$: {field$: keyNames$.ten_days_period$ as "ten_days_period$", value_role$: attr_scalar, value_type$: sys_timestamp}}, {field$: {field$: keyNames$.month_period$ as "month_period$", value_role$: attr_scalar, value_type$: sys_timestamp}}, {field$: {field$: keyNames$.quarter_period$ as "quarter_period$", value_role$: attr_scalar, value_type$: sys_timestamp}}, {field$: {field$: keyNames$.half_year_period$ as "half_year_period$", value_role$: attr_scalar, value_type$: sys_timestamp}}, {field$: {field$: keyNames$.year_period$ as "year_period$", value_role$: attr_scalar, value_type$: sys_timestamp}}],
+        fields$: [{field$: {field$: keyNames$.period$ as "period$", title$: "Period", value_role$: attr_scalar, value_type$: sys_timestamp}}, {field$: {field$: keyNames$.warehouse$ as "warehouse$", title$: "Warehouse", value_role$: attr_ref, value_type$: demo_warehouse}}, {field$: {field$: keyNames$.sku$ as "sku$", title$: "SKU", value_role$: attr_ref, value_type$: demo_sku}}, {field$: {field$: keyNames$.quantity_opening_balance$ as "quantity_opening_balance$", title$: "Opening", value_role$: attr_scalar, value_type$: demo_stock_quantity}}, {field$: {field$: keyNames$.quantity_receipt$ as "quantity_receipt$", title$: "Receipt", value_role$: attr_scalar, value_type$: demo_stock_quantity}}, {field$: {field$: keyNames$.quantity_expense$ as "quantity_expense$", title$: "Expense", value_role$: attr_scalar, value_type$: demo_stock_quantity}}, {field$: {field$: keyNames$.quantity_turnover$ as "quantity_turnover$", title$: "Net turnover", value_role$: attr_scalar, value_type$: demo_stock_quantity}}, {field$: {field$: keyNames$.quantity_closing_balance$ as "quantity_closing_balance$", title$: "Closing balance", value_role$: attr_scalar, value_type$: demo_stock_quantity}}, {field$: {field$: keyNames$.recorder$ as "recorder$", title$: "Document", value_role$: attr_ref_union, value_type$: demo_stock_recorder}}, {field$: {field$: keyNames$.rn$ as "rn$", title$: "Line", value_role$: attr_scalar, value_type$: sys_integer}}, {field$: {field$: keyNames$.second_period$ as "second_period$", value_role$: attr_scalar, value_type$: sys_timestamp}}, {field$: {field$: keyNames$.minute_period$ as "minute_period$", value_role$: attr_scalar, value_type$: sys_timestamp}}, {field$: {field$: keyNames$.hour_period$ as "hour_period$", value_role$: attr_scalar, value_type$: sys_timestamp}}, {field$: {field$: keyNames$.day_period$ as "day_period$", value_role$: attr_scalar, value_type$: sys_timestamp}}, {field$: {field$: keyNames$.week_period$ as "week_period$", value_role$: attr_scalar, value_type$: sys_timestamp}}, {field$: {field$: keyNames$.ten_days_period$ as "ten_days_period$", value_role$: attr_scalar, value_type$: sys_timestamp}}, {field$: {field$: keyNames$.month_period$ as "month_period$", value_role$: attr_scalar, value_type$: sys_timestamp}}, {field$: {field$: keyNames$.quarter_period$ as "quarter_period$", value_role$: attr_scalar, value_type$: sys_timestamp}}, {field$: {field$: keyNames$.half_year_period$ as "half_year_period$", value_role$: attr_scalar, value_type$: sys_timestamp}}, {field$: {field$: keyNames$.year_period$ as "year_period$", value_role$: attr_scalar, value_type$: sys_timestamp}}],
         settings$: [],
         data_parameters$: [{name$: "begin", value_type$: sys_register_boundary}, {name$: "end", value_type$: sys_register_boundary}, {name$: "periodicity", value_type$: q_register_turnover_periodicity}, {name$: "filter", value_type$: q_filter}],
     } as const
@@ -78,7 +79,7 @@ function setBoundary$(view$: md_dynamic_view, name$: "begin" | "end", date$: Dat
         item$.use$ = false
         return
     }
-    const at$ = endOfDay$ ? new Date(date$.getTime() + 86_399_000) : date$
+    const at$ = endOfDay$ ? reportDayEnd$(date$) : date$
     item$.boundary_value$ = sys_register_boundary.adjust_value$({period$: at$, inclusive$: true})
     item$.use$ = true
 }
@@ -167,7 +168,7 @@ function FormJSX(form$: FForm<Form>) {
         DynPeriodCol$.visible$ = form$.grain$ !== "none"
         Bounds$.formatted_title$ = formattedString$(
             "Active window: ",
-            {text$: formatStandardPeriod$(current$), font$: {bold$: true}},
+            {text$: formatStandardPeriod$(current$, undefined, "All time"), font$: {bold$: true}},
             " (" + (start_date$ ? start_date$.toISOString().slice(0, 10) : "open") + " → " + (end_date$ ? end_date$.toISOString().slice(0, 10) : "open") + ") · Jump to ",
             {text$: "Jan 2025", link$: "#jan-2025", onClick$: () => setPreset$(sys_standard_period_variant.this_month$, "2025-01-15T00:00:00.000Z")},
             " · ",
@@ -198,7 +199,7 @@ function FormJSX(form$: FForm<Form>) {
         })}
         <Intro$ title$="Inspect opening balance, receipts, issues, net turnover and closing balance from demo_sku_stock using the compiled BalanceAndTurnovers virtual table." class_name$={styles.exercise}/>
         <Controls$ group$={ui_enum_child_form_items_group.horizontal_if_possible$}>
-            <Period$ title$="Reporting period" data_path$={path_$.period$}
+            <Period$ empty_caption$="All time" title$="Reporting period" data_path$={path_$.period$}
                 extended_tooltip$="Resolves 30 standard calendar and rolling periods into UTC boundaries for &begin and &end."
                 tooltip_representation$={ui_enum_tooltip_representation.button$}/>
         </Controls$>

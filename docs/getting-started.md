@@ -4,7 +4,13 @@ Build a small receiving application. A receipt names a supplier. The same refere
 
 ## Start the workspace
 
-Create a new workspace from npm with the following commands. To test an unpublished build, install the local archives as described in the [initializer guide](https://github.com/tspoh/TypeSer/tree/main/packages/create-typeser).
+### Docker Compose
+
+Follow [Run TypeSer in Docker](docker-dev.md) to run Node.js, Java and PostgreSQL in a Linux container. Open the [application Configurator](http://localhost:19501/?token=1) and continue at [Add suppliers and receipts](#add-suppliers-and-receipts). The configuration is named `my_app`. Run the later npm commands in the [container shell](docker-dev.md#edit-the-application).
+
+### npm
+
+Use Node.js 24 or later. In Windows PowerShell, use `npm.cmd` for the first command to preserve the arguments after `--`. To test an unpublished build, install the local archives as described in the [initializer guide](https://github.com/tspoh/TypeSer/tree/main/packages/create-typeser).
 
 ~~~sh
 npm create typeser my-app -- --with-demo
@@ -12,7 +18,26 @@ cd my-app
 npm run dev
 ~~~
 
+The initializer can reuse an installed JDK (21–26) and PostgreSQL (18 or later). On Windows x64 and Linux x64 or arm64, choose `install` to download project-local copies under `.local/toolchains/`. On macOS, you can install missing tools with Homebrew. [Why Java?](faq.md#why-is-there-a-java-host)
+
 Use `receiving` for the configuration name. Choose **new** for a project-managed cluster or **server** to create a database on your running local PostgreSQL service. In **server** mode enter an unused database name and the password for `postgres`. The wizard creates the application login and runs the first Save to PG for your configuration and the selected Warehouse demo. In a browser, open the Configurator URL printed by the launcher. Your editable sources live under `solutions/receiving/`. Warehouse has its own schema and ships in the platform dependency.
+
+## Set up a cloned workspace
+
+When moving an existing TypeSer application to another machine through Git, `/.local/` and `/secrets/` are not committed. Configure local JDK, PostgreSQL and secrets once with `--setup` before starting the development stack:
+
+~~~sh
+git clone <repo-url> my-app
+cd my-app
+npm create typeser . -- --setup
+npm run dev
+~~~
+
+On Windows PowerShell use `npm.cmd create typeser . -- --setup` so `--setup` is forwarded after `--`. Setup works before or after `npm install` and preserves tracked project files. When setup installs dependencies, npm may create or update `package-lock.json`.
+
+Setup reads the database name and development configurator schemas from `typeser-apps.json`. It reuses a valid `secrets/dev-secrets.json` for that database on a loopback host. Choose `existing` to check a prepared database. The `new` and `server` modes run the first **Save to PG** for each registered dev configurator schema and preserve the form sources, including Dynamic View fields.
+
+If the `.local` directory already exists, even if it is empty or setup was interrupted, the wizard prints `Setup skipped because .local already exists.` and exits with code `0` before prompting, running npm or connecting to PostgreSQL. [Initializer reference](https://github.com/tspoh/TypeSer/tree/main/packages/create-typeser#set-up-a-cloned-application)
 
 ## Add suppliers and receipts
 
@@ -45,6 +70,8 @@ npm run save:pg
 ~~~
 
 Open the application, create a supplier, then choose it on a receipt and save. Try saving a second receipt with an empty Supplier to see the trigger message. In a SQL client connected to this development database, inspect the column even when the table is empty.
+
+For Docker Compose, use `my_app.goods_receipt` in the query below. PostgreSQL runs inside the container.
 
 ~~~sql
 SELECT a.attname, t.typname AS domain, b.typname AS base

@@ -134,7 +134,9 @@ async function main(args) {
         console.log(JSON.parse(readFileSync(path.join(platform, 'package.json'), 'utf8')).version);
         return;
     }
-    const usage = 'typeser dev\ntypeser build [application-key]\ntypeser host <registered-spring-profile> [--dry-run]\ntypeser save-to-ts|save-sites|save-to-pg <environment> <schema> [--dry-run]';
+    const usage = 'typeser dev\ntypeser build [application-key]\ntypeser host <registered-spring-profile> [--dry-run]\n' +
+        'typeser save-to-ts|save-sites <environment> <schema> [--dry-run]\n' +
+        'typeser save-to-pg <environment> <schema> [--dry-run] [--first-publication-only]';
     if (!args.length || (args.length === 1 && args[0] === '--help')) {
         console.log(usage);
         return;

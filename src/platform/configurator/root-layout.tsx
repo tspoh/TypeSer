@@ -2727,6 +2727,9 @@ export class dba_root_layout extends md_form {
             return context$.init$.configuration_schema
         }
         const sourceAuthoringAllowed$ = form.parameters$.source_authoring_allowed$ === true
+        const canSave$ = import.meta.env?.TYPESER_CONFIG_IN_NODE_MODULES !== true
+        const canSaveSources$ = canSave$ && sourceAuthoringAllowed$
+        const saveHint$ = canSave$ ? undefined : "Saving is disabled for configurations installed in node_modules."
         if (!form.first_start_run$) {
             const run$ = new URL(location.href).searchParams.get("first_start")
             if (run$ && /^[a-f0-9-]{36}$/.test(run$)) { form.first_start_run$ = run$; form.first_start_phase$ = "pending" }
@@ -2841,8 +2844,8 @@ export class dba_root_layout extends md_form {
         })
 
         use$(form.path_$.metadata_tree$.firstRow!.changed$)(changed$ => {
-            SaveToPgButton$.enabled$ = !changed$
-            SaveSitesButton$.enabled$ = sourceAuthoringAllowed$ && !changed$
+            SaveToPgButton$.enabled$ = canSave$ && !changed$
+            SaveSitesButton$.enabled$ = canSaveSources$ && !changed$
         })
 
         use$(SysTree.path$.current_data$!)(sysRow => {
@@ -3495,7 +3498,7 @@ export class dba_root_layout extends md_form {
                             <MoveUpButton$ command$={sys_ui_form_command.adjust_value$({action$: () => moveMetadata(-1)})} title$="Move Up" picture$={sys_ui_picture.adjust_value$({icon$: moveUpIcon})}/>
                             <MoveDownButton$ command$={sys_ui_form_command.adjust_value$({action$: () => moveMetadata(1)})} title$="Move Down" picture$={sys_ui_picture.adjust_value$({icon$: moveDownIcon})}/>
                             <FormDiv class_name$={styles.metadataMenuSpacer2}/>
-                            <SaveToTsButton$ enabled$={sourceAuthoringAllowed$} command$={sys_ui_form_command.adjust_value$({
+                            <SaveToTsButton$ enabled$={canSaveSources$} tooltip$={saveHint$} command$={sys_ui_form_command.adjust_value$({
                                 action$: () => void (async () => {
                                     try {
                                         const result$ = await saveConfigurationToTs(
@@ -3523,7 +3526,8 @@ export class dba_root_layout extends md_form {
                                 })()
                             })} title$="Save to TS" picture$={sys_ui_picture.adjust_value$({icon$: saveToTsIcon})}/>
                             <SaveSitesButton$
-                                enabled$={sourceAuthoringAllowed$ && !!form.metadata_tree$.firstRow && !form.metadata_tree$.firstRow.changed$}
+                                enabled$={canSaveSources$ && !!form.metadata_tree$.firstRow && !form.metadata_tree$.firstRow.changed$}
+                                tooltip$={saveHint$}
                                 command$={sys_ui_form_command.adjust_value$({
                                     action$: () => void (async () => {
                                         try {
@@ -3621,7 +3625,8 @@ export class dba_root_layout extends md_form {
                                 }})}
                             />
                             <SaveToPgButton$
-                                enabled$={!!form.metadata_tree$.firstRow && !form.metadata_tree$.firstRow.changed$}
+                                enabled$={canSave$ && !!form.metadata_tree$.firstRow && !form.metadata_tree$.firstRow.changed$}
+                                tooltip$={saveHint$}
                                 command$={sys_ui_form_command.adjust_value$({
                                     action$: () => void (async () => {
                                         try {

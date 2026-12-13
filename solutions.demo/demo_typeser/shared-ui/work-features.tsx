@@ -1,12 +1,12 @@
 import type {demo_feat_tariff} from "../md"
 import {TypeCapability} from "src/platform/runtime/live-capabilities";
-import {Decoration} from "src/platform/ui/field/decoration/Decoration";
-import {sys_ui_f_group_page, sys_ui_f_group_pages, sys_ui_f_button, sys_ui_f_field, sys_ui_f_field_input, sys_ui_f_group_command_bar, sys_ui_form_command} from "src/platform/ui/model/ui-items";
+import {Decoration} from "typeser/ui/decoration";
+import {sys_ui_f_group_page, sys_ui_f_group_pages, sys_ui_f_button, sys_ui_f_field_label, sys_ui_f_field, sys_ui_f_field_check_box, sys_ui_f_field_input, sys_ui_f_group_command_bar, sys_ui_form_command} from "typeser/ui-items";
 import {sys_ui_f_dynamic_view} from "src/platform/query/dynamic-view-ui";
-import {ui_enum_row_actions_show_type, ui_enum_current_row_use, ui_enum_form_view_mode, ui_enum_form_window_open_lock_mode} from "src/platform/ui/model/ui-enums";
+import {ui_enum_row_actions_show_type, ui_enum_current_row_use, ui_enum_form_view_mode, ui_enum_form_window_open_lock_mode} from "typeser/ui-enums";
 import {callCustomTrigger$} from "src/platform/runtime/custom-trigger-runtime";
 import {operationResponseError$} from "src/platform/runtime/operation-messages";
-import type {FForm} from "src/platform/ui/contracts/types-ui";
+import type {FForm} from "typeser/ui";
 import type {demo_feat_work_turnovers} from "../forms/demo_feat_work_turnovers";
 import type {demo_warehouse, demo_feat_work_entry, demo_feat_entry_kind, demo_feat_ledger_input, trigger} from "../md";
 import {recordView$, type RecordView$} from "./record-view";
@@ -17,10 +17,12 @@ type WorkHost$ = Pick<FForm<typeof demo_feat_work_turnovers>, "Form$" | "path_$"
 
 export function workFeature$(form$: WorkHost$, warehouses$: typeof demo_warehouse,
     documents$: typeof demo_feat_work_entry, kinds$: typeof demo_feat_entry_kind, inputs$: typeof demo_feat_ledger_input,
-    report$: typeof trigger.demo_feat_work_summary$, tariffs$: typeof demo_feat_tariff) {
+    report$: typeof trigger.demo_feat_work_summary$, tariffs$: typeof demo_feat_tariff, canCreate$: boolean) {
     const {Form$, path_$, createMaterializedItems_$, use$} = form$
-    const {Guide$, Result$, PolicyResult$, ReserveGuide$} = createMaterializedItems_$(Decoration)
-    const {Warehouse$, Begin$, End$, AsOf$, Monthly$} = createMaterializedItems_$(sys_ui_f_field_input)
+    const {Guide$, Result$, PolicyResult$} = createMaterializedItems_$(Decoration)
+    const {ReserveGuide$} = createMaterializedItems_$(sys_ui_f_field_label)
+    const {Warehouse$, Begin$, End$, AsOf$} = createMaterializedItems_$(sys_ui_f_field_input)
+    const {Monthly$} = createMaterializedItems_$(sys_ui_f_field_check_box)
     const {Commands$} = createMaterializedItems_$(sys_ui_f_group_command_bar)
     const {Allocate$, Log$, Policy$, Read$, Open$} = createMaterializedItems_$(sys_ui_f_button)
     const {Entries$} = createMaterializedItems_$(sys_ui_f_dynamic_view<RecordView$<typeof demo_feat_work_entry>>)
@@ -44,7 +46,6 @@ export function workFeature$(form$: WorkHost$, warehouses$: typeof demo_warehous
         draft$.warehouse$ = form$.warehouse$
         const kindRef$ = kind$ === "policy" ? kinds$.policy$ : kind$ === "allocation" ? kinds$.allocation$ : kinds$.work$
         draft$.kind$ = kinds$.getRef$(kindRef$.ref_guid_$)
-        draft$.date$ = new Date()
         if (kind$ === "policy") draft$.target$ = 24
         else {
             draft$.lines$.addLast({hours$: kind$ === "allocation" ? 3 : 2, rate$: 0})
@@ -151,7 +152,9 @@ export function workFeature$(form$: WorkHost$, warehouses$: typeof demo_warehous
             <RateResult$ class_name$={styles.report}/>
           </IndependentTab$>
           <ReservationTab$ title$="Concurrent reservation">
-            <ReserveGuide$ title$="Sign in to a writable local workspace to try this exercise. Allocate three hours to a warehouse. Open two time entries for two hours each. Save both against the same remaining capacity. The server accepts only the entry it can cover."/>
+            <ReserveGuide$ markdown$ title$={canCreate$
+                ? "Allocate three hours to a warehouse. Open two time entries for two hours each. Save both against the same remaining capacity. The server accepts only the entry it can cover."
+                : "Read the remaining capacity for North on the first tab. [Run Warehouse locally](https://github.com/tspoh/TypeSer/blob/main/docs/getting-started.md) with work entry access to try two reservations against the same capacity."}/>
             <Reserve$ command$={sys_ui_form_command.adjust_value$({title$: "Allocate three hours", ...createEntry$, action$: () => openDraft$("allocation")})}/>
             <Consume$ command$={sys_ui_form_command.adjust_value$({title$: "Reserve two hours", ...createEntry$, action$: () => openDraft$("work")})}/>
           </ReservationTab$>

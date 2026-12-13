@@ -83,7 +83,7 @@ async function compileAuthoring(root, target, platform) {
     return compileFunction(chunks[0].code, ['module', 'exports', 'fetch', '__DEV_TOKEN__', 'console'], {filename: 'typeser-configuration-authoring.cjs'});
 }
 
-async function executeAuthoring(compiled, target, operation, token) {
+async function executeAuthoring(compiled, target, operation, token, firstPublicationOnly) {
     let cookie;
     const openResponses = new Set();
     async function request(route, options) {
@@ -145,7 +145,7 @@ async function executeAuthoring(compiled, target, operation, token) {
         const module = {exports: {}};
         compiled(module, module.exports, request, token, {...console, log: debuglog('typeser-authoring')});
         const {runConfigurationSave$, metadata, forms} = module.exports;
-        return await runConfigurationSave$(operation, metadata, forms, init.configuration_schema);
+        return await runConfigurationSave$(operation, metadata, forms, init.configuration_schema, firstPublicationOnly);
     } finally {
         if (cookie) {
             try {
@@ -169,9 +169,12 @@ async function main() {
     const [operation, environment, schema, ...flags] = process.argv.slice(packaged ? 3 : 2);
     const dryRun = flags.includes('--dry-run');
     if (dryRun) flags.splice(flags.indexOf('--dry-run'), 1);
+    const firstPublicationOnly = operation === 'save-to-pg' && flags.includes('--first-publication-only');
+    if (firstPublicationOnly) flags.splice(flags.indexOf('--first-publication-only'), 1);
     if (!['save-to-ts','save-sites','save-to-pg'].includes(operation) || !environment || !schema ||
         (flags.length && (packaged || flags.length !== 2 || flags[0] !== '--solution')))
-        throw new Error('Use save-to-ts|save-sites|save-to-pg <environment> <registered schema> [--dry-run]');
+        throw new Error('Use save-to-ts|save-sites|save-to-pg <environment> <registered schema> [--dry-run]. ' +
+            'Use --first-publication-only with save-to-pg for first publication without source synchronization.');
     const platform = packaged ? realpathSync(fileURLToPath(new URL('../', import.meta.url))) : undefined;
     const root = packaged ? realpathSync(process.cwd()) : fileURLToPath(new URL('../../', import.meta.url));
     const target = authoringTarget(root, environment, schema, flags[1], packaged);
@@ -182,7 +185,7 @@ async function main() {
     if (dryRun) { console.log(JSON.stringify(identity, null, 2)); return; }
     const compiled = await compileAuthoring(root, target, platform);
     const token = localDeployToken(environment, root);
-    const result = await executeAuthoring(compiled, target, operation, token);
+    const result = await executeAuthoring(compiled, target, operation, token, firstPublicationOnly);
     console.log(JSON.stringify({...identity, ...result}, null, 2));
 }
 

@@ -14,9 +14,15 @@ import {createFixtureBrowserContext} from "../fixtures/browser-context.mjs"
 export const DEMO_SCHEMA = "demo_typeser"
 export const DISPOSABLE_TEST_DB = "typeser_post208_verification"
 export const DEMO_SQL_SUITES = [
+    "src/test/postgres/check-word-search.sql",
+    "src/test/demo/check-warehouse-commerce.sql",
+    "src/test/demo/check-warehouse-access-publication.sql",
     "src/test/postgres/check-pub05-cascade-delete.sql",
     "src/test/postgres/check-characteristics-shared-and-numbers.sql",
     "src/test/postgres/check-marked-deletion.sql",
+    "src/test/postgres/check-register-totals.sql",
+    "src/test/postgres/check-register-totals-publication.sql",
+    "src/test/postgres/check-live-capabilities.sql",
     "src/test/postgres/check-save-obj-params.sql",
     "src/test/postgres/check-standard-object-commands.sql",
     "src/test/postgres/check-safe-number-range.sql",
@@ -24,6 +30,7 @@ export const DEMO_SQL_SUITES = [
     "src/test/postgres/check-edit-lock-permissions.sql",
 ]
 export const DEMO_CONCURRENCY_SUITES = [
+    "src/test/postgres/check-warehouse-commerce-concurrency.mjs",
     "src/test/postgres/check-cascade-and-master-concurrency.mjs",
 ]
 
@@ -96,7 +103,7 @@ async function buildDemoPayload(rootDir) {
 import {initMetadata} from "src/platform/metadata/metadata-init";
 import {buildPostgresConfigurationPayload$} from "src/platform/configurator/save-to-pg";
 import * as md$ from "solutions.demo/demo_typeser/md";
-import * as forms$ from "solutions.demo/demo_typeser/md-forms";
+import {forms as forms$} from "solutions.demo/demo_typeser/md-forms";
 export function buildDemoPayload$() {
     initMetadata(md$.configuration, true, forms$);
     return buildPostgresConfigurationPayload$(md$.configuration, "${DEMO_SCHEMA}", []).payload$;
@@ -216,8 +223,10 @@ export async function runDemoPostgresSuite({
 
         runPsql(testEnv, ["-f", path.join(rootDir, "src/sql/bootstrap/0100-app.sql")])
         runPsql(testEnv, ["-c", `SET search_path = ${DEMO_SCHEMA};`, "-f", path.join(rootDir, "src/sql/bootstrap/0300-configuration.sql")])
-        for (const name of readdirSync(path.join(rootDir, "src/sql/runtime")).filter(n => n.endsWith(".sql")).sort()) {
-            runPsql(testEnv, ["-c", `SET search_path = ${DEMO_SCHEMA}, pg_temp;`, "-f", path.join(rootDir, "src/sql/runtime", name)])
+        const runtimeDir = path.join(rootDir, "src/sql/runtime")
+        const scripts = readdirSync(runtimeDir).filter(n => n.endsWith(".sql")).sort().map(n => path.join(runtimeDir,n))
+        for (const file of scripts) {
+            runPsql(testEnv, ["-c", `SET search_path = ${DEMO_SCHEMA}, pg_temp;`, "-f", file])
         }
         runPsql(testEnv, ["-c", `SET search_path = ${DEMO_SCHEMA}, pg_temp;`, "-f", path.join(rootDir, "src/sql/bootstrap/0400-configuration-admin.sql")])
 
@@ -249,9 +258,25 @@ END $$;
         runPsql(testEnv, ["-v", `payload_file=${payloadFile.replaceAll("\\", "/")}`, "-f", publishSql])
         log(`Published ${DEMO_SCHEMA} into disposable database ${DISPOSABLE_TEST_DB} on 127.0.0.1:${port}`)
 
+        const reinstall = path.join(tmpDir, "reinstall.sql")
         for (const suite of sqlSuites) {
+            const publicationArgs = []
+            if (suite === "src/test/postgres/check-register-totals-publication.sql" ||
+                suite === "src/test/demo/check-warehouse-access-publication.sql") {
+                // A second publication replaces the old routines before it
+                // replaces table row types. Exercise the actual installer SQL.
+                if (!existsSync(reinstall)) {
+                    const installer = readFileSync(path.join(rootDir,"src/java/p/root/PgRuntimeInstaller.java"),"utf8")
+                    const reset = installer.match(/DO \$routines\$[\s\S]+?\$routines\$;/)?.[0]
+                    assert.ok(reset, "PostgreSQL routine installation step not found")
+                    writeFileSync(reinstall, [reset, ...scripts.map(file => readFileSync(file,"utf8"))].join("\n"))
+                }
+                publicationArgs.push("-v", `payload_file=${payloadFile.replaceAll("\\","/")}`,
+                    "-v", `reinstall_file=${reinstall.replaceAll("\\","/")}`, "-v", `publish_file=${publishSql.replaceAll("\\","/")}`)
+            }
             const res = runPsql(testEnv, [
                 "-v", `schema=${DEMO_SCHEMA}`,
+                ...publicationArgs,
                 "-c", `SET search_path = ${DEMO_SCHEMA}, pg_temp;`,
                 "-f", path.resolve(rootDir, suite),
             ])

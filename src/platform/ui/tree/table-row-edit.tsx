@@ -301,6 +301,10 @@ export function InlineCell$<R extends object>({edit$, session$}: {edit$: TableRo
         }) as typeof column$
         const cell$: FieldCellHost$ = {initial_text$: session$.initial_text$,
             direct$: column$.edit_mode$ === mode.directly$,
+            current_$: editor$ => editor$ === item$ && editor$.form$ === t$.form$ &&
+                edit$.session$ === session$ && session$.control$ === cell$ && session$.row$ === row$ &&
+                session$.field$.item$ === column$ && t$.item$.current_item$ === column$ &&
+                t$.currentRow$ === row$ && t$.data_path$.getById(row$.id) === row$,
             key_$: (key$, shift$) => edit$.keyInCell$(key$, shift$),
             contains_$: element$ => !!element$ && (!!t$.containerRef$.current?.contains(element$) || !!input$.current?.contains(element$)),
             leave_$: () => edit$.session$ === session$ && session$.field$.item$ === field$.item$ ? edit$.finish$(false, true) : true,

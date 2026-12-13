@@ -2920,7 +2920,10 @@ export class ConfigurationSaveError$ extends Error {
     constructor(message$: string, outcome$: string) { super(message$); this.publication_outcome$ = outcome$ }
 }
 
-export async function saveConfigurationToPg(root$: Md_root, schema$: string, options$?: {firstPublicationOnly$: boolean; firstStartRun$?: string}): Promise<PostgresSaveResponse$> {
+export async function saveConfigurationToPg(root$: Md_root, schema$: string, options$?:
+    | {firstPublicationOnly$: boolean; firstStartRun$?: string; preserveSources$?: never}
+    | {firstPublicationOnly$: true; firstStartRun$?: never; preserveSources$: true}
+): Promise<PostgresSaveResponse$> {
     if (!__IS_DEV__) throw new Error("Save to PostgreSQL is available only in development mode")
     const queryViewSources$: PostgresDynamicViewSource$[] = []
     const build$ = buildPostgresConfigurationPayload$(root$, schema$, queryViewSources$)
@@ -2937,6 +2940,8 @@ export async function saveConfigurationToPg(root$: Md_root, schema$: string, opt
     if (options$?.firstPublicationOnly$ && !["committed", "committed_snapshot_failed"].includes(response$.publication_outcome ?? "")) {
         throw new ConfigurationSaveError$("Publication outcome is unconfirmed. Do not repeat first publication automatically.", "commit_unknown")
     }
+    // Clone setup does not own the checked-out form sources. The normal save synchronizes them.
+    if (options$?.preserveSources$) return response$
     let updates$: ReturnType<typeof dynamicViewSourceUpdates$>
     try {
         updates$ = dynamicViewSourceUpdates$(

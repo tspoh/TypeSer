@@ -1,18 +1,21 @@
 import {attr_dynamic_view, attr_scalar, md_form, sys_include_in_interface, sys_integer, sys_string} from "src/platform/metadata/metadata";
 import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "src/platform/types/types";
 import type {FForm, Sys_ui_event} from "src/platform/ui/contracts/types-ui";
-import {demo_stock_document, demo_subsystems, demo_warehouse, app_user, app_web_socket, configuration, demo_attachment, demo_attachment_file, demo_attachment_name, demo_attachment_owner, demo_feat_capacity, demo_feat_cascade_line, demo_feat_decimal, demo_feat_entry_kind, demo_feat_erp_line, demo_feat_ledger_input, demo_feat_ledger_result, demo_feat_release, demo_feat_service_policy, demo_feat_tariff, demo_feat_time, demo_feat_ui_action, demo_feat_ui_date, demo_feat_ui_hours, demo_feat_ui_inspection, demo_feat_ui_link, demo_feat_ui_month, demo_feat_ui_review, demo_feat_ui_step, demo_feat_work_entry, demo_feat_work_line, demo_feat_workstream, demo_feature_ticket, demo_field_code, demo_field_markdown, demo_field_notes, demo_field_short_text, demo_field_value, demo_link_input, demo_link_result, demo_practice_settings, demo_print_batch, demo_print_document, demo_print_line, demo_print_request, demo_request, demo_request_state, demo_sku, demo_sku_kind, demo_sku_kind_property, demo_sku_minimum, demo_sku_property, demo_sku_property_value, demo_sku_stock, demo_sku_value, demo_stock_access, demo_stock_balance_input, demo_stock_balance_result, demo_stock_balance_row, demo_stock_document$audit, demo_stock_document$expense, demo_stock_document$minimum, demo_stock_document$print, demo_stock_document$receipt, demo_stock_document$transfer, demo_stock_kind, demo_stock_line, demo_stock_pack_input, demo_stock_pack_result, demo_stock_pack_size, demo_stock_quantity, demo_uom, low_stock, sku_stock_template, trigger} from "../md";
+import {demo_purchase_receipt, demo_subsystems, demo_warehouse, app_user, app_web_socket, configuration, demo_attachment, demo_attachment_file, demo_attachment_name, demo_attachment_owner, demo_counterparty, demo_counterparty_balance_input, demo_counterparty_balance_result, demo_debt_kind, demo_doc_valuation_input, demo_doc_valuation_line, demo_doc_valuation_result, demo_expense_category, demo_expenses, demo_expenses_recorder, demo_feat_capacity, demo_feat_cascade_line, demo_feat_decimal, demo_feat_entry_kind, demo_feat_erp_line, demo_feat_ledger_input, demo_feat_ledger_result, demo_feat_release, demo_feat_service_policy, demo_feat_tariff, demo_feat_time, demo_feat_ui_action, demo_feat_ui_date, demo_feat_ui_hours, demo_feat_ui_inspection, demo_feat_ui_link, demo_feat_ui_month, demo_feat_ui_review, demo_feat_ui_step, demo_feat_work_entry, demo_feat_work_line, demo_feat_workstream, demo_feature_ticket, demo_field_code, demo_field_markdown, demo_field_notes, demo_field_short_text, demo_field_value, demo_link_input, demo_link_result, demo_minimum_stock, demo_minimum_stock$minimum, demo_minimum_stock$print, demo_minimum_stock_line, demo_money, demo_payment, demo_payment_kind, demo_percent, demo_practice_settings, demo_price, demo_print_batch, demo_print_document, demo_print_line, demo_print_request, demo_profit_loss_doc, demo_profit_loss_expense, demo_profit_loss_input, demo_profit_loss_result, demo_purchase_receipt$print, demo_purchase_receipt$receipt, demo_purchase_receipt_line, demo_request, demo_request_state, demo_sales, demo_sales_invoice, demo_sales_invoice$expense, demo_sales_invoice$print, demo_sales_invoice_line, demo_settlement, demo_settlement_recorder, demo_sku, demo_sku_cost, demo_sku_kind, demo_sku_kind_property, demo_sku_minimum, demo_sku_property, demo_sku_property_value, demo_sku_stock, demo_sku_value, demo_stock_access, demo_stock_balance_input, demo_stock_balance_result, demo_stock_balance_row, demo_stock_pack_input, demo_stock_pack_result, demo_stock_pack_size, demo_stock_quantity, demo_stock_recorder, demo_stock_transfer, demo_stock_transfer$print, demo_stock_transfer$transfer, demo_stock_transfer_line, demo_stock_write_off, demo_stock_write_off$print, demo_stock_write_off$write_off, demo_stock_write_off_line, demo_uom, demo_walkthrough_input, demo_walkthrough_result, demo_warehouse_audit, demo_warehouse_audit$audit, demo_warehouse_audit$print, demo_warehouse_audit_line, demo_warehouse_document_ref, low_stock, sku_stock_template, trigger} from "../md";
 import {keyNames$} from "src/platform/core/key-names";
 import type {DynamicViewResultRow} from "src/platform/query/dynamic-view";
 import {md_dynamic_view, q_dynamic_list_key_type} from "src/platform/query/dynamic-view";
 import {sys_ui_f_dynamic_view} from "src/platform/query/dynamic-view-ui";
 import {Decoration} from "src/platform/ui/field/decoration/Decoration";
-import {sys_ui_f_button, sys_ui_f_field, sys_ui_f_group_command_bar, sys_ui_f_group_page, sys_ui_f_group_pages} from "src/platform/ui/model/ui-items";
+import {sys_ui_f_button, sys_ui_f_field_label, sys_ui_f_field, sys_ui_f_group_command_bar, sys_ui_f_group_page, sys_ui_f_group_pages} from "src/platform/ui/model/ui-items";
 import type {Ref} from "src/platform/runtime/impl-ref";
 import {ui_enum_row_actions_show_type, ui_enum_table_representation} from "src/platform/ui/model/ui-enums";
 import {featureGuide$} from "../../../shared-ui/feature-guide";
 import {recordView$} from "../../../shared-ui/record-view";
 import styles from "../../../shared-ui/feature-list.module.css";
+
+import {isReadOnlySession$} from "../../../shared-ui/commerce-format";
+import {TypeCapability, typeAllows$} from "src/platform/runtime/live-capabilities";
 
 // auto code here:
 /*<<MD*/
@@ -28,7 +31,7 @@ function rows$() {
         ...__IS_DEV__?{
             query_text$: /* language=SQL */
             `SELECT p.ref$ AS warehouse$, count(i.ref$)::sys_integer AS count$
-FROM demo_warehouse AS p LEFT JOIN demo_stock_document AS i ON i.warehouse$ = p.ref$
+FROM demo_warehouse AS p LEFT JOIN demo_purchase_receipt AS i ON i.warehouse$ = p.ref$
 WHERE NOT p.is_group$
 GROUP BY p.ref$`
         }:undefined,
@@ -110,7 +113,7 @@ function FormJSX(form$: FForm<Form>) {
 
 function DashboardPage$(form$: FForm<Form>) {
     const {createMaterializedItems_$} = form$
-    const {Guide$} = createMaterializedItems_$(Decoration)
+    const {Guide$} = createMaterializedItems_$(sys_ui_f_field_label)
     const {Grid$} = createMaterializedItems_$(sys_ui_f_dynamic_view<md_dynamic_view<DynamicViewResultRow<ReturnType<typeof rows$>>>>)
     const {Commands$} = createMaterializedItems_$(sys_ui_f_group_command_bar)
     const {RefreshTotals$} = createMaterializedItems_$(sys_ui_f_button)
@@ -118,12 +121,15 @@ function DashboardPage$(form$: FForm<Form>) {
     const {Documents$} = createMaterializedItems_$(sys_ui_f_dynamic_view)
     const bind$ = () => {
         const warehouse$ = demo_warehouse.getRef$(Grid$.current_data$?.warehouse$?.ref_guid_$)
-        Documents$.data_path$ = recordView$(demo_stock_document, {field$: demo_stock_document.fields_$.warehouse$, ref$: warehouse$})
+        Documents$.data_path$ = recordView$(demo_purchase_receipt, {field$: demo_purchase_receipt.fields_$.warehouse$, ref$: warehouse$})
         if (Documents$.source_$) void Documents$.refresh_$()
     }
     bind$()
     form$.use$(Grid$.path$.current_row$)(bind$)
-    return <><Guide$ title$="Select North or South warehouse in the totals. Compare its count with the document list below. Open a document, save a change, and refresh the totals." class_name$={styles.exercise}/>
+    const editable$ = !isReadOnlySession$(form$) && typeAllows$(form$, {type$: demo_purchase_receipt.code$, mask$: TypeCapability.edit})
+    return <><Guide$ markdown$ title$={editable$
+        ? "Select North or South and compare its count with the list. Open an editable receipt, save a change and refresh the totals."
+        : "Select North, then South. Compare the document counts and open a receipt to check its warehouse. [Run Warehouse locally](https://github.com/tspoh/TypeSer/blob/main/docs/getting-started.md) to edit receipts."} class_name$={styles.exercise}/>
         <Grid$ data_path$={form$.path_$.rows$} automatic_object_commands$={false} class_name$={styles.totals} read_only$ row_actions_show_type$={ui_enum_row_actions_show_type.dont_show$}><Commands$ auto_fill$={false} command_source$={Grid$}><RefreshTotals$ standard_command_key$={keyNames$.refresh$} command_source$={Grid$}/></Commands$>
             <WarehouseColumn$ data_path$={Grid$.rowPath_$.warehouse$} title$="Warehouse"/>
             <CountColumn$ data_path$={Grid$.rowPath_$.count$} title$="Documents"/>

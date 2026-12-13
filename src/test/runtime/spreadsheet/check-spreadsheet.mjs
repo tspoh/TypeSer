@@ -1,9 +1,10 @@
-import {inflateRawSync} from 'node:zlib'
+import {readWorkbook} from './read-workbook.mjs'
 import assert from "node:assert/strict"
 import {readFile,mkdir,writeFile} from "node:fs/promises"
 import path from "node:path"
 import {fileURLToPath} from "node:url"
 import {build} from "vite"
+import QRCode from "qrcode"
 
 const root=fileURLToPath(new URL("../../../../",import.meta.url))
 const bundle=await build({root,configFile:false,logLevel:"silent",resolve:{alias:{src:path.join(root,"src")}},build:{rolldownOptions:{output:{codeSplitting:false}},minify:false,write:false,target:"esnext",lib:{entry:fileURLToPath(new URL("./fixture.ts",import.meta.url)),formats:["es"],fileName:"sheet"}}})
@@ -54,7 +55,7 @@ assert.equal(parsed.column_format_sets$.length,3)
 assert.deepEqual(parsed.to_json_$(),Sheet.from_json_$(parsed.to_json_$()).to_json_$())
 const cropped=parsed.get_area$("Row|Amounts")
 assert.equal(cropped.model.rows[0].cells.length,2)
-assert.deepEqual(cropped.model.column_format_sets[0].columns,{"1":22,"2":38})
+assert.deepEqual(cropped.model.column_format_sets[0].columns,{"1":16,"2":24})
 const t=Sheet.from_json_$({schema_version:1,kind:"template",sections:{A:{col_widths_mm:[15],rows:[{cells:[{c:1,text:"left"}]}]},B:{col_widths_mm:[21],rows:[{cells:[{c:1,text:"right"}]},{cells:[{c:1,text:"bottom"}]}]}}})
 const join=Sheet.create_$();join.put$(t.get_area$("A"));join.join$(t.get_area$("B"));assert.deepEqual(join.model.rows.map(r=>r.cells.map(c=>[c.c,c.text])),[[[1,"left"],[2,"right"]],[[2,"bottom"]]])
 assert.equal(join.get_area$("R2C2").model.rows[0].cells[0].text,"bottom")
@@ -70,9 +71,17 @@ assert.deepEqual(doc.model.rows[5].cells[2].details,{ref:"test-1"})
 assert.equal(parsed.get_area$("Row").model.rows[0].cells[4].value,undefined)
 assert.equal(doc.model.row_groups[0].end,120);assert.equal(doc.model.view_settings.fixed_left_cols,1)
 assert.equal(doc.check_put$(doc.get_area$("R6:R115")),false)
-doc.put_horizontal_page_break$();const footer=parsed.get_area$("Footer");footer.parameters$.set$("total_quantity",6684.375);doc.put$(footer)
+doc.put_horizontal_page_break$();const footer=parsed.get_area$("Footer");footer.parameters$.set$("total_amount",6684.38);doc.put$(footer)
 assert.equal(doc.model.rows[120].page_break_before,true)
 assert.equal(doc.model.drawings[1].source,"INV-0042");assert.match(drawingSource(doc.model.drawings[1], await loadQR()),/^data:image\/svg/)
+const matrixEncoder = await loadQR()
+for (const value of ["INV-0042", "Склад №1", "A9".repeat(200)]) {
+    const options = {errorCorrectionLevel: "M"}
+    const actual = matrixEncoder.create(value, options).modules
+    const expected = QRCode.create(value, options).modules
+    assert.equal(actual.size, expected.size)
+    assert.deepEqual(Array.from(actual.data), Array.from(expected.data))
+}
 for(const barcode of ["ean13","code128"]){const source=barcode==="ean13"?"4006381333931":"TS-192";assert.match(drawingSource({...doc.model.drawings[1],kind:"barcode",source,barcode}),/^data:image\/svg/)}
 assert.throws(()=>drawingSource({...doc.model.drawings[1],kind:"barcode",barcode:"ean13",source:"4006381333932"}),/check digit/)
 for(const bad of [ {...sample,schema_version:4},{...sample,styles:{base:{extends:"base"}}},{...sample,sections:{X:{col_widths_mm:[0],rows:[{cells:[]}]}}}])assert.throws(()=>readSpreadsheet(bad))
@@ -103,68 +112,74 @@ const original=typed.filled().rows[0].cells;assert.equal(original[2].text,'Flour
 const scalarTemplate=Sheet.from_json_$({schema_version:1,kind:'template',sections:{Row:{col_widths_mm:[15,20],rows:[{cells:[{c:1,parameter:'when'},{c:2,parameter:'marked'}]}]}}})
 const scalarRow=scalarTemplate.get_area$('Row');scalarRow.parameters$.fill$({when:new Date('2025-01-01T00:00:00Z'),marked:true})
 const scalars=Sheet.create_$();scalars.put$(scalarRow)
-function readWorkbook(bytes){
-    const entries=new Map()
-    for(let pos=0;bytes.readUInt32LE(pos)===0x04034b50;){
-        const size=bytes.readUInt32LE(pos+18),len=bytes.readUInt16LE(pos+26),name=bytes.subarray(pos+30,pos+30+len).toString()
-        const start=pos+30+len+bytes.readUInt16LE(pos+28),payload=bytes.subarray(start,start+size)
-        const data=bytes.readUInt16LE(pos+8)===8?inflateRawSync(payload):payload
-        assert.equal(data.length,bytes.readUInt32LE(pos+22))
-        entries.set(name,data);pos=start+size
-    }
-    return entries
-}
 const scalarBook=readWorkbook(Buffer.from(await spreadsheetXlsx(scalars.model))).get('xl/worksheets/sheet1.xml').toString()
 // Exercise the Warehouse document builder with its shipped templates and both print exporters.
-const oats = {sku$: {ref_guid_$: 'sku-1'}, sku_code$: 1, sku_name$: 'Rolled oats', unit$: 'Kilogram', quantity$: 100, plan$: 10, actual$: 12}
-const tea = {sku$: {ref_guid_$: 'sku-2'}, sku_code$: 2, sku_name$: 'Black tea', unit$: 'Box', quantity$: 24, plan$: 10, actual$: 7}
-const printData = {number$: 'NTH000001', date$: new Date('2025-01-06T09:00:00Z'), posted$: true, warehouse_name$: 'North warehouse', destination_name$: ''}
+const oats = {sku$: {ref_guid_$: 'sku-1'}, sku_code$: 101, sku_name$: 'Rolled oats', unit$: 'Kilogram', quantity$: 100, plan$: 10, actual$: 12, price$: 10, amount$: 1000, cost$: 12, profit$: 80, surplus$: 0, expense_category$: 'Customer samples'}
+const tea = {sku$: {ref_guid_$: 'sku-2'}, sku_code$: 102, sku_name$: 'Black tea', unit$: 'Box', quantity$: 24, plan$: 10, actual$: 7, price$: 25, amount$: 600, cost$: 24, profit$: 0, surplus$: 0, expense_category$: 'Internal consumption'}
+const printData = {number$: 'NTH000001', date$: new Date('2025-01-06T09:00:00Z'), posted$: true, warehouse_name$: 'North warehouse', destination_name$: '', counterparty_name$: 'Meadow Foods', comment$: '', total_amount$: 1600, total_cost$: 36, gross_profit$: 80, total_surplus$: 0, show_finance$: true}
 const documentUrl = 'https://warehouse.example.test/warehouse-documents?row=receipt'
-for (const kind of ['receipt', 'expense', 'transfer', 'minimum', 'audit']) {
+for (const kind of ['receipt', 'expense', 'transfer', 'write_off', 'minimum', 'audit']) {
     const template = JSON.parse(await readFile(path.join(samples, `demo_stock_document$${kind}.tsdoc.json`), 'utf8'))
     template.sections.Header.drawings.find(d => d.kind === 'picture').source = logo.source
-    const buildNote = lines => warehouseNote({...printData, kind_name$: kind + '$', lines$: lines}, template, documentUrl)
+    const buildNote = (lines, overrides = {}) => warehouseNote({...printData, kind_name$: kind + '$', lines$: lines, ...overrides}, template, documentUrl)
     const footerCells = note => note.rows.at(-template.sections.Footer.rows.length).cells
     const contents = cells => cells.map(cell => cell.text?.trim() || '').filter(Boolean)
     const mixed = buildNote([oats, tea])
-    assert.deepEqual(contents(footerCells(mixed)), ['2 line items'], kind + ': mixed units')
-    const sameNameDistinct = buildNote([{...oats, unit$: 'Carton'}, {...tea, unit$: 'Carton (unit 2)'}])
-    assert.deepEqual(contents(footerCells(sameNameDistinct)), ['2 line items'], kind + ': same-name distinct catalog units must not sum')
-    assert.deepEqual(contents(footerCells(buildNote([]))), ['0 line items'], kind + ': empty document')
-    const same = buildNote([{...oats, quantity$: 1.25}, {...tea, quantity$: 2.5, unit$: 'Kilogram'}])
-    const label = kind === 'minimum' ? 'Total minimum quantity (Kilogram)' : 'Total quantity (Kilogram)'
-    if (kind === 'audit') {
-        assert.deepEqual(contents(footerCells(same)), ['Surplus (Kilogram) 2.000', 'Shortage (Kilogram) 3.000'])
+    if (kind === 'receipt' || kind === 'expense') {
+        assert.deepEqual(contents(footerCells(mixed)), ['Total (USD) · 2 line items', '1,600.00'], kind + ': mixed units commercial total')
+        assert.equal(footerCells(mixed).at(-1).value.raw, 1600)
+        const empty = buildNote([], {total_amount$: 0})
+        assert.deepEqual(contents(footerCells(empty)), ['Total (USD) · 0 line items', '0.00'], kind + ': empty commercial document')
+    } else if (kind === 'write_off') {
+        const costCells = note => note.rows.at(1 - template.sections.Footer.rows.length).cells
+        assert.deepEqual(contents(footerCells(mixed)), ['2 line items'], kind + ': mixed units')
+        assert.deepEqual(contents(costCells(mixed)), ['Total cost (USD)', '36.00'], kind + ': write-off with finance visible')
+        assert.equal(costCells(mixed).at(-1).value.raw, 36)
+        const restricted = buildNote([oats, tea], {show_finance$: false})
+        assert.deepEqual(contents(footerCells(restricted)), ['2 line items'])
+        assert.deepEqual(contents(costCells(restricted)), [], kind + ': write-off hides cost without finance access')
+        assert.ok(!costCells(restricted).some(cell => cell.value?.raw === 36))
     } else {
-        assert.deepEqual(contents(footerCells(same)), [label, '3.750'])
-        assert.equal(footerCells(same).at(-1).value.raw, 3.75)
+        assert.deepEqual(contents(footerCells(mixed)), ['2 line items'], kind + ': mixed units')
+        const sameNameDistinct = buildNote([{...oats, unit$: 'Carton'}, {...tea, unit$: 'Carton (unit 2)'}])
+        assert.deepEqual(contents(footerCells(sameNameDistinct)), ['2 line items'], kind + ': same-name distinct catalog units must not sum')
+        assert.deepEqual(contents(footerCells(buildNote([]))), ['0 line items'], kind + ': empty document')
+        const same = buildNote([{...oats, quantity$: 1.25}, {...tea, quantity$: 2.5, unit$: 'Kilogram'}])
+        const label = kind === 'minimum' ? 'Total minimum quantity (Kilogram)' : 'Total quantity (Kilogram)'
+        if (kind === 'audit') {
+            assert.deepEqual(contents(footerCells(same)), ['Surplus (Kilogram) 2.000', 'Shortage (Kilogram) 3.000'])
+        } else {
+            assert.deepEqual(contents(footerCells(same)), [label, '3.750'])
+            assert.equal(footerCells(same).at(-1).value.raw, 3.75)
+        }
     }
     if (kind === 'receipt') {
         const html = await standaloneHtml([mixed])
-        for (const value of ['Rolled oats', '100.000', 'Black tea', '24.000', '2 line items', 'Received by']) assert.ok(html.includes(value), value)
+        for (const value of ['Rolled oats', '100.000', 'Black tea', '24.000', 'Meadow Foods', 'Total (USD) · 2 line items', '1,600.00', 'Received by']) assert.ok(html.includes(value), value)
         assert.ok(!html.includes('124.000'))
-        assert.match(await standaloneHtml([same]), /Total quantity \(Kilogram\)/)
-        for (const [note, expectedLabel] of [[mixed, '2 line items'], [same, label]]) {
-            const archive = readWorkbook(Buffer.from(await spreadsheetXlsx(note)))
-            const strings = archive.get('xl/sharedStrings.xml').toString()
-            const sheet = archive.get('xl/worksheets/sheet1.xml').toString()
-            assert.ok(strings.includes(expectedLabel))
-            assert.ok(archive.has('xl/media/image2.png'), 'QR code exported')
-            const footer = sheet.match(/<row r="8"[^>]*>(.*?)<\/row>/s)[1]
-            const numericValues = [...footer.matchAll(/t="n"><v>([^<]+)<\/v>/g)].map(match => Number(match[1]))
-            assert.deepEqual(numericValues, note === mixed ? [] : [3.75])
-            if (note === mixed) {
-                for (const qty of [100, 24]) assert.ok(sheet.includes('t="n"><v>' + qty + '</v>'))
-                assert.ok(!sheet.includes('<v>124</v>'))
-            }
-        }
+        const archive = readWorkbook(Buffer.from(await spreadsheetXlsx(mixed)))
+        const strings = archive.get('xl/sharedStrings.xml').toString()
+        const sheet = archive.get('xl/worksheets/sheet1.xml').toString()
+        assert.ok(strings.includes('Total (USD) · 2 line items'))
+        assert.ok(archive.has('xl/media/image2.png'), 'QR code exported')
+        const footer = sheet.match(/<row r="8"[^>]*>(.*?)<\/row>/s)[1]
+        const numericValues = [...footer.matchAll(/t="n"><v>([^<]+)<\/v>/g)].map(match => Number(match[1]))
+        assert.deepEqual(numericValues, [1600])
+        for (const qty of [100, 24]) assert.ok(sheet.includes('t="n"><v>' + qty + '</v>'))
+        assert.ok(!sheet.includes('<v>124</v>'))
+    }
+    if (kind === 'expense') {
+        const restrictedHtml = await standaloneHtml([buildNote([oats], {total_amount$: 160, show_finance$: false})])
+        assert.ok(!restrictedHtml.includes('COGS') && !restrictedHtml.includes('Gross profit'), 'restricted sales invoice print hides COGS and profit')
+        const fullHtml = await standaloneHtml([buildNote([oats], {total_amount$: 160, total_cost$: 80, gross_profit$: 80, show_finance$: true})])
+        assert.ok(fullHtml.includes('COGS $80.00') && fullHtml.includes('Gross profit $80.00'), 'authorized sales invoice print includes COGS and profit')
     }
 }
-console.log('PASS warehouse print totals for five templates, mixed and matching units, empty notes, HTML and XLSX')
+console.log('PASS warehouse print totals for six templates, mixed and matching units, commercial USD totals, finance RLS hiding, HTML and XLSX')
 horizontal.model.vertical_breaks=[2,1,2]
 const breakSheet=readWorkbook(Buffer.from(await spreadsheetXlsx(horizontal.model))).get('xl/worksheets/sheet1.xml').toString()
 const columnBreaks=[...breakSheet.match(/<colBreaks[^>]*>(.*?)<\/colBreaks>/s)[1].matchAll(/<brk id="(\d+)"/g)].map(m=>Number(m[1]))
-assert.deepEqual(columnBreaks,[2,5],"column breaks follow the receipt's physical grid without duplicates")
+assert.deepEqual(columnBreaks,[2,6],"column breaks follow the receipt's physical grid without duplicates")
 
 assert.match(scalarBook,/t="n"><v>45658<\/v>/);assert.match(scalarBook,/t="b"><v>1<\/v>/)
 const html=await standaloneHtml([doc.model],2);assert.match(html,/<thead>/);assert.match(html,/counter\(sheet0_0Number\)/);assert.match(html,/counter\(sheet1_0Number\)/);assert.doesNotMatch(html,/counter\(pages\)/);assert.equal((html.match(/<article/g)??[]).length,2)

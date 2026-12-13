@@ -84,8 +84,8 @@ export class SelectedVitePolicy {
         }
         this.assertCurrent();
         const lock=JSON.parse(this.readBytes(this.paths.file('package-lock.json')).toString('utf8')) as {packages:Record<string,{version:string}>};
-        if(lock.packages['node_modules/vite']?.version!=='8.3.5'||lock.packages['node_modules/postcss']?.version!=='8.5.32'
-            ||lock.packages['node_modules/rolldown']?.version!=='1.2.15')this.refuse('selected_vite_pin_mismatch');
+        if(lock.packages['node_modules/vite']?.version!=='8.4.2'||lock.packages['node_modules/postcss']?.version!=='8.5.35'
+            ||lock.packages['node_modules/rolldown']?.version!=='1.4.0')this.refuse('selected_vite_pin_mismatch');
         const require=createRequire(this.paths.file('node_modules/vite/package.json'));
         if(path.resolve(require.resolve('postcss')).toLowerCase()!==this.paths.file('node_modules/postcss/lib/postcss.js').toLowerCase())
             this.refuse('selected_postcss_copy_mismatch');

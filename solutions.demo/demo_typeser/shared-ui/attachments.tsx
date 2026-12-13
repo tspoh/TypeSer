@@ -7,7 +7,7 @@ import {ui_enum_current_row_use, ui_enum_row_actions_show_type, ui_enum_form_vie
 import {sys_ui_f_button, sys_ui_f_field, sys_ui_f_group_command_bar, sys_ui_f_group_page, sys_ui_form_command} from "src/platform/ui/model/ui-items";
 import type {demo_attachment, demo_attachment_owner} from "../md";
 import {recordView$} from "./record-view";
-import styles from "./attachments.module.css";
+import {isReadOnlyAccount$} from "./commerce-format";
 
 type AttachmentOwner$ = NonNullable<demo_attachment["owner$"]>
 type AttachmentHost$ = RuntimeForm<any>
@@ -72,6 +72,7 @@ export function attachmentFilesTab$(
     const {FileList$} = form$.createMaterializedItems_$(sys_ui_f_dynamic_view)
     const {FileName$, AddedBy$, AddedAt$, ChangedBy$, ChangedAt$} = form$.createMaterializedItems_$(sys_ui_f_field)
     const row$ = getProxy<{row$: demo_attachment}>().row$
+    const showAuthors$ = !isReadOnlyAccount$(form$, catalog$)
     let owner$: AttachmentOwner$ | null = null
     const bindOwner$ = () => {
         const object$ = form$.parameters$.main$
@@ -82,15 +83,15 @@ export function attachmentFilesTab$(
     }
     bindOwner$()
     form$.use$(form$.path_$.ref$)(bindOwner$)
-    return <Files$ title$="Attachments">
-        <FileList$ use_alternation_row_color$ row_actions_show_type$={ui_enum_row_actions_show_type.dont_show$} class_name$={styles.fileList} automatic_object_commands$={false} search_enabled$={false} read_only$>
+    return <Files$ title$="Attachments" vertical_stretch$ horizontal_stretch$>
+        <FileList$ use_alternation_row_color$ row_actions_show_type$={ui_enum_row_actions_show_type.dont_show$} vertical_stretch$ horizontal_stretch$ automatic_object_commands$={false} search_enabled$={false} read_only$>
             <FileCommands$ auto_fill$={false} command_source$={FileList$}>
                 {attachmentActions$(form$, catalog$, FileList$, () => owner$)}
             </FileCommands$>
-            <FileName$ data_path$={row$.file_name$} width$={26}/>
-            <AddedBy$ data_path$={row$.created_by$} width$={14}/>
+            <FileName$ data_path$={row$.file_name$} width$={26} horizontal_stretch$/>
+            <AddedBy$ visible$={showAuthors$} data_path$={row$.created_by$} width$={14}/>
             <AddedAt$ data_path$={row$.created_at$} width$={24}/>
-            <ChangedBy$ data_path$={row$.updated_by$} width$={14}/>
+            <ChangedBy$ visible$={showAuthors$} data_path$={row$.updated_by$} width$={14}/>
             <ChangedAt$ data_path$={row$.updated_at$} width$={24}/>
         </FileList$>
     </Files$>

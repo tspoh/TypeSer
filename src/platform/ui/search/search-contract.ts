@@ -33,6 +33,7 @@ export interface DynamicSearchController$ {
     readonly search_messages_$: readonly Sys_ui_operation_message[]
     readonly search_loading_$: boolean
     readonly search_empty_$: boolean
+    readonly list_empty_$?: boolean
     search_action_allowed_$(): boolean
     search_editor_host_$(): HTMLElement | undefined
     select_search_field_$(path$: readonly number[] | q_field): void

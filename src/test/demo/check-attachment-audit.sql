@@ -8,8 +8,8 @@ SET LOCAL search_path = demo_typeser, pg_temp;
 CREATE TEMP TABLE sample_ids (creator uuid, editor uuid, attachment uuid, document uuid, type_id text);
 INSERT INTO sample_ids
 SELECT a.id, a_uuid_v7('0001'), a_uuid_v7(right(t.id, 4)), p.ref$, t.id
-FROM a_auth_user a, a_type_map t, demo_stock_document p
-WHERE a.email = '1@localhost' AND t.type_name = 'demo_attachment' AND p.code$ = 'NTH000003';
+FROM a_auth_user a, a_type_map t, demo_warehouse_audit p
+WHERE a.email = '1@localhost' AND t.type_name = 'demo_attachment' AND p.code$ = 'AU-NTH000001';
 INSERT INTO a_auth_user (id, email, auth_vendor, auth_subject, name_from_vendor, version, corp)
 SELECT editor, 'editor@localhost', 'debug', 'audit-editor', 'Attachment editor', 0, true FROM sample_ids;
 INSERT INTO app_user (ref$, description$, version$) SELECT editor, 'Attachment editor', 0 FROM sample_ids;
@@ -106,7 +106,7 @@ BEGIN
     IF (SELECT data FROM a_blob_read(entry.ref$, 1, entry.file$, 2::smallint, 0, 6)) IS DISTINCT FROM 'second'::bytea THEN
         RAISE EXCEPTION 'A visitor could not download the public warehouse attachment';
     END IF;
-    UPDATE demo_warehouse SET public$ = false WHERE ref$ = (SELECT warehouse$ FROM demo_stock_document WHERE ref$=entry.owner$::uuid);
+    UPDATE demo_warehouse SET public$ = false WHERE ref$ = (SELECT warehouse$ FROM demo_warehouse_audit WHERE ref$=entry.owner$::uuid);
     IF EXISTS (SELECT FROM a_blob_read(entry.ref$, 1, entry.file$, 2::smallint, 0, 6)) THEN
         RAISE EXCEPTION 'A nonmember downloaded the attachment without access to the warehouse';
     END IF;
@@ -116,7 +116,7 @@ DO $locks$
 DECLARE
     ctx a_ctx; result a_result; removed boolean;
     closed_file demo_attachment; open_file demo_attachment; snapshot demo_attachment;
-    stock_doc demo_stock_document; item uuid; reason text;
+    stock_doc demo_warehouse_audit; item uuid; reason text;
 BEGIN
     SELECT id INTO STRICT ctx.current_user_ref FROM a_auth_user WHERE email='1@localhost';
     ctx.real_user_ref:=ctx.current_user_ref; ctx.site:=a_runtime_site_ref(2::smallint); ctx.request_mode:='corp';
@@ -136,7 +136,7 @@ BEGIN
     ASSERT result.failed,'Reassigning an attachment to a closed owner must fail';
     result.failed:=false; CALL a_call_delete_obj(ctx,result,closed_file,removed);
     ASSERT result.failed AND EXISTS (SELECT FROM a_blob WHERE owner=closed_file.ref$);
-    SELECT * INTO STRICT stock_doc FROM demo_stock_document WHERE ref$=open_file.owner$;
+    SELECT * INTO STRICT stock_doc FROM demo_warehouse_audit WHERE ref$=open_file.owner$;
     result.failed:=false; CALL a_call_delete_obj(ctx,result,stock_doc,removed);
     ASSERT result.failed AND result.msg::text ILIKE '%attachments%','Document deletion reports its attachments';
     result.failed:=false; CALL a_call_delete_obj(ctx,result,open_file,removed);

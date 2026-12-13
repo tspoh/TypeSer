@@ -1,4 +1,4 @@
-import {app_site, demo_print_request, demo_stock_balance_input, demo_stock_document, demo_stock_document$print, demo_subsystems, demo_warehouse, sku_stock_template, trigger} from "../md";
+import {app_site, demo_print_request, demo_purchase_receipt, demo_purchase_receipt$receipt, demo_stock_balance_input, demo_subsystems, demo_warehouse, sku_stock_template, trigger} from "../md";
 import {attr_ref, md_form, sys_include_in_interface} from "typeser";
 import type {FForm, Sys_ui_event} from "typeser/ui";
 import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "typeser/types";
@@ -60,10 +60,10 @@ function FormJSX(form$: FForm<Form>) {
         <Actions$ command_source$={Records$}><Preview$ current_source$={Records$.path$.current_row$} command$={sys_ui_form_command.adjust_value$({
             title$: "Preview document", action$: async () => {
                 const key$ = Records$.current_key_$()
-                if (typeof key$ === "string") await warehousePrint$([demo_stock_document.getRef$(key$)],form$,demo_print_request,
-                    trigger.demo_stock_print$,demo_stock_document$print.templateForKind$)
+                if (typeof key$ === "string") await warehousePrint$([demo_purchase_receipt.getRef$(key$)],form$,demo_print_request,
+                    trigger.demo_stock_print$,() => demo_purchase_receipt$receipt)
             },
         })}/></Actions$>
-        <Records$ data_path$={recordView$(demo_stock_document)} read_only$ vertical_stretch$/>
+        <Records$ data_path$={recordView$(demo_purchase_receipt)} read_only$ vertical_stretch$/>
     </Form$>
 }

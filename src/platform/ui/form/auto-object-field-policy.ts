@@ -1,6 +1,14 @@
+import {isSubtype$} from "src/platform/core/utils"
 import {fieldAppliesToObject$} from "src/platform/metadata/hierarchy"
-import {attr_standard, type Md_root, type attr_field, isSharedScalar$, md_blob, sys_blob_mode} from "src/platform/metadata/metadata"
+import {attr_standard, type Md_root, type attr_field, isSharedScalar$, md_blob, md_boolean, md_number, sys_blob_mode, sys_bool_null, sys_number_mode} from "src/platform/metadata/metadata"
 import {postingField$} from "src/platform/runtime/persistent-standard-commands"
+
+/** Choose by declared type, so a mixed union keeps its type picker even when its current value is boolean. */
+export function autoCheckBoxProps$(type$: unknown) {
+    if (isSubtype$(type$, md_boolean)) return {three_state$: false}
+    if (isSubtype$(type$, sys_bool_null) || isSubtype$(type$, md_number) && type$.mode$ === sys_number_mode.checkbox$)
+        return {three_state$: true}
+}
 
 export function isAutoObjectFieldVisible$(field$: attr_field, includeDataBlob$ = false, owner$?: Md_root, isGroup$ = false) {
     if (!fieldAppliesToObject$(field$, owner$, isGroup$)) return false

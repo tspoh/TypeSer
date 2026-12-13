@@ -23,12 +23,12 @@ import type {FForm, RuntimeTreeCell, UiFormItemComponent} from "src/platform/ui/
 import type {Sys_ui_f_group_pages_on_close_page_event, Sys_ui_f_group_pages_on_tab_activated_event} from "src/platform/ui/contracts/types-ui-events";
 import type {attr_tree_wrapper as RuntimeAttrTree} from "src/platform/metadata/tree-wrappers";
 import type {Row, Rows} from "src/platform/metadata/impl-tree";
-import {attr_tree, attr_scalar, attr_unknown, md_catalog, md_characteristic_type_plan, md_document, type Md_form, md_form, md_object, md_memory_object, type Md_root, md_persistent, md_subsystem, registerType, sys_bool, sys_include_in_interface, sys_integer, sys_string100, sys_string1000} from "src/platform/metadata/metadata";
+import {attr_tree, attr_scalar, attr_scalar_ref_union, attr_unknown, md_catalog, md_characteristic_type_plan, md_document, type Md_form, md_form, md_object, md_memory_object, type Md_root, md_persistent, md_subsystem, registerType, sys_bool, sys_bool_null, sys_include_in_interface, sys_integer, sys_string100, sys_string1000} from "src/platform/metadata/metadata";
 import {sys_ui_pages_mode, ui_enum_button_representation, ui_enum_form_item_addition_type, ui_enum_form_view_mode, ui_enum_form_window_open_lock_mode, ui_enum_row_actions_show_type} from "src/platform/ui/model/ui-enums";
 import type {Sys_ui_form_parameters} from "src/platform/ui/model/ui-forms";
 import {gAllOpenForms, invalidateUI} from "src/platform/runtime/globals";
 import {Link$} from "src/platform/ui/common/Link";
-import {FormPortal} from "src/platform/ui/common/form-portal";
+import {FormPortal, visibleBoundaryRect$} from "src/platform/ui/common/form-portal";
 import {formJSX, RuntimeForm, type RuntimeFormReinitializeOptions} from "src/platform/ui/form/runtime-form";
 import {effectiveFormTitle$, useFormTitle$} from "src/platform/ui/form/form-title-runtime";
 import type {StandardForms, Sys_ui_default_list_parameters} from "src/platform/ui/form/system-forms";
@@ -43,7 +43,7 @@ import {avatarPicture$} from "src/platform/auth/auth-intent";
 import {md_metadata} from "src/platform/metadata/metadata";
 import {Decoration} from "src/platform/ui/field/decoration/Decoration";
 import {NavigationResize} from "src/platform/ui/common/NavigationResize";
-import {formTabIndex$, requestedUserFromUrl$, withFormTab$, withNavigationContext$, withRequestedUser$} from "src/platform/auth/requested-user";
+import {formTabIndex$, requestedUserFromUrl$, withFormTab$, withNavigationContext$, withRequestedUser$, withResultQuery$} from "src/platform/auth/requested-user";
 import {formOpenUrl$, formRowUrl$} from "src/platform/ui/form/form-row-runtime";
 import type {dba_root_layout} from "src/platform/configurator/root-layout";
 import {dispatchFormShortcut$} from "./form-shortcuts"
@@ -82,9 +82,14 @@ type LongOperationManager = {
     long_operation_active$: boolean
 }
 
-function withFormNavigationContext$(route$: string, source$?: URL): string {
+function withFormNavigationContext$(route$: string, source$?: URL, previous$?: ManagedForm): string {
     const target$ = source$ ?? new URL(route$, window.location.href)
-    return formOpenUrl$(formRowUrl$(withNavigationContext$(route$, source$), target$.searchParams.get("row") ?? undefined),
+    let context$ = source$
+    if (!source$ && previous$?.result_route_$.values$ && target$.pathname !== window.location.pathname) {
+        context$ = new URL(window.location.href)
+        for (const key$ of Object.keys(previous$.result_route_$.values$)) context$.searchParams.delete(key$)
+    }
+    return formOpenUrl$(formRowUrl$(withNavigationContext$(route$, context$), target$.searchParams.get("row") ?? undefined),
         target$.searchParams.getAll("open").length === 1 &&
         (target$.searchParams.get("open") === "" || target$.searchParams.get("open") === "1"),
         target$.searchParams.getAll("new").length === 1 && ["", "1"].includes(target$.searchParams.get("new")!))
@@ -116,11 +121,22 @@ function selectNavigationRow$(manager$: FForm<AppManager>, route$: string) {
     manager$.nav_tree_current_row$ = undefined
 }
 
+function syncDocumentTitle$(manager$: FForm<AppManager>, form$?: ManagedForm) {
+    const configuration$ = manager$.parameters$.classes$?.[0]
+    if (!configuration$) return
+    const applicationTitle$ = metadataPresentation$(configuration$)
+    const brandTitle$ = applicationTitle$.includes(" — ") ? applicationTitle$.split(" — ")[0] : applicationTitle$
+    const formTitle$ = form$ ? effectiveFormTitle$(form$) : ""
+    const pageTitle$ = formTitle$ && formTitle$ !== brandTitle$ ? `${formTitle$} — ${brandTitle$}` : applicationTitle$
+    document.title = __IS_DEV__ ? `${import.meta.env.TYPESER_ENVIRONMENT}:${pageTitle$}` : pageTitle$
+}
+
 function syncWorkspaceForm$(manager$: AppManagerForm, form$: ManagedForm) {
     if (manager$.form_class_$ !== app_manager) return
     const appManager$ = manager$ as FForm<AppManager>
     if (appManager$.header_active_form$ !== form$) selectNavigationRow$(appManager$, rowRoute$(appManager$, form$))
     appManager$.sync_header_for_form_$?.(form$)
+    syncDocumentTitle$(appManager$, form$)
 }
 
 function pushWorkspaceRoute$(manager$: AppManagerForm, route$: string) {
@@ -139,6 +155,7 @@ function syncFormUrl$(manager$: AppManagerForm, form$: ManagedForm, tabChanged$ 
         route$ = form$.row_state_$.new_object$ ? formOpenUrl$(route$, false, true) : formRowUrl$(route$, form$.row_url_$())
         if (form$.row_state_$.open_ignored$) route$ = formOpenUrl$(route$, false)
     }
+    route$ = withResultQuery$(route$, form$.result_route_$.values$)
     if (route$ === current$) return
     if (tabChanged$) pushWorkspaceRoute$(manager$, route$)
     else window.history.replaceState(window.history.state, "", route$)
@@ -179,7 +196,7 @@ async function closeRouteObject$(manager$: AppManagerForm, route$: string): Prom
         if (!same$) {
             owner$.row_state_$.navigating_object$ = true
             try {
-                if (!await child$.request_close_$()) return false
+                if (!await child$.request_close_$(undefined, {confirm_choice_draft$: true})) return false
             } finally {
                 owner$.row_state_$.navigating_object$ = false
             }
@@ -225,10 +242,15 @@ export class app_manager$nav_tree extends md_memory_object {
     } as const satisfies MdModelClassSpec<App_manager$nav_tree>)
 }
 
-function fillNavigation$(form$: FForm<AppManager>, configuration$: Md_root, homeForm$: Md_form, routeForClass$: (class$: Md_root) => string) {
+function navigationCommands$(form$: FForm<AppManager>, commands$: ReturnType<typeof configurationCommands$>) {
+    return commands$.filter(command$ => commandCategory$(command$) === sys_command_group_category.navigation$ &&
+        typeAllows$(form$, commandRequirement$(command$)) && command$.visible_for$?.(formCommandContext$(form$)) !== false)
+}
+
+function fillNavigation$(form$: FForm<AppManager>, configuration$: Md_root, homeForm$: Md_form, routeForClass$: (class$: Md_root) => string,
+                         commands$: ReturnType<typeof configurationCommands$>) {
     const navigation$ = form$.nav_tree$
     const navigationIcon$ = (class$: Md_root) => class$.icon$ || (Object.getPrototypeOf(class$) as Md_root).icon$
-    navigation$.clear()
     navigation$.addLast({
         presentation$: homeForm$.description$ || homeForm$.name$,
         navigation_text$: homeForm$.navigation_text$,
@@ -259,9 +281,7 @@ function fillNavigation$(form$: FForm<AppManager>, configuration$: Md_root, home
     }
 
     const commandGroups$ = new Map<Rows<app_manager$nav_tree>, Map<md_command_group, Row<app_manager$nav_tree>>>()
-    form$.configuration_commands_$ = configurationCommands$(configuration$)
-    for (const command$ of form$.configuration_commands_$) {
-        if (command$.visible_for$?.(formCommandContext$(form$)) === false || !typeAllows$(form$,commandRequirement$(command$)) || commandCategory$(command$) !== sys_command_group_category.navigation$) continue
+    for (const command$ of commands$) {
         const subsystem$ = command$.sub_system$, group$ = commandGroup$(command$)
         if (isEmptySubsystem$(subsystem$) && serviceCommand$(command$)) continue
         let rows$: Rows<app_manager$nav_tree> = isEmptySubsystem$(subsystem$) ? navigation$ : addSubsystem$(subsystem$).children
@@ -326,8 +346,12 @@ function fillNavigation$(form$: FForm<AppManager>, configuration$: Md_root, home
     }
 }
 
-function navigationRowHeight$(form$: FForm<AppManager>) {
-    for (const row$ of form$.nav_tree$.iterate(true)) if (row$.navigation_text$) return 42
+function navigationRowHeight$(form$: FForm<AppManager>, skip$?: ReadonlySet<Row<app_manager$nav_tree>>) {
+    for (const root$ of form$.nav_tree$) {
+        if (skip$?.has(root$)) continue
+        if (root$.navigation_text$) return 42
+        for (const row$ of root$.children.iterate(true)) if (row$.navigation_text$) return 42
+    }
     return 28
 }
 
@@ -463,6 +487,9 @@ function FormTabTitle$({manager$, form$}: {manager$: AppManagerForm, form$: Mana
         page$.title$ = title$
         page$.update_$?.()
         ;(page$.parent$ as UiFormItemComponent<sys_ui_f_group_pages> | undefined)?.update_$?.()
+        if (manager$.form_class_$ === app_manager && form$.layout_states_$.workspace_active$) {
+            syncDocumentTitle$(manager$ as FForm<AppManager>, form$)
+        }
     }, [form$, manager$, title$])
     return null
 }
@@ -568,6 +595,7 @@ function attachForm(manager: AppManagerForm, form: ManagedForm) {
         page$.parent$ = tabs$
         page$.title$ = root ? "Home" : effectiveFormTitle$(form)
         page$.closeable$ = !root
+        if (!root) page$.close_owner_$ = form
         tabs$.visible$ = tabs$.show_titles$ !== false && tabs$.child_items_$.length > 1
     }
     form.parent_form_$?.invalidate_child_forms_$()
@@ -603,8 +631,12 @@ function restoreOwnerFocus$(closing$: ReadonlySet<ManagedForm>) {
     if (restore$) restore$.form$.init_focus_$(restore$.item$)
 }
 
-function activateForm(manager: AppManagerForm, form: ManagedForm, pushState$ = true) {
+// Direct activation derives its URL from the form. A routed activation already has a destination.
+type FormHistory = false | {route$?: string}
+
+function activateForm(manager: AppManagerForm, form: ManagedForm, history$: FormHistory = {}) {
     const forms = managedForms(manager)
+    const previous$ = forms.find(candidate$ => candidate$.layout_states_$.workspace_active$)
     const workspace$ = form.layout_states_$.view_mode$ === ui_enum_form_view_mode.workspace$
     const wasActive$ = form.layout_states_$.active$
     let activationTarget = form
@@ -636,7 +668,7 @@ function activateForm(manager: AppManagerForm, form: ManagedForm, pushState$ = t
     if (gAllOpenForms.delete(form)) gAllOpenForms.add(form)
     if (activationTarget !== form && gAllOpenForms.delete(activationTarget)) gAllOpenForms.add(activationTarget)
     new Set([form.parent_form_$, activationTarget.parent_form_$]).forEach(parent$ => parent$?.invalidate_child_forms_$())
-    if (pushState$ && manager.form_class_$ === app_manager &&
+    if (history$ && manager.form_class_$ === app_manager &&
         !(manager as FForm<AppManager>).parameters$.replace_primary_page$ &&
         isNonBlockingForm(form)) {
         const appManager$ = manager as FForm<AppManager>
@@ -663,10 +695,12 @@ function activateForm(manager: AppManagerForm, form: ManagedForm, pushState$ = t
         }
         if (routeClass$ && Number.isInteger(routeClass$.code$) && routeClass$.code$ > 0) {
             const route$ = appManager$.route_for_$?.(routeClass$) ?? `/${routeClass$.code$}`
-            const historyRoute$ = formOpenUrl$(formRowUrl$(withFormTab$(withFormNavigationContext$(route$), form.route_tabs_$?.index$), form.row_pending_$()
-                ? form.row_state_$.request$?.parameters$.row_url_$ ?? form.row_url_$() : form.row_url_$()),
-                !!form.row_state_$.object_form$ || form.row_state_$.request$?.parameters$.open_row_$ === true,
-                form.row_state_$.new_object$ || form.row_state_$.request$?.parameters$.new_row_$ === true)
+            const tabRoute$ = withFormTab$(history$.route$ ?? withFormNavigationContext$(route$, undefined, previous$), form.route_tabs_$?.index$)
+            const request$ = form.row_state_$.request$?.parameters$
+            const row$ = form.row_pending_$() ? request$?.row_url_$ ?? form.row_url_$() : form.row_url_$()
+            const historyRoute$ = withResultQuery$(formOpenUrl$(formRowUrl$(tabRoute$, row$),
+                !!form.row_state_$.object_form$ || request$?.open_row_$ === true,
+                form.row_state_$.new_object$ || request$?.new_row_$ === true), form.result_route_$.values$)
             if (replaceRoute$) window.history.replaceState(null, "", historyRoute$)
             else window.history.pushState(null, "", historyRoute$)
             if (!workspace$ && !wasActive$) selectNavigationRow$(appManager$, route$)
@@ -676,7 +710,7 @@ function activateForm(manager: AppManagerForm, form: ManagedForm, pushState$ = t
     invalidateUI()
 }
 
-function openForm(manager: AppManagerForm, md: Md_form, parameters: object, pushState$ = true, fresh$ = false) {
+function openForm(manager: AppManagerForm, md: Md_form, parameters: object, history$: FormHistory = {}, fresh$ = false) {
     const suppliedParameters$ = parameters as Sys_ui_form_parameters
     const formParameters = {...suppliedParameters$, parent$: suppliedParameters$.parent$ ?? manager}
     const lockMode = formParameters.window_opening_mode$ ?? ui_enum_form_window_open_lock_mode.auto$
@@ -692,7 +726,8 @@ function openForm(manager: AppManagerForm, md: Md_form, parameters: object, push
         if (existing) {
             if (suppliedParameters$.tab_index_$ !== undefined) existing.route_tabs_$?.select_$(suppliedParameters$.tab_index_$)
             existing.request_row_$(suppliedParameters$)
-            activateForm(manager, existing, pushState$)
+            existing.apply_route_parameters_$(suppliedParameters$)
+            activateForm(manager, existing, history$)
             return existing
         }
     }
@@ -718,7 +753,7 @@ function openForm(manager: AppManagerForm, md: Md_form, parameters: object, push
         const windowIndex = floatingForms.length
         const area$ = lockMode === ui_enum_form_window_open_lock_mode.lock_whole_interface$
             ? undefined
-            : manager.layout_states_$.floating_area$?.getBoundingClientRect()
+            : visibleBoundaryRect$(manager.layout_states_$.floating_area$)
         layout.z_index$ = Math.max(-1, ...floatingForms.map(candidate => candidate.layout_states_$.z_index$)) + 1
         layout.rect$ = {
             left$: (area$?.left ?? 0) + (area$?.width ?? window.innerWidth) / 2 + windowIndex * 24,
@@ -728,7 +763,7 @@ function openForm(manager: AppManagerForm, md: Md_form, parameters: object, push
         }
     }
     attachForm(manager, form)
-    activateForm(manager, form, pushState$)
+    activateForm(manager, form, history$)
     trackRowObject$(manager, form)
     return form
 }
@@ -855,7 +890,7 @@ function allowActiveItemDeactivation$(target$: EventTarget | null, interaction$ 
     const {source$, element$, registration$, form$} = interaction$
     const state$ = uiIntentState$(form$)
     if (state$.native_owner$?.contains(element$)) return true
-    return prepareUiIntent$(form$, () => source$.isConnected && element$.isConnected && (!registration$ || registration$.target$.current_$()), element$)
+    return prepareUiIntent$(form$, () => source$.isConnected && element$.isConnected && (!registration$ || registration$.target$.current_$()), element$, undefined, registration$?.target$.close_form$)
 }
 
 function blockGuardedEvent$(event$: Event) {
@@ -1173,7 +1208,7 @@ export class dba_app_manager extends md_form {
             const forms$ = managedForms(form)
             const closing$ = forms$.find(candidate$ => event$.page$.name$ === `OpenForm${candidate$.open_id_$}$`)
             const next$ = forms$.find(candidate$ => event$.next_page$?.name$ === `OpenForm${candidate$.open_id_$}$`)
-            if (closing$) void closing$.request_close_$().then(closed$ => {
+            if (closing$) void closing$.request_close_$(undefined, {confirm_choice_draft$: true}).then(closed$ => {
                 if (closed$ && next$) form.activate_form$(next$)
             })
         }
@@ -1251,6 +1286,8 @@ export type AppManagerParameters = Sys_ui_form_parameters & {
     header_factory$?: (context$: AppManagerShellContext) => ComponentType<AppManagerHeaderContentProps>
     expand_header_on_home$?: boolean
     navigation_class_name$?: string
+    /** Application settings to retain on same-tab menu clicks. Menu hrefs stay independent of the current form. */
+    navigation_query_keys$?: readonly string[]
     /** Application-owned URL boundary; return typed custom opening parameters only. */
     route_parameters_$?: (class$: Md_form, url$: URL) => Sys_ui_form_parameters
     /** @deprecated Compact navigation closes when a menu link opens a form. */
@@ -1263,7 +1300,7 @@ export type AppManagerParameters = Sys_ui_form_parameters & {
 }
 
 export type AppManagerLaunchOptions = Pick<AppManagerParameters,
-    "system_menu$" | "show_form_tabs$" | "replace_primary_page$" | "object_forms_fullscreen$" | "initial_route$" | "header_content$" | "header_factory$" | "expand_header_on_home$" | "navigation_class_name$" | "navigation_search$" | "shell_factory$">
+    "system_menu$" | "show_form_tabs$" | "replace_primary_page$" | "object_forms_fullscreen$" | "initial_route$" | "header_content$" | "header_factory$" | "expand_header_on_home$" | "navigation_class_name$" | "navigation_query_keys$" | "navigation_search$" | "shell_factory$">
 
 export class app_manager extends md_form {
     static standard_forms_$ = {} as StandardForms
@@ -1272,7 +1309,9 @@ export class app_manager extends md_form {
     declare nav_tree$: RuntimeAttrTree<app_manager$nav_tree>
     declare nav_tree_current_row$: Row<app_manager$nav_tree> | undefined
     declare copy_system_link_$?: () => Promise<void>
-    declare nav_tree_open$: boolean
+    declare nav_tree_open$: boolean | null
+    declare nav_tree_visible$: boolean
+    declare toggle_navigation_$: () => void
     declare open_navigation_if_docked_$: () => void
     declare header_expanded$: boolean
     declare header_active_form$: ManagedForm | undefined
@@ -1340,7 +1379,23 @@ export class app_manager extends md_form {
         const {ManagedFormsArea_$} = createItems_$(ManagedFormsArea)
         const {LongOperationBoundary$: LongOperationBoundaryItem$} = createItems_$(LongOperationBoundary$)
         const compactNavigationMedia$ = window.matchMedia("(max-width: 48rem)")
-        form.open_navigation_if_docked_$ = () => {if (!compactNavigationMedia$.matches) form.nav_tree_open$ = true}
+        // Only a manual docked toggle overrides the per-form default. The compact overlay is independent.
+        form.nav_tree_open$ = null
+        const syncDockedNavigation$ = (defaultOpen$: boolean) => {
+            if (!compactNavigationMedia$.matches) form.nav_tree_visible$ = form.nav_tree_open$ ?? defaultOpen$
+        }
+        form.toggle_navigation_$ = () => {
+            const open$ = !form.nav_tree_visible$
+            if (!compactNavigationMedia$.matches) form.nav_tree_open$ = open$
+            form.nav_tree_visible$ = open$
+        }
+        form.open_navigation_if_docked_$ = () => syncDockedNavigation$(true)
+        const onNavigationModeChange$ = () => {
+            if (compactNavigationMedia$.matches) form.nav_tree_visible$ = false
+            else syncDockedNavigation$(!!form.header_active_form$ && !isRootForm(form, form.header_active_form$))
+        }
+        compactNavigationMedia$.addEventListener("change", onNavigationModeChange$)
+        form.on_dispose_$(() => compactNavigationMedia$.removeEventListener("change", onNavigationModeChange$))
         const authEmail$ = typeof initResponse$.email === "string" && initResponse$.email ? initResponse$.email : ""
         const authName$ = typeof initResponse$.name === "string" && initResponse$.name ? initResponse$.name : ""
         const anonymousUser$ = authEmail$ === "<undefined>" && authName$ === "<undefined>"
@@ -1397,6 +1452,7 @@ export class app_manager extends md_form {
         form.sync_header_for_form_$ = activeForm$ => {
             const homeActive$ = isRootForm(form, activeForm$)
             form.header_active_form$ = activeForm$
+            syncDockedNavigation$(!homeActive$)
             document.documentElement.classList.toggle("app-manager-document-scroll", homeActive$)
             if (!homeActive$ && compactNavigationMedia$.matches && window.scrollY !== 0) window.scrollTo({top: 0, behavior: "auto"})
             form.header_expanded$ = form.parameters$.expand_header_on_home$ === true &&
@@ -1445,25 +1501,42 @@ export class app_manager extends md_form {
             return configured$ && namedRouteOwners$.get(configured$) === class$ ? configured$ : `/${class$.code$}`
         }
         form.route_for_$ = routeForClass$
+        // The dev login token is consumed at bootstrap. Removing it from a route keeps the admitted session.
         const identity$ = () => JSON.stringify([initResponse$.configuration_schema, initResponse$.site_ref, initResponse$.real_user_ref,
-            requestedUserFromUrl$(), new URLSearchParams(window.location.search).get("token")])
+            requestedUserFromUrl$()])
         const access$ = new LiveCapabilities$(initResponse$.capabilities, identity$, epoch$ =>
             fetchPost("runtime/capabilities", {epoch: epoch$}, configurationRequestContext$(configuration$)))
         form.capabilities$ = access$
         form.on_dispose_$(connectPredefinedPresentations$(configuration$ as typeof md_metadata, access$, identity$, invalidateUI,
             error$ => console.error("Could not load predefined reference presentations", error$)))
         const schemaNotice$ = initResponse$.capabilities === undefined ? <CapabilitySchemaNotice$ access$={access$}/> : null
-        const navigationAccess$ = () => configurationClasses$.filter(type$ => typeAllows$(form,{type$: type$.code$})).map(type$ => type$.code$)
-            .concat(configurationCommands$(configuration$).filter(command$ => typeAllows$(form,commandRequirement$(command$))).map(command$ => command$.code$)).join(",")
-        let navigationKey$ = navigationAccess$()
-        fillNavigation$(form, configuration$, homeForm$, routeForClass$)
+        const commands$ = configurationCommands$(configuration$)
+        form.configuration_commands_$ = commands$
+        const navigationAccess$ = () => {
+            const available$ = navigationCommands$(form, commands$)
+            const types$ = configurationClasses$.filter(type$ => typeAllows$(form, {type$: type$.code$}))
+            const key$ = types$.map(type$ => type$.code$).join(",") + "|" + available$.map(command$ => command$.code$).join(",")
+            return {key$, available$}
+        }
+        const initial$ = navigationAccess$()
+        fillNavigation$(form, configuration$, homeForm$, routeForClass$, initial$.available$)
+        let navigationKey$ = initial$.key$
         access$.subscribe$(() => {
-            const key$ = navigationAccess$()
-            if (key$ !== navigationKey$) {
-                navigationKey$ = key$
-                fillNavigation$(form, configuration$, homeForm$, routeForClass$)
-                form.items$.NavigationTree_$.fixed_row_height$ = navigationRowHeight$(form)
+            const {key$, available$} = navigationAccess$()
+            if (key$ === navigationKey$) return
+            // Keep the bound tree and its old roots until all replacement rows are ready.
+            const previous$ = new Set(form.nav_tree$)
+            try {
+                fillNavigation$(form, configuration$, homeForm$, routeForClass$, available$)
+                form.items$.NavigationTree_$.fixed_row_height$ = navigationRowHeight$(form, previous$)
+            } catch (error$) {
+                for (const row$ of [...form.nav_tree$]) if (!previous$.has(row$)) row$.delete()
+                throw error$
             }
+            for (const row$ of previous$) row$.delete()
+            navigationKey$ = key$
+        })
+        access$.subscribe$(() => {
             for (const open$ of [form, ...managedForms(form)]) {
                 open$.invalidate_form_items_$()
                 void open$.refresh_object_capabilities_$()
@@ -1518,7 +1591,6 @@ export class app_manager extends md_form {
             navigationPath$.push(isCatalog$ || isDocument$ || isRegister$ ? listPresentation$(routeClass$) : metadataPresentation$(routeClass$))
             return navigationPath$
         }
-        form.nav_tree_open$ = false
         const applicationTitle$ = metadataPresentation$(configuration$)
         document.title = __IS_DEV__ ? `${import.meta.env.TYPESER_ENVIRONMENT}:${applicationTitle$}` : applicationTitle$
         // Classify metadata without running application-owned opening callbacks.
@@ -1547,6 +1619,7 @@ export class app_manager extends md_form {
                 form$: isForm$ ? resolvedClass$ as Md_form : mainListForm$ ?? app_manager.standard_forms_$.sys_ui_default_list,
                 parameters$: {
                     ...form.parameters$.route_parameters_$?.(isForm$ ? resolvedClass$ as Md_form : mainListForm$ ?? app_manager.standard_forms_$.sys_ui_default_list, routeUrl$),
+                    ...(routeUrl$.search ? {route_search_$: routeUrl$.search} : {}),
                     tab_index_$: formTabIndex$(routeUrl$),
                     open_row_$: routeUrl$.searchParams.getAll("open").length === 1 &&
                         (routeUrl$.searchParams.get("open") === "" || routeUrl$.searchParams.get("open") === "1"),
@@ -1580,8 +1653,12 @@ export class app_manager extends md_form {
         }
         const initializeNavigationVisibility$ = (route$: string) => {
             const target$ = resolveRoute$(route$)
-            form.nav_tree_open$ = !compactNavigationMedia$.matches && !target$.home$
+            syncDockedNavigation$(!target$.home$)
         }
+        const destinationRoute$ = (route$: string) => withFormNavigationContext$(route$, undefined,
+            managedForms(form).find(candidate$ => candidate$.layout_states_$.workspace_active$))
+        let navigateResolvedRoute$: (route$: string) => Promise<boolean>
+        form.navigate_$ = route$ => navigateResolvedRoute$(destinationRoute$(route$))
         const openRetainedRoute$ = async (route$: string, pushState$: boolean, replaceState$ = false) => {
             const previous$ = managedForms(form).find(candidate$ => candidate$.layout_states_$.workspace_active$)
             if (!await closeRouteObject$(form, route$)) {
@@ -1591,7 +1668,8 @@ export class app_manager extends md_form {
                 return false
             }
             const target$ = resolveRoute$(route$)
-            const openedForm$ = openForm(form, target$.form$, target$.parameters$, pushState$ && !target$.fallback$)
+            const openedForm$ = openForm(form, target$.form$, target$.parameters$,
+                pushState$ && !target$.fallback$ && {route$: target$.history_route$})
             if (target$.top$) scrollFormToTop$(openedForm$)
             if (replaceState$ || target$.fallback$ || !pushState$ && target$.requested_route$ !== target$.route$) {
                 window.history.replaceState(null, "", withFormTab$(target$.history_route$, openedForm$.route_tabs_$?.index$))
@@ -1701,6 +1779,7 @@ export class app_manager extends md_form {
                 if (existing$) {
                     if (normalizedParameters$.tab_index_$ !== undefined) existing$.route_tabs_$?.select_$(normalizedParameters$.tab_index_$)
                     existing$.request_row_$(normalizedParameters$)
+                    existing$.apply_route_parameters_$(normalizedParameters$)
                     activateForm(form, existing$, false)
                 }
                 if (options$.scroll_top$) scrollFormToTop$(openedForm$)
@@ -1755,7 +1834,7 @@ export class app_manager extends md_form {
             }
             form.transition_primary_form_$ = (md$, parameters$, options$ = {}) => {
                 if (options$.route$) {
-                    const route$ = withFormNavigationContext$(options$.route$)
+                    const route$ = destinationRoute$(options$.route$)
                     if (requestedUserFromUrl$(route$) !== requestedUser$) {
                         window.location.assign(route$)
                         return Promise.resolve(undefined)
@@ -1779,7 +1858,6 @@ export class app_manager extends md_form {
                 } satisfies PrimaryFormTransitionOptions}
             }
             const navigateRoute$ = (route$: string, options$: PrimaryFormTransitionOptions) => {
-                route$ = withFormNavigationContext$(route$)
                 if (requestedUserFromUrl$(route$) !== requestedUser$) {
                     window.location.assign(route$)
                     return Promise.resolve(true)
@@ -1827,7 +1905,7 @@ export class app_manager extends md_form {
                     }
                 }).catch(error$ => console.error("Primary history transition failed", error$))
             }
-            form.navigate_$ = route$ => navigateRoute$(route$, {push_history$: true})
+            navigateResolvedRoute$ = route$ => navigateRoute$(route$, {push_history$: true})
             window.history.replaceState({...initialHistoryState$, app_manager_position$: acceptedHistoryPosition$} satisfies HistoryState$, "", window.location.href)
             window.addEventListener("popstate", event$ => {
                 if (requestedUserFromUrl$() !== requestedUser$) {
@@ -1853,10 +1931,9 @@ export class app_manager extends md_form {
                 scheduleHistoryTransition$()
             })
             initializeNavigationVisibility$(initialRoute$)
-            void navigateRoute$(initialRoute$, {replace_history$: true})
+            void navigateRoute$(destinationRoute$(initialRoute$), {replace_history$: true})
         } else {
-            form.navigate_$ = route$ => {
-                route$ = withFormNavigationContext$(route$)
+            navigateResolvedRoute$ = route$ => {
                 if (requestedUserFromUrl$(route$) !== requestedUser$) {
                     window.location.assign(route$)
                     return Promise.resolve(true)
@@ -1968,6 +2045,25 @@ export class app_manager extends md_form {
             NavigationTree_$.select_parent_on_search_collapse_$ = true
         }
         const {NavigationColumn$} = createMaterializedItems_$(sys_ui_f_field)
+        // Only a route-owned card will actually be closed when the menu changes pages.
+        const closingChoiceForm$ = () => {
+            const child$ = managedForms(form).find(owner$ => owner$.layout_states_$.workspace_active$)?.row_state_$.object_form$
+            return child$?.layout_states_$.visible$ && !child$.layout_states_$.blocked$ &&
+                child$.layout_states_$.active_item$?.choice_draft_$?.() ? child$ : undefined
+        }
+        const navigateMenu$ = async (route$: string) => {
+            const keys$ = form.parameters$.navigation_query_keys$
+            if (keys$?.length) {
+                const target$ = new URL(route$, window.location.href)
+                const current$ = new URLSearchParams(window.location.search)
+                for (const key$ of keys$) {
+                    if (target$.searchParams.has(key$)) continue
+                    for (const value$ of current$.getAll(key$)) target$.searchParams.append(key$, value$)
+                }
+                route$ = target$.href
+            }
+            if (await navigateResolvedRoute$(route$) && compactNavigationMedia$.matches) form.nav_tree_visible$ = false
+        }
         const navigationCell$: RuntimeTreeCell<app_manager$nav_tree> = (use$, row$) => {
             const [presentation$, link$, icon$, text$] = use$(row$.presentation$, row$.link$, row$.icon$, row$.navigation_text$)
             const content$ = <>{!!icon$ && <Icon className={styles.navigationIcon} icon={icon$ as IconifyIcon}/>}{text$ ? <span className={styles.navigationCopy}>{presentation$}<small className={styles.navigationSubtitle} title={text$}>{text$}</small></span> : presentation$}</>
@@ -1978,15 +2074,14 @@ export class app_manager extends md_form {
                 return <button type="button" className={styles.navigationLink} title={command$.tooltip$}
                     disabled={!commandAvailable$(command$, context$, [])} onClick={event$ => {
                         event$.stopPropagation()
-                        if (compactNavigationMedia$.matches) form.nav_tree_open$ = false
+                        if (compactNavigationMedia$.matches) form.nav_tree_visible$ = false
                         void runConfigurationCommand$(command$, context$, [])
                     }}>{content$}</button>
             }
             return link$
-                ? <Link$ className={styles.navigationLink} to$={link$} onClick={event$ => event$.stopPropagation()}
-                    onNavigate$={async route$ => {
-                        if (await form.navigate_$?.(route$) && compactNavigationMedia$.matches) form.nav_tree_open$ = false
-                    }}>{content$}</Link$>
+                ? <Link$ className={styles.navigationLink} to$={link$} inherit_query$={false} closing_form_$={closingChoiceForm$}
+                    onPointerDown={event$ => { if (closingChoiceForm$()) event$.preventDefault() }}
+                    onClick={event$ => event$.stopPropagation()} onNavigate$={navigateMenu$}>{content$}</Link$>
                 : <span className={styles.navigationGroup}>{content$}</span>
         }
         NavigationTree_$.current_row$ = form.path_$.nav_tree_current_row$
@@ -1999,8 +2094,8 @@ export class app_manager extends md_form {
                 {schemaNotice$}
                 <Header$ class_name$={styles.managerHeader}>
                     <NavigationToggleItem$
-                        open$={form.path_$.nav_tree_open$}
-                        toggle$={() => form.nav_tree_open$ = !form.nav_tree_open$}
+                        open$={form.path_$.nav_tree_visible$}
+                        toggle$={form.toggle_navigation_$}
                     />
                     <ManagerHeaderContentItem$
                         content$={headerContent$}
@@ -2022,7 +2117,7 @@ export class app_manager extends md_form {
                 <Body$ class_name$={styles.managerBody}>
                     <NavigationGroup$
                         class_name$={[styles.navigationPanel, form.parameters$.navigation_class_name$].filter(Boolean).join(" ")}
-                        visible$={form.path_$.nav_tree_open$}
+                        visible$={form.path_$.nav_tree_visible$}
                     >
                         {/* The header ref must be attached before the panel measures its top edge. */}
                         <NavigationViewportBoundary_$ />
@@ -2059,7 +2154,8 @@ export class app_manager extends md_form {
         instanceFields$: () => ({
             nav_tree$: {role: attr_tree, type: app_manager$nav_tree, code$: 0},
             nav_tree_current_row$: {role: attr_unknown, type: null, code$: 0},
-            nav_tree_open$: {role: attr_scalar, type: sys_bool, code$: 0},
+            nav_tree_open$: {role: attr_scalar_ref_union, type: sys_bool_null, code$: 0},
+            nav_tree_visible$: {role: attr_scalar, type: sys_bool, code$: 0},
             header_expanded$: {role: attr_scalar, type: sys_bool, code$: 0},
             header_active_form$: {role: attr_unknown, type: null, code$: 0},
             theme_toggle$: {role: attr_scalar, type: sys_bool, code$: 0},

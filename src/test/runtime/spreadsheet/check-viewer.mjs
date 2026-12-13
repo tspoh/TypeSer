@@ -9,7 +9,7 @@ export async function checkSheetViewer({send,evaluate,until,frames,key},url){
     await evaluate(td(2,2)+'.dispatchEvent(new PointerEvent("pointerdown",{bubbles:true}))')
     await evaluate(td(2,2)+'.dispatchEvent(new PointerEvent("pointerup",{bubbles:true}))')
     await key("ArrowDown",40,8);await frames()
-    assert.match(await evaluate("document.querySelector('output').innerText"),/Count: 2 · Sum: 5/)
+    assert.match(await evaluate("document.querySelector('output').innerText"),/Selection · Count: 2 · Sum: 5/)
     const clipboard=await evaluate('(()=>{const d=new DataTransfer();document.activeElement.dispatchEvent(new ClipboardEvent("copy",{bubbles:true,cancelable:true,clipboardData:d}));return [d.getData("text/plain"),d.getData("text/html")]})()')
     assert.equal(clipboard[0],"2\n3");assert.match(clipboard[1],/<table>.*<td/s)
     for (const separator of [" ", "\u00a0", "\u202f"]) {

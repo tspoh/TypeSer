@@ -43,8 +43,14 @@ BEGIN
 
     FOR required_owner IN SELECT DISTINCT owner FROM unnest(ARRAY[candidate.owner, previous_owner]) AS owners(owner) WHERE owner IS NOT NULL ORDER BY owner LOOP
         -- Serialize a file write against physical deletion of its document owner.
-        PERFORM 1 FROM demo_stock_document WHERE ref$=required_owner FOR KEY SHARE;
-        reason := demo_attachment_owner_write_error(ctx.current_user_ref,required_owner);
+        PERFORM 1 FROM demo_purchase_receipt WHERE ref$ = required_owner FOR KEY SHARE;
+        PERFORM 1 FROM demo_sales_invoice WHERE ref$ = required_owner FOR KEY SHARE;
+        PERFORM 1 FROM demo_stock_transfer WHERE ref$ = required_owner FOR KEY SHARE;
+        PERFORM 1 FROM demo_stock_write_off WHERE ref$ = required_owner FOR KEY SHARE;
+        PERFORM 1 FROM demo_warehouse_audit WHERE ref$ = required_owner FOR KEY SHARE;
+        PERFORM 1 FROM demo_minimum_stock WHERE ref$ = required_owner FOR KEY SHARE;
+        PERFORM 1 FROM demo_payment WHERE ref$ = required_owner FOR KEY SHARE;
+        reason := demo_attachment_owner_write_error(ctx.current_user_ref, required_owner);
         IF reason IS NOT NULL THEN
             CALL a_log_error(result.msg, result.failed, reason);
             RETURN;

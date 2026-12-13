@@ -30,6 +30,8 @@ import type {FormRowInput$} from "src/platform/ui/form/form-row-runtime";
 export type Sys_ui_form_parameters = {
     /** Initial page of the group registered with bind_route_tabs_$. */
     tab_index_$?: number
+    /** Route query string forwarded by an application's route_parameters_$ hook. */
+    route_search_$?: string
     object_characteristics_$?: ObjectCharacteristicValuesDraft$
     row$?: FormRowInput$
     /** URL boundary value; decoded against the main Dynamic View's key contract. */

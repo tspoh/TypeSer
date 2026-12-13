@@ -54,6 +54,7 @@ import {
     sys_ui_memory_object_properties,
     sys_ui_type_choice,
 } from "src/platform/ui/form/system-forms";
+import {sys_ui_recalculate_totals} from "src/platform/ui/form/register-totals";
 
 let rootInitialized = false;
 
@@ -63,6 +64,7 @@ export function initRootMetadata() {
     app_manager.standard_forms_$ = {
         sys_ui_find_references,
         sys_ui_delete_marked_objects,
+        sys_ui_recalculate_totals,
         sys_ui_about,
         sys_ui_all_functions,
         sys_ui_reference_settings,

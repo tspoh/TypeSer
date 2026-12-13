@@ -2,6 +2,57 @@ import assert from "node:assert/strict"
 import fs from "node:fs"
 import vm from "node:vm"
 import {stripTypeScriptTypes} from "node:module"
+import {transformWithOxc} from "vite"
+
+async function checkTabClose$(source$) {
+    const component$ = source$.slice(source$.indexOf("function CloseAction$("), source$.indexOf("export function useCorpSubMenu("))
+    const js$ = (await transformWithOxc(component$, "close.tsx", {jsx: {runtime: "classic"}})).code
+    const listeners$ = new Set()
+    const subscribe_child_forms_$ = listener$ => { listeners$.add(listener$); return () => listeners$.delete(listener$) }
+    const owner$ = {layout_states_$: {blocked$: false, manager$: {subscribe_child_forms_$}}, subscribe_child_forms_$}
+    let actions$ = 0, portals$ = 0
+    const show$ = () => {
+        let target$, effect$, unsubscribe$, snapshot$
+        const context$ = {
+            useRef: current => ({current}), useCallback: fn$ => fn$, useLayoutEffect: fn$ => { effect$ = fn$ },
+            useSyncExternalStore: (subscribe$, read$) => {
+                unsubscribe$ = subscribe$(() => {snapshot$ = read$()})
+                return snapshot$ = read$()
+            },
+            registerNativeUiTarget$: (_, value$) => {target$ = value$}, uiElementExposed$: () => true,
+            React: {createElement: (_, props$) => props$}, styles: {}, closeAllPortals$: () => portals$++,
+        }
+        const render$ = vm.runInNewContext(js$ + "\nCloseAction$", context$)
+        const props$ = render$({owner$, buttonRef$: {current: {disabled: false}}, action$: () => actions$++})
+        props$.ref.current = {isConnected: true}
+        effect$()
+        return {props$, target$, unsubscribe$, disabled$: () => snapshot$}
+    }
+    const strip$ = show$()
+    assert.equal(strip$.props$["aria-disabled"], undefined)
+    owner$.layout_states_$.blocked$ = true
+    for (const notify$ of listeners$) notify$()
+    assert.equal(strip$.disabled$(), true)
+    const menu$ = show$()
+    assert.equal(menu$.props$["aria-disabled"], true)
+    const signal$ = new AbortController().signal
+    for (const close$ of [strip$, menu$]) {
+        assert.equal(close$.target$.current_$(), false)
+        assert.equal(close$.target$.activate_$(signal$), false)
+        let stopped$ = false
+        close$.props$.onClick({stopPropagation: () => {stopped$ = true}})
+        assert.equal(stopped$, true)
+    }
+    assert.deepEqual([actions$, portals$], [0, 0])
+    owner$.layout_states_$.blocked$ = false
+    for (const notify$ of listeners$) notify$()
+    assert.equal(menu$.disabled$(), false)
+    assert.equal(strip$.target$.activate_$(signal$), true)
+    assert.deepEqual([actions$, portals$], [1, 1])
+    strip$.unsubscribe$()
+    menu$.unsubscribe$()
+    assert.equal(listeners$.size, 0)
+}
 
 async function main$() {
     const paths$ = ["src/platform/ui/contracts/ui-exposure.ts", "src/platform/ui/contracts/ui-tabs-interaction.ts", "src/platform/ui/common/pages-interaction.ts"]
@@ -28,6 +79,7 @@ async function main$() {
     // The registered React menu can receive an imperative request between renders.
     // Model a scheduled update which has not committed by the next animation frame.
     const menuSource$ = fs.readFileSync("src/platform/ui/common/useCorpSubMenu.tsx", "utf8")
+    await checkTabClose$(menuSource$)
     const handleBody$ = menuSource$.match(/const handle\$: UiMenuInteraction\$ = (\{[\s\S]*?\n        \})/)
     assert.ok(handleBody$, "Exercise the menu handle registered by the renderer")
     const portalRef$ = {current: null}
@@ -127,6 +179,6 @@ async function main$() {
     item$.onTabActivated$ = undefined
     assert.equal(await actionContext$.exports.activate$(0, signal$), true)
     assert.equal(selected$, 1)
-    console.log("Pages interaction source checks passed: clipping, live geometry, veto, standard activation, menu ownership, long-list reveal, cancellation, stale targets and disposal.")
+    console.log("Pages interaction source checks passed: clipping, live geometry, veto, standard activation, menu ownership, blocked tab close, long-list reveal, cancellation, stale targets and disposal.")
 }
 await main$()

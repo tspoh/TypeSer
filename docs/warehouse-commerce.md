@@ -1,0 +1,109 @@
+# Warehouse trading, costing and settlements
+
+This guide documents the trading extension of the `demo_typeser` Warehouse configuration: seven dedicated document classes placed under **Warehouse → Documents**, moving-average inventory costing, sales and gross profit, expense write-offs, counterparty settlements, financial reports, backdated-change protection, and local schema setup.
+
+## Find an item
+
+In **Items (SKUs)**, search **Item name** for `oats` or `Rolled oats`. To search by number, select **SKU code** and enter `101`. In a document line, type a word from the name or the SKU code into **SKU** and select the matching item. Use **Show all** to check the catalog before creating a new item.
+
+## Architectural choices and document mapping
+
+Each operation has an `md_document` class, an object form and SQL triggers under **Warehouse → Documents** (`demo_subsystems.stock_documents$`). Receipts, sales, transfers, audits, minimum stock levels and write-offs have print templates. Payments have no stock lines or print command. Minimum stock levels set thresholds.
+
+When you create a document or use **Copy** (F9), the standard date starts at midnight on the browser's local calendar day. Creating a document preserves an explicit nonempty date. Opening an existing document preserves its stored timestamp. A copy starts with an empty number.
+
+Focusing or selecting an automatically assigned number is safe. The first edit opens a TypeSer confirmation dialog. Choose **Yes** to apply the edit once, including pasted text. Choose **No** or press **Esc** to keep the previous value and selection. Focus returns to the number field. Leaving the field and returning starts a new editing session. Leave the number empty for automatic numbering on save.
+
+Inventory valuation, Sales and gross profit, Expenses by category, and Customer and Supplier balances support **Configure list**, quick filters and search. Each tab has its own selection. The totals and **Print / XLSX** include every matching row across pages, in list order. For example, set Inventory valuation to January 31, 2025 and filter **Code = 101**. The North and South positions total $950. On the settlement detail tab, document volume adds invoice and payment amounts without signs. Use Summary for the closing balance.
+
+Profit and loss has its own statement preview. Inventory movements is an on-screen report. [Dynamic View report limits](dynamic-list-settings.md#totals-and-full-list-exports)
+
+| Scenario | TypeSer `demo_typeser` object(s) | Posting scope & accepted demo boundaries |
+| --- | --- | --- |
+| Purchase receipt | `demo_purchase_receipt` (`demo_purchase_receipt_line`), route `/goods-receipts` | Single-step warehouse receipt in USD; posts atomically to `demo_sku_stock`, `demo_sku_cost`, and `demo_settlement` (`payable$`) without VAT, contracts, or separate landed-cost allocation. |
+| Sales invoice | `demo_sales_invoice` (`demo_sales_invoice_line`), route `/goods-expenses` | Recognizes revenue and moving-average COGS immediately on shipment in `demo_sales`, `demo_sku_stock`, `demo_sku_cost`, and `demo_settlement` (`receivable$`); separates commercial sales from internal write-offs. |
+| Stock transfer | `demo_stock_transfer` (`demo_stock_transfer_line`), route `/warehouse-transfers` | Immediate two-sided quantity and moving-average cost transfer in one transaction (`demo_sku_stock`, `demo_sku_cost`); destination average blends prior and incoming stock while total inventory value stays invariant. |
+| Internal consumption / write-off | `demo_stock_write_off` (`demo_stock_write_off_line`), route `/stock-write-offs` | Direct per-line `demo_expense_category` assignment; supports multiple lines for the same SKU under different expense categories with exact penny-preserving cost allocation into `demo_expenses`. |
+| Inventory count, shortages & surplus | `demo_warehouse_audit` (`demo_warehouse_audit_line`), route `/warehouse-audits` | Computes book stock immediately before `(date$, ref$)`, excluding its own prior movements (preventing double write-off on repost). Shortages post to `demo_expenses` (`Inventory shortages`); surpluses increase `demo_sku_cost` at current average (or required explicit `surplus_price$` when book stock is empty) and surface in P&L as Other income. |
+| Minimum stock levels | `demo_minimum_stock` (`demo_minimum_stock_line`), route `/minimum-stock-levels` | Posts exclusively to `demo_sku_minimum` daily information register without touching inventory quantity, cost, or settlements. |
+| Payments & settlements | `demo_payment` (`demo_payment_kind.customer_payment$` / `supplier_payment$`), route `/payments`; `demo_settlement` (`md_accumulation_register` with polymorphic `demo_settlement_recorder`) | Single payment document without separate bank/cash registers, contracts, advances, or netting. Settlements track `(counterparty$, debt_kind$)` with non-negative `receivable$` and `payable$` balances enforced inside transactional locks. |
+| Cost calculation | Shared SQL helpers (`demo_stock_compute_outflow`, `demo_stock_validate_history`) called from each document's `$post` trigger | Immediate exact decimal moving average per `(warehouse$, sku$)` (`C = V` when `q = Q`, else `round(V * q / Q, 2)`) avoids a separate month-end batch job while keeping inventory value and COGS strictly reconciled after every transaction. |
+
+## Register model
+
+| Register | Type | Dimensions | Resources | Attributes | Recorders |
+| --- | --- | --- | --- | --- | --- |
+| `demo_sku_stock` | `md_accumulation_register` (Balance) | `warehouse$`, `sku$` | `quantity$` (`numeric(15,3)`) | `line_no$` | `demo_stock_recorder` (`demo_purchase_receipt \| demo_sales_invoice \| demo_stock_transfer \| demo_stock_write_off \| demo_warehouse_audit`) |
+| `demo_sku_cost` | `md_accumulation_register` (Balance) | `warehouse$`, `sku$` | `cost$` (`numeric(15,2)`) | `line_no$` | `demo_stock_recorder` (`demo_purchase_receipt \| demo_sales_invoice \| demo_stock_transfer \| demo_stock_write_off \| demo_warehouse_audit`) |
+| `demo_settlement` | `md_accumulation_register` (Balance) | `counterparty$`, `debt_kind$` | `amount$` (`numeric(15,2)`) | — (header-level) | `demo_settlement_recorder` (`demo_purchase_receipt \| demo_sales_invoice \| demo_payment`) |
+| `demo_sales` | `md_turnover_register` (Turnovers) | `customer$`, `warehouse$`, `sku$` | `quantity$`, `revenue$`, `cost$` | `line_no$` | `demo_sales_invoice` |
+| `demo_expenses` | `md_turnover_register` (Turnovers) | `category$`, `warehouse$`, `sku$` | `quantity$`, `amount$` | `line_no$` | `demo_expenses_recorder` (`demo_stock_write_off \| demo_warehouse_audit`) |
+| `demo_sku_minimum` | `md_info_register` (Daily, SliceLast) | `warehouse$`, `sku$` | `minimum$` (`numeric(15,3)`) | — | `demo_minimum_stock` |
+
+## Backdated edits and history protection strategy
+
+Warehouse uses **strict dependent-history rejection** rather than silent cascading reposting:
+
+1. **Audit period close:** any posted `demo_warehouse_audit` continues to close earlier document dates on its warehouse (preserved from the existing Warehouse rules).
+2. **Stock & cost dependency guard:** changing, unposting, or backdating a stock/cost document is rejected whenever any later posted document depends on a touched `(warehouse$, sku$)` (an outflow, transfer, or later audit after the earliest affected `(period$, ref$)` position) and the document's stock/cost movements actually changed. Re-posting an unchanged document succeeds idempotently.
+3. **Settlement dependency guard:** changing, unposting, or backdating a receipt, sales invoice, or payment is rejected whenever the chronological running balance for any touched `(counterparty$, debt_kind$)` would drop below `$0.00` at any later payment.
+4. **Actionable, RLS-safe diagnostics:** when rejected, the server reports the reason, the first **visible** blocking dependent document (never leaking restricted private warehouse or counterparty identifiers to unprivileged users), and the exact correction order (cancel posting of later dependent documents in reverse chronological order, apply the change, and post them again).
+
+## Control scenario (January 2025, zero opening balances)
+
+With zero opening balances on `North warehouse` and `South warehouse`, nine chronologically ordered operations (`2025-01-06` through `2025-01-14`) establish the verifiable ledger across the dedicated document classes:
+
+1. `NTH000001` (`demo_purchase_receipt`, `2025-01-06 09:00`) — Purchase receipt at North from `Meadow Foods`: `Rolled oats` 100 kg × \$10.00 (\$1,000.00), `Black tea` 24 box × \$25.00 (\$600.00). Total **\$1,600.00** (2 line items; no mixed-unit quantity total).
+2. `SI-NTH000001` (`demo_sales_invoice`, `2025-01-07 09:00`) — Sales invoice at North to `Northside Bakery`: `Rolled oats` 8 kg × \$20.00 = \$160.00; COGS \$80.00; Gross profit \$80.00.
+3. `TBW000001` (`demo_stock_transfer`, `2025-01-08 09:00`) — Stock transfer North → South: `Rolled oats` 20 kg (\$200.00 moved from North to South).
+4. `AU-NTH000001` (`demo_warehouse_audit`, `2025-01-09 09:00`) — Warehouse audit at North: `Rolled oats` plan 72 kg, fact 71 kg → 1 kg shortage, \$10.00 to `Inventory shortages`. (Minimum stock document `MN-NTH000001`, `demo_minimum_stock`, `2025-01-10 09:00` sets North `Rolled oats` minimum = 80 kg, `Black tea` = 24 box without affecting stock or cost.)
+5. `STH000001` (`demo_purchase_receipt`, `2025-01-10 10:00`) — Purchase receipt at South from `Meadow Foods`: `Rolled oats` 10 kg × \$16.00 = \$160.00. South holds 30 kg for \$360.00 (**\$12.00/kg** average); North remains **\$10.00/kg**.
+6. `SI-STH000001` (`demo_sales_invoice`, `2025-01-11 09:00`) — Sales invoice at South to `Northside Bakery`: `Rolled oats` 7 kg × \$20.00 = \$140.00; COGS \$84.00; Gross profit \$56.00.
+7. `WO-STH000001` (`demo_stock_write_off`, `2025-01-12 09:00`) — Stock write-off at South: 1 kg `Rolled oats` to `Customer samples` (\$12.00) and 2 kg `Rolled oats` to `Internal consumption` (\$24.00).
+8. `PAY000001` (`demo_payment`, `2025-01-13 09:00`) — Supplier payment to `Meadow Foods`: \$1,000.00 (Payable: \$1,760.00 → **\$760.00**).
+9. `PAY000002` (`demo_payment`, `2025-01-14 09:00`) — Customer payment from `Northside Bakery`: \$200.00 (Receivable: \$300.00 → **\$100.00**).
+
+Resulting control totals:
+- **Inventory valuation:** North `Rolled oats` 71 kg @ \$10.00 = \$710.00; North `Black tea` 24 box @ \$25.00 = \$600.00; South `Rolled oats` 20 kg @ \$12.00 = \$240.00 → **Total \$1,550.00**.
+- **Cost conservation:** \$1,550.00 (inventory) + \$164.00 (COGS) + \$46.00 (expenses) = **\$1,760.00** (purchases \$1,600 + \$160).
+- **Profit and loss:** Revenue \$300.00 − COGS \$164.00 = Gross profit **\$136.00** − Expenses \$46.00 (\$10.00 + \$12.00 + \$24.00) = **Financial result \$90.00**.
+- **Balances:** Receivable (`Northside Bakery`) = **\$100.00**; Payable (`Meadow Foods`) = **\$760.00**.
+
+## Follow the chain: document → register movements → report
+
+Every commercial figure in the Warehouse demo is calculated by transactional PostgreSQL posting triggers and queried directly from accumulation and turnover registers:
+
+| Stage | Form / Entry Point | Server Handler (PL/pgSQL) | Registers & Reports |
+| --- | --- | --- | --- |
+| Document validation & defaults | [Purchase receipt form](../solutions.demo/demo_typeser/forms/demo_purchase_receipt$form_object.tsx), [Sales invoice form](../solutions.demo/demo_typeser/forms/demo_sales_invoice$form_object.tsx), [Stock write-off form](../solutions.demo/demo_typeser/forms/demo_stock_write_off$form_object.tsx), [Payment form](../solutions.demo/demo_typeser/forms/demo_payment$form_object.tsx) | [Purchase receipt prepare](../solutions.demo/demo_typeser/triggers/demo_purchase_receipt$prepare-before_write.sql), [Sales invoice prepare](../solutions.demo/demo_typeser/triggers/demo_sales_invoice$prepare-before_write.sql), [Payment prepare](../solutions.demo/demo_typeser/triggers/demo_payment$prepare-before_write.sql) | Validates roles, non-negative quantities/prices, line-level amounts, and audit period locks before saving. |
+| Transactional posting & costing | **Post** / **Post and close** in document lists and object forms under **Warehouse → Documents** | [Purchase receipt post](../solutions.demo/demo_typeser/triggers/demo_purchase_receipt$post-on_write.sql), [Sales invoice post](../solutions.demo/demo_typeser/triggers/demo_sales_invoice$post-on_write.sql), [Stock transfer post](../solutions.demo/demo_typeser/triggers/demo_stock_transfer$post-on_write.sql), [Stock write-off post](../solutions.demo/demo_typeser/triggers/demo_stock_write_off$post-on_write.sql), [Warehouse audit post](../solutions.demo/demo_typeser/triggers/demo_warehouse_audit$post-on_write.sql), [Payment post](../solutions.demo/demo_typeser/triggers/demo_payment$post-on_write.sql) | Each document writes only its own registers (`demo_sku_stock`, `demo_sku_cost`, `demo_settlement`, `demo_sales`, `demo_expenses`, `demo_sku_minimum`) inside one transaction with shared advisory locks and history guards. |
+| Document valuation & print note | [Sales invoice form](../solutions.demo/demo_typeser/forms/demo_sales_invoice$form_object.tsx), [Warehouse note printer](../solutions.demo/demo_typeser/shared-ui/printing/warehouse-note.ts) | [Document valuation RPC](../solutions.demo/demo_typeser/triggers/demo_stock_document_valuation-custom_trigger.sql), [Print RPC](../solutions.demo/demo_typeser/triggers/demo_stock_print-custom_trigger.sql) | Shows posted COGS, gross profit, and expense breakdown on the document; prints USD totals and line counts without summing mixed units. |
+| Inventory, sales, debt & P&L reports | [Inventory valuation](../solutions.demo/demo_typeser/forms/demo_inventory_valuation.tsx), [Inventory movements](../solutions.demo/demo_typeser/forms/demo_inventory_movements.tsx), [Sales and gross profit](../solutions.demo/demo_typeser/forms/demo_sales_profit.tsx), [Customer balances](../solutions.demo/demo_typeser/forms/demo_customer_balances.tsx), [Supplier balances](../solutions.demo/demo_typeser/forms/demo_supplier_balances.tsx), [Expenses by category](../solutions.demo/demo_typeser/forms/demo_expenses_by_category.tsx), [Profit and loss](../solutions.demo/demo_typeser/forms/demo_profit_loss.tsx) | [Profit and loss RPC](../solutions.demo/demo_typeser/triggers/demo_profit_loss_report-custom_trigger.sql), [Counterparty balance RPC](../solutions.demo/demo_typeser/triggers/demo_counterparty_balance-custom_trigger.sql), [Shared RLS & costing rules](../solutions.demo/demo_typeser/triggers/demo_stock_rules-on_configuration_pre_policies.sql) | Queries register balances and turnovers under PostgreSQL RLS with polymorphic drill-downs back to source documents and XLSX export. |
+
+## Public read-only demo vs local writable copy
+
+- **Public read-only demo:** Guests browse the built-in January 2025 walkthrough (`North warehouse`, `South warehouse`, `Meadow Foods`, `Northside Bakery`, and `PackWorks Supply`) across both the ERP workspace and the Warehouse Portal without signing in. Restricted private warehouses (`West cold storage`, `East transit hub`) and their private counterparties remain isolated by PostgreSQL RLS. Edit and creation prompts are hidden in read-only sessions.
+- **Local writable copy:** Run the demo locally to create, edit, post, repost, and cancel documents, load the resumable small or large trading packs in **Warehouse → Initial setup**, or grant/revoke the **Finance** role in **Warehouse access**. Operators without the **Finance** grant cannot read cost, profit, expense, or settlement registers, and stock transfers require access to both warehouses.
+
+Operators with catalog edit rights for selected warehouses can edit private counterparties only when both the original and the proposed warehouse are in their scope. Editing a public counterparty or making a private one public requires catalog edit rights for all warehouses.
+
+The **Profit and loss** report reads the summary, expense categories and source documents in one database snapshot. The January walkthrough on **Home** also reads its figures and document links together. A posting that commits while either view is loading appears on the next refresh.
+
+## Local schema recreation and fresh test database
+
+### Recreating the local development schema
+
+Because the trading extension replaces the legacy single `demo_stock_document` schema with seven dedicated document classes and the 9-operation commercial ledger (`NTH000001`–`PAY000002`), recreate and republish the local development `demo_typeser` schema when moving from an older checkout:
+
+```sh
+node scripts/typeser.mjs recreate dev demo_typeser
+node scripts/typeser.mjs save-to-pg dev demo_typeser
+```
+
+### Fresh disposable test database
+
+For isolated end-to-end PostgreSQL verification without touching a development database, run the disposable PostgreSQL 18 suite (covering all 7 document classes, the 9 control operations, moving-average rounding, backdated history protection, RLS isolation, pack resumability, and parallel concurrency locks):
+
+```sh
+node src/test/postgres/run-demo-postgres-suite.mjs
+```

@@ -1,7 +1,8 @@
 import {isSubtype$} from "src/platform/core/utils"
 import {fieldAppliesToObject$, objectIsFolder$, folderCatalog$} from "src/platform/metadata/hierarchy"
 import {identifierCaption$} from "src/platform/metadata/metadata-representations"
-import {md_enum, md_independent_info_register} from "src/platform/metadata/metadata"
+import {attr_table_wrapper as RuntimeAttrTable} from "src/platform/metadata/tree-wrappers"
+import {md_enum, md_independent_info_register, type value_list_item_any} from "src/platform/metadata/metadata"
 import {chooseFieldReference$, findReferencesForm$, openReferenceObject$, type ReferenceFieldRequest$} from "src/platform/ui/form/reference-tools"
 import type {Ref} from "src/platform/runtime/impl-ref"
 import {attr_field, attr_standard} from "src/platform/metadata/metadata"
@@ -107,6 +108,8 @@ export type RuntimeFormCloseOptions = {
 export type RuntimeFormCloseRequestOptions = Omit<RuntimeFormCloseOptions, "skip_before_close$"> & {
     /** Explicit Cancel: discard the working copy without committing an active input or offering Save. */
     discard_changes$?: boolean
+    /** Explicit form close can offer to discard an unselected reference, even on a clean model. */
+    confirm_choice_draft$?: boolean
     /** Cancels this request and removes its confirmation without answering it. */
     signal$?: AbortSignal
 }
@@ -480,6 +483,15 @@ export class RuntimeForm<T extends RuntimeFormMetadata> {
         this.lifetime_$.reinitialize_request$ = request$
         return request$
     }
+    /** Opt in to sharing a parameterized result instead of the transient cursor of its main grid. */
+    readonly result_route_$: {values$?: Readonly<Record<string, string | null>>} = {}
+    readonly set_result_query_$ = (values$: Readonly<Record<string, string | null>>) => {
+        for (const key$ of ["token", "by_user", "open", "new", "tab", "row"]) {
+            if (Object.hasOwn(values$, key$)) throw new Error("Reserved workspace query parameter: " + key$)
+        }
+        this.result_route_$.values$ = values$
+        this.publish_row_url_$()
+    }
     declare route_tabs_$?: FormRouteTabs$
     /** Bind one page group to the workspace route. Its child order defines the public index. */
     readonly bind_route_tabs_$ = (group$: Pick<MaterializedRuntimeFormItem<typeof sys_ui_f_group_pages>, "child_items_$" | "current_page$" | "path$">) => {
@@ -525,6 +537,14 @@ export class RuntimeForm<T extends RuntimeFormMetadata> {
     readonly row_pending_$ = () => !!this.row_state_$.request$
     readonly publish_row_url_$ = () => {
         if (!this.row_pending_$() && gAllOpenForms.has(this)) this.row_state_$.changed$?.()
+    }
+    private readonly route_parameter_listeners_$ = new Set<(parameters$: Sys_ui_form_parameters) => void>()
+    readonly on_route_parameters_$ = (listener$: (parameters$: Sys_ui_form_parameters) => void) => {
+        this.route_parameter_listeners_$.add(listener$)
+        return () => { this.route_parameter_listeners_$.delete(listener$) }
+    }
+    readonly apply_route_parameters_$ = (parameters$: Sys_ui_form_parameters) => {
+        for (const listener$ of this.route_parameter_listeners_$) listener$(parameters$)
     }
     readonly request_row_$ = (parameters$: Sys_ui_form_parameters, saved$ = false) => {
         if (parameters$.row$ === undefined && parameters$.row_url_$ === undefined && !parameters$.new_row_$) return
@@ -1305,11 +1325,15 @@ export class RuntimeForm<T extends RuntimeFormMetadata> {
             previous$.abort()
         }
     }
-    readonly finish_input_validation_$ = () => {
-        const deactivateActive$ = () => this.layout_states_$.active_item$?.try_deactivate_$?.()
+    readonly finish_input_validation_$ = (deferredChoice$?: RuntimeItem<any>) => {
+        const deactivateActive$ = () => {
+            const active$ = this.layout_states_$.active_item$
+            if (active$ !== deferredChoice$) return active$?.try_deactivate_$?.()
+        }
         if (!this.pending_input_departures_$.size) return deactivateActive$()
         return (async () => {
             for (const [item$, departure$] of this.pending_input_departures_$) {
+                if (item$ === deferredChoice$) continue
                 const deactivated$ = await awaitUiInteraction$(item$.try_deactivate_$?.(), departure$.signal)
                 if (this.lifetime_signal_$.aborted) return false
                 // Clearing or unmounting an editor removes its departure. A veto keeps its draft pending.
@@ -1482,6 +1506,8 @@ export class RuntimeForm<T extends RuntimeFormMetadata> {
         }
         return true
     }
+    readonly confirm_edit_$ = (message$: string, title$: string) => confirmObjectAction$(this, message$, title$)
+
     readonly item_read_only_$ = (item$: sys_ui_f_item | undefined) =>
         (this.Form$.read_only$ === true || this.capability_read_only_$()) && this.item_stored_data_$(item$)
     readonly notify_interactive_change_$ = (item$: sys_ui_f_item | undefined, changed$ = true) => {
@@ -2315,6 +2341,7 @@ export class RuntimeForm<T extends RuntimeFormMetadata> {
             return !!element$ && (requested$ || !!element$.getClientRects().length && uiElementExposed$(element$)) && !element$.matches(":disabled") && element$.tabIndex >= 0 &&
                 !element$.hasAttribute("data-skip-form-auto-focus")
         }
+        const acceptsEntry$ = (item$: FocusItem$) => itemHasFocusTarget$(item$) && !skipOnDataEntry$(item$)
         const itemHasAutoFocus$ = (item$: FocusItem$) => itemHasFocusTarget$(item$) &&
             item$.elementRef$?.current?.hasAttribute("autofocus") === true
         const restored$ = this.layout_states_$.last_active_item$ as unknown as FocusItem$ | undefined
@@ -2322,9 +2349,9 @@ export class RuntimeForm<T extends RuntimeFormMetadata> {
             (itemHasFocusTarget$(restored$) || !!restored$.coverRef$?.current?.getClientRects().length && uiElementExposed$(restored$.coverRef$.current))
         const target$ = parent$ && itemHasFocusTarget$(root$, true) ? root$ : restoredAvailable$ ? restored$ :
             items$.find(item$ => item$.default_item$ === true && itemHasFocusTarget$(item$)) ??
-            (!parent$ && itemSet$.has(this.main_field_$ as FocusItem$) && itemHasFocusTarget$(this.main_field_$ as FocusItem$)
+            (!parent$ && itemSet$.has(this.main_field_$ as FocusItem$) && acceptsEntry$(this.main_field_$ as FocusItem$)
                 ? this.main_field_$ as FocusItem$
-                : items$.find(itemHasAutoFocus$) ?? items$.find(item$ => itemHasFocusTarget$(item$)))
+                : items$.find(itemHasAutoFocus$) ?? items$.find(acceptsEntry$) ?? items$.find(item$ => itemHasFocusTarget$(item$)))
 
         // Page activation must restore the requested field, not the page's first input.
         if (target$) this.layout_states_$.last_active_item$ = target$
@@ -2374,19 +2401,30 @@ export class RuntimeForm<T extends RuntimeFormMetadata> {
         options$.signal$?.addEventListener("abort", cancel$, {once: true})
         const removeDispose$ = this.on_dispose_$(cancel$)
         const current$ = () => !controller$.signal.aborted && this.lifetime_$.close_operation$ === operation$ && gAllOpenForms.has(this)
+        const editor$ = options$.confirm_choice_draft$ && !options$.discard_changes$ && !options$.exit$
+            ? this.layout_states_$.active_item$ : undefined
+        const draft$ = editor$?.choice_draft_$?.()
         const request$ = (async () => {
-            const deactivated$ = options$.discard_changes$ ? undefined : await this.finish_input_validation_$()
-            if (!current$() || deactivated$ === false) return false
+            draft$?.suspend_$()
+            const deactivated$ = options$.discard_changes$ ? undefined : await this.finish_input_validation_$(draft$ ? editor$ : undefined)
+            if (!current$() || deactivated$ === false || draft$ && !draft$.current_$()) return false
             const exit$ = options$.exit$ === true
             const event$ = this.before_close_event_$(exit$)
             if (event$.cancel$) return false
-            if (event$.standard_processing$ && this.modified$ && !options$.discard_changes$) {
+            if (event$.standard_processing$ && (draft$ || this.modified$) && !options$.discard_changes$) {
                 if (exit$) return false
+                const question$ = draft$
+                    ? `No value was selected for “${draft$.caption$}”. Close without saving your changes?`
+                    : "Save changes before closing the form?"
+                const buttons$ = draft$ ? new RuntimeAttrTable<value_list_item_any>([
+                    {presentation$: "Keep editing", value$: ui_enum_dialog_return_code.cancel$},
+                    {presentation$: "Discard changes", value$: ui_enum_dialog_return_code.no$},
+                ]) : ui_enum_question_dialog_mode.yes_no_cancel$
                 const answer$ = await doQueryBox$(
-                    [event$.warning_text$, "Save changes before closing the form?"].filter(Boolean).join("\n\n"),
-                    ui_enum_question_dialog_mode.yes_no_cancel$,
+                    [event$.warning_text$, question$].filter(Boolean).join("\n\n"),
+                    buttons$,
                     0,
-                    ui_enum_dialog_return_code.yes$,
+                    draft$ ? ui_enum_dialog_return_code.cancel$ : ui_enum_dialog_return_code.yes$,
                     "Unsaved changes",
                     undefined,
                     {
@@ -2398,6 +2436,7 @@ export class RuntimeForm<T extends RuntimeFormMetadata> {
                     },
                 )
                 if (!current$()) return false
+                if (draft$ && (answer$ !== ui_enum_dialog_return_code.no$ || !draft$.current_$())) return false
                 if (answer$ === ui_enum_dialog_return_code.cancel$ || answer$ === undefined) return false
                 if (answer$ === ui_enum_dialog_return_code.yes$) {
                     const main$ = (this.parameters$ as RuntimeFormParameters<T> & {main$?: md_object}).main$
@@ -2427,6 +2466,7 @@ export class RuntimeForm<T extends RuntimeFormMetadata> {
             controller$.abort()
             if (this.lifetime_$.close_operation$ === operation$) this.lifetime_$.close_operation$ = undefined
             if (this.layout_states_$.close_request$ === request$) this.layout_states_$.close_request$ = undefined
+            if (draft$ && gAllOpenForms.has(this) && !this.lifetime_signal_$.aborted) draft$.resume_$()
         })
         this.layout_states_$.close_request$ = request$
         return request$
@@ -2510,7 +2550,7 @@ export class RuntimeForm<T extends RuntimeFormMetadata> {
         if (forms$.some(form$ => form$.layout_states_$.close_request$ || form$.fill_check_state_$.accept_request$)) return false
         for (const form$ of forms$.reverse()) {
             if (form$.lifetime_signal_$.aborted) continue
-            if (collectClosingForms$(form$).size > 1 || !await form$.request_close_$()) return false
+            if (collectClosingForms$(form$).size > 1 || !await form$.request_close_$(undefined, {confirm_choice_draft$: form$ === this})) return false
         }
         return true
     }
@@ -2591,6 +2631,12 @@ export class RuntimeItem<T extends any> {
         this.elementRef$.current = element$
     }
     declare contains_element_$?: (element$: HTMLElement) => boolean
+    declare choice_draft_$?: () => {
+        caption$: string
+        current_$(): boolean
+        suspend_$(): void
+        resume_$(): void
+    } | undefined
     declare try_deactivate_$?: () => boolean | Promise<boolean>
     declare depend_on_paths_$: (...paths$: unknown[]) => void
     declare depend_on_item_version_$: (...items$: {readonly version$: number}[]) => void

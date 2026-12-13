@@ -16,11 +16,10 @@ DECLARE
     plan jsonb;
     north uuid := (SELECT ref$ FROM demo_warehouse WHERE predefined_name$ = 'north$');
     carton uuid := (SELECT ref$ FROM demo_sku WHERE predefined_name$ = 'carton$');
-    min_kind uuid := (SELECT ref$ FROM demo_stock_kind WHERE predefined_name$ = 'minimum$');
     day1 timestamp := timestamp '2097-06-11 15:30:00';
     day2 timestamp := timestamp '2097-06-12 15:30:00';
-    doc demo_stock_document;
-    line demo_stock_line;
+    doc demo_minimum_stock;
+    line demo_minimum_stock_line;
     reply jsonb;
     val_num numeric;
     shape regtype;
@@ -115,16 +114,16 @@ BEGIN
     ), '{}'::jsonb, reply);
     ASSERT NOT res.failed, format('Failed to write demo_feat_tariff test rows: %s', res.msg);
 
-    doc := NULL; doc.kind$ := min_kind; doc.date$ := day1; doc.warehouse$ := north;
+    doc := NULL; doc.date$ := day1; doc.warehouse$ := north;
     doc.posted$ := true; doc.is_deleted$ := false;
-    line.sku$ := carton; line.quantity$ := 7.5; doc.lines$ := ARRAY[line];
+    line := NULL; line.sku$ := carton; line.minimum$ := 7.5; doc.lines$ := ARRAY[line];
     res := NULL; res.failed := false;
     CALL a_call_save_obj(ctx, res, doc);
     ASSERT NOT res.failed, format('Failed to post day1 minimum document: %s', res.msg);
 
-    doc := NULL; doc.kind$ := min_kind; doc.date$ := day2; doc.warehouse$ := north;
+    doc := NULL; doc.date$ := day2; doc.warehouse$ := north;
     doc.posted$ := true; doc.is_deleted$ := false;
-    line.sku$ := carton; line.quantity$ := 12; doc.lines$ := ARRAY[line];
+    line := NULL; line.sku$ := carton; line.minimum$ := 12; doc.lines$ := ARRAY[line];
     res := NULL; res.failed := false;
     CALL a_call_save_obj(ctx, res, doc);
     ASSERT NOT res.failed, format('Failed to post day2 minimum document: %s', res.msg);
@@ -574,6 +573,8 @@ BEGIN
     sku_doc.parent$ := empty_folder_ref;
     sku_doc.kind$ := (SELECT ref$ FROM demo_sku_kind LIMIT 1);
     sku_doc.uom$ := (SELECT ref$ FROM demo_uom LIMIT 1);
+    sku_doc.purchase_price$ := 10;
+    sku_doc.sales_price$ := 20;
     res := NULL; res.failed := false;
     CALL a_call_save_obj(ctx, res, sku_doc);
     ASSERT NOT res.failed, format('Failed to create probe SKU: %s', res.msg);

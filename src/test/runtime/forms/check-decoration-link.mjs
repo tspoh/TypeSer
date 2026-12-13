@@ -11,6 +11,10 @@ async function check$() {
         const replacements$ = []
         const walk$ = node$ => {
             if (!node$ || typeof node$ !== "object") return
+            if (node$.type === "ImportDeclaration" || node$.type === "ExportNamedDeclaration" && node$.source) {
+                replacements$.push({start$: node$.start, end$: node$.end, value$: ""})
+                return
+            }
             if (node$.type === "JSXElement") {
                 const open$ = node$.openingElement, name$ = open$.name.name
                 const attributes$ = open$.attributes.map(attribute$ => {
@@ -32,7 +36,7 @@ async function check$() {
         walk$(tree$)
         for (const replacement$ of replacements$.sort((a$, b$) => b$.start$ - a$.start$))
             source$ = source$.slice(0, replacement$.start$) + replacement$.value$ + source$.slice(replacement$.end$)
-        return source$.replace(/^import .*$/gm, "").replace(/^export /gm, "")
+        return source$.replace(/^export /gm, "")
     }
     const files$ = ["src/platform/auth/requested-user.ts", "src/platform/ui/common/Link.tsx",
         "src/platform/ui/field/decoration/DecorationJSX.tsx", "src/platform/ui/field/decoration/Decoration.tsx"]
@@ -44,19 +48,20 @@ async function check$() {
         window: {location: {href: "http://localhost:5111/source?token=1&by_user=alice@localhost&row=old&open=1&tour=engineering#old", origin: "http://localhost:5111"}},
         jsx$: (type$, props$, ...children$) => ({type$: type$, props$: {...props$, ...(children$.length ? {children: children$[0]} : {})}}),
     }
-    vm.runInNewContext(stripTypeScriptTypes(`${source$}\nexports.Decoration = Decoration;`), context$)
+    vm.runInNewContext(stripTypeScriptTypes(`${source$}\nexports.Decoration = Decoration; exports.Link$ = Link$;`), context$)
     const routes$ = [], item$ = new context$.exports.Decoration()
-    item$[store$] = {link$: "/destination?own=2#top", onNavigate$: route$ => routes$.push(route$), class_name$: "probe"}
+    item$[store$] = {link$: "/destination?own=2#top", onNavigate$: route$ => routes$.push(route$)}
+    item$.class_name$ = "probe"
     item$.title$ = "Destination"; item$.tooltip$ = "Go to destination"
     const render$ = () => {
         let element$ = item$.render$()
         while (element$ && typeof element$.type$ === "function") element$ = element$.type$(element$.props$)
         return element$
     }
-    const click$ = (props$ = {}) => {
+    const click$ = (props$ = {}, anchor$ = render$()) => {
         const event$ = {button: 0, defaultPrevented: false, altKey: false, ctrlKey: false, metaKey: false, shiftKey: false,
-            preventDefault() { this.defaultPrevented = true }, ...props$}
-        render$().props$.onClick?.(event$)
+            preventDefault() { this.defaultPrevented = true }, stopPropagation() {}, ...props$}
+        anchor$.props$.onClick?.(event$)
         return event$
     }
     const link$ = render$()
@@ -91,6 +96,76 @@ async function check$() {
     assert.equal(render$().props$["aria-disabled"], true); click$(); assert.equal(clicks$, 2)
     delete item$[store$].onClick$; assert.equal(render$().type$, "span")
     item$.visible$ = false; assert.equal(render$(), null)
+    for (const [source$, to$, expected$] of [
+        ["/source?token=1&new", "/destination", "/destination"],
+        ["/source?token=1&new=1&filter=old#section", "/source", "/source"],
+        ["/source?token=1&row=old&open&tab=2&by_user=alice@localhost", "/destination", "/destination?by_user=alice@localhost"],
+    ]) {
+        context$.window.location.href = new URL(source$, context$.window.location.origin).href
+        const navigated$ = []
+        const menu$ = context$.exports.Link$({to$, inherit_query$: false, onNavigate$: route$ => navigated$.push(route$)})
+        assert.equal(menu$.props$.href, expected$)
+        assert.equal(click$({ctrlKey: true}, menu$).defaultPrevented, false)
+        assert.equal(click$({}, menu$).defaultPrevented, true)
+        assert.deepEqual(navigated$, [expected$])
+    }
+    // Materialize the actual navigation anchor, then change the route-owned editor without remounting it.
+    {
+        const source = fs.readFileSync("src/platform/runtime/app-manager.tsx","utf8")
+        const part = (start,end) => {
+            const from = source.indexOf(start), to = source.indexOf(end,from)
+            assert.ok(from >= 0 && to > from,start)
+            return source.slice(from,to)
+        }
+        let commit, target, accepted = false, closeCalls = 0, transition
+        const card = {
+            layout_states_$:{visible$:true},
+            request_close_$:async (_,options)=>{
+                closeCalls++
+                assert.equal(options.confirm_choice_draft$,true)
+                return accepted
+            },
+        }
+        const owner = {layout_states_$:{workspace_active$:true}, row_state_$:{new_object$:true,object_form$:card}}
+        const setup = part("async function closeRouteObject$(", "async function runLongOperation$") +
+            part("const closingChoiceForm$ =", "const navigateMenu$ =") +
+            "exports.menu$ = " + part("<Link$ className={styles.navigationLink}", "</Link$>") + "</Link$>\nexports.close$ = closeRouteObject$"
+        Object.assign(context$, {
+            form:{}, styles:{}, link$:"/destination", content$:"Destination", rowRoute$:()=>"/source",
+            managedForms:()=>[owner], navigateMenu$:route=>{transition=context$.exports.close$({},route)},
+            useLayoutEffect:effect=>{commit=effect}, registerNativeUiTarget$:(_,entry)=>{target=entry},
+        })
+        context$.window.location.href = "http://localhost:5111/source?new"
+        vm.runInNewContext(stripTypeScriptTypes(lowerJsx$(setup)), context$)
+        const menu = context$.exports.menu$, anchor = menu.type$(menu.props$)
+        anchor.props$.ref({})
+        commit()
+        const pointer = {button:0,defaultPrevented:false,preventDefault(){this.defaultPrevented=true}}
+        anchor.props$.onPointerDown(pointer)
+        assert.equal(pointer.defaultPrevented,false)
+        assert.equal(target.close_form$,false)
+        card.layout_states_$.active_item$ = {choice_draft_$:()=>({})}
+        anchor.props$.onPointerDown(pointer)
+        assert.equal(pointer.defaultPrevented,true)
+        assert.equal(target.form$,card)
+        assert.equal(target.close_form$,true)
+        for (const [state,field,flag] of [[card.layout_states_$,"blocked$",true],[card.layout_states_$,"visible$",false],
+            [owner.layout_states_$,"workspace_active$",false]]) {
+            const old = state[field]
+            state[field]=flag
+            assert.equal(target.form$,undefined,field)
+            state[field]=old
+        }
+        assert.equal(click$({ctrlKey:true},anchor).defaultPrevented,false)
+        assert.equal(await context$.exports.close$({},"/source?new"),true)
+        assert.equal(closeCalls,0)
+        for (accepted of [false,true]) {
+            assert.equal(click$({},anchor).defaultPrevented,true)
+            assert.equal(await transition,accepted)
+            assert.equal(owner.row_state_$.navigating_object$,false)
+        }
+        assert.equal(closeCalls,2)
+    }
     console.log("PASS actual materialized Decoration/Link/requested-user: one router callback, context, modified/external/download/target/identity guards, onClick veto and exact legacy fallback")
 }
 await check$()

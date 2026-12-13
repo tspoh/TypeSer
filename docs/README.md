@@ -2,7 +2,7 @@
 
 ## Start here
 
-[Build your first application](getting-started.md) · [Metadata-first onboarding](metadata-first-guide.md) · [Explore the warehouse](demo.md) · [Frequently asked questions](faq.md) · [Current scope](limitations.md)
+[Build your first application](getting-started.md) · [Run in Docker](docker-dev.md) · [Metadata-first onboarding](metadata-first-guide.md) · [Explore the warehouse](demo.md) · [Warehouse trading and costing](warehouse-commerce.md) · [Frequently asked questions](faq.md) · [Current scope](limitations.md)
 
 ## Core platform
 

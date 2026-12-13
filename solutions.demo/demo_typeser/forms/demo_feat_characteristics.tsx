@@ -33,16 +33,20 @@ function FormJSX(form$: FForm<Form>) {
     const {Actions$} = createMaterializedItems_$(sys_ui_f_group_command_bar)
     const {Oats$, Tea$, Folder$, Open$} = createMaterializedItems_$(sys_ui_f_button)
     const {Rows$} = createMaterializedItems_$(sys_ui_f_dynamic_view<RecordView$<typeof demo_sku>>)
-    let selected$ = demo_sku.oats$
+    let selected$: demo_sku | undefined
     let selection$ = 0
     const inspect$ = (sample$: demo_sku) => withObjectCommandErrors$(form$, async () => {
         const revision$ = ++selection$
-        selected$ = sample$
+        selected$ = undefined
+        Open$.visible$ = false
         Values$.title$ = "Reading item properties…"
         const ref$ = demo_sku.getRef$(sample$.ref_guid_$)
         const object$ = await ref$.get_object_$()
         if (!object$) throw new Error("This item is unavailable.")
         if (revision$ !== selection$ || form$.lifetime_signal_$.aborted) return
+        selected$ = sample$
+        Open$.title$ = "Open " + object$.description$
+        Open$.visible$ = true
         if (object$.is_group$) {
             Rows$.visible$ = false
             Values$.title$ = "Pantry is a folder. Its item-only kind and unit are SQL NULL. The description and parent remain available."
@@ -72,9 +76,9 @@ function FormJSX(form$: FForm<Form>) {
             <Oats$ command$={formCommand$("Inspect Rolled oats", () => inspect$(demo_sku.oats$))}/>
             <Tea$ command$={formCommand$("Inspect Black tea", () => inspect$(demo_sku.tea$))}/>
             <Folder$ command$={formCommand$("Inspect Pantry folder", () => inspect$(demo_sku.pantry$))}/>
-            <Open$ command$={formCommand$("Open selected card", () => openReferenceObject$(form$, selected$.ref_guid_$))}/>
         </Actions$>
         <Values$ class_name$={styles.output} title$="Choose a sample to read its stored values."/>
+        <Open$ visible$={false} command$={formCommand$("Open sample card", () => selected$ && openReferenceObject$(form$, selected$.ref_guid_$))}/>
         <Rows$ data_path$={recordView$(demo_sku)} read_only$ horizontal_stretch$ height_in_table_rows$={7}/>
         <OpenProperties$ title$="Item properties" link$="/item-properties"/>
         <OpenAssignments$ title$="Properties by item kind" link$="/item-kind-properties"/>

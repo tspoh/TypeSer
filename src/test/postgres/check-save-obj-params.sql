@@ -19,7 +19,7 @@ BEGIN
 END $$;
 UPDATE a_type_map SET before_write = ARRAY['event_swp_before'], on_write = ARRAY['event_swp_after'],
     before_delete = ARRAY['event_swp_before_delete'], on_delete = ARRAY['event_swp_after_delete']
-    WHERE type_name IN ('demo_warehouse', 'demo_sku', 'demo_stock_document', 'demo_sku_property', 'demo_feature_ticket', 'demo_attachment');
+    WHERE type_name IN ('demo_warehouse', 'demo_sku', 'demo_purchase_receipt', 'demo_sku_property', 'demo_feature_ticket', 'demo_attachment');
 
 CREATE OR REPLACE FUNCTION a_before_write_trigger_dispatch(in_trigger_name text, in_ctx a_ctx, in_result a_result, in_write_ctx a_before_write_ctx)
 RETURNS a_result LANGUAGE plpgsql AS $$
@@ -142,7 +142,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS a_object_number_text_idx ON a_object_number(se
     WHERE code_text IS NOT NULL;
 DO $load$
 DECLARE
-    actor a_ctx := pg_temp.swp_actor(); r a_result; w demo_warehouse; d demo_stock_document;
+    actor a_ctx := pg_temp.swp_actor(); r a_result; w demo_warehouse; d demo_purchase_receipt;
     property demo_sku_property;
     tid text := (SELECT id FROM a_type_map WHERE type_name='demo_warehouse');
     sku_id text := (SELECT id FROM a_type_map WHERE type_name='demo_sku');
@@ -264,7 +264,7 @@ BEGIN
     r := NULL; r.failed := false;
     CALL a_call_json_save_obj(actor,r,attachment_id,jsonb_build_object('-2','Forward union owner','-8',a_uuid_v7(right(sku_id,4)::a_table_id_domain)),saved,in_load_mode => true);
     ASSERT NOT r.failed,r.msg::text;
-    SELECT * INTO STRICT d FROM demo_stock_document LIMIT 1;
+    SELECT * INTO STRICT d FROM demo_purchase_receipt LIMIT 1;
     d.ref$ := NULL; d.version$ := 0; d.is_deleted$ := true; d.posted$ := true; d.code$ := '';
     CALL a_call_save_obj(actor,r,d);
     ASSERT r.failed AND r.msg::text LIKE '%marked for deletion%',r.msg::text;
@@ -278,7 +278,7 @@ BEGIN
     ASSERT NOT r.failed AND removed AND NOT EXISTS (SELECT FROM a_object_number WHERE object_ref=d.ref$),r.msg::text;
     SELECT * INTO STRICT property FROM demo_sku_property WHERE type$ IS NOT NULL LIMIT 1;
     property.ref$ := NULL; property.version$ := 0;
-    SELECT id INTO STRICT property.type$ FROM a_type_map WHERE type_name='demo_stock_document';
+    SELECT id INTO STRICT property.type$ FROM a_type_map WHERE type_name='demo_purchase_receipt';
     CALL a_call_save_obj(actor,r,property);
     ASSERT r.failed AND r.msg::text LIKE '%not a member of the plan%',r.msg::text;
     r := NULL; r.failed := false;

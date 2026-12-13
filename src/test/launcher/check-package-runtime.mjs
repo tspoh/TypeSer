@@ -56,12 +56,31 @@ async function main() {
     function jdk(command) {
         return process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME,'bin',command + (process.platform === 'win32' ? '.exe' : '')) : command;
     }
-    function install(archive) {
-        const {typeserHost} = JSON.parse(run('tar', ['-xOf', archive, 'package/package.json']));
+    function install(archive, cwd = app, withMcp = false) {
+        const {typeserHost, peerDependencies} = JSON.parse(run('tar', ['-xOf', archive, 'package/package.json']));
         const hosts = typeserHost ? [path.join(path.dirname(archive), 'typeser-java-host-' + typeserHost + '.tgz')] : [];
-        run(process.execPath, [npm, 'install','--prefer-offline','--no-audit','--no-fund','--save-exact',archive, ...hosts]);
+        const sdk = withMcp ? Object.entries(peerDependencies).filter(([id]) => id.startsWith('@modelcontextprotocol/'))
+            .map(([id, version]) => id + '@' + version) : [];
+        run(process.execPath, [npm, 'install','--prefer-offline','--no-audit','--no-fund','--save-exact',archive, ...hosts, ...sdk], cwd);
+        return peerDependencies;
     }
-    install(before);
+    const previousPeers = install(before);
+    // Existing MCP applications pin the three SDK packages when scaffolded.
+    // An ordinary platform update must resolve without changing those application dependencies.
+    if (previousPeers?.['@modelcontextprotocol/client']) {
+        const enabled = path.join(work, 'with-mcp');
+        await mkdir(enabled);
+        await writeFile(path.join(enabled, 'package.json'), JSON.stringify({private:true, typeser:{mcp:true}}));
+        install(before, enabled, true);
+        install(after, enabled);
+        const installed = await load(path.join(enabled, 'package.json'));
+        for (const name of ['client', 'core', 'ext-apps']) {
+            const id = '@modelcontextprotocol/' + name;
+            assert.equal(installed.dependencies[id], previousPeers[id]);
+            assert.equal((await load(path.join(enabled, 'node_modules', id, 'package.json'))).version, previousPeers[id]);
+        }
+        console.log('PASS: npm upgrade with the previous application’s pinned MCP packages.');
+    }
     const firstVersion = cli(['--version']).trim();
     assert.equal(JSON.parse(cli(['host', 'dev', '--dry-run'])).modules.length, 0);
     const md = path.join(app,'md.tsx');
@@ -185,7 +204,7 @@ async function main() {
         "import {typeSerSources} from 'typeser/vite';",
         "const plugin = typeSerSources().plugins.find(plugin => plugin.name === 'typeser-optional-qrcode');",
         "const devConfig = plugin.config({root:process.cwd()},{command:'serve'});",
-        "assert.deepEqual(devConfig?.optimizeDeps.include,process.argv[2]==='present' ? ['qrcode'] : undefined);",
+        "assert.deepEqual(devConfig?.optimizeDeps.include,process.argv[2]==='present' ? ['qrcode', 'qrcode/lib/core/qrcode.js'] : undefined);",
         "plugin.configResolved({root:process.cwd()});",
         "const options = {ssr:true,custom:{fixture:true}};",
         "const resolver = {resolve: (id,importer,received) => {assert.deepEqual(received,{...options,skipSelf:true}); return id}};",
