@@ -7,7 +7,7 @@ import {checkSheetViewer} from "../spreadsheet/check-viewer.mjs"
 import {checkSpreadsheetBrowser} from "./check-spreadsheet-browser.mjs"
 import {checkDemoReferenceFields} from "./check-reference-field-browser.mjs"
 import {checkShortcutsBrowser, checkDemoShortcutsBrowser} from "./check-shortcuts-browser.mjs"
-import {checkTableEntryBrowser} from "./check-table-entry-browser.mjs"
+import {checkRequiredBrowser, checkTableEntryBrowser} from "./check-table-entry-browser.mjs"
 import {checkTableFillCheckBrowser, checkThemeScopePortalBrowser} from "./check-table-fill-check-browser.mjs"
 import {checkDemoTablesBrowser, checkTableActionsBrowser} from "./check-table-actions-browser.mjs"
 import {spawn} from "node:child_process"
@@ -117,12 +117,16 @@ async function checkBrowser() {
                 const dimensions=await evaluate(`(() => {
                     const box=id=>document.getElementById(id).getBoundingClientRect()
                     const windowBox = window.sizingForm.layout_states_$.element$.getBoundingClientRect()
+                    const group = window.sizingForm.items$.Column$.coverRef$.current
+                    const page = window.sizingForm.items$.Narrow$.coverRef$.current
                     return {windowWidth: windowBox.width, windowHeight: windowBox.height,
+                        gaps: [group.parentElement, group.lastElementChild, page.firstElementChild].map(e=>getComputedStyle(e).rowGap),
                         editor:document.getElementById("fls-input").parentElement.getBoundingClientRect().height,
                         label:box("fls-label").height, picture:box("fls-picture").height}
                 })()`)
                 assert.equal(dimensions.windowWidth, 548, "floating form width at " + scale)
                 assert.equal(dimensions.windowHeight, 399, "floating form height at " + scale)
+                assert.deepEqual(dimensions.gaps, Array(3).fill(scale===100?"5px":"6px"), "Auto spacing on form, group and tab page at " + scale)
                 for(const [name,expected] of Object.entries(scale===100?{editor:55,label:34,picture:47}:{editor:67,label:42,picture:59})) {
                     assert.ok(Math.abs(dimensions[name]-expected)<=1,"Measured "+name+" at "+scale+": "+JSON.stringify(dimensions))
                 }
@@ -131,7 +135,7 @@ async function checkBrowser() {
             await until(()=>evaluate("!!document.getElementById('fls-label') && !!window.sizingForm"))
             const kinds=["input","unbound","label","check","picture","file","map","sheet","decoration","button","group","pages","page","bar","buttons","popup","table"]
             const result=await evaluate(`(${JSON.stringify(kinds)}).map(name=>{const e=document.querySelector(".fls-"+name); if(!e)return {name,missing:true};
-                return {name,properties:[...e.style].filter(p=>/^(width|height|min-|max-|flex|align-self|margin)/.test(p)),width:e.getBoundingClientRect().width}})`)
+                return {name,properties:[...e.style].filter(p=>/^(width|height|min-|max-|flex|align-self|margin|row-gap|column-gap|gap)/.test(p)),width:e.getBoundingClientRect().width}})`)
             for(const entry of result) {
                 assert.equal(entry.missing,undefined,entry.name+" must be mounted")
                 assert.deepEqual(entry.properties,[],entry.name+" must leave layout to authored CSS")
@@ -365,6 +369,10 @@ async function checkBrowser() {
             await checkThemeScopePortalBrowser({send, url, evaluate, key, frames, until, viewport, errors})
             return
         }
+        if (process.argv.includes("--required")) {
+            await checkRequiredBrowser({send, url, evaluate, frames, until, errors})
+            return
+        }
         if (process.argv.includes("--table")) {
             await checkTableEntryBrowser({send, url, evaluate, key, frames, until, viewport, errors})
             return
@@ -396,6 +404,7 @@ async function checkBrowser() {
         assert.equal(first.sharedHeight, true, "two Auto groups share extra height between their textarea editors")
         assert.ok(first.memoCaptionGaps.every(gap => gap >= -1 && gap < 9), "stretched editors stay next to their top or bottom caption: " + first.memoCaptionGaps)
         assert.equal(first.row, true, "horizontal row, spacing, and flexible sibling")
+        assert.deepEqual(first.gaps, {vertical: 5, horizontal: 5, none: 0, custom: "3px"}, "sibling gaps for Auto, None and authored CSS")
         const geometry = m => [m.x, m.y, m.width, m.height]
         const initial = geometry(first)
         await until(() => evaluate(probe + ".opening()"))

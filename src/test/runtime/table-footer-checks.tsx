@@ -5,16 +5,102 @@ import {TreeTableState} from "src/platform/ui/tree/tree"
 import type {FormRowKey$} from "src/platform/ui/form/form-row-runtime"
 import {registerType, attr_ref, md_catalog, attr_scalar, attr_table, attr_tree, md_form, md_memory_object, md_metadata, sys_bool, sys_command_parameter_usage_mode, sys_integer, sys_string100, sys_timestamp, value_list_item_any} from "src/platform/metadata/metadata"
 import {initMetadata} from "src/platform/metadata/metadata-init"
-import {attr_table_wrapper, attr_tree_wrapper} from "src/platform/metadata/tree-wrappers"
+import {md_ref_union, sys_codes_series, attr_memory, attr_standard, attr_scalar_list, md_document, supportsRequiredField$, validateRequiredField$} from "src/platform/metadata/metadata"
+import {md_accumulation_register, md_characteristic_type_plan, md_independent_info_register, md_info_register, md_turnover_register, standardFieldRequiredByDefault$} from "src/platform/metadata/metadata"
+import {missingRequiredFields$, requireFilledForPosting$} from "src/platform/runtime/required-fields"
+import {attr_list_wrapper, attr_table_wrapper, attr_tree_wrapper} from "src/platform/metadata/tree-wrappers"
+import {sys_ui_memory_object_properties} from "src/platform/ui/form/system-forms"
 import type {MdModelClassSpec} from "src/platform/types/types"
 import type {FForm} from "src/platform/ui/contracts/types-ui"
 import type {Sys_ui_form_parameters} from "src/platform/ui/model/ui-forms"
 import {RuntimeForm} from "src/platform/ui/form/runtime-form"
 import {ui_enum_columns_group, ui_enum_current_row_use, ui_enum_item_horizontal_location as align, ui_enum_row_actions_show_type, ui_enum_table_selection_mode, ui_enum_column_edit_mode as edit, ui_enum_enter_key_behavior_type as enter, ui_enum_table_row_selection_mode as selection} from "src/platform/ui/model/ui-enums"
-import {sys_ui_f_button, sys_ui_f_field, sys_ui_f_field_check_box, sys_ui_f_field_input, sys_ui_f_group_columns, sys_ui_f_group_command_bar, sys_ui_f_group_page, sys_ui_f_group_pages, sys_ui_f_group_popup, sys_ui_f_table_view, sys_ui_f_tree_view, sys_ui_form_command, sys_ui_shortcut} from "src/platform/ui/model/ui-items"
+import {sys_ui_f_button, sys_ui_f_field, sys_ui_f_field_check_box, sys_ui_f_field_input, sys_ui_f_group_columns, sys_ui_f_group_command_bar, sys_ui_f_group_page, sys_ui_f_group_pages, sys_ui_f_group_usual, sys_ui_f_group_popup, sys_ui_f_table_view, sys_ui_f_tree_view, sys_ui_form_command, sys_ui_shortcut} from "src/platform/ui/model/ui-items"
 
 class grid_choice extends md_catalog {
     static spec_$ = {staticFieldValues$: () => ({code$: 64005})}
+}
+class owner_union extends md_ref_union {
+    static spec_$ = {types$: () => [grid_choice, required_card]}
+}
+export class owned_card extends md_catalog {
+    declare owner$: ReturnType<typeof grid_choice.getRef$> | ReturnType<typeof required_card.getRef$> | null
+    declare code$: string
+    static spec_$ = {
+        staticFieldValues$: () => ({code$: 64022, codes_series$: sys_codes_series.within_owner$, clear_code_on_owner_change$: true}),
+        instanceFields$: () => ({
+            owner$: {role: attr_standard, type: owner_union},
+            code$: {role: attr_standard, type: sys_string100},
+        }),
+    }
+}
+class recursive_line extends md_memory_object {
+    declare text$: string
+    declare children$: attr_table_wrapper<recursive_line>
+    declare groups$: attr_table_wrapper<recursive_group>
+    static spec_$: MdModelClassSpec<typeof recursive_line> = {staticFieldValues$: () => ({code$: 64020}), instanceFields$: () => ({
+        children$: {role: attr_table, type: recursive_line, code$: 1},
+        groups$: {role: attr_table, type: recursive_group, code$: 2},
+        text$: {role: attr_scalar, type: sys_string100, code$: 3, required$: true},
+    })}
+}
+class recursive_group extends md_memory_object {
+    declare lines$: attr_table_wrapper<recursive_line>
+    static spec_$: MdModelClassSpec<typeof recursive_group> = {staticFieldValues$: () => ({code$: 64021}), instanceFields$: () => ({
+        lines$: {role: attr_table, type: recursive_line, code$: 1},
+    })}
+}
+class required_line extends md_memory_object {
+    declare quantity$: number
+    declare date$: Date
+    static spec_$: MdModelClassSpec<typeof required_line> = {staticFieldValues$: () => ({code$: 64006}), instanceFields$: () => ({
+        quantity$: {role: attr_scalar, type: sys_integer, code$: 1, required$: true},
+        date$: {role: attr_scalar, type: sys_timestamp, code$: 2},
+    })}
+}
+export class required_card extends md_catalog {
+    declare description$: string
+    declare code$: string
+    declare vendor$: ReturnType<typeof grid_choice.getRef$>
+    declare lines$: attr_table_wrapper<required_line>
+    static spec_$: MdModelClassSpec<typeof required_card> = {staticFieldValues$: () => ({code$: 64007}), instanceFields$: () => ({
+        description$: {role: attr_standard, type: sys_string100},
+        code$: {role: attr_standard, type: sys_string100},
+        vendor$: {role: attr_ref, type: grid_choice, code$: 1, required$: true},
+        lines$: {role: attr_table, type: required_line, code$: 2, required$: true},
+    })}
+}
+class required_document extends md_document {
+    declare date$: Date
+    declare posted$: boolean
+    declare lines$: attr_table_wrapper<required_line>
+    static spec_$: MdModelClassSpec<typeof required_document> = {staticFieldValues$: () => ({code$: 64009}), instanceFields$: () => ({
+        date$: {role: attr_standard, type: sys_timestamp, required$: null},
+        posted$: {role: attr_standard, type: sys_bool},
+        lines$: {role: attr_table, type: required_line, code$: 1, required$: true},
+    })}
+}
+class plain_document extends md_document {
+    declare date$: Date
+    declare comment$: string
+    static spec_$: MdModelClassSpec<typeof plain_document> = {staticFieldValues$: () => ({code$: 64010}), instanceFields$: () => ({
+        date$: {role: attr_standard, type: sys_timestamp, required$: false},
+        comment$: {role: attr_scalar, type: sys_string100, code$: 1, required$: true},
+    })}
+}
+class required_group extends md_memory_object {
+    declare inner$: required_line
+    declare children$: attr_tree_wrapper<required_line>
+    declare tags$: attr_list_wrapper<typeof sys_string100>
+    declare flag$: boolean
+    declare moment$: Date
+    static spec_$: MdModelClassSpec<typeof required_group> = {staticFieldValues$: () => ({code$: 64008}), instanceFields$: () => ({
+        inner$: {role: attr_memory, type: required_line, code$: 1},
+        children$: {role: attr_tree, type: required_line, code$: 2, required$: true},
+        tags$: {role: attr_scalar_list, type: sys_string100, code$: 3, required$: true},
+        flag$: {role: attr_scalar, type: sys_bool, code$: 4, required$: true},
+        moment$: {role: attr_scalar, type: sys_timestamp, code$: 5, required$: true},
+    })}
 }
 class line extends md_memory_object {
     declare label$: string
@@ -41,10 +127,24 @@ class line extends md_memory_object {
         }]},
     })}
 }
+class pair_part extends md_memory_object {
+    declare label$: string
+    static spec_$: MdModelClassSpec<typeof pair_part> = {staticFieldValues$: () => ({code$: 64012}), instanceFields$: () => ({
+        label$: {role: attr_scalar, type: sys_string100, code$: 1, required$: true},
+    })}
+}
+class paired_line extends md_memory_object {
+    declare left$: pair_part
+    declare right$: pair_part
+    static spec_$: MdModelClassSpec<typeof paired_line> = {staticFieldValues$: () => ({code$: 64011}), instanceFields$: () => ({
+        left$: {role: attr_memory, type: pair_part, code$: 1}, right$: {role: attr_memory, type: pair_part, code$: 2},
+    })}
+}
 class nested_line extends line {
+    declare pairs$: attr_table_wrapper<paired_line>
     declare lots$: attr_table_wrapper<line>
     static spec_$: MdModelClassSpec<typeof nested_line> = {staticFieldValues$: () => ({code$: 63883}), instanceFields$: () => ({
-        lots$: {role: attr_table, type: line, code$: 6},
+        lots$: {role: attr_table, type: line, code$: 6}, pairs$: {role: attr_table, type: paired_line, code$: 11, required$: true},
     })}
 }
 class custom_row_line extends line {
@@ -135,6 +235,36 @@ export class grid_editor extends md_form {
         const trace$ = (value$: string) => form$.parameters$.trace.push(value$)
         const shortcuts$ = scenario$ === "shortcuts"
         if (form$.parameters$.mainTable) form$.set_main_item_$(Grid$)
+        if (scenario$ === "dependent") {
+            const {Parents$} = items$(sys_ui_f_table_view<typeof form$.nested_rows$>)
+            const {Details$} = items$(sys_ui_f_table_view<nested_line["pairs$"]>)
+            const {DetailGroup$} = items$(sys_ui_f_group_usual)
+            const {HiddenLeft$, Left$, Right$} = items$(sys_ui_f_field_input)
+            return <Form$ title$="Dependent tables" on_fill_check_processing$={event$ => {
+                if (form$.parameters$.fillCheck) return
+                for (const parent$ of form$.nested_rows$) for (const row$ of parent$.pairs$) {
+                    const address$ = {parents$: [{table$: Parents$, row$: parent$}], table$: Details$, row$}
+                    if (!row$.right$.label$) event$.report_error_$({...address$, field$: Details$.rowPath_$.right$.label$}, "Right missing")
+                    if (!row$.left$.label$) event$.report_error_$({...address$, field$: Left$}, "Left missing")
+                }
+            }}>
+                <Actions$ command_source$={Parents$}/>
+                <Parents$ title$="Batches" data_path$={path_$.nested_rows$} height_in_table_rows$={3}>
+                    <Label$ title$="Batch" data_path$={Parents$.rowPath_$.label$}/>
+                </Parents$>
+                <FillPages$><MainTab$ title$="Summary"><Note$ data_path$={path_$.note$}/></MainTab$>
+                    <HiddenTab$ title$="Details">
+                        <DetailGroup$ visible$={Parents$.path$.has_current_data_$}>
+                        <Details$ title$="Pairs" data_path$={Parents$.path$.current_data$!.pairs$} height_in_table_rows$={4}>
+                            <HiddenLeft$ visible$={false} data_path$={Details$.rowPath_$.left$.label$}/>
+                            <Left$ title$="Left" auto_mark_incomplete$={form$.parameters$.fillCheck} data_path$={Details$.rowPath_$.left$.label$}/>
+                            <Right$ title$="Right" data_path$={Details$.rowPath_$.right$.label$}/>
+                        </Details$>
+                        </DetailGroup$>
+                    </HiddenTab$>
+                </FillPages$>
+            </Form$>
+        }
         const fillCheck$ = !!form$.parameters$.fillCheck
         return <Form$ title$="Row entry" auto_fill_check$={fillCheck$ || undefined}
             on_fill_check_processing$={fillCheck$ ? event$ => {
@@ -255,7 +385,7 @@ export class tree_sort_editor extends md_form {
     }
 }
 export class grid_metadata extends md_metadata {
-    static spec_$: MdModelClassSpec<typeof grid_metadata> = {staticFieldValues$: () => ({code$: 63880}), children$: () => [grid_choice, line, nested_line, custom_row_line, custom_row_line$editor, theme_scope_editor, grid_editor, tree_sort_editor]}
+    static spec_$: MdModelClassSpec<typeof grid_metadata> = {staticFieldValues$: () => ({code$: 63880}), children$: () => [grid_choice, owner_union, owned_card, recursive_line, recursive_group, required_line, required_card, required_group, required_document, plain_document, line, pair_part, paired_line, nested_line, custom_row_line, custom_row_line$editor, theme_scope_editor, grid_editor, tree_sort_editor]}
 }
 
 export function checkWindowSelection$(): string[] {
@@ -304,6 +434,82 @@ export async function checkTableFooter$(): Promise<string[]> {
         if (!ok$) throw Error(label$)
         passed$.push(label$)
     }
+    class Plan$ extends md_characteristic_type_plan {}
+    check$(standardFieldRequiredByDefault$(required_card, "owner$") &&
+        standardFieldRequiredByDefault$(required_card, "description$") && !standardFieldRequiredByDefault$(required_card, "code$"),
+        "Only the catalog's standard owner and description are required by default")
+    check$(standardFieldRequiredByDefault$(Plan$, "description$") && !standardFieldRequiredByDefault$(Plan$, "owner$"),
+        "A characteristic type plan requires its description by default")
+    for (const register$ of [class extends md_info_register {}, class extends md_independent_info_register {},
+        class extends md_accumulation_register {}, class extends md_turnover_register {}]) {
+        check$(standardFieldRequiredByDefault$(register$, "period$") && !standardFieldRequiredByDefault$(register$, "recorder$"),
+            "A register defaults to a required period only")
+    }
+    const recursiveRoot$ = recursive_line.adjust_value$({text$: "root"})
+    const issues$ = () => missingRequiredFields$(recursiveRoot$, recursive_line)
+    check$(!issues$().length, "An empty optional recursive table passes")
+    const recursiveChild$ = recursiveRoot$.children$.addLast({})
+    check$(issues$().length === 1 && issues$()[0].row$ === recursiveChild$, "A recursive child still requires text")
+    recursiveChild$.text$ = "child"
+    const grandchild$ = recursiveChild$.children$.addLast({})
+    check$(issues$().length === 1 && issues$()[0].row$ === grandchild$ && issues$()[0].parents$?.[0].row$ === recursiveChild$,
+        "A recursive grandchild keeps its parent address")
+    grandchild$.text$ = "grandchild"
+    const linked$ = recursiveRoot$.groups$.addLast({}).lines$.addLast({})
+    check$(issues$().length === 1 && issues$()[0].row$ === linked$, "Mutually recursive tables reach required fields")
+    linked$.text$ = "linked"
+    check$(!issues$().length, "Corrected recursive fields pass")
+    const card$ = required_card.adjust_value$({description$: "   "})
+    const missing$ = () => missingRequiredFields$(card$, required_card).map(error$ => error$.field$.name$).sort().join()
+    check$(missing$() === "description$,lines$,vendor$", "Type requires a nonblank standard field, a reference and at least one row")
+    card$.description$ = "Item"
+    card$.vendor$ = grid_choice.getRef$(1)
+    const first$ = card$.lines$.addLast({quantity$: 1})
+    const last$ = card$.lines$.addLast({quantity$: 0})
+    check$(missing$() === "quantity$" && missingRequiredFields$(card$, required_card)[0].row$ === last$, "A later row with zero quantity is addressed by identity")
+    last$.quantity$ = 3
+    check$(!missing$(), "Required values are filled")
+    first$.delete()
+    last$.delete()
+    check$(missing$() === "lines$", "Deleting the final row makes the collection empty again")
+    const group$ = required_group.adjust_value$({})
+    const groupIssues$ = () => missingRequiredFields$(group$, required_group).map(error$ => error$.path$.join(".")).sort().join()
+    check$(groupIssues$() === "children$,inner$.quantity$,moment$,tags$", "Empty list, tree, nested value and date fail while false is filled")
+    group$.inner$.quantity$ = 5
+    group$.tags$.addLast({value$: "tag"})
+    group$.moment$ = new Date("2026-01-01T00:00:00Z")
+    const branch$ = group$.children$.addLast({quantity$: 1})
+    const child$ = branch$.children.addLast({quantity$: 0})
+    check$(groupIssues$() === "quantity$", "Hidden descendants participate in the required-field check")
+    child$.quantity$ = 2
+    check$(!groupIssues$(), "Valid owned values pass")
+    check$(!supportsRequiredField$(required_card.fields_$.code$, required_card), "Auto-numbered code remains assignable by the writer")
+    const invalid$ = attr_memory.adjust_value$({name$: "bad$", required$: true})
+    let failed$ = false
+    try { validateRequiredField$(invalid$, required_group) } catch (error$) { failed$ = error$ instanceof Error && error$.message.includes("required$") }
+    check$(failed$, "An embedded container is checked through its fields")
+    const doc$ = required_document.adjust_value$({})
+    const edit$ = new RuntimeForm(sys_ui_memory_object_properties, {main$: doc$})
+    check$(required_document.fields_$.date$.required$ === true && plain_document.fields_$.date$.required$ === false, "Standard date is required unless disabled")
+    check$(required_line.fields_$.date$.required$ === null, "An ordinary row date has no document requirement")
+    check$(await edit$.save_$() && !doc$.posted$, "Incomplete drafts can be saved")
+    check$(!await edit$.check_filling_$(), "An explicit check still finds the missing table on the draft")
+    check$(!await edit$["submit_$"](false, doc$, "post") && !doc$.posted$, "An incomplete document cannot be posted through its form")
+    let blocked$ = false
+    try { requireFilledForPosting$(doc$) } catch (error$) { blocked$ = String(error$).includes("lines$") }
+    check$(blocked$, "Posting from the list checks the object without opening a form")
+    doc$.date$ = new Date("2026-01-01T00:00:00Z")
+    const line$ = doc$.lines$.addLast({quantity$: 1})
+    check$(await edit$["submit_$"](false, doc$, "post") && doc$.posted$, "A complete draft can be posted")
+    line$.quantity$ = 0
+    check$(!await edit$.save_$() && doc$.posted$, "Save checks posted documents again")
+    edit$.Form$.auto_fill_check$ = true
+    check$(await edit$["submit_$"](false, doc$, "unpost") && !doc$.posted$, "Unposting does not require complete document fields")
+    check$(await edit$.save_$(), "Automatic form checks also respect draft Save")
+    const plain$ = new RuntimeForm(sys_ui_memory_object_properties, {main$: plain_document.adjust_value$({})})
+    check$(!await plain$.save_$(), "A document without posting is checked when saving")
+    plain$.Form$.auto_fill_check$ = false
+    check$(await plain$.save_$() && !await plain$.check_filling_$(), "An explicit check remains available when automatic checks are disabled")
     const values$: number[] = []
     const unsubscribe$ = form$.use$(form$.path_$.rows$.totals_$.quantity$)(sum$ => values$.push(sum$))
     check$(Grid$.footer$ && Label$.footer_text$ === "Total" && Quantity$.footer_data_path$ === 0, "Footer label and empty sum")

@@ -33,7 +33,7 @@ try {
     for (const mode of ['binary', 'source']) {
         const app = path.join(work, mode);
         const toolArtifacts = process.platform === 'darwin' ? {} : {java: verifiedArtifact('java'), postgresql: verifiedArtifact('postgresql')};
-        scaffold(app, inspectArchive(archive), {format: 1, toolArtifacts, name: 'smoke', schema: 'smoke', javaHost: mode, base: 32000,
+        await scaffold(app, inspectArchive(archive), {format: 1, toolArtifacts, name: 'smoke', schema: 'smoke', javaHost: mode, base: 32000,
             mode: 'existing', host: '127.0.0.1', port: 5432, database: 'smoke', user: 'smoke'}, 'fixture');
         assert.deepEqual(JSON.parse(readFileSync(path.join(app, '.local/create-typeser.json'))).toolArtifacts, toolArtifacts);
         const platform = path.join(app, 'node_modules/typeser');

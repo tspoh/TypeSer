@@ -347,7 +347,7 @@ BEGIN
     result.user_substitution_allowed := false;
     IF ctx.site IS NULL THEN RETURN; END IF;
 
-    CALL a_check_browser_user(ctx, result, in_real_user_ref, authorized_ctx);
+    CALL a_check_browser_user(ctx,result,in_real_user_ref,authorized_ctx);
     IF NOT result.failed THEN
         CALL a_apply_user_substitution(authorized_ctx, result, in_by_user, substituted_ctx);
         IF NOT result.failed THEN authorized_ctx := substituted_ctx; END IF;
@@ -561,13 +561,18 @@ BEGIN
         IF in_json_str::jsonb IS DISTINCT FROM admission.request OR ctx.proc <> 'save_obj' THEN
             CALL a_log_error(result.msg, result.failed, 'Multipart request changed after admission');
         END IF;
-        -- Revalidate session and real/effective accounts without rerunning OnUserRequest.
+        -- Recheck the session and effective account before consuming staged bytes.
         IF NOT result.failed THEN
             CALL a_check_browser_auth(ctx, result, admission.cookie_hash, admission.entry_point_id,
                 admission.browser_origin, admission.site_id, authenticated_ctx);
         END IF;
         IF NOT result.failed THEN
             CALL a_apply_user_substitution(authenticated_ctx, result, admission.by_user, effective_ctx);
+            IF NOT result.failed AND coalesce(admission.by_user,'') <> '' THEN
+                result.user_substitution_allowed := false;
+                CALL a_set_user_context(effective_ctx);
+                CALL a_run_on_user_request_triggers(effective_ctx,result);
+            END IF;
             CALL a_require_user_substitution_authorized(effective_ctx, result, admission.by_user);
             IF effective_ctx.real_user_ref IS DISTINCT FROM ctx.real_user_ref
                 OR effective_ctx.current_user_ref IS DISTINCT FROM ctx.current_user_ref

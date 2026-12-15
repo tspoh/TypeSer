@@ -17,6 +17,8 @@ async function checkMcpContract$() {
     class Table$ {}
     class Boolean$ {}
     class String$ {}
+    class Uuid$ extends String$ {}
+    Uuid$.regexp$ = '^$|^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$';
     class Number$ {}
     class Register$ {}
     class Site$ {}
@@ -30,7 +32,7 @@ async function checkMcpContract$() {
     kinds$.empty_value_$ = kinds$.before_write$;
     const context$ = {Object, Array, Number, String, Error, md_memory_object: Memory$,
         md_trigger: Trigger$, md_api_service: ApiService$, md_api_operation: ApiOperation$, md_api_resource: ApiResource$, attr_scalar: Scalar$, attr_ref: Reference$, attr_table: Table$, md_boolean: Boolean$,
-        md_string: String$, md_number: Number$, md_independent_info_register: Register$,
+        md_string: String$, sys_uuid: Uuid$, md_number: Number$, md_independent_info_register: Register$,
         sys_trigger_type: kinds$, md_site: Site$, isRef$: value$ => value$?.ref === true,
         refTarget$: value$ => value$.target, persistentGuid$: value$ => value$.guid};
     vm$.createContext(context$);
@@ -109,6 +111,12 @@ async function checkMcpContract$() {
     assert$.equal(schema$.schema.properties.message.maxLength, 500);
     assert$.equal(schema$.schema.properties.message.description, 'A bounded acknowledgement message');
     assert$.equal(schema$.schema.additionalProperties, false);
+    class Lookup$ extends Memory$ {}
+    Lookup$.fields_$ = {customer_ref$: Object.assign(new Scalar$(), {value_type$: Uuid$})};
+    const uuid$ = context$.apiMemoryObjectContract$(Lookup$, [{id: 1, new_name: 'customer_ref$'}]).schema.properties.customer_ref;
+    assert$.equal(uuid$.type, 'string');
+    assert$.equal(uuid$.maxLength, 36);
+    assert$.equal(uuid$.pattern, Uuid$.regexp$);
     assert$.throws(() => context$.apiMemoryObjectContract$(Input$, [{id: 1, new_name: 'unknown$'}]));
     assert$.throws(() => context$.apiMemoryObjectContract$(Input$, []));
     Text$.regexp$ = '.*';
@@ -119,7 +127,7 @@ async function checkMcpContract$() {
     class Row$ extends Memory$ {}
     class Candidate$ extends Memory$ {}
     class Quantity$ extends Number$ {}
-    Quantity$.precision$ = 0; Quantity$.min_value$ = 1; Quantity$.max_value$ = 100;
+    Quantity$.digit_count$ = 3; Quantity$.precision$ = 0; Quantity$.min_value$ = 1; Quantity$.max_value$ = 100;
     Candidate$.fields_$ = {item$: Object.assign(new Reference$(), {value_type$: Register$})};
     Row$.fields_$ = {text$: Object.assign(new Scalar$(), {value_type$: Text$}),
         quantity$: Object.assign(new Scalar$(), {value_type$: Quantity$}),
@@ -206,7 +214,7 @@ async function checkMcpContract$() {
     assert$.throws(() => context$.siteHttpContract$(Input$, httpFields$, false), /unrestricted text/);
     HttpText$.length$ = 0;
     class HttpStatus$ extends Number$ {}
-    HttpStatus$.precision$ = 0;
+    HttpStatus$.digit_count$ = 5; HttpStatus$.precision$ = 0;
     Output$.fields_$ = {status$: Object.assign(new Scalar$(), {value_type$: HttpStatus$}),
         headers$: Object.assign(new Scalar$(), {value_type$: HttpText$}), body$: Object.assign(new Scalar$(), {value_type$: HttpText$}),
         cookies$: Object.assign(new Scalar$(), {value_type$: HttpText$})};

@@ -3,7 +3,7 @@ import {ui_enum_item_height_control_variant as tableHeightMode, ui_enum_form_ite
 import {isSubtype$, stopEvent$} from "src/platform/core/utils"
 import {proxyPath$} from "src/platform/core/helpers"
 import {useContext} from "react"
-import {allowsAction$} from "src/platform/runtime/live-capabilities"
+import {allowsAction$, showStandardCommand$} from "src/platform/runtime/live-capabilities"
 import {closeAllPortals$} from "src/platform/ui/common/DropDownPortal"
 import {notifyAutoCommandSource$} from "src/platform/ui/common/CorpMenu"
 import {RowCheck$, RowTools$, SelectionBar$, SelectRowsHeader$, TableMenuPopup$, type TableMenu$} from "src/platform/ui/tree/table-actions"
@@ -575,10 +575,15 @@ export class TreeTableState<R extends object = any> {
     }
     get rowToolsWidth$() { return this.rowTools$ ? 32 : 0 }
     permittedOptions$(options$: readonly TableCommandOption$[]) {
-        return options$.filter(({command$, disabled$}) => !disabled$ && !!command$.action$ &&
+        return options$.flatMap(option$ => {
+            const {command$, disabled$} = option$
+            if (command$.required_capability$ && showStandardCommand$(this.form$, command$.required_capability$) &&
+                (!command$.action$ || !allowsAction$(this.form$, command$.required_capability$))) return [{...option$, disabled$: true}]
+            return !disabled$ && !!command$.action$ &&
             (!command$.required_capability$ || allowsAction$(this.form$, command$.required_capability$)) &&
             !(command$.modifies_stored_data$ && (this.form$.Form$.read_only$ || this.form$.parameters$.read_only$ ||
-                this.item$.rows_read_only_$ || this.form$.capability_read_only_$())))
+                this.item$.rows_read_only_$ || this.form$.capability_read_only_$())) ? [option$] : []
+        })
     }
     rowOptions$(row$: Row<R>) {
         const standard$ = this.item$.get_row_commands_$(row$)
@@ -613,7 +618,7 @@ export class TreeTableState<R extends object = any> {
         const [key$] = hit$
         void runUiIntent$(this.form$, current$, async () => {
             const command$ = options$().find(entry$ => entry$[0] === key$)?.[1]
-            if (!command$ || !this.permittedOptions$([{key$, command$}]).length ||
+            if (!command$ || !this.permittedOptions$([{key$, command$}]).some(o$ => !o$.disabled$) ||
                 command$ === this.item$.metadata_$.commands_$?.add_row$ &&
                 (this.item$.change_row_set$ === false || this.item$.rows_read_only_$)) return false
             await this.form$.execute_command_$(command$, {item$: this.item$, command_source$: this.item$, current_source$: row$})
@@ -646,7 +651,7 @@ export class TreeTableState<R extends object = any> {
             if (!current$() || !this.activateRow$(row$)) return false
             const options$ = key$.startsWith("quick-") && column$ ? this.item$.quick_filter_commands_$?.(row$, column$) : this.rowOptions$(row$)
             const option$ = options$?.find(o$ => o$.key$ === key$)
-            if (!option$) return false
+            if (!option$ || option$.disabled$) return false
             await this.form$.execute_command_$(option$.command$, {item$: this.item$, command_source$: this.item$, current_source$: row$})
             return true
         })
@@ -656,7 +661,7 @@ export class TreeTableState<R extends object = any> {
         const selected$ = this.item$.selected_rows$
         return runUiIntent$(this.form$, () => current$() && this.selection$.enabled$ && this.item$.selected_rows$ === selected$, async () => {
             const option$ = this.bulkOptions$().find(o$ => o$.key$ === key$)
-            if (!option$) return false
+            if (!option$ || option$.disabled$) return false
             await this.form$.execute_command_$(option$.command$, {item$: this.item$, command_source$: this.item$, current_source$: selected$})
             return true
         })
@@ -1304,10 +1309,8 @@ export class TreeTableState<R extends object = any> {
             const resultJson$ = result$.toJSON() as Record<string, unknown>
             for (const key$ of new Set([...Object.keys(previousJson$), ...Object.keys(resultJson$)])) {
                 object$.set(key$, resultJson$[key$])
-                if (previousJson$[key$] !== resultJson$[key$]) {
-                    this.form$.clear_fill_check_messages_for_table_cell_$(item$, row$, key$)
-                }
             }
+            this.form$.clear_changed_table_cells_$(item$, row$, previousJson$, resultJson$)
             this.form$.notify_interactive_change_$(item$, editorModified$)
             if (editorModified$) item$.on_change$?.({item$})
             item$.on_edit_end$?.({item$, new_row$: newRow$, cancel_edit$: false})
@@ -1379,30 +1382,30 @@ export class TreeTableState<R extends object = any> {
         this.item$.on_change$?.({item$: this.item$})
     }
 
-    focusFillCheckCellBound$ = (row$: Row<R>, column$?: sys_ui_f_field, fieldName$?: string) => this.focusFillCheckCell$(row$, column$, fieldName$)
+    focusFillCheckCellBound$ = (row$: Row<R>, column$?: sys_ui_f_field, fieldName$?: string, current$?: () => boolean) => this.focusFillCheckCell$(row$, column$, fieldName$, current$)
 
-    focusFillCheckCell$(row$: Row<R>, column$?: sys_ui_f_field, fieldName$?: string): boolean {
-        if (this.data_path$.getById(row$.id) !== row$) return false
+    focusFillCheckCell$(row$: Row<R>, column$?: sys_ui_f_field, fieldName$?: string, current$ = () => true): boolean {
+        if (!current$() || this.data_path$.getById(row$) !== row$) return false
         this.form$.reveal_item_pages_$(this.item$)
         this.form$.set_active_item_$(this.item$)
         this.openAllParents$(row$)
         if (this.item$.search_query$ && !this.inSearchResult$(row$)) this.item$.search_query$ = ""
         // Find the matching VISIBLE column only — never unhide columns with visible$ === false!
         const visibleField$ = this.column_plan$.fields$.find(candidate$ => {
-            if (column$ && candidate$.item$ === column$) return true
+            if (column$) return candidate$.item$ === column$
             if (!fieldName$) return false
             const path$ = proxyPath$(candidate$.path$)
-            return path$?.length === 2 && path$[0] in {row$: 1} && path$[1] === fieldName$
+            return !!path$ && path$[0] in {row$: 1} && path$.slice(1).join(".") === fieldName$
         })
         if (visibleField$ && this.inline$.eligible$(row$, visibleField$)) {
             this.currentMakeVisible$ = 1
-            void this.inline$.select$(row$, visibleField$, true).then(ok$ => {
-                if (!ok$) return
+            void this.inline$.select$(row$, visibleField$, true, current$).then(ok$ => {
+                if (!ok$ || !current$()) return
                 this.currentMakeVisible$ = 1
                 this.renderedRows$.delete(row$.id)
                 this.rerenderBody$()
                 requestAnimationFrame(() => {
-                    if (this.inline$.session$?.row$ !== row$ || this.inline$.session$?.field$.item$ !== visibleField$.item$) return
+                    if (!current$() || this.currentRow$ !== row$ || this.inline$.session$?.row$ !== row$ || this.inline$.session$?.field$.item$ !== visibleField$.item$) return
                     this.interaction_registration_$?.cell_element_$(row$, visibleField$.item$)?.scrollIntoView({block: "nearest", inline: "nearest"})
                     this.inline$.session$.control$?.focus_$?.()
                 })
@@ -1410,7 +1413,7 @@ export class TreeTableState<R extends object = any> {
             return true
         }
         const finishAndFocus$ = () => {
-            if (!this.activateRow$(row$)) return
+            if (!current$() || !this.activateRow$(row$)) return
             this.currentMakeVisible$ = 1
             this.item$.on_activate_row$?.({item$: this.item$})
             if (visibleField$) {
@@ -1420,6 +1423,7 @@ export class TreeTableState<R extends object = any> {
             this.renderedRows$.delete(row$.id)
             this.rerenderBody$()
             requestAnimationFrame(() => {
+                if (!current$() || this.currentRow$ !== row$) return
                 if (visibleField$) {
                     const cellElement$ = this.interaction_registration_$?.cell_element_$(row$, visibleField$.item$)
                     cellElement$?.scrollIntoView({block: "nearest", inline: "nearest"})
@@ -1699,8 +1703,7 @@ export class TreeTableState<R extends object = any> {
         this.column_layout$ = applyTableColumnWidthOffsets$(automaticLayout$, this.column_resize_offsets$, hierarchyIndex$, scale$)
     }
 
-    doUpdateTreeState$(item: TreeRuntimeItem<R>, props: TreeProps<R>) {
-        const dataPath = item.source_$ ?? props.data_path$
+    doUpdateTreeState$(item: TreeRuntimeItem<R>, props: TreeProps<R>, dataPath: Tree<R>) {
         const t = this
         const initialTreeViewLevel = props.initial_tree_view_level$ ?? -1
         const treeRowsVersion = dataPath.rVer
@@ -1734,7 +1737,7 @@ export class TreeTableState<R extends object = any> {
             return () => {
                 if (item.focus_fill_check_cell_$ === t.focusFillCheckCellBound$) delete item.focus_fill_check_cell_$
             }
-        }, [item, visible$])
+        }, [item, visible$, dataPath])
         useLayoutEffect(() => {
             const container = t.containerRef$.current
             if (!container) return
@@ -2435,15 +2438,17 @@ export class TreeTableState<R extends object = any> {
         }
 
         useLayoutEffect(() => {
-            const nextBodyHeight$ = containerRef$.current && t.tableRef$.current ? t.bodyHeight$ : 0
-            if (doRerender || currentRow$ && bodyHeight$ <= 0 && nextBodyHeight$ > 0) rerenderBody$()
-        }, [doRerender, currentRow$, bodyHeight$])
-        useLayoutEffect(() => {
+            const container$ = containerRef$.current
+            if (!container$ || !t.tableRef$.current) return
             if (scrollTopToSet$ !== undefined) {
-                containerRef$.current!.scrollTop = scrollTopToSet$
+                container$.scrollTop = scrollTopToSet$
                 if (currentRow$ && t.inline$.session$?.row$ === currentRow$) t.inline$.session$?.control$?.focus_$?.()
             }
-            if (containerRef$.current) t.updateViewport$(containerRef$.current.scrollTop / fixed_row_height$, bodyHeight$ / fixed_row_height$, t.totalRows$)
+            // The pager changes the available height. Using the pre-commit height here
+            // can alternately show and hide it when a row just fits after a resize.
+            const layoutHeight$ = t.bodyHeight$
+            if (doRerender || currentRow$ && bodyHeight$ <= 0 && layoutHeight$ > 0) rerenderBody$()
+            t.updateViewport$(container$.scrollTop / fixed_row_height$, layoutHeight$ / fixed_row_height$, t.totalRows$)
         })
 
         // Keep a vetoed editor mounted while the user scrolls past its virtual window.
@@ -2519,7 +2524,7 @@ function TreeTableRow<R extends object>({tableState$, row$, index$}: {tableState
     const use$ = <T extends any[]>(...p: T) => p.map(dep => {
         const path = dep?.[PROXY_PATH]
         if (path) {
-            dep = getFormDataByPath(form$, path, row$)
+            dep = getFormDataByPath(form$, path, row$, "binding")
             paths$.set(path, {value$: dep, valueString$: "" + dep, attribute$: 0})
         }
         return dep
@@ -2761,7 +2766,7 @@ function TreeTableRow<R extends object>({tableState$, row$, index$}: {tableState
     }
     const fieldInvalid$ = (field$: TreeColumnFieldNode<R>) => {
         const path$ = proxyPath$(field$.path$)
-        const rowFieldName$ = path$?.length === 2 && path$[0] in {row$: 1} ? path$[1] : undefined
+        const rowFieldName$ = path$ && path$[0] in {row$: 1} ? path$.slice(1).join(".") : undefined
         return form$.has_active_table_cell_error_$(item$, row$, field$.item$, rowFieldName$)
     }
     const renderColumn$ = (column$: TreeColumnNode<R>): ReactNode => {
@@ -2835,14 +2840,15 @@ function TreeTableRow<R extends object>({tableState$, row$, index$}: {tableState
     </tr>
 }
 
-function TreeRenderer<DataPath$>({item$, props$}: {
+function TreeRenderer<DataPath$>({item$, props$, dataPath$}: {
+    dataPath$: Tree<TreeDataPathRow<DataPath$>>
     item$: TreeDataPathRuntimeItem<DataPath$>
     props$: TreeDataPathProps<DataPath$>
 }) {
     const parentLayout$ = useContext(item$.form$.group_layout_context_$)
     const tableHRef$ = useRef<TreeDataPathTableState<DataPath$>>(undefined)
     const tableH = tableHRef$.current ??= new TreeTableState<TreeDataPathRow<DataPath$>>()
-    const {Tbody$, WindowBody$, TColgroup$, THead$, onScroll$, containerRef$, tableRef$} = tableH.doUpdateTreeState$(item$, props$)
+    const {Tbody$, WindowBody$, TColgroup$, THead$, onScroll$, containerRef$, tableRef$} = tableH.doUpdateTreeState$(item$, props$, dataPath$)
     useLayoutEffect(() => {
         const first$ = tableH.column_plan$.fields$[0]?.item$
         if (!tableH.currentRow$ || !first$ || item$.current_item$ || !tableH.inline$.configured$()) return
@@ -2872,7 +2878,6 @@ function TreeRenderer<DataPath$>({item$, props$}: {
             tableH.wheelFrame$ = undefined
         }
     }, [tableH, containerRef$, item$.visible$])
-    const dataPath$ = tableH.data_path$
     const currentRow$ = tableH.currentRow$
     const commandBars$ = item$.child_items_$
         .filter(child$ => child$.metadata_$ === sys_ui_f_group_command_bar ||
@@ -3014,7 +3019,10 @@ export function MaterializedTreeJSX<DataPath$>({item$}: {
     item$: unknown
 }) {
     const treeItem$ = item$ as TreeDataPathRuntimeItem<DataPath$>
-    return <TreeRenderer<DataPath$> item$={treeItem$} props$={treeItem$ as TreeDataPathProps<DataPath$>}/>
+    // A dependent binding can disappear before its enclosing group observes the parent deletion.
+    const dataPath$ = treeItem$.source_$ ?? treeItem$.data_path$
+    if (!dataPath$) return null
+    return <TreeRenderer<DataPath$> item$={treeItem$} props$={treeItem$ as TreeDataPathProps<DataPath$>} dataPath$={dataPath$}/>
 }
 import {matchesShortcut$} from "src/platform/ui/common/shortcut"
 import {runUiIntent$} from "src/platform/runtime/ui-intent"

@@ -25,7 +25,7 @@ export function FormGroupUsualJSX({item$}: {item$: sys_ui_f_group_usual}) {
 function ManagedGroup({item$, tip$}: {item$: UsualGroup$, tip$: ReturnType<typeof useExtendedTooltip$>}) {
     const Context$ = item$.form$.group_layout_context_$, parent$ = useContext(Context$)
     const layout$ = useGroupContext$(item$, parent$), contentId$ = useId()
-    const collapsed$ = item$.collapsed$
+    const collapsed$ = item$.collapsed$ === true
     const [popupOpen$, setPopupOpen$] = useState(false)
     useEffect(() => () => { item$.popup_open_$ = false }, [item$])
     const registerPopover$ = useCallback((element$: HTMLDivElement | null) => {

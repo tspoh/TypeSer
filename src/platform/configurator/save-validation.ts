@@ -19,6 +19,7 @@ import {
     attr_data_path,
     attr_event,
     attr_field,
+    validateRequiredField$,
     attr_standard,
     attr_unknown,
     md_catalog,
@@ -299,6 +300,7 @@ export function validateConfigurationSave$(
                     throw new Error(`Folder form requires a catalog with folders: ${class$.name$}`)
             }
             for (const field$ of snapshot$.fields$) {
+                validateRequiredField$(field$, class$)
                 validateChoicePolicy$(field$, class$)
                 if (field$.use_for$ && field$.use_for$ !== sys_attribute_use.for_item$ &&
                     (!folderCatalog$(class$) || isStandardField$(field$)))

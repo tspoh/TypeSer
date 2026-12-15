@@ -5,6 +5,7 @@ import {expandUnionMemberTypes$} from "src/platform/metadata/reference-family";
 import {isSubtype$} from "src/platform/core/utils";
 import {getProxyPrototype, valuesIncludingInherited} from "src/platform/core/helpers";
 import {isRef$, strictPersistentGuidForType$} from "src/platform/runtime/impl-ref";
+import {BlobValue$} from "src/platform/runtime/impl-blob";
 import {metadataTypeRoot$, metadataPathToJSON$, metadataPathFromJSON$} from "src/platform/metadata/impl-attr";
 import {Tree} from "src/platform/metadata/impl-tree";
 import {fieldAppliesToObject$, objectIsFolder$} from "src/platform/metadata/hierarchy";
@@ -87,6 +88,7 @@ export function choiceValueIsFilled$(value$: unknown, type$?: Md_root | null): b
     if (typeof value$ === "boolean") return true
     if (typeof value$ === "number") return value$ !== 0
     if (typeof value$ === "string") return value$.trim().length > 0
+    if (value$ instanceof BlobValue$) return value$.changed$ ? value$.pending_data$ != null : value$.version$ > 0
     if (isRef$(value$)) return value$ !== value$.metadata_$.empty_value_$
     if (value$ instanceof Date) return value$.getUTCFullYear() !== 1 || value$.getUTCMonth() !== 0 || value$.getUTCDate() !== 1 || value$.getUTCHours() !== 0 || value$.getUTCMinutes() !== 0 || value$.getUTCSeconds() !== 0 || value$.getUTCMilliseconds() !== 0
     if (value$ instanceof Tree) return !value$[Symbol.iterator]().next().done

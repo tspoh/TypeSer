@@ -8,6 +8,7 @@ import {findReferencesForm$} from "src/platform/ui/form/reference-tools"
 import {isRecorderRegister$, recorderDocumentMembers$} from "src/platform/metadata/recorder-register"
 import type {Sys_ui_default_list_parameters} from "src/platform/ui/form/system-forms"
 import {changeObjectStatus$, copyPersistentDraft$, createGroupSupported$, objectMarked$, postingField$, setCreationParent$, standardObjectType$} from "src/platform/runtime/persistent-standard-commands"
+import {requireFilledForPosting$} from "src/platform/runtime/required-fields"
 import {confirmObjectAction$, persistentEditorParameters$, standardObjectCommand$, withObjectCommandErrors$} from "src/platform/ui/form/standard-object-actions"
 import {standardRowPictureIndex$, standardPictureFields$} from "src/platform/ui/tree/standard-row-picture"
 import {tableCellText$} from "src/platform/ui/tree/table-cell-text"
@@ -17,7 +18,7 @@ import {awaitUiInteraction$} from "src/platform/ui/common/scalar-input-interacti
 import {compileDynamicViewAppearance$, type DynamicViewAppearance$} from "src/platform/query/dynamic-view-appearance"
 import type {OptionsChanges$} from "./list-options-model"
 import {decodeFormRow$, type FormRowInput$, type FormRowKey$} from "src/platform/ui/form/form-row-runtime"
-import {permittedCommands$, requireAction$, TypeCapability, typeAllows$} from "src/platform/runtime/live-capabilities"
+import {allowsAction$, capabilitiesFor$, permittedCommands$, requireAction$, TypeCapability, typeAllows$} from "src/platform/runtime/live-capabilities"
 import {bulkObjectCommands$} from "src/platform/query/dynamic-view-bulk-commands"
 import {commandRequirement$, configurationCommandGroups$, formCommandContext$, formCommands$} from "src/platform/runtime/configuration-commands"
 import {commandCategory$, commandMode$, commandTypes$, metadataIs$} from "src/platform/metadata/configuration-commands"
@@ -26,6 +27,7 @@ import {invalidateUI} from "src/platform/runtime/globals"
 import refreshIcon from "@iconify-icons/mdi/refresh"
 import addIcon from "@iconify-icons/mdi/plus"
 import editIcon from "@iconify-icons/mdi/pencil-outline"
+import viewIcon from "@iconify-icons/mdi/eye-outline"
 import deleteIcon from "@iconify-icons/mdi/delete-outline"
 import markForDeletionIcon from "@iconify-icons/mdi/delete-clock"
 import restoreMarkedIcon from "@iconify-icons/mdi/delete-restore"
@@ -219,16 +221,17 @@ function persistentObjectCommands$<DataPath$ extends md_dynamic_view>(
     const manager$ = () => persistentObjectForm$(item$, mainTable$).manager$
     const current$ = () => !item$.form$.lifetime_signal_$.aborted && selected$() === ref$
     const run$ = (title$: string, action$: () => Promise<unknown>) => () => withObjectCommandErrors$(item$.form$, action$, title$)
-    const requireWritable$ = (mask$: TypeCapability, object$?: md_persistent) => {
+    const requireWritable$ = (mask$: TypeCapability, object$?: md_persistent, useSelection$ = true) => {
         if (item$.object_forms_read_only_$) throw new Error("This list is read only.")
-        requireAction$(item$.form$, {type$: mainTable$.code$, mask$, object$})
+        requireAction$(item$.form$, {type$: mainTable$.code$, mask$, object$,
+            refs$: useSelection$ && isRef$(ref$) ? [ref$.ref_guid_$] : undefined})
     }
     const withRow$ = (title$: string, mask$: TypeCapability, action$: (object$: md_persistent) => Promise<unknown>) => run$(title$, async () => {
         if (!isRef$(ref$) || !current$()) return
         const object$ = await manager$().run_long_operation_$(() => ref$.get_object_$())
         if (!current$()) return
         if (!object$) throw new Error("This record is no longer available.")
-        requireWritable$(mask$, mask$ === TypeCapability.create ? undefined : object$)
+        requireWritable$(mask$, object$)
         return action$(object$)
     })
     const create$ = (group$: boolean) => run$(group$ ? "Create group" : "Create", async () => {
@@ -241,30 +244,38 @@ function persistentObjectCommands$<DataPath$ extends md_dynamic_view>(
         }
         item$.on_create_object$?.(draft$)
         if (item$.form$.lifetime_signal_$.aborted) return
-        requireWritable$(TypeCapability.create)
+        requireWritable$(TypeCapability.create, undefined, false)
         void openPersistentObjectForm$(item$, mainTable$, draft$)
     })
     const add$ = command$("Create", create$(false), "Insert")
     add$.picture$ = sys_ui_picture.adjust_value$({icon$: addIcon})
-    const viewOnly$ = readOnly$ || !typeAllows$(item$.form$, {type$: mainTable$.code$, mask$: TypeCapability.edit})
+    const show$ = capabilitiesFor$(item$.form$)?.showUnavailable$(mainTable$.code$)
+    const viewOnly$ = readOnly$ || !allowsAction$(item$.form$, {type$: mainTable$.code$, mask$: TypeCapability.edit,
+        refs$: isRef$(ref$) ? [ref$.ref_guid_$] : undefined})
     const edit$ = command$(viewOnly$ ? "View" : "Edit", () => item$.open_current_row_$(), "F2")
-    edit$.picture$ = sys_ui_picture.adjust_value$({icon$: editIcon})
+    edit$.picture$ = sys_ui_picture.adjust_value$({icon$: viewOnly$ ? viewIcon : editIcon})
     edit$.current_row_use$ = ui_enum_current_row_use.use$
     const commands$: Record<string, sys_ui_form_command> = {}
     const isDocument$ = mainTable$.prototype instanceof md_document
     const plan$ = mainTable$.prototype instanceof md_characteristic_type_plan
-    if (!readOnly$ && item$.change_row_set$ !== false) {
+    if ((!readOnly$ || show$) && item$.change_row_set$ !== false) {
         commands$[isDocument$ ? keyNames$.add_document$ : plan$ ? keyNames$.add_characteristic_definition$ : keyNames$.add_catalog$] = add$
         if (createGroupSupported$(mainTable$)) commands$.create_group$ = command$("Create group", create$(true), "Ctrl+F9")
     }
     if (!isRef$(ref$)) return commands$
+    if (show$ && viewOnly$) {
+        const denied$ = command$("Edit", undefined)
+        denied$.picture$ = sys_ui_picture.adjust_value$({icon$: editIcon})
+        denied$.current_row_use$ = ui_enum_current_row_use.use$
+        commands$[isDocument$ ? keyNames$.edit_document$ : plan$ ? keyNames$.edit_characteristic_definition$ : keyNames$.edit_catalog$] = denied$
+    }
     commands$[viewOnly$ ? keyNames$.view_object$ : isDocument$ ? keyNames$.edit_document$ : plan$ ? keyNames$.edit_characteristic_definition$ : keyNames$.edit_catalog$] = edit$
-    if (readOnly$) return commands$
+    if (readOnly$ && !show$) return commands$
     if (item$.change_row_set$ !== false) {
         commands$.copy_object$ = command$("Copy", withRow$("Copy", TypeCapability.create, async object$ => {
             const draft$ = await copyPersistentDraft$(object$)
             if (!current$()) return
-            requireWritable$(TypeCapability.create)
+            requireWritable$(TypeCapability.create, object$)
             void openPersistentObjectForm$(item$, mainTable$, draft$)
         }), "F9", true)
         if (mainTable$.fields_$.is_deleted$ instanceof attr_standard) {
@@ -293,6 +304,7 @@ function persistentObjectCommands$<DataPath$ extends md_dynamic_view>(
     const posting$ = postingField$(mainTable$)
     if (posting$) {
         const post$ = (value$: boolean) => withRow$(value$ ? "Post" : "Cancel posting", value$ ? TypeCapability.post : TypeCapability.unpost, async object$ => {
+            if (value$) requireFilledForPosting$(object$)
             changeObjectStatus$(object$, value$ ? "post" : "unpost")
             return manager$().run_long_operation_$(() => object$.write_$())
         })
@@ -461,17 +473,27 @@ export function dynamicViewAutomaticCommands$<DataPath$ extends md_dynamic_view>
         }, undefined, true)
         commands$.find_references$.current_row_use$ = ui_enum_current_row_use.use$
     }
-    const permitted$ = (values$: Record<string,sys_ui_form_command>) => permittedCommands$(item$.form$,values$,mainTable$.code$)
+    const selected$ = (row$ ?? item$.current_data$ as unknown as dynamic_view_stub_row | undefined)?.ref$
+    const permitted$ = (values$: Record<string,sys_ui_form_command>) => permittedCommands$(item$.form$,values$,mainTable$.code$,
+        undefined, TypeCapability.edit, false, isRef$(selected$) ? selected$.ref_guid_$ : undefined, item$.object_forms_read_only_$)
     if (mainTable$ === md_independent_info_register || mainTable$.prototype instanceof md_independent_info_register) {
         if (item$.branch_tree_$) return {refresh$}
         const {add$, edit$, delete$: deleteCommand$} = independentRegisterCommands$(item$, mainTable$ as typeof md_independent_info_register, row$ ? item$.selection_key_$(row$) : undefined)
-        if (!item$.object_forms_read_only_$ && item$.change_row_set$ !== false) {
+        if ((!item$.object_forms_read_only_$ || capabilitiesFor$(item$.form$)?.showUnavailable$(mainTable$.code$)) && item$.change_row_set$ !== false) {
             commands$.add_register_record$ = add$
             if (deleteCommand$) commands$.delete_register_record$ = deleteCommand$
         }
         if (edit$) {
             const viewOnly$ = item$.object_forms_read_only_$ || !typeAllows$(item$.form$, {type$: mainTable$.code$, mask$: TypeCapability.edit})
-            if (viewOnly$) edit$.title$ = "View"
+            if (viewOnly$) {
+                if (capabilitiesFor$(item$.form$)?.showUnavailable$(mainTable$.code$)) {
+                    commands$.edit_register_record$ = standardObjectCommand$("Edit", undefined)
+                    commands$.edit_register_record$.picture$ = edit$.picture$
+                    commands$.edit_register_record$.current_row_use$ = ui_enum_current_row_use.use$
+                }
+                edit$.title$ = "View"
+                edit$.picture$ = sys_ui_picture.adjust_value$({icon$: viewIcon})
+            }
             commands$[viewOnly$ ? keyNames$.view_object$ : keyNames$.edit_register_record$] = edit$
         }
         return permitted$({...commands$, refresh$})
@@ -890,7 +912,7 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
             !this.object_forms_read_only_$ &&
             [...(this.change_row_set$ !== false ? [TypeCapability.delete, ...(type$.fields_$.is_deleted$ instanceof attr_standard ? [TypeCapability.mark] : [])] : []),
                 ...(postingField$(type$) ? [TypeCapability.post, TypeCapability.unpost] : [])]
-                .some(mask$ => typeAllows$(this.form$, {type$: type$.code$, mask$}))) return true
+                .some(mask$ => typeAllows$(this.form$, {type$: type$.code$, mask$}) || capabilitiesFor$(this.form$)?.showUnavailable$(type$.code$))) return true
         return this.automatic_object_commands$ !== false && formCommands$(this.form$).some(command$ => (!command$.modifies_data$ || !this.object_forms_read_only_$) && commandCategory$(command$) === sys_command_group_category.form_command_bar$ &&
             commandMode$(command$) === sys_command_parameter_usage_mode.multi_row$ &&
             command$.visible_for$?.(formCommandContext$(this.form$)) !== false && typeAllows$(this.form$, commandRequirement$(command$)) && commandTypes$(command$).some(parameter$ => metadataIs$(type$, parameter$)))

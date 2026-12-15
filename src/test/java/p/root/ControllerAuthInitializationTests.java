@@ -175,6 +175,53 @@ class ControllerAuthInitializationTests {
         verifyNoInteractions(controller.pgRuntime, controller.pgDba);
     }
 
+    @Test void stalePublicBrowserCookieIsClearedWhenInitFallsBackToVisitor() {
+        var point = point(Enums.RequestMode.www);
+        var controller = controller(point, Map.of("ok", 1, "email", "<undefined>",
+                "real_user_ref", "00000000-0000-0000-0001-000000000001"));
+        when(controller.browserSessions.cookieHash(any(), eq(point), eq(true), anyString())).thenReturn("stale-cookie-hash");
+        var response = new MockHttpServletResponse();
+        var output = (Map<?, ?>) controller.applicationInit(point, true, true, Map.of(), secureRequest(), response);
+        assertEquals(1, output.get("ok"));
+        verify(controller.browserSessions).clearCookie(response, point, true, "https://qa-www.fixture.example.test");
+    }
+
+    @Test void staleCookieClearingSkipsMissingCookieRealSessionEmbeddedAndRefusals() {
+        var visitorRef = "00000000-0000-0000-0001-000000000001";
+        var realRef = "00000000-0000-0000-0000-000000000001";
+        // Missing cookie on www.
+        var publicPoint = point(Enums.RequestMode.www);
+        var noCookie = controller(publicPoint, Map.of("ok", 1, "real_user_ref", visitorRef));
+        noCookie.applicationInit(publicPoint, true, true, Map.of(), secureRequest(), new MockHttpServletResponse());
+        verify(noCookie.browserSessions, never()).clearCookie(any(), any(), anyBoolean(), anyString());
+
+        // Real session (even when substituting <undefined>) keeps its cookie.
+        var realSession = controller(publicPoint, Map.of("ok", 1, "email", "<undefined>", "real_user_ref", realRef));
+        when(realSession.browserSessions.cookieHash(any(), eq(publicPoint), eq(true), anyString())).thenReturn("valid-cookie-hash");
+        realSession.applicationInit(publicPoint, true, true, Map.of(), secureRequest(), new MockHttpServletResponse());
+        verify(realSession.browserSessions, never()).clearCookie(any(), any(), anyBoolean(), anyString());
+
+        // Embedded session header never clears the ordinary browser cookie.
+        var embedded = controller(publicPoint, Map.of("ok", 1, "real_user_ref", visitorRef));
+        when(embedded.browserSessions.cookieHash(any(), eq(publicPoint), eq(true), anyString())).thenReturn("stale-embedded-hash");
+        var embeddedRequest = secureRequest(); embeddedRequest.addHeader("X-R1-Session-Kind", "embedded");
+        embedded.applicationInit(publicPoint, true, true, Map.of(), embeddedRequest, new MockHttpServletResponse());
+        verify(embedded.browserSessions, never()).clearCookie(any(), any(), anyBoolean(), anyString());
+
+        // Refusal never clears the cookie.
+        var refused = controller(publicPoint, Map.of("ok", 0, "real_user_ref", visitorRef));
+        when(refused.browserSessions.cookieHash(any(), eq(publicPoint), eq(true), anyString())).thenReturn("stale-cookie-hash");
+        refused.applicationInit(publicPoint, true, true, Map.of(), secureRequest(), new MockHttpServletResponse());
+        verify(refused.browserSessions, never()).clearCookie(any(), any(), anyBoolean(), anyString());
+
+        // Non-www entry never uses the public-visitor fallback cookie clear.
+        var corpPoint = point(Enums.RequestMode.corp);
+        var corp = controller(corpPoint, Map.of("ok", 1, "real_user_ref", visitorRef));
+        when(corp.browserSessions.cookieHash(any(), eq(corpPoint), eq(true), anyString())).thenReturn("stale-cookie-hash");
+        corp.applicationInit(corpPoint, true, true, Map.of(), secureRequest(), new MockHttpServletResponse());
+        verify(corp.browserSessions, never()).clearCookie(any(), any(), anyBoolean(), anyString());
+    }
+
     @Test void dbaByUserCannotExchangeBootstrap() {
         var point = point(Enums.RequestMode.dba); var controller = controller(point, Map.of("ok", 1));
         var request = new MockHttpServletRequest(); request.setParameter("by_user", "1@localhost");

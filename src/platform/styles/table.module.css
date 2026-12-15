@@ -239,12 +239,20 @@
 }
 
 .tableColumnSortHint {
-  opacity: 0;
+  opacity: var(--sort-hint-opacity, 0);
 }
 
-.tableColumnSortButton:hover .tableColumnSortHint,
-.tableColumnSortButton:focus-visible .tableColumnSortHint {
-  opacity: .45;
+th:hover > .tableColumnPart > .tableColumnSortButton,
+.tableColumnPart:hover > .tableColumnSortButton,
+.tableColumnSortButton:focus-visible {
+  --sort-hint-opacity: 1;
+  background: var(--v-button-hover-bg);
+  color: var(--v-button-default-border);
+  border-radius: 3px;
+}
+
+.tableColumnSortButton:hover {
+  box-shadow: inset 0 0 0 1px currentColor;
 }
 
 .tableColumnSortButton:focus-visible {

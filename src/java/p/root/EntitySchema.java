@@ -34,9 +34,13 @@ public final class EntitySchema {
                 + (defaultPort ? "" : ":" + port);
     }
 
+    static int maxLocalNumber() {
+        return 99;
+    }
+
     public int localNumber() {
-        if (localNumber < 1 || localNumber > 9) {
-            throw new IllegalStateException("Schema local_number must be in 1..9: " + id);
+        if (localNumber < 1 || localNumber > maxLocalNumber()) {
+            throw new IllegalStateException("Schema local_number must be in 1.." + maxLocalNumber() + ": " + id);
         }
         return localNumber;
     }

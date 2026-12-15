@@ -266,15 +266,19 @@ $$
 DECLARE
     user_ref a_auth_user_uuid;
 BEGIN
-    IF ctx.request_mode = 'www' AND coalesce(in_cookie_hash, '') = '' THEN
-        -- Visitor requests use ordinary configuration admission and RLS without a session.
-        call a_check_browser_user(ctx, result,
-            '00000000-0000-0000-0001-000000000001'::a_auth_user_uuid, out_ctx);
-        RETURN;
+    IF coalesce(in_cookie_hash, '') <> '' THEN
+        user_ref := a_browser_session_user(in_cookie_hash, in_entry_point_id, in_browser_origin,
+            in_site_id, ctx.request_mode::text);
     END IF;
-    user_ref := a_browser_session_user(in_cookie_hash, in_entry_point_id, in_browser_origin,
-        in_site_id, ctx.request_mode::text);
     IF user_ref IS NULL THEN
+        IF ctx.request_mode = 'www' THEN
+            -- Public www requests with no valid session cookie run as visitor (<undefined>)
+            -- through ordinary configuration admission and RLS without a session.
+            call a_check_browser_user(ctx, result,
+                '00000000-0000-0000-0001-000000000001'::a_auth_user_uuid, out_ctx);
+            out_ctx.session_id := NULL;
+            RETURN;
+        END IF;
         call a_log_error(result.msg, result.failed,
             CASE WHEN NOT a_configuration_is_published() THEN
                 'DBA1 must initialize the system with Save to PG before other users can sign in.'

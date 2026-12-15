@@ -19,14 +19,14 @@ type LayoutItem$ = {
     auto_max_width$?: boolean | null, auto_max_height$?: boolean | null, max_width$?: number, max_height$?: number,
     height_control_variant$?: heightMode, font$?: {size$?: number, scale$?: number},
     child_items_width$?: childWidth,
-    behavior$?: behavior, collapsed$?: boolean,
+    behavior$?: behavior, collapsed$?: boolean | null,
     group$?: grouping, pages_mode$?: sys_ui_pages_mode, multi_line$?: boolean | null, height_in_table_rows$?: number,
     horizontal_align$?: horizontal, horizontal_align_in_group$?: horizontal,
     vertical_align$?: vertical, vertical_align_in_group$?: vertical,
     child_items_horizontal_align$?: horizontal, child_items_vertical_align$?: vertical,
     horizontal_spacing$?: number | spacing, vertical_spacing$?: number | spacing,
     child_items_title_location$?: titleLocation, through_align$?: ui_enum_through_align,
-    items_and_titles_align$?: boolean | null | titlesAlign, united$?: boolean,
+    items_and_titles_align$?: boolean | null | titlesAlign, united$?: boolean | null,
     readonly form$?: unknown, bound_path_$?(key$: string): readonly string[] | undefined,
     attributes$?: {data_path$?: {value_type$?: Md_root} | null},
 }
@@ -154,6 +154,7 @@ export function itemTextAlign$(item$: LayoutItem$): CSSProperties["textAlign"] {
     return alignment$ === "flex-start" ? "left" : alignment$ === "flex-end" ? "right" : alignment$
 }
 function gap$(value$: number | spacing | undefined, scale$?: number) {
+    if (value$ === undefined || value$ === spacing.auto$ || value$ === spacing.empty_value_$) value$ = spacing.half$
     if (value$ === spacing.none$) return 0
     const units$ = value$ === spacing.half$ ? 5 : value$ === spacing.single$ ? 10 :
         value$ === spacing.one_and_half$ ? 15 : value$ === spacing.double$ ? 20 : undefined

@@ -7,7 +7,7 @@ import {createRequire} from 'node:module';
 import {userInfo} from 'node:os';
 import path from 'node:path';
 import {parseArgs} from 'node:util';
-import {allocateAuxiliaryPort, assertOptionalMcpSupport, assignedOffsets, registryPlatform, assertAvailable, freePort, inspectArchive, inspectExistingProject, inspectExistingSecrets, inspectLocalEntry, physicalPath, portBase, prepareExistingProject, readJson, scaffold, writeJson} from '../lib/project.mjs';
+import {allocateAuxiliaryPort, assertOptionalMcpSupport, assignedOffsets, configurationPackages, registryPlatform, assertAvailable, freePort, inspectArchive, inspectExistingProject, inspectExistingSecrets, inspectLocalEntry, physicalPath, portBase, prepareExistingProject, publishSchema, readJson, scaffold, writeJson} from '../lib/project.mjs';
 import {chooseArtifact} from '../lib/install-versions.mjs';
 import {questions} from '../lib/questions.mjs';
 import {detectedBin, resolveTool, selectedBin} from '../lib/tools.mjs';
@@ -100,8 +100,9 @@ async function newProject(ui, root, archive, options) {
             throw new Error('Use a unique lowercase identifier of 1–63 letters, digits and underscores, starting with a letter.');
         return value;
     }});
-    const withDemo = options['with-demo'] || (!options['no-demo'] && await ui.confirm('the TypeSer demo (demo_typeser)'));
+    const withDemo = options['with-demo'] || (!options['no-demo'] && !options.with && await ui.confirm('the TypeSer demo (demo_typeser)'));
     const plan = {format: 1, name, schema, withDemo, base: await portBase(root, withDemo)};
+    if (options.with) plan.configurationPackages = options.with;
     const hostMode = value => {
         if (!['binary', 'source'].includes(value)) throw new Error('Choose binary or source for the Java host.');
         return value;
@@ -116,7 +117,7 @@ async function newProject(ui, root, archive, options) {
     const reservedPorts = new Set(assignedOffsets(withDemo).map(offset => plan.base + offset));
     const {password, adminPassword} = await askDatabaseAccess(ui, plan, {reservedPorts, defaultNewPort: plan.base + 40});
     ui.close();
-    scaffold(root, archive, plan, password);
+    await scaffold(root, archive, plan, password);
     return adminPassword;
 }
 
@@ -198,13 +199,14 @@ async function finishSetup(root, setupPassword, onStep) {
         ? plan.schemas
         : (plan.withDemo ? [plan.schema, 'demo_typeser'] : [plan.schema]);
     const cli = path.join(root, 'node_modules/typeser/bin/typeser.mjs');
-    const publicationArgs = schema => [cli, 'save-to-pg', 'dev', schema, ...(plan.attached ? ['--first-publication-only'] : [])];
+    const publicationFlags = schema => plan.attached || (plan.configurationPackages && schema !== plan.schema)
+        ? ['--first-publication-only'] : [];
     const shouldPublish = plan.mode === 'new' || plan.provisionId;
-    if (plan.attached && shouldPublish) {
+    if ((plan.attached || plan.configurationPackages) && shouldPublish) {
         onStep?.('validating first Save to PG');
         for (const schema of schemas) {
             try {
-                execFileSync(process.execPath, [...publicationArgs(schema), '--dry-run'],
+                execFileSync(process.execPath, [cli, 'save-to-pg', 'dev', schema, ...publicationFlags(schema), '--dry-run'],
                     {cwd: root, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe']});
             } catch (error) {
                 throw new Error('Cannot prepare a source-preserving first Save to PG for ' + schema +
@@ -262,9 +264,7 @@ async function finishSetup(root, setupPassword, onStep) {
             for (const schema of schemas) {
                 if ((host.pgBySchema ? host.pgBySchema[schema] : host.pg) > 0) continue;
                 onStep?.('running first Save to PG for ' + schema);
-                const output = execFileSync(process.execPath, publicationArgs(schema),
-                    {cwd: root, encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'inherit']});
-                const outcome = JSON.parse(output);
+                const outcome = await publishSchema(root, cli, schema, publicationFlags(schema));
                 if (outcome.publication_outcome !== 'committed') throw new Error('First Save to PG returned ' + outcome.publication_outcome);
                 const synced = outcome.synchronized_dynamic_views > 0
                     ? ' (synchronized ' + outcome.synchronized_dynamic_views + ' Dynamic View form source(s))'
@@ -290,6 +290,7 @@ async function main() {
         platform: {type: 'string'},
         'platform-version': {type: 'string'},
         'java-host': {type: 'string'},
+        with: {type: 'string', multiple: true},
         'with-demo': {type: 'boolean'},
         'no-demo': {type: 'boolean'},
         'with-qr': {type: 'boolean'},
@@ -297,7 +298,8 @@ async function main() {
     }});
     if (values.help) {
         console.log(
-            'npm create typeser [directory] -- [--platform <local-typeser.tgz> | --platform-version <version>] [--java-host binary|source] [--with-demo | --no-demo] [--with-qr] [--with-mcp]\n' +
+            'npm create typeser [directory] -- [--platform <local-typeser.tgz> | --platform-version <version>] [--java-host binary|source] [--with-demo | --no-demo] [--with=<package> ...] [--with-qr] [--with-mcp]\n' +
+            '  Repeat --with=@scope/name@latest to install configuration packages. Add --with-demo for Warehouse too.\n' +
             'npm create typeser [directory] -- --setup\n' +
             '  Configure a cloned TypeSer application (default: current directory). An existing .local directory skips setup with exit code 0.\n' +
             '  Setup preserves project files. npm install may create or update package-lock.json.\n' +
@@ -305,12 +307,13 @@ async function main() {
         );
         return;
     }
-    const scaffoldFlags = ['platform', 'platform-version', 'java-host', 'with-demo', 'no-demo', 'with-qr', 'with-mcp'].filter(flag => values[flag]);
+    const scaffoldFlags = ['platform', 'platform-version', 'java-host', 'with', 'with-demo', 'no-demo', 'with-qr', 'with-mcp'].filter(flag => values[flag]);
     if (values.setup && scaffoldFlags.length) {
         throw new Error('Cannot combine --setup with project creation flags (' + scaffoldFlags.map(flag => '--' + flag).join(', ') + '). The application package.json and typeser-apps.json define those settings.');
     }
     if ((values['with-demo'] && values['no-demo']) || (values.platform && values['platform-version'])) throw new Error('Choose one source and one demo option.');
     if (positionals.length > 1) throw new Error('Expected one application directory. Use --help for the command.');
+    if (values.with) values.with = configurationPackages(values.with);
     const setupMode = Boolean(values.setup);
     let ui;
     let root, setupPassword, attachedPlan;
@@ -344,6 +347,10 @@ async function main() {
             const state = path.join(root, '.local/create-typeser.json');
             if (existsSync(state)) {
                 const plan = readJson(physicalPath(state));
+                if (values.with && (JSON.stringify(values.with) !== JSON.stringify(plan.configurationPackages) ||
+                    (values['with-demo'] && !plan.withDemo) || (values['no-demo'] && plan.withDemo))) {
+                    throw new Error('--with selects configurations for a new project. Manage dependencies and typeser-apps.json yourself in an existing project.');
+                }
                 if (plan.attached) {
                     if (plan.ready) {
                         console.log('\nApplication ready at ' + root + '\nOpen a terminal there and run npm run dev.');

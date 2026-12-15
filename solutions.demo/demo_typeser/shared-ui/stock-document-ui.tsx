@@ -1,10 +1,11 @@
 import {useEffect, useState} from "react";
+import type {sys_ui_f_field} from "typeser/ui-items";
 import type {Ref} from "typeser/ref";
 import {isEmptyRef$, sameRef$} from "typeser/ref";
 import {errorMessage$} from "typeser/utils";
 import {lineAmountCents$} from "./commerce-format";
 import {callCustomTrigger$} from "src/platform/runtime/custom-trigger-runtime";
-import type {demo_doc_valuation_input, demo_doc_valuation_result, demo_sku, demo_warehouse, trigger} from "../md";
+import type {demo_doc_valuation_input, demo_doc_valuation_line, demo_doc_valuation_result, demo_sku, demo_warehouse, trigger} from "../md";
 
 export type SkuLoader$ = (ref$: Ref<demo_sku>) => Promise<demo_sku | undefined>
 
@@ -143,6 +144,31 @@ export async function showWarehouseSeriesPrefix$(
 }
 
 /** Only show posted movements while the open object still matches that version. */
+export function showLineValuation$(
+    column$: Pick<sys_ui_f_field, "visible$" | "custom_table_cell$" | "footer_text$">,
+    lines$: Iterable<object>,
+    result$: demo_doc_valuation_result | undefined,
+    formatLine$: (line$: demo_doc_valuation_line) => string,
+    formatTotal$: (result$: demo_doc_valuation_result) => string,
+) {
+    const text$ = new Map<object, string>()
+    let matched$ = false
+    if (result$?.visible$) {
+        const rows$ = [...lines$]
+        for (const line$ of result$.lines$) {
+            const row$ = rows$[line$.line_no$ - 1]
+            if (!row$) continue
+            matched$ = true
+            const label$ = formatLine$(line$)
+            if (label$) text$.set(row$, label$)
+        }
+    }
+    const footer$ = matched$ && result$ ? formatTotal$(result$) : ""
+    column$.custom_table_cell$ = (use$, row$) => text$.get(use$(row$)[0]) ?? ""
+    column$.footer_text$ = footer$
+    column$.visible$ = text$.size > 0 || !!footer$
+}
+
 export function watchValuation$(
     form$: Parameters<typeof fetchDocumentValuation$>[0] & {
         readonly version$: number

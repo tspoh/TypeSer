@@ -67,6 +67,8 @@ jobs:
           docker buildx imagetools inspect "$(docker compose config --images)"
           docker compose publish --yes "$HUB/demo:$VERSION"
           test "$(docker compose -f "oci://$HUB/demo:$VERSION" config --images)" = "$(docker compose config --images)"
+          TYPESER_DEMO_PACKAGE='@example/orders@latest' docker compose -f "oci://$HUB/demo:$VERSION" config --format json |
+            node -e "const dev = JSON.parse(require('node:fs').readFileSync(0, 'utf8')).services.dev; require('node:assert/strict').equal(dev.environment.TYPESER_DEMO_PACKAGE, '@example/orders@latest')"
           docker tag "$HUB/typeser:$VERSION" "$HUB/typeser:latest"
           docker push "$HUB/typeser:latest"
           docker compose publish --yes "$HUB/demo:latest"

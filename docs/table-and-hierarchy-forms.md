@@ -57,12 +57,25 @@ When **Add row**, **Edit row** or **Copy** (`F9`) opens a modal row form, the ta
 
 ### Validating local table cells from the parent form
 
-Parent-form fill checking (`form$.check_filling_$()` and standard **Save** / **Accept**) natively validates local editable tables bound to `RuntimeAttrTree` (excluding `read_only$` tables and `md_dynamic_view`):
+Use [Required on the field type](reactive-forms.md#required-fields-and-code-editing) to require a row in a collection or a value in each row across forms. An empty optional table passes even if its row type has required fields. A required table with one empty row passes the row-count test and can still fail its column checks.
+
+For additional form checks, `form$.check_filling_$()` and automatic form checking validate local editable tables bound to `RuntimeAttrTree`. The form-specific checks exclude `read_only$` tables and `md_dynamic_view`.
 
 - **Automatic required-cell checks:** Set `auto_mark_incomplete$` on the table or on individual columns. After finishing any active inline cell edit, fill check scans **every** row in the collection — including offscreen virtualized rows — using `choiceValueIsFilled$` and `fieldAppliesToObject$`.
 - **Custom cell and cross-row errors:** Inside `on_fill_check_processing$`, call `event$.report_table_error_$(tableItem$, row$, fieldTarget$, message$)` (or `event$.report_error_$({table$: tableItem$, row$, field$: fieldTarget$}, message$)`) to attach an error to a specific `(table, Row<R>, field)` cell, where `fieldTarget$` is a typed column item (`Label$`), a metadata field descriptor (`RowType.fields_$.label$`), or a typed row path proxy (`tableItem$.rowPath_$.label$`). Plain string property names are rejected so minification remains safe. Because addressing anchors to the `Row<R>` object rather than a visual index, messages survive sorting and reordering, display live row numbers in the **Messages** pane, and prune automatically if the row is deleted.
 - **Navigation and visual marks:** Visible invalid cells receive `data-invalid-cell="1"`, and offscreen cells pick up their invalid mark when scrolled into view. Clicking a message in the **Messages** pane reveals any enclosing inactive `sys_ui_f_group_page` tab, scrolls the table to `row$`, activates the row and focuses the cell; editing that cell clears its invalid mark.
 - **Hidden columns:** Columns with programmatic `visible$ = false` are never force-unhidden when a user clicks a validation message — the table activates `row$` and keeps the message with row and column context in **Messages**.
+
+A dependent table can report a row under a parent that is currently unselected. Supply the ordered parent chain and a complete column path.
+
+```tsx
+event$.report_error_$({
+    parents$: [{table$: Orders$, row$: order$}],
+    table$: Lines$, row$: line$, field$: Lines$.rowPath_$.product$.code$,
+}, "Choose a product code")
+```
+
+Each child binding must follow its parent's `current_data$`. A column item or a unique descriptor also works. Use the column item or full typed path if the leaf appears more than once. The form checks membership at each level. Message navigation selects the parents in order and rechecks the bound row before focusing it. Changing the selection cancels pending focus. Removing any referenced row invalidates the address.
 
 ## Hierarchical catalogs and characteristic plans
 

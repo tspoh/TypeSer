@@ -16,7 +16,7 @@ import {Icon} from "@iconify/react/offline";
 import {type CSSProperties, type Dispatch, type FocusEvent, type KeyboardEvent, type SetStateAction, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from "react";
 import {createPortal, flushSync} from "react-dom";
 import {editWarning$, sys_ui_f_field_input} from "src/platform/ui/model/ui-items";
-import {Ref, isRef$} from "src/platform/runtime/impl-ref";
+import {Ref, isEmptyRef$, isRef$, sameRef$} from "src/platform/runtime/impl-ref";
 import {Tree} from "src/platform/metadata/impl-tree";
 import {RuntimeItem} from "src/platform/ui/form/runtime-form";
 import styles from "src/platform/styles/ui-impl.module.css";
@@ -59,6 +59,9 @@ import {
     md_memory_object,
     md_number,
     md_object,
+    attr_standard,
+    md_catalog,
+    sys_codes_series,
     md_persistent,
     type Md_root,
     md_root,
@@ -91,6 +94,16 @@ export type FieldCellHost$ = {
 
 export function fieldCanClearValue$(union$: boolean, value$: unknown, filled$: boolean, boolean$: boolean) {
     return (union$ && value$ != null) || (boolean$ ? value$ === true : filled$)
+}
+
+export function clearCodeOnOwnerChange$(attribute$: unknown, occurrence$: unknown, before$: unknown, after$: unknown) {
+    if (!(attribute$ instanceof attr_standard) || !(attribute$.name$ in {owner$: 1}) || !(occurrence$ instanceof md_catalog)) return
+    const catalog$ = occurrence$.metadata_$ as typeof md_catalog
+    if (!catalog$.clear_code_on_owner_change$ || catalog$.codes_series$ !== sys_codes_series.within_owner$) return
+    if (before$ != null && !isRef$(before$) || after$ != null && !isRef$(after$)) return
+    if (sameRef$(before$, after$) || isEmptyRef$(before$) && isEmptyRef$(after$)) return
+    const record$ = occurrence$ as md_catalog & {code$: string | number}
+    record$.code$ = typeof record$.code$ === "number" ? 0 : ""
 }
 
 export function FieldInputJSX(
@@ -261,7 +274,8 @@ export function FieldInputJSX(
     const fillCheckMessages$ = runtimeItem$.form$.fill_check_messages_for_item_$(runtimeItem$)
     const selectedFillCheckMessage$ = runtimeItem$.form$.selected_fill_check_message_for_item_$(runtimeItem$)
     const preliminaryIncomplete$ = editText$ === undefined && (item$.mark_incomplete$ === true ||
-        item$.auto_mark_incomplete$ === true && typeof dataPathValue$ !== "boolean" && !choiceValueIsFilled$(dataPathValue$, choiceType$))
+        (dataPathAttribute$?.required$ === true || item$.auto_mark_incomplete$ === true) &&
+        typeof dataPathValue$ !== "boolean" && !choiceValueIsFilled$(dataPathValue$, choiceType$))
     const invalid$ = fillCheckMessages$.length > 0 || !!runtimeProps$.state_validation_error$
     const fillCheckMessageId$ = selectedFillCheckMessage$
         ? `form-${runtimeItem$.form$.open_id_$}-fill-check-${runtimeItem$.form$.fill_check_state_$.selected_index$}`
@@ -276,7 +290,10 @@ export function FieldInputJSX(
     const choiceSnapshotCurrent$ = () => runtimeItem$.form$.choice_binding_$(runtimeItem$)?.local$ === choiceOccurrence$ &&
         JSON.stringify([runtimeItem$.form$.choice_parameters_$(runtimeItem$).wire$, hierarchyChoiceWire$(folderScope$())]) === choiceSignature$
     function notifyChange$(changed$: boolean, committed$ = changed$) {
-        if (changed$) runtimeItem$.form$.clear_fill_check_messages_for_item_$(runtimeItem$)
+        if (changed$) {
+            runtimeItem$.form$.clear_fill_check_messages_for_item_$(runtimeItem$)
+            clearCodeOnOwnerChange$(dataPathAttribute$, choiceOccurrence$, committedValue$, item$.data_path$)
+        }
         if (!committed$) return
         if (cell$) { cell$.changed_$(changed$); return }
         runtimeItem$.form$.notify_interactive_change_$(runtimeItem$, changed$)

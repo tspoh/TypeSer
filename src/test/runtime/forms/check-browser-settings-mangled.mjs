@@ -8,7 +8,7 @@ async function main$() {
         .replace(/^import[^\n]*\n/gm, "").replace(/export /g, "");
     const checks$ = readFileSync("src/test/runtime/browser-settings-checks.ts", "utf8")
         .replace(/^import \{[\s\S]*?\} from [^\n]*\n/, "").replace(/export /g, "");
-    const source$ = stripTypeScriptTypes(`${runtime$}\n${checks$}\ncheckBrowserSettings$();`, {mode: "transform"});
+    const source$ = stripTypeScriptTypes(`${runtime$}\n${checks$}\ncheckBrowserSettings$();`);
     const plain$ = runInNewContext(source$, {DOMException});
     const built$ = await minify(source$, {mangle: {properties: {regex: /\$$/}}});
     const mangled$ = runInNewContext(built$.code, {DOMException});

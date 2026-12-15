@@ -36,7 +36,8 @@ async function check$() {
     const drainHost$ = {exports: {}, console}
     execute$(`class View$ {${members$(viewFile$, "sys_ui_f_dynamic_view", ["drain_window_$"])}} exports.View$ = View$`, drainHost$)
     const drain$ = new drainHost$.exports.View$(), reads$ = [], drainFailure$ = new Error("continued read failed")
-    Object.assign(drain$, {window_pending_$: {kind$: "refresh"}, search_load_revision_$: 0, acquisition_visible_$: () => true,
+    Object.assign(drain$, {form$: {lifetime_signal_$: new AbortController().signal},
+        window_pending_$: {kind$: "refresh"}, search_load_revision_$: 0, acquisition_visible_$: () => true,
         cancel_window_timer_$: () => {}, update_search_additions_$: () => {},
         request_window_$: () => {const read$ = deferred$(); reads$.push(read$); return read$.promise$},
         update_$: () => {
@@ -217,6 +218,7 @@ async function check$() {
         owner$.main_field_$ = secondary$ ? {} : item$
         let parameters$
         const viewHost$ = {exports: {}, md_persistent: Persistent$, md_catalog: class Catalog$ extends Persistent$ {}, isRef$: host$.isRef$,
+            md_document: class Document$ extends Persistent$ {},
             ui_enum_update_on_data_change: {dont_update$: "manual"}, ui_enum_form_window_open_lock_mode: {lock_owner$: 1}, ui_enum_form_view_mode: {floating$: 1},
             persistentObjectForm$: () => ({form$: {open_$: value$ => {parameters$ = value$; return close$.promise$}},
                 manager$: {run_long_operation_$: operation$ => operation$()}})}

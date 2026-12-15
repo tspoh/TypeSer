@@ -1,15 +1,15 @@
 import {md_form, sys_include_in_interface} from "typeser";
 import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "typeser/types";
 import type {FForm, Sys_ui_event} from "typeser/ui";
-import {app_site, demo_attachment, demo_attachment_owner, demo_doc_valuation_input, demo_doc_valuation_result, demo_stock_transfer, demo_stock_transfer_line, trigger} from "../md";
+import {app_site, demo_attachment, demo_attachment_owner, demo_doc_valuation_input, demo_stock_transfer, demo_stock_transfer_line, trigger} from "../md";
 import type {Sys_ui_form_parameters} from "src/platform/ui/model/ui-forms";
-import {sys_ui_f_field_input, sys_ui_f_field_label, sys_ui_f_group_command_bar, sys_ui_f_group_page, sys_ui_f_group_pages, sys_ui_f_group_usual, sys_ui_f_table_view} from "typeser/ui-items";
+import {sys_ui_f_field, sys_ui_f_field_input, sys_ui_f_field_label, sys_ui_f_group_command_bar, sys_ui_f_group_page, sys_ui_f_group_pages, sys_ui_f_group_usual, sys_ui_f_table_view} from "typeser/ui-items";
 import {Decoration} from "typeser/ui/decoration";
 import {ui_enum_column_edit_mode} from "typeser/ui-enums";
 
 import {attachmentFilesTab$} from "../shared-ui/attachments";
 import {formatUsd$, isReadOnlySession$} from "../shared-ui/commerce-format";
-import {createSkuLoader$, watchValuation$, lineCountCaption$, SkuDetail} from "../shared-ui/stock-document-ui";
+import {createSkuLoader$, watchValuation$, showLineValuation$, lineCountCaption$, SkuDetail} from "../shared-ui/stock-document-ui";
 import styles from "../shared-ui/work-features.module.css";
 
 // auto code here:
@@ -35,47 +35,30 @@ function FormJSX(form$: FForm<Form>) {
     const {Form$, path_$, use$, createMaterializedItems_$} = form$
     const {Commands$, LineCommands$} = createMaterializedItems_$(sys_ui_f_group_command_bar)
     const {Number$, Date$, Warehouse$, Destination$, Comment$, Sku$, Quantity$, Unit$, Code$} = createMaterializedItems_$(sys_ui_f_field_input)
+    const {Valuation$} = createMaterializedItems_$(sys_ui_f_field)
     const {Lines$} = createMaterializedItems_$(sys_ui_f_table_view<typeof form$.lines$>)
     const {Pages$} = createMaterializedItems_$(sys_ui_f_group_pages)
     const {Items$} = createMaterializedItems_$(sys_ui_f_group_page)
     const {Header$} = createMaterializedItems_$(sys_ui_f_group_usual)
-    const {Prefix$, Summary$, ValuationLines$} = createMaterializedItems_$(Decoration)
+    const {Prefix$} = createMaterializedItems_$(Decoration)
     const {LineGuide$} = createMaterializedItems_$(sys_ui_f_field_label)
 
     const readOnly$ = isReadOnlySession$(form$, demo_stock_transfer)
-    let valuation$: demo_doc_valuation_result | undefined
 
     const syncPrefix$ = () => {
         Prefix$.title$ = form$.code$ ? "" : "Number series: TBW"
         Prefix$.visible$ = !form$.code$
     }
     syncPrefix$()
-    ValuationLines$.visible$ = false
 
     const updateSummary$ = () => {
-        const countText$ = lineCountCaption$([...form$.lines$].length)
-        Sku$.footer_text$ = countText$
-        const parts$: string[] = [countText$]
-        if (valuation$?.visible$ && form$.posted$) {
-            parts$.push("Transferred cost " + formatUsd$(valuation$.total_cost$))
-        }
-        Summary$.title$ = parts$.join(" · ")
-        if (valuation$?.visible$ && form$.posted$ && valuation$.lines$.firstRow) {
-            const breakdown$: string[] = []
-            for (const v$ of valuation$.lines$) {
-                if (v$.cost$ > 0) breakdown$.push(`Line ${v$.line_no$}: ${formatUsd$(v$.cost$)}`)
-            }
-            ValuationLines$.title$ = breakdown$.join("  |  ")
-            ValuationLines$.visible$ = breakdown$.length > 0
-        } else {
-            ValuationLines$.title$ = ""
-            ValuationLines$.visible$ = false
-        }
+        Sku$.footer_text$ = lineCountCaption$([...form$.lines$].length)
     }
 
     const loadValuation$ = watchValuation$(form$, trigger.demo_stock_document_valuation$, demo_doc_valuation_input, result$ => {
-        valuation$ = result$
-        updateSummary$()
+        showLineValuation$(Valuation$, form$.lines$, result$,
+            v$ => v$.cost$ > 0 ? formatUsd$(v$.cost$) : "",
+            totals$ => formatUsd$(totals$.total_cost$))
     })
 
     updateSummary$()
@@ -96,8 +79,6 @@ function FormJSX(form$: FForm<Form>) {
             <Destination$ title$="To warehouse" data_path$={path_$.destination$} auto_mark_incomplete$/>
         </Header$>
         <Prefix$ visible$={Prefix$.visible$}/>
-        <Summary$/>
-        <ValuationLines$ visible$={ValuationLines$.visible$}/>
         <Pages$ class_name$={styles.documentLines} vertical_stretch$ horizontal_stretch$><Items$ title$="Lines" vertical_stretch$ horizontal_stretch$>
             <LineCommands$ command_source$={Lines$}/>
             <Lines$ use_alternation_row_color$ data_path$={path_$.lines$} vertical_stretch$ horizontal_stretch$ footer$>
@@ -105,6 +86,8 @@ function FormJSX(form$: FForm<Form>) {
                 <Quantity$ title$="Quantity" data_path$={Lines$.rowPath_$.quantity$} width$={11} edit_mode$={ui_enum_column_edit_mode.directly$}/>
                 <Unit$ title$="Unit" data_path$={Lines$.rowPath_$.sku$.uom$} width$={10} read_only$ custom_table_cell$={(use$, row$: demo_stock_transfer_line) => <SkuDetail refValue={use$(row$.sku$)[0]} load={loadSku$} code={false}/>}/>
                 <Code$ title$="SKU code" data_path$={Lines$.rowPath_$.sku$.code$} width$={9} read_only$ custom_table_cell$={(use$, row$: demo_stock_transfer_line) => <SkuDetail refValue={use$(row$.sku$)[0]} load={loadSku$} code/>}/>
+                <Valuation$ title$="Transferred cost" width$={18} read_only$ visible$={Valuation$.visible$}
+                    custom_table_cell$={Valuation$.custom_table_cell$} footer_text$={Valuation$.footer_text$}/>
             </Lines$>
             {!readOnly$ && <LineGuide$ markdown$ title$="**Stock transfer.** Select source and destination warehouses and enter quantities. Posting transfers both stock quantity and moving-average cost between warehouses."/>}
         </Items$>{attachmentFilesTab$(form$, demo_attachment, demo_attachment_owner)}</Pages$>

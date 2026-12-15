@@ -4,6 +4,68 @@ import {fileURLToPath} from "node:url"
 
 export async function checkTableFillCheckBrowser({send, url, evaluate, key, frames, until, viewport, errors}) {
     await viewport(1280, 820)
+    for (const exact of [false, true]) {
+        await send("Page.navigate", {url: url + "/?grid=path" + (exact ? "&exact" : "")})
+        await until(() => evaluate("!!window.pathForm?.items$.Text$?.elementRef$.current"))
+        assert.equal(await evaluate(`(() => {
+            window.originalControl = pathForm.items$.Text$
+            const input = originalControl.elementRef$.current
+            input.focus()
+            input.select()
+            return input.value
+        })()`), "before")
+        await send("Input.insertText", {text: "draft"})
+        await key("Tab", 9)
+        assert.deepEqual(await evaluate(`(() => {
+            const fields = pathForm.parameters$.main$.items$
+            return [fields.Text$, fields.label$, pathForm.items$.Text$ === originalControl,
+                pathForm.item_stored_data_$(originalControl), pathForm.modified$]
+        })()`), [exact ? "draft" : "before", exact ? "before" : "draft", true, true, true])
+        assert.deepEqual(errors, [])
+    }
+    console.log("PASS nested items$ edits preserve the registered control even with an identical field name")
+    for (const variant of ["", "&same", "&same&title", "&current", "&same&current"]) {
+        await send("Page.navigate", {url: url + "/?grid=note" + variant})
+        const same = variant.includes("same")
+        const control = same ? "Text$" : "NoteInput$"
+        const owner = variant.includes("current") ? "items$.Text$.current_data$" : "items$.Text$"
+        const field = variant.includes("title") ? "title$" : "nested_note$"
+        await until(() => evaluate(`!!window.pathForm?.items$.${control}?.elementRef$.current`))
+        assert.deepEqual(await evaluate(`(() => {
+            window.originalControl = pathForm.items$.${control}
+            window.noteFields = pathForm.parameters$.main$.${owner}
+            window.values = []
+            window.titles = []
+            pathForm.use$(pathForm.path_$.${owner}.${field})(v => values.push(v))
+            pathForm.use$(originalControl.path$.title$)(v => titles.push(v))
+            const input = originalControl.elementRef$.current
+            input.focus()
+            input.select()
+            return [!!pathForm.items$.Text$, input.value,
+                originalControl.attributes$.data_path$ === noteFields.metadata_$.fields_$.${field}]
+        })()`), [same, "before", true])
+        await send("Input.insertText", {text: "draft"})
+        await key("Tab", 9)
+        assert.deepEqual(await evaluate(`[noteFields.${field}, originalControl.elementRef$.current.value,
+            originalControl.title$, Object.hasOwn(originalControl, "nested_note$"),
+            pathForm.item_stored_data_$(originalControl), pathForm.modified$]`), ["draft", "draft", "Control", false, true, true])
+        await evaluate(`noteFields.${field} = "external"; pathForm.doRender_$()`)
+        await until(() => evaluate('originalControl.elementRef$.current.value === "external"'))
+        await evaluate('originalControl.title$ = "Changed"; pathForm.doRender_$()')
+        assert.deepEqual(await evaluate(`[noteFields.${field}, pathForm.items$.${control} === originalControl, values, titles]`),
+            ["external", true, ["draft", "external"], ["Changed"]])
+        assert.deepEqual(errors, [])
+    }
+    console.log("PASS nested model fields, including current_data$, update independently of matching controls and titles")
+    await send("Page.navigate", {url: url + "/?grid=owner"})
+    await until(() => evaluate("!!window.requiredForm?.items$.Property_owner$?.elementRef$?.current"))
+    assert.equal(await evaluate("requiredForm.parameters$.main$.code$"), "99")
+    await evaluate("requiredForm.items$.Property_owner$.elementRef$.current.focus()")
+    await until(() => evaluate(`!!document.querySelector('button[title="Clear"]:enabled')`))
+    await evaluate(`document.querySelector('button[title="Clear"]:enabled').click()`)
+    await frames()
+    assert.deepEqual(await evaluate("[requiredForm.parameters$.main$.owner$ === null, requiredForm.parameters$.main$.code$, requiredForm.modified$]"), [true, "", true])
+    assert.deepEqual(errors, [])
     await send("Page.navigate", {url: url + "/?grid=fill-check"})
     const grid = "gridForm.items$.Grid$"
     const table = grid + ".elementRef$.current"
@@ -207,6 +269,223 @@ export async function checkTableFillCheckBrowser({send, url, evaluate, key, fram
     assert.equal(await evaluate("gridForm.accept_$()"), true, "Fixing all invalid table cells must allow accept_$() to succeed")
     assert.equal(await evaluate("window.fillCheckAcceptedCount"), 1)
     assert.deepEqual(errors, [])
+    await send("Page.navigate", {url: url + "/?grid=dependent"})
+    await until(async () => {
+        if (errors.length) throw Error(errors.join("\n"))
+        const state = await evaluate("window.gridForm?.parameters$?.actionScenario === 'dependent' && [!!gridForm.items$.Parents$?.elementRef$.current,document.body.innerText.slice(0,500),String(gridForm.lifetime_$.error$)]")
+        if (state && !state[0] && (state[2] !== "undefined" || state[1].includes("Error"))) throw Error(JSON.stringify(state))
+        return state && state[0]
+    })
+    assert.equal(await evaluate(`(async () => {
+        const f = gridForm, {Parents$} = f.items$
+        const [first, second] = f.nested_rows$
+        Parents$.current_row$ = first
+        first.pairs$.addLast({left$: {label$: "A"}, right$: {label$: "B"}})
+        for (const parent of [...f.nested_rows$].slice(2)) parent.pairs$.addLast({left$: {label$: "A"}, right$: {label$: "B"}})
+        for (let i=0; i<55; i++) second.pairs$.addLast({left$: {label$: "L"+i}, right$: {label$: "R"+i}})
+        second.pairs$.addLast({})
+        return f.check_filling_$()
+    })()`), false)
+    const focusedColumn = column => `(() => {
+        const {Parents$, Details$, HiddenTab$} = gridForm.items$
+        const cell = gridForm.fill_check_state_$.messages$[0]?.table_cell_$
+        return !!cell && HiddenTab$.active$ && Parents$.current_data$ === cell.parents$[0].row$ &&
+            Details$.current_data$ === cell.row$ && Details$.current_item$ === gridForm.items$[${JSON.stringify(column)}] &&
+            Details$.elementRef$.current?.contains(document.activeElement)
+    })()`
+    const focused = focusedColumn("Right$")
+    await until(() => evaluate(focused))
+    assert.equal(await evaluate(`(() => {
+        const f = gridForm, {Parents$, MainTab$, Details$, Left$, Right$} = f.items$
+        const cell = f.fill_check_state_$.messages$[0].table_cell_$
+        cell.row$.move(-4)
+        f.clear_fill_check_messages_for_table_cell_$(Details$, cell.row$, Left$)
+        MainTab$.active$ = true
+        Parents$.current_row$ = f.nested_rows$.firstRow
+        return f.has_active_table_cell_error_$(Details$, cell.row$, Left$) === false &&
+            f.fill_check_state_$.messages$.filter(m=>m.mark_active$).length === 1 && cell.column$ === Right$
+    })()`), true)
+    await frames()
+    // Switch back before the dependent view mounts. A stale focus request must stop here.
+    assert.equal(await evaluate(`(() => {
+        const f = gridForm, selected = f.select_fill_check_message_$(0)
+        f.items$.Parents$.current_row$ = f.nested_rows$.firstRow
+        return selected
+    })()`), true)
+    await until(() => evaluate("!gridForm.fill_check_state_$.pending_table_focus_$"))
+    await frames()
+    assert.equal(await evaluate("gridForm.items$.Parents$.current_data$ === gridForm.nested_rows$.firstRow && !gridForm.items$.Details$.editing_$()"), true)
+    assert.equal(await evaluate("gridForm.select_fill_check_message_$(0)"), true)
+    await until(() => evaluate(focused))
+    await evaluate("gridForm.items$.Parents$.current_data$.delete(); gridForm.items$.Parents$.update_$(); gridForm.doRender_$()")
+    await until(() => evaluate("gridForm.fill_check_state_$.messages$.length === 0"))
+    assert.deepEqual(errors, [])
+    await send("Page.navigate", {url: url + "/?grid=dependent&required"})
+    await until(() => evaluate("window.gridForm?.parameters$?.fillCheck && !!gridForm.items$.Parents$?.elementRef$.current"))
+    assert.deepEqual(await evaluate(`(async () => {
+        const f = gridForm, {Parents$} = f.items$, [first, second] = f.nested_rows$
+        Parents$.current_row$ = first
+        first.pairs$.addLast({left$: {label$: "A"}, right$: {label$: "B"}})
+        for (const parent of [...f.nested_rows$].slice(2)) parent.pairs$.addLast({left$: {label$: "A"}, right$: {label$: "B"}})
+        const row = second.pairs$.addLast({})
+        const result = []
+        for (const auto of [undefined, true]) {
+            f.Form$.auto_fill_check$ = auto
+            result.push(await f.accept_$(), f.fill_check_state_$.messages$.map(({table_cell_$: c}) =>
+                [c?.field_name$, c?.column$?.name$, c?.row$ === row, c?.parents$?.[0].row$ === second]))
+            Parents$.current_row$ = second
+        }
+        return result
+    })()`), [false, [["left$.label$", "Left$", true, true], ["right$.label$", "Right$", true, true]],
+        false, [["left$.label$", "Left$", true, true], ["right$.label$", "Right$", true, true]]])
+    assert.deepEqual(errors, [])
+    await until(() => evaluate(focusedColumn("Left$")))
+    assert.equal(await evaluate(`(async () => {
+        const f = gridForm, {Details$, Left$} = f.items$
+        const row = Details$.current_data$
+        Left$.visible$ = false
+        f.Form$.auto_fill_check$ = undefined
+        if (await f.accept_$()) return false
+        const cell = f.fill_check_state_$.messages$[0]?.table_cell_$
+        return cell?.row$ === row && cell.field_name$ === "left$.label$" && !cell.column$
+    })()`), true, "A hidden field retains its row and full path without targeting a hidden column")
+    assert.deepEqual(errors, [])
+    const focusedTable = parent => `(() => {
+        const {Parents$, Details$, HiddenTab$} = gridForm.items$
+        return HiddenTab$.active$ && Parents$.current_data$ === window.errorParents[${parent}] &&
+            !Details$.current_data$ && Details$.elementRef$.current?.contains(document.activeElement)
+    })()`
+    const collectionMessages = () => evaluate(`[...document.querySelectorAll('section[aria-label="Messages"] button[data-addressed]')].map(b => b.textContent.trim())`)
+    const pairsMessage = row => `Batches, row ${row}: Table "Pairs" must contain at least one row.`
+    const openEmptyPairs = async () => {
+        await send("Page.navigate", {url: url + "/?grid=dependent&required"})
+        await until(() => evaluate("window.gridForm?.parameters$?.fillCheck && !!gridForm.items$.Parents$?.elementRef$.current"))
+        assert.deepEqual(await evaluate(`(async () => {
+            const f = gridForm, [first, second, third] = f.nested_rows$
+            window.errorParents = [second, third]
+            f.items$.Parents$.current_row$ = first
+            for (const p of f.nested_rows$) if (p !== second && p !== third)
+                p.pairs$.addLast({left$: {label$: "A"}, right$: {label$: "B"}})
+            if (await f.accept_$()) return []
+            return f.fill_check_state_$.messages$.map(m => [m.table_item_$ === f.items$.Details$,
+                m.table_collection_$?.tree$ === second.pairs$, m.table_collection_$?.tree$ === third.pairs$])
+        })()`), [[true,true,false],[true,false,true]])
+        await until(() => evaluate(focusedTable(0)))
+        await frames()
+        assert.deepEqual(await collectionMessages(), [pairsMessage(2), pairsMessage(3)])
+    }
+    const checkParentMounted = async () => {
+        await frames()
+        assert.deepEqual(errors, [])
+        assert.equal(await evaluate("!!gridForm.items$.Parents$.elementRef$.current?.isConnected"), true)
+    }
+    await openEmptyPairs()
+    await evaluate("gridForm.items$.Parents$.current_data$.delete()")
+    await checkParentMounted()
+    assert.deepEqual(await collectionMessages(), [pairsMessage(2)])
+    assert.equal(await evaluate("gridForm.fill_check_state_$.messages$.length"), 1)
+    await evaluate(`document.querySelector('section[aria-label="Messages"] button[data-addressed]').click()`)
+    await until(() => evaluate(focusedTable(1)))
+    assert.deepEqual(errors, [])
+
+    await openEmptyPairs()
+    await evaluate("gridForm.nested_rows$.clear()")
+    await checkParentMounted()
+    assert.deepEqual(await collectionMessages(), [])
+    assert.equal(await evaluate("gridForm.fill_check_state_$.messages$.length"), 0)
+    // The layout fixture normally cancels the standard row editor. Accept a populated batch here.
+    await evaluate(`(() => {
+        const editor = gridForm.layout_states_$.manager$.form_class_$.standard_forms_$.sys_ui_memory_object_properties
+        editor.open_$ = async ({main$, before_accept$}) => {
+            main$.label$ = "New batch"
+            main$.pairs$.addLast({left$: {label$: "A"}, right$: {label$: "B"}})
+            if (before_accept$(main$, {modified$: true})) return main$
+        }
+        ;[...document.querySelectorAll("button")].find(b => b.textContent.trim() === "Add row").click()
+    })()`)
+    await checkParentMounted()
+    assert.equal(await evaluate("gridForm.nested_rows$.firstRow?.label$"), "New batch")
+    assert.equal(await evaluate("gridForm.items$.Parents$.current_data$ === gridForm.nested_rows$.firstRow"), true)
+    await until(() => evaluate("!!gridForm.items$.Details$.elementRef$.current?.isConnected && gridForm.items$.Details$.current_data$?.left$.label$ === 'A'"))
+    console.log("PASS programmatic parent deletion and clear preserve the form, remaining navigation and row insertion")
+
+    await openEmptyPairs()
+    const parentCommand = async title => {
+        await evaluate("gridForm.items$.Actions$.interaction_$.get_all_actions_$().element$.click()")
+        await frames()
+        const command = `[...document.querySelectorAll('[role=menuitem]')].find(m => m.offsetWidth && m.textContent.trim() === ${JSON.stringify(title)})`
+        assert.ok(await evaluate(`!!(${command})`), title)
+        await evaluate(`(${command}).click()`)
+        await frames()
+    }
+    const checkPositions = async (message = pairsMessage) => {
+        const positions = await evaluate("window.errorParents.map(p => [...gridForm.nested_rows$].indexOf(p) + 1)")
+        assert.deepEqual(await collectionMessages(), positions.map(message))
+        return positions
+    }
+    await parentCommand("Sort ascending")
+    assert.deepEqual(await checkPositions(), [12, 23])
+    await parentCommand("Sort descending")
+    assert.deepEqual(await checkPositions(), [49, 38])
+    await parentCommand("Sort ascending")
+    assert.deepEqual(await checkPositions(), [12, 23])
+    await evaluate("gridForm.items$.Parents$.current_row$ = gridForm.nested_rows$.firstRow; true")
+    await frames()
+    const deleteParent = async () => {
+        await evaluate("gridForm.items$.Parents$.elementRef$.current.focus()")
+        await key("Delete", 46)
+    }
+    await deleteParent()
+    assert.deepEqual(await checkPositions(), [11, 22])
+    await evaluate("window.errorParents[1].move(-11)")
+    await frames()
+    assert.deepEqual(await checkPositions(), [12, 11])
+    for (const index of [0, 1]) {
+        await evaluate(`document.querySelectorAll('section[aria-label="Messages"] button[data-addressed]')[${index}].click()`)
+        await until(() => evaluate(focusedTable(index)))
+    }
+    await deleteParent()
+    await until(() => evaluate("gridForm.fill_check_state_$.messages$.length === 1"))
+    assert.deepEqual(await collectionMessages(), [pairsMessage(11)])
+    await evaluate("gridForm.items$.Parents$.current_row$ = window.errorParents[0]; true")
+    await frames()
+    assert.equal(await evaluate("gridForm.accept_$()"), false)
+    await evaluate("gridForm.items$.MainTab$.active$ = true; gridForm.items$.Parents$.current_row$ = gridForm.nested_rows$.firstRow")
+    await frames()
+    assert.equal(await evaluate("gridForm.select_fill_check_message_$(0)"), true)
+    await until(() => evaluate(focusedTable(0)))
+    assert.deepEqual(errors, [])
+    await openEmptyPairs()
+    const cellMessage = row => `Batches, row ${row} / Pairs, row 1, Right: Field "Right" is not filled.`
+    assert.equal(await evaluate(`(async () => {
+        window.errorRows = window.errorParents.map(p => p.pairs$.addLast({left$: {label$: "A"}}))
+        return gridForm.accept_$()
+    })()`), false)
+    await until(() => evaluate(focusedColumn("Right$")))
+    assert.deepEqual(await checkPositions(cellMessage), [2, 3])
+    await parentCommand("Sort ascending")
+    assert.deepEqual(await checkPositions(cellMessage), [12, 23])
+    await evaluate("window.errorParents[1].move(-11)")
+    await frames()
+    assert.deepEqual(await checkPositions(cellMessage), [13, 12])
+    for (const index of [1, 0]) {
+        await evaluate(`document.querySelectorAll('section[aria-label="Messages"] button[data-addressed]')[${index}].click()`)
+        await until(() => evaluate(`(() => {
+            const {Parents$, Details$, Right$} = gridForm.items$
+            return Parents$.current_data$ === window.errorParents[${index}] &&
+                Details$.current_data$ === window.errorRows[${index}] && Details$.current_item$ === Right$ &&
+                Details$.elementRef$.current.contains(document.activeElement)
+        })()`))
+    }
+    await evaluate("window.errorParents[1].delete()")
+    await until(() => evaluate("gridForm.fill_check_state_$.messages$.length === 1"))
+    await frames()
+    assert.deepEqual(await collectionMessages(), [cellMessage(12)])
+    assert.equal(await evaluate("gridForm.fill_check_state_$.messages$[0].table_cell_$.row$ === window.errorRows[0]"), true)
+    assert.deepEqual(errors, [])
+    console.log("PASS dependent cell labels, sorting, moving, focus and non-selected parent deletion")
+    console.log("PASS empty dependent collections track parent row numbers after menu sorting, Delete and move and restore parent, tab and table focus")
+    console.log("PASS dependent table, nested siblings, offscreen focus and parent removal in Chromium")
     console.log("PASS whole-table fill-check validation (existing/offscreen/hidden-col/hidden-tab/unmounted-prune/typed-field/raw-reject/duplicate/sort/delete/new/copy) in Chromium")
 }
 

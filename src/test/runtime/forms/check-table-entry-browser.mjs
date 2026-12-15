@@ -1,5 +1,42 @@
 import assert from "node:assert/strict"
 
+export async function checkRequiredBrowser({send, url, evaluate, frames, until, errors}) {
+    await send("Page.navigate", {url: url + "/?grid=required"})
+    await until(async () => {
+        if (errors.length) throw Error(String(errors))
+        return evaluate("!!window.requiredForm?.items$.Property_code$?.elementRef$.current")
+    })
+    const code = "requiredForm.items$.Property_code$.elementRef$.current"
+    const input = async () => {
+        await evaluate(code + ".focus()")
+        await frames()
+        await send("Input.insertText", {text: "b"})
+        await frames()
+    }
+    await input()
+    await until(() => evaluate("document.body.innerText.includes('Codes are assigned automatically.')"))
+    assert.equal(await evaluate("requiredForm.parameters$.main$.code$"), "", "Unconfirmed typing cannot dirty the code")
+    const reply = async answer => {
+        await evaluate(`Object.values(customRowForm.items$).find(b => b.name$.startsWith('QueryButton') && b.elementRef$.current?.textContent.trim() === '${answer}').elementRef$.current.click()`)
+        await until(() => evaluate("!document.body.innerText.includes('Codes are assigned automatically.')"))
+        await frames()
+    }
+    await reply("No")
+    assert.equal(await evaluate(code + ".value"), "", "Cancel preserves the empty code")
+    await input()
+    await until(() => evaluate("document.body.innerText.includes('Codes are assigned automatically.')"))
+    await reply("Yes")
+    assert.equal(await evaluate(code + ".value"), "b", "Confirmation resumes the attempted edit once")
+    assert.equal(await evaluate("requiredForm.save_$()"), false, "Required fields block Save even without form flags")
+    assert.deepEqual(await evaluate("requiredForm.fill_check_state_$.messages$.map(m=>m.item$?.name$ || m.table_item_$?.name$).sort()"),
+        ["Property_description$", "Property_vendor$", "Table_lines$"])
+    await evaluate("requiredForm.parameters$.main$.lines$.addLast({quantity$:0}).id")
+    assert.equal(await evaluate("requiredForm.check_filling_$()"), false)
+    assert.equal(await evaluate("requiredForm.fill_check_state_$.messages$.filter(m=>m.table_cell_$?.field_name$ === 'quantity$').length"), 1)
+    assert.deepEqual(errors, [])
+    console.log("PASS automatic catalog code warning, required inputs, reference, table and row in Chromium")
+}
+
 export async function checkTableEntryBrowser({send, url, evaluate, key, frames, until, viewport, errors}) {
     await send("Page.navigate", {url: url + "/?grid=1"})
     const grid = "gridForm.items$.Grid$"

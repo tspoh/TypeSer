@@ -193,7 +193,17 @@ function check() {
     for (const source of ['', '/absolute', 'C:/absolute', 'src\\file', 'src/../file', './src']) {
         rejects(value => value.schemas.fixture_a.sourcePath = source, /registry.schemas.fixture_a.sourcePath/);
     }
-    rejects(value => value.schemas.fixture_a.localNumber = 10, /registry.schemas.fixture_a.localNumber/);
+    for (const number of [9, 10, 99]) {
+        const copy = structuredClone(registry);
+        copy.schemas.fixture_a.localNumber = number;
+        const validated = validateRegistry(copy);
+        assert.equal(validated.schemas.fixture_a.localNumber, number);
+        assert.equal(resolveApplication(validated, 'dev', 'fixture_a.public').target.entryPointId, 5420);
+    }
+    for (const number of [0, 10.5, 100, '10']) {
+        rejects(value => value.schemas.fixture_a.localNumber = number, /registry.schemas.fixture_a.localNumber/);
+    }
+    rejects(value => value.schemas.fixture_a.localNumber = value.schemas.fixture_b.localNumber, /duplicate localNumber/);
     rejects(value => value.assets = [], /registry.assets/);
     rejects(value => value.applications['fixture_a.public'].name = '', /nonempty string/);
     rejects(value => value.applications['fixture_a.public'].siteId = 8, /siteId/);

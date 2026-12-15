@@ -291,6 +291,33 @@ class DeployedFileServingTests {
         }
     }
 
+    @Test void onlyAttributionParametersKeepTheLandingPage() throws Exception {
+        try (var f = new Fixture(directory, 100)) {
+            for (var mode : List.of(Enums.RequestMode.corp, Enums.RequestMode.www)) {
+                f.point.setRequestMode(mode);
+                for (var query : List.of("ref=devhunt", "utm_source=mail&utm_medium=email",
+                        "ref=a%26b&utm_campaign=launch&gclid=abc", "fbclid=x&msclkid=y")) {
+                    f.queryString = query;
+                    f.request("GET", "/", null, null, true);
+                    assertThat(f.candidatePath).as(query).isEqualTo("/landing.html");
+                    assertThat(f.allowSpaFallback).isTrue();
+                }
+            }
+            for (var query : List.of("ref=devhunt&token=1", "mode=md&utm_source=mail",
+                    "ref=x&by_user=a", "other=utm_source", "referrer=abc", "ref=x&custom")) {
+                f.queryString = query;
+                f.request("GET", "/", null, null, true);
+                assertThat(f.candidatePath).as(query).isEqualTo("/");
+            }
+            f.queryString = "ref=devhunt";
+            f.request("GET", "/home", null, null, true);
+            assertThat(f.candidatePath).isEqualTo("/home");
+            f.point.setRequestMode(Enums.RequestMode.dba);
+            f.request("GET", "/", null, null, true);
+            assertThat(f.candidatePath).isEqualTo("/");
+        }
+    }
+
     @Test void coldLargeFileUsesBoundedByteaChunks() throws Exception {
         try (var f = new Fixture(directory, 1_000_000)) {
             f.bytes = new byte[600_000];

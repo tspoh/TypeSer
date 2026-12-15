@@ -22,7 +22,7 @@ import {
     type md_object,
 } from "src/platform/metadata/metadata"
 import {listPresentation$, metadataPresentation$} from "src/platform/metadata/metadata-representations"
-import {includeInNavigation$, isEmptySubsystem$} from "src/platform/runtime/navigation-visibility"
+import {compareNavigationOrder$, includeInNavigation$, isEmptySubsystem$} from "src/platform/runtime/navigation-visibility"
 
 export type SiteNavigationPreviewNode$ = {
     readonly key$: string
@@ -186,7 +186,7 @@ export function buildSiteNavigationPreview$(configuration$: Md_root, site$: md_s
             sub_system$?: md_subsystem
         }
         return includeInNavigation$(navigationClass$)
-    })
+    }).sort(compareNavigationOrder$)
 
     const requiredSubsystems$ = new Set<md_subsystem>()
     for (const class$ of navigationClasses$) {

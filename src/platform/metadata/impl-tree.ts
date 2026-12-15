@@ -75,6 +75,7 @@ type RootNode<R extends object> = RowNode<R> & {
     maxId_$: number
     version_$: number
     versionRows_$: number
+    rowListeners_$?: Set<() => void>
     materializeRow_$?: RowMaterializer<R>
     rowFields_$?: () => readonly string[]
     rowPrototypes_$?: Map<object | null, object>
@@ -88,6 +89,7 @@ function assertRowsEditable$<R extends object>(root$: RootNode<R>): void {
 function markRowsChanged<R extends object>(root: RootNode<R>): void {
     root.version_$++
     root.versionRows_$++
+    root.rowListeners_$?.forEach(notify$ => notify$())
 }
 
 function unlinkNode<R extends object>(node: RowNode<R>): void {
@@ -688,6 +690,12 @@ export class Tree<R extends object> extends Rows<R> {
 
     get rVer(): number {
         return this.parentNode$.rootRow_$.versionRows_$
+    }
+
+    subscribeRows_$(notify$: () => void) {
+        const listeners$ = this.parentNode$.rootRow_$.rowListeners_$ ??= new Set()
+        listeners$.add(notify$)
+        return () => { listeners$.delete(notify$) }
     }
 
     get editable_$(): boolean {

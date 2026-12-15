@@ -864,9 +864,13 @@ function postgresTemporalPresentationFormat$(type$: typeof md_temporal, grouping
     const resolved$ = formatter$.resolvedOptions()
     const parts$: ({literal: string} | {component: string, style?: string, names?: readonly string[]})[] = []
     if (kind$ !== undefined && kind$ === kindValues$?.quarter$) parts$.push({literal: "Q"}, {component: "quarter"}, {literal: " "})
-    for (const part$ of formatter$.formatToParts(sample$)) {
+    const sampleParts$ = formatter$.formatToParts(sample$)
+    for (const [index$, part$] of sampleParts$.entries()) {
         if (part$.type === "literal") {
-            parts$.push({literal: part$.value})
+            // ICU versions disagree about the en-US separator before AM/PM.
+            // Preserve the published narrow no-break space across authoring hosts.
+            const beforePeriod$ = resolved$.locale === "en-US" && sampleParts$[index$ + 1]?.type === "dayPeriod"
+            parts$.push({literal: beforePeriod$ && part$.value === " " ? "\u202f" : part$.value})
             continue
         }
         if (part$.type === "month" && resolved$.month && ["short", "long", "narrow"].includes(resolved$.month)) {
@@ -2922,7 +2926,7 @@ export class ConfigurationSaveError$ extends Error {
 
 export async function saveConfigurationToPg(root$: Md_root, schema$: string, options$?:
     | {firstPublicationOnly$: boolean; firstStartRun$?: string; preserveSources$?: never}
-    | {firstPublicationOnly$: true; firstStartRun$?: never; preserveSources$: true}
+    | {firstPublicationOnly$: boolean; firstStartRun$?: never; preserveSources$: true}
 ): Promise<PostgresSaveResponse$> {
     if (!__IS_DEV__) throw new Error("Save to PostgreSQL is available only in development mode")
     const queryViewSources$: PostgresDynamicViewSource$[] = []
@@ -2940,7 +2944,7 @@ export async function saveConfigurationToPg(root$: Md_root, schema$: string, opt
     if (options$?.firstPublicationOnly$ && !["committed", "committed_snapshot_failed"].includes(response$.publication_outcome ?? "")) {
         throw new ConfigurationSaveError$("Publication outcome is unconfirmed. Do not repeat first publication automatically.", "commit_unknown")
     }
-    // Clone setup does not own the checked-out form sources. The normal save synchronizes them.
+    // Clone setup and installed configurations must leave their form sources untouched.
     if (options$?.preserveSources$) return response$
     let updates$: ReturnType<typeof dynamicViewSourceUpdates$>
     try {

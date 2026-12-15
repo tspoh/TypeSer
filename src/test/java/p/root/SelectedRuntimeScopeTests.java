@@ -151,7 +151,8 @@ public class SelectedRuntimeScopeTests {
         var identity=new SelectedRuntimeContext.DataIdentity(new ExistingDatabasePreflight.TargetIdentity("typeser_dev","data-oid","data-system"),"data-settings");
         assertThatThrownBy(()->new SelectedRuntimeContext.Observation(schemas,entries,Set.of("empty_template"),identity)).hasMessage("context_snapshot_schema_mismatch");
         assertThatThrownBy(()->new SelectedRuntimeContext.Observation(raw,Set.of("empty_template"),identity)).hasMessage("context_snapshot_schema_mismatch");
-        linked.setLocalNumber(10);assertThatThrownBy(()->scope.validateExisting(schemas,entries)).hasMessage("Schema local_number must be in 1..9: empty_template");
+        linked.setLocalNumber(10);assertThat(scope.validateExisting(schemas,entries).ready()).isTrue();
+        linked.setLocalNumber(100);assertThatThrownBy(()->scope.validateExisting(schemas,entries)).hasMessage("Schema local_number must be in 1..99: empty_template");
     }
     @Test void rawRequiredAndDuplicateChecksPrecedeDeletedSkip()throws Exception{
         fixture();var scope=read(request(List.of("empty_template"),List.of("start")));var raw=SelectedRuntimeScope.RegistrationSnapshot.copyOf(schemas(),entries());

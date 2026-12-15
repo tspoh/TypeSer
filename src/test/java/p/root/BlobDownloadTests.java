@@ -25,7 +25,7 @@ import static org.mockito.Mockito.*;
 class BlobDownloadTests {
     @TempDir Path directory;
 
-    @ParameterizedTest @ValueSource(strings = {"GET", "RANGE", "SUFFIX", "HEAD", "304", "416", "401", "403", "409", "404", "DISCONNECT"})
+    @ParameterizedTest @ValueSource(strings = {"GET", "RANGE", "SUFFIX", "HEAD", "304", "416", "401", "403", "409", "404", "DISCONNECT", "SIGNED_ALLOWED", "SIGNED_DENIED", "PUBLIC_BY_USER"})
     @SuppressWarnings({"rawtypes", "unchecked"})
     void p1ReadFinishesSnapshotBeforeHttpBodyAndReclaimsSpool(String scenario) throws Exception {
         var jdbc = mock(JdbcTemplate.class);
@@ -35,6 +35,8 @@ class BlobDownloadTests {
         var sessions = mock(BrowserSessionService.class);
         var entry = new EntityRootEntryPoint();
         entry.setId(5110); entry.setSiteId((byte) 1); entry.setRequestMode(Enums.RequestMode.dev);
+        boolean selected = scenario.startsWith("SIGNED_") || scenario.equals("PUBLIC_BY_USER");
+        if (selected) entry.setRequestMode(Enums.RequestMode.www);
         entry.setSchema(mock(EntitySchema.class));
         when(entry.getSchema().getId()).thenReturn("public");
         var auto = new AtomicBoolean(true);
@@ -43,8 +45,8 @@ class BlobDownloadTests {
         when(connection.getAutoCommit()).thenAnswer(call -> auto.get());
         doAnswer(call -> { auto.set(call.getArgument(0)); return null; }).when(connection).setAutoCommit(anyBoolean());
         when(connection.prepareCall(anyString())).thenReturn(context);
-        when(context.getBoolean(5)).thenReturn(!scenario.equals("403"));
-        when(sessions.authenticate(any(), any(), any(), any())).thenReturn(scenario.equals("401") ? null : UUID.randomUUID());
+        when(context.getBoolean(5)).thenReturn(!scenario.equals("403") && !scenario.equals("SIGNED_DENIED"));
+        when(sessions.authenticate(any(), any(), any(), any())).thenReturn(scenario.equals("401") || scenario.equals("PUBLIC_BY_USER") ? null : UUID.randomUUID());
         when(connection.prepareStatement(anyString())).thenReturn(statement);
         var offset = new AtomicInteger(); var length = new AtomicInteger(); var reads = new AtomicInteger();
         doAnswer(call -> { if ((int) call.getArgument(0) == 5) offset.set(call.getArgument(1));
@@ -87,9 +89,20 @@ class BlobDownloadTests {
                     new ConfigurationVersion.State("1", "2", "1", UUID.randomUUID(), scenario.equals("409")));
             versions.when(() -> ConfigurationVersion.unlock(connection, "public")).thenAnswer(call -> { unlocked.set(true); return null; });
             var service = new CServicePgRuntime(jdbc, new ObjectMapper(), sessions, new BlobImageProcessor(), spool, org.mockito.Mockito.mock(p.root.EventJournal.class));
-            Runnable read = () -> service.readBlob(entry, "cookie", "http://localhost:5111", null, owner, 5, 1, request, response);
+            Runnable read = () -> service.readBlob(entry, "cookie", "http://localhost:5111",
+                    selected ? "reviewer@example.invalid" : null, owner, 5, 1, request, response);
             if (scenario.equals("DISCONNECT")) assertThrows(java.io.UncheckedIOException.class, read::run); else read.run();
-            if (scenario.equals("GET")) assertArrayEquals(source, bytes.toByteArray());
+            if (scenario.startsWith("SIGNED_")) {
+                verify(connection).prepareCall("CALL a_set_blob_user_context(?, ?, ?, ?, ?)");
+                verify(context).setObject(eq(3), any(UUID.class));
+                verify(context).setString(4, "reviewer@example.invalid");
+            }
+            if (scenario.equals("PUBLIC_BY_USER") || scenario.equals("SIGNED_DENIED")) {
+                assertEquals(scenario.equals("SIGNED_DENIED") ? 403 : 401, response.getStatus());
+                assertEquals("no-store", response.getHeader("Cache-Control"));
+                assertEquals(0, reads.get());
+            }
+            if (scenario.equals("GET") || scenario.equals("SIGNED_ALLOWED")) assertArrayEquals(source, bytes.toByteArray());
             if (scenario.equals("RANGE")) { assertEquals(206, response.getStatus()); assertArrayEquals(java.util.Arrays.copyOfRange(source, 10, 30), bytes.toByteArray()); }
             if (scenario.equals("SUFFIX")) assertArrayEquals(java.util.Arrays.copyOfRange(source, source.length - 20, source.length), bytes.toByteArray());
             if (scenario.matches("[0-9]+")) assertEquals(Integer.parseInt(scenario), response.getStatus());
@@ -98,6 +111,70 @@ class BlobDownloadTests {
             if (scenario.equals("401") || scenario.equals("403") || scenario.equals("409")) assertEquals(0, reads.get());
             try (var files = Files.newDirectoryStream(directory.resolve("spool"), "body-*.tmp")) { assertFalse(files.iterator().hasNext()); }
             try (var next = spool.tryAcquire()) { assertNotNull(next, "admission released after every response"); }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"www-stale-cookie", "www-no-cookie", "www-stale-cookie-unpublished", "www-stale-cookie-by-user", "corp-stale-cookie"})
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    void wwwBlobReadFallsBackToVisitorForInvalidCookieWhileProtectingByUserAndNonWww(String scenario) throws Exception {
+        var jdbc = mock(JdbcTemplate.class);
+        var connection = mock(Connection.class);
+        var statement = mock(PreparedStatement.class);
+        var visitorContext = mock(CallableStatement.class);
+        var sessions = mock(BrowserSessionService.class);
+        var entry = new EntityRootEntryPoint();
+        entry.setId(5320); entry.setSiteId((byte) 3);
+        entry.setRequestMode(scenario.startsWith("corp") ? Enums.RequestMode.corp : Enums.RequestMode.www);
+        entry.setSchema(mock(EntitySchema.class));
+        when(entry.getSchema().getId()).thenReturn("public");
+        var auto = new AtomicBoolean(true);
+        when(connection.getAutoCommit()).thenAnswer(call -> auto.get());
+        doAnswer(call -> { auto.set(call.getArgument(0)); return null; }).when(connection).setAutoCommit(anyBoolean());
+        when(connection.prepareCall("CALL a_set_blob_visitor_context(?, ?, ?)")).thenReturn(visitorContext);
+        when(visitorContext.getBoolean(3)).thenReturn(!scenario.equals("www-stale-cookie-unpublished"));
+        when(sessions.authenticate(any(), any(), any(), any())).thenReturn(null);
+        when(connection.prepareStatement(anyString())).thenReturn(statement);
+        byte[] source = "public-image".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        var reads = new AtomicInteger();
+        when(statement.executeQuery()).thenAnswer(call -> {
+            reads.incrementAndGet();
+            var rows = mock(ResultSet.class);
+            when(rows.next()).thenReturn(true);
+            when(rows.getInt("size")).thenReturn(source.length);
+            when(rows.getString("content_type")).thenReturn("image/png");
+            when(rows.getBytes("data")).thenReturn(source);
+            return rows;
+        });
+        doAnswer(call -> ((ConnectionCallback) call.getArgument(0)).doInConnection(connection))
+                .when(jdbc).execute(any(ConnectionCallback.class));
+
+        var request = new MockHttpServletRequest("GET", "/api/blob");
+        var response = new MockHttpServletResponse();
+        var owner = UUID.randomUUID().toString();
+        var cookieHash = scenario.equals("www-no-cookie") ? "" : "stale-cookie-hash";
+        var byUser = scenario.equals("www-stale-cookie-by-user") ? "1@localhost" : null;
+        try (var spool = new BlobDownloadSpool(directory.resolve("spool-" + scenario), 1, 2, 100_000);
+             var versions = mockStatic(ConfigurationVersion.class)) {
+            versions.when(() -> ConfigurationVersion.read(connection, 5320, false)).thenReturn(
+                    new ConfigurationVersion.State("1", "2", "1", UUID.randomUUID(), false));
+            var service = new CServicePgRuntime(jdbc, new ObjectMapper(), sessions, new BlobImageProcessor(), spool, mock(EventJournal.class));
+            service.readBlob(entry, cookieHash, "http://localhost:5321", byUser, owner, 5, 1, request, response);
+            if (scenario.equals("www-stale-cookie") || scenario.equals("www-no-cookie")) {
+                assertEquals(200, response.getStatus());
+                assertArrayEquals(source, response.getContentAsByteArray());
+                verify(visitorContext).execute();
+            } else if (scenario.equals("www-stale-cookie-unpublished")) {
+                assertEquals(403, response.getStatus());
+                assertEquals("no-store", response.getHeader("Cache-Control"));
+                assertEquals(0, reads.get());
+                verify(visitorContext).execute();
+            } else {
+                assertEquals(401, response.getStatus());
+                assertEquals("no-store", response.getHeader("Cache-Control"));
+                assertEquals(0, reads.get());
+                verifyNoInteractions(visitorContext);
+            }
         }
     }
 

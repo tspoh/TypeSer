@@ -82,6 +82,12 @@ A configuration can define `on_resolve_capabilities(ctx a_ctx, defaults jsonb)` 
 
 For an individual record, `on_resolve_object_capabilities(ctx a_ctx, type_name text, object_ref uuid)` can return SQL NULL or a value such as `jsonb_build_object('mask',3,'reason','A later inventory has closed this warehouse.')`. PostgreSQL calls this hook after an authorized read or save. An open editor intersects that mask with the type grant. It preserves unsaved fields when rechecking permissions and uses the public reason for disabled actions. RLS and the write and delete handlers authorize each actual operation. The Warehouse template shares its stock and period predicates between both paths.
 
+### Unavailable commands
+
+Set `app_manager.Launcher$({show_unavailable_commands$: true})` to keep standard commands visible when a user can read a type but cannot change it. Read-only editors show disabled Save and applicable posting actions. Read-only lists show disabled Create or Add even when empty. A row restriction can disable Edit and Copy while leaving View and creation available. Explicit command lists, selection dialogs and restrictions on changing the row set still apply. The default preserves the existing visibility rules.
+
+The option only affects presentation. Permission checks apply with either setting. For a small, fixed sample, `on_resolve_capabilities` can return `write_scopes`, which can map a type code to `{refs: [...], field: 15, values: [...]}`. Include only authorized writable references. Lists intersect this set with the current selection. The optional field is the numeric ID of a reference on the draft. Selecting a value outside the grant disables saving while leaving the field editable. The stored object's own capability mask still applies. Invalidate the capability epoch when assignments or the sample change. This projection is only for the interface. Database policies and handlers must check the old and new values.
+
 ## System menu
 
 The Warehouse demo enables the ERP menu with `app_manager.Launcher$({system_menu$: true})`. Each site chooses its own shell. The empty template and public integration site use the default launcher.

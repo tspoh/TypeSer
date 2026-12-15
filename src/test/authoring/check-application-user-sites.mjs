@@ -503,6 +503,8 @@ export async function run$() {
     `}
     ` : ''}
     ${alias ? "if (!Object.hasOwn(user$.fields_$, 'display_alias$')) throw new Error('Full user field was replaced by an identity stub');" : ''}
+    ${directory.endsWith('/fixture_beta') ? `if (user$.fields_$.description$.required$ !== true || request$.fields_$.description$.required$ !== false ||
+        request$.fields_$.requested_by$.required$ !== true) throw new Error('Required Auto, No and Yes must survive canonical reload and site generation');` : ''}
     const guid$ = '12345678-1234-4234-8234-123456780001';
     const prepared$ = prepareReferencePresentations$([{[standardAttributeIds.ref$]: guid$, [standardAttributeIds.version$]: 1, [standardAttributeIds.description$]: 'Fixture user'}], md$.configuration, 'site-fixture');
     applyPreparedReferencePresentations$(prepared$); const ref$ = prepared$.refs_by_guid$.get(guid$);
@@ -1770,12 +1772,18 @@ export async function run$(operation$) {
             {key:'renamed-empty',sourceConfiguration:'empty_template',configurationRoot:'blank_copy',schema:'fixture_init_alpha'},{key:'renamed-demo',sourceConfiguration:'demo_typeser',configurationRoot:'tasks',schema:'tasks'}]){
             const item=await initializerClone(definition),entry=await initializerEntry(item),relative=item.directory+'/triggers/initialize-on_configuration_saved.sql',file=await physical(item.root,relative),original=await fs.readFile(file,'utf8');
             const boundary=original.indexOf('--MD>>')+6,body=original.slice(boundary);assert.ok(boundary>6);
-            assert.equal((await initializerExecute(item,entry,'payload')).payload.schema_name,item.schema);
+            const supplied = (await initializerExecute(item,entry,'payload')).payload;
+            assert.equal(supplied.schema_name,item.schema);
             {const stale=original.replace('-- Trigger OnConfigurationSaved: initialize','-- Trigger OnConfigurationSaved: wrong_hook');assert.notEqual(stale,original);await fs.writeFile(file,stale);}
             const ownerRefusal=await initializerExecute(item,entry,'refusal');assert.match(ownerRefusal.error,/initialize-on_configuration_saved[.]sql has a stale generated header; Save to TypeScript first/);
             await initializerExecute(item,entry,'canonical');
             const generated=await fs.readFile(file,'utf8');assert.ok(generated.startsWith('--<<MD\n-- Trigger type: on_configuration_saved\n-- Trigger OnConfigurationSaved: initialize\n--MD>>'));assert.equal(generated.slice(generated.indexOf('--MD>>')+6),body);
             const first=await initializerExecute(item,entry,'sites'),canonical=await initializerHashes(item),projections=await initializerHashes(item,true);
+            if (item.sourceConfiguration === 'demo_typeser') {
+                // The stale-header exercise regenerates SQL headers with LF.
+                const publicationHash = payload => hash(JSON.stringify(payload).replaceAll('\\r\\n','\\n'));
+                assert.equal(publicationHash(first.payload), publicationHash(supplied), item.schema + ' first Save to TS preserves the ordered publication');
+            }
             const phases=[];
             for(const [phase,data]of [['first',first],['reload',await initializerExecute(item,entry,'payload')]]){await writeNew('initializer-'+item.key+'-'+phase+'-initializer-payload.json',JSON.stringify(data.payload,null,2)+'\n');phases.push({phase,data});}
             const refusals=[{kind:'owner',error:ownerRefusal.error}];
@@ -1832,6 +1840,9 @@ export async function run$(operation$) {
         await copyConfiguration('solutions.demo/demo_typeser');
         report.temporalModes = await checkTemporalRoundTrip();
         const beta = await createNeutral('fixture_beta'), absent = await createNeutral('fixture_absent', {user: false});
+        const betaFile = await physical(fixture, beta + '/md.tsx');
+        const optOut = changeFixtureSpec(await fs.readFile(betaFile, 'utf8'), 'request', 'instanceFields$', 'description$', {required$: 'false'});
+        await fs.writeFile(betaFile, changeFixtureSpec(optOut, 'request', 'instanceFields$', 'requested_by$', {required$: 'true'}));
         const hidden = await createNeutral('fixture_hidden', {hidden: true}), custom = await createNeutral('fixture_output', {custom: true});
         for (const directory of [beta, absent, hidden, custom]) await completion(directory);
         await goodCase('solutions.demo/demo_typeser', {sites: ['app', 'integration', 'warehouse'], request: 'demo_request'});

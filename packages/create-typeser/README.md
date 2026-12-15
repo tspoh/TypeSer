@@ -2,6 +2,22 @@
 
 The wizard installs the matching TypeSer version as a normal dependency. To create an application with the Warehouse demo from npm, run `npm create typeser my-app -- --with-demo`. `--platform-version` accepts an exact version or npm tag. Use `--platform` for a local archive.
 
+## Configuration packages
+
+Choose one or more trusted TypeSer configuration packages when creating a project. Replace the example names with published npm packages.
+
+~~~sh
+npm create typeser my-app -- --with-demo --with=@example/orders@latest --with=@example/shop@1.2.3
+cd my-app
+npm run dev
+~~~
+
+In Windows PowerShell use `npm.cmd create`. Repeat `--with=` once per package, using a scoped or unscoped name and an optional npm tag or exact version. The default tag is `latest`. When you pass any `--with=` options, the wizard includes Warehouse only if you also pass `--with-demo`. With no demo or package options, the wizard asks about Warehouse as usual.
+
+The wizard installs the selected packages with your application dependencies, records the resolved versions in `package-lock.json` and writes one project registry in `typeser-apps.json`. Each configuration gets its own schema and site addresses. The application in `solutions/` stays editable. Installed configurations are read-only in the Configurator. Package code and SQL run locally during setup, so review the publisher and version before installing.
+
+For an existing project, maintain the dependencies and registry yourself. `--setup` uses the existing project files and rejects creation options. Starting the dev server never adds packages to the registry. [Package format and manual registration](https://github.com/tspoh/TypeSer/blob/main/docs/source-authoring.md#configuration-packages)
+
 ## Try the unpublished packages
 
 Run `npm run pack:create` and `npm run pack:release` in the checkout. For binary mode also run `npm run pack:host`. Keep the matching `typeser-java-host-<version>.tgz` beside the local platform archive. Source mode only needs the initializer and platform archives.
@@ -33,8 +49,8 @@ When you select **install**, choose the download for each tool separately. **ver
 
 | Database mode | When to choose it | First Save to PG |
 | --- | --- | --- |
-| `new` | Let the project initialize and manage a cluster under `.local/pgdata/`. | Automatic for the application and the selected demo. |
-| `server` | Create a dedicated database on a running local PostgreSQL 18+ service. | Automatic for the application and the selected demo. |
+| `new` | Let the project initialize and manage a cluster under `.local/pgdata/`. | Automatic for the application and every selected configuration. |
+| `server` | Create a dedicated database on a running local PostgreSQL 18+ service. | Automatic for the application and every selected configuration. |
 | `existing` | Attach to a prepared TypeSer development database using its application login. | Run explicitly when needed. |
 
 On Windows, `new` starts `postgres.exe` directly as your desktop user during setup and `npm run dev`. Run both commands from a non-elevated terminal. The server and its workers share one console and write their output to `.local/postgres.log`. TypeSer waits for the project cluster on its configured port. If you already started the cluster, TypeSer reuses it and leaves it running when you exit.

@@ -39,7 +39,9 @@ async function check$() {
         assert.ok(base$)
     }
     context$.stopEvent$ = () => {}
-    vm.runInNewContext(stripTypeScriptTypes(`${helpers$}\n${renderer$.code}\n${view$}\nexports = {createTreeInteraction$, TreeTableState, TreeSearchRows$, sys_ui_f_dynamic_view}`, {mode: "transform"}), context$)
+    const interaction$ = transformSync("tree-interaction.ts", `${helpers$}\n${renderer$.code}\n${view$}\nexports = {createTreeInteraction$, TreeTableState, TreeSearchRows$, sys_ui_f_dynamic_view}`)
+    assert.deepEqual(interaction$.errors, [])
+    vm.runInNewContext(interaction$.code, context$)
     const {createTreeInteraction$, TreeTableState, TreeSearchRows$, sys_ui_f_dynamic_view} = context$.exports
     {
         const tree$ = new TreeTableState(), row$ = {}, grid$ = {}
@@ -141,6 +143,36 @@ async function check$() {
         renderAt$(600)
         renderAt$(0)
         console.log("PASS ordinary tree scroll extent across a partial last window, return to top and source shrink")
+
+        // A resize can change the space left for the body between render and layout.
+        // A stale atEnd$ toggles the pager, which itself takes 28 px from the next layout.
+        rows$.length = 1
+        tree$.propsUpdated$ = true
+        tree$.fixed_row_height$ = 29
+        tree$.tableRef$ = {current: {}}
+        const effects$ = [], published$ = []
+        const originalEffect$ = context$.useLayoutEffect
+        context$.useLayoutEffect = effect$ => effects$.push(effect$)
+        tree$.publishViewport$ = value$ => published$.push(value$.atEnd$)
+        function resize$(renderHeight$, layoutHeight$) {
+            tree$.bodyHeight$ = renderHeight$
+            tree$.Tbody$()
+            tree$.bodyHeight$ = layoutHeight$
+            for (const effect$ of effects$.splice(0)) effect$()
+        }
+        try {
+            resize$(53, 25)
+            assert.equal(tree$.viewport$.total$, 1)
+            assert.equal(tree$.viewport$.atEnd$, false, "The committed layout clips the 29 px row")
+            resize$(25, 25)
+            resize$(25, 53)
+            resize$(53, 53)
+            assert.deepEqual(published$, [false, true], "Publish each pager transition only once")
+            assert.equal(tree$.currentRow$, rows$[0])
+        } finally {
+            context$.useLayoutEffect = originalEffect$
+        }
+        console.log("PASS ordinary tree pager uses the committed height after resize")
     }
     let generation$ = 1, allowed$ = true, expanded$ = false, veto$ = false, clicks$ = 0, release$, acquisition$
     const row$ = {id: 1}, other$ = {id: 2}, retained$ = new Set([row$, other$]), state$ = new TreeTableState()

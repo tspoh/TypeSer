@@ -348,8 +348,7 @@ public class CServicePgRuntime {
                 connection.setAutoCommit(false);
                 var browserUser = browserSessions.authenticate(connection, entryPoint, browserCookieHash, browserOrigin);
                 if (browserUser == null) {
-                    if (entryPoint.getRequestMode() != Enums.RequestMode.www || (byUser != null && !byUser.isBlank()) ||
-                            (browserCookieHash != null && !browserCookieHash.isBlank())) {
+                    if (entryPoint.getRequestMode() != Enums.RequestMode.www || (byUser != null && !byUser.isBlank())) {
                         response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
                         response.setHeader("Cache-Control", "no-store");
                         return false;
@@ -652,8 +651,8 @@ public class CServicePgRuntime {
                     boolean init = input.applicationInit() && "init".equals(input.proc());
                     if (input.production() && (init ? !publication.ready() : !publication.accepts(input.pgVersion(), input.deployVersion()))) return new PgHookProtocol.Terminal(publication.refusal());
                     try (CallableStatement statement = connection.prepareCall(
-                            webSocket ? "CALL a_call_runtime(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, false, true, ?::inet)"
-                                    : "CALL a_call_runtime(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, false, false, ?::inet)")) {
+                            "CALL a_call_runtime(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, false, " + webSocket +
+                                    ", ?::inet)")) {
                         Throwable journalPrimary = null;
                         try {
                             statement.setString(1, requestMode.toString());

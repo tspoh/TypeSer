@@ -25,6 +25,7 @@ test('a clone uses the same local sites as the standalone Compose file', () => {
     assert.equal(dev.command, base.services.dev.command);
     assert.deepEqual(dev.volumes, base.services.dev.volumes);
     assert.deepEqual(dev.healthcheck, base.services.dev.healthcheck);
+    assert.deepEqual(dev.environment, base.services.dev.environment);
     assert.deepEqual(dev.ports, base.services.dev.ports);
     const hub = JSON.parse(readFileSync('docker/hub.json', 'utf8'));
     if (hub.verified) {
@@ -33,6 +34,20 @@ test('a clone uses the same local sites as the standalone Compose file', () => {
     } else {
         assert.equal(dev.pull_policy, 'build');
         assert.equal(dev.image, undefined);
+    }
+});
+
+test('both Compose entry points and the release forward a single demo package', () => {
+    const source = readFileSync('docker/dev/compose.yaml', 'utf8');
+    const release = releaseCompose(source, {namespace: 'typeser', version: '2.0.10'});
+    for (const spec of ['', '@example/orders@latest']) {
+        for (const file of ['compose.yaml', 'docker/dev/compose.yaml', '-']) {
+            const config = JSON.parse(execFileSync('docker', ['compose', '-f', file, 'config', '--format', 'json'], {
+                input: file === '-' ? release : undefined, encoding: 'utf8', windowsHide: true,
+                env: {...process.env, TYPESER_DEMO_PACKAGE: spec},
+            }));
+            assert.equal(config.services.dev.environment.TYPESER_DEMO_PACKAGE, spec);
+        }
     }
 });
 

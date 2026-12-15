@@ -28,6 +28,8 @@ export const DEMO_SQL_SUITES = [
     "src/test/postgres/check-safe-number-range.sql",
     "src/test/postgres/check-event-log.sql",
     "src/test/postgres/check-edit-lock-permissions.sql",
+    "src/test/postgres/check-public-invalid-cookie.sql",
+    "src/test/postgres/check-runtime-refusal.sql",
 ]
 export const DEMO_CONCURRENCY_SUITES = [
     "src/test/postgres/check-warehouse-commerce-concurrency.mjs",
@@ -157,6 +159,7 @@ export async function runDemoPostgresSuite({
     rootDir = ROOT,
     sqlSuites = DEMO_SQL_SUITES,
     nodeSuites = DEMO_CONCURRENCY_SUITES,
+    jdbc = false,
     log = console.log,
 } = {}) {
     const {psql, initdb, pgCtl, version} = resolvePostgres18Binaries()
@@ -290,6 +293,17 @@ END $$;
             log(`PASS ${script}`)
         }
 
+        if (sqlSuites.includes("src/test/postgres/check-runtime-refusal.sql")) {
+            runPsql(testEnv, ["-f", path.join(rootDir, "src/test/postgres/check-write-boundary.sql")])
+            log("PASS OnWrite rollback and ordinary commit across PostgreSQL connections")
+            if (jdbc) {
+                const args = ["-B", "-Dtest=RefusedMultipartTests", "test"]
+                if (process.platform === "win32") runChecked("cmd.exe", ["/d", "/c", "mvn.cmd", ...args], {env: testEnv, cwd: rootDir})
+                else runChecked("mvn", args, {env: testEnv, cwd: rootDir})
+                log("PASS multipart OnWrite rollback through JDBC")
+            }
+        }
+
         summary = `PASS demo_typeser PostgreSQL suite (${sqlSuites.length} SQL + ${nodeSuites.length} concurrency suites on disposable ${DISPOSABLE_TEST_DB}, port ${port})`
     } catch (err) {
         mainError = err
@@ -345,7 +359,7 @@ END $$;
 
 const isDirectRun = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 if (isDirectRun) {
-    runDemoPostgresSuite().catch(err => {
+    runDemoPostgresSuite({jdbc: process.argv.includes("--jdbc")}).catch(err => {
         console.error(err?.stack || err?.message || String(err))
         process.exit(1)
     })

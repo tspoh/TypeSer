@@ -90,7 +90,7 @@ public final class RuntimeCompatibility {
     static CollectionResult collect(Connection connection,List<Namespace> namespaces,ExistingDatabasePreflight.ObservationBudget budget)throws SQLException {
         Objects.requireNonNull(connection);Objects.requireNonNull(budget);
         try {
-            require(namespaces.size()>0&&namespaces.size()<=9);var schemas=new LinkedHashMap<Long,Schema>();var unique=new HashSet<String>();
+            require(!namespaces.isEmpty()&&namespaces.size()<=EntitySchema.maxLocalNumber());var schemas=new LinkedHashMap<Long,Schema>();var unique=new HashSet<String>();
             for(var namespace:namespaces){require(unique.add(namespace.name())&&schemas.put(namespace.oid(),new Schema(namespace))==null);}
             readTypes(connection,schemas,budget);readEnums(connection,schemas,budget);readRelations(connection,schemas,budget);
             readColumns(connection,schemas,budget);readKeys(connection,schemas,budget);readRoutines(connection,schemas,budget);

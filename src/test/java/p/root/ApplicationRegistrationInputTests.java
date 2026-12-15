@@ -95,6 +95,13 @@ class ApplicationRegistrationInputTests {
         // A required, already-present schema need not be permitted for insertion to permit its entry.
         assertThat(input(full,List.of("empty_template"),List.of(0,15220),List.of(),List.of(15220)).permittedInsertSchemaIds()).isEmpty();
     }
+    @ParameterizedTest @ValueSource(ints={0,100})
+    void unselectedSchemasMustAlsoHaveValidNumbers(int number)throws Exception{
+        var full=full();var schemas=new ArrayList<>(full.expectedSchemas());
+        schemas.add(new ApplicationRegistryInstaller.SchemaRow("invalid_number",number,null));
+        assertThatThrownBy(()->new ApplicationRegistryInstaller.Input(1,full.database(),schemas,full.expectedEntries(),
+            full.requiredSchemaIds(),full.requiredEntryIds(),List.of(),List.of())).hasMessage("registration_input_invalid");
+    }
     @Test void fullRowsCannotHaveDuplicateIdsOrSchemaNumbers()throws Exception{
         var full=full();var schemas=new ArrayList<>(full.expectedSchemas());schemas.add(schemas.getFirst());
         assertThatThrownBy(()->new ApplicationRegistryInstaller.Input(1,full.database(),schemas,full.expectedEntries(),full.requiredSchemaIds(),full.requiredEntryIds(),List.of(),List.of())).hasMessage("registration_input_invalid");

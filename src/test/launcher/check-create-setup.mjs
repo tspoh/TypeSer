@@ -218,6 +218,7 @@ test('CLI flags, --help, mandatory --setup, non-project rejections, and database
     // 2. --setup cannot be combined with scaffold flags
     for (const badFlags of [
         ['--setup', '--with-demo'],
+        ['--setup', '--with=@example/orders@latest'],
         ['--setup', '--no-demo'],
         ['--setup', '--platform', 'typeser.tgz'],
         ['--setup', '--platform-version', '2.0.10'],

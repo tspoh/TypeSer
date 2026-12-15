@@ -11,9 +11,11 @@ import {md_blob} from "src/platform/metadata/metadata"
 import {ui_enum_form_item_spacing as spacing, ui_enum_items_and_titles_align_variant as alignment} from "src/platform/ui/model/ui-enums"
 import {installUiIntentGuards$} from "src/platform/runtime/app-manager"
 import {LiveCapabilities$, TypeCapability} from "src/platform/runtime/live-capabilities"
-import {grid_metadata, grid_editor, theme_scope_editor, tree_sort_editor} from "../table-footer-checks"
+import {note_detail, note_fields, note_group, note_record, note_editor} from "../nested-path-fixture"
+import {grid_metadata, grid_editor, owned_card, required_card, theme_scope_editor, tree_sort_editor} from "../table-footer-checks"
+import {sys_ui_memory_object_properties} from "src/platform/ui/form/system-forms"
 import {rootReact} from "src/platform/auth/pre-helpers"
-import {attr_ref, attr_scalar, attr_table, md_catalog, md_form, md_memory_object, md_metadata, sys_string100} from "src/platform/metadata/metadata"
+import {attr_memory, attr_ref, attr_scalar, attr_table, md_catalog, md_form, md_memory_object, md_metadata, sys_string100} from "src/platform/metadata/metadata"
 import type {Ref} from "src/platform/runtime/impl-ref"
 import type {MdModelClassSpec} from "src/platform/types/types"
 import {initMetadata} from "src/platform/metadata/metadata-init"
@@ -40,6 +42,31 @@ class sample_row extends md_memory_object {
         first$: {role: attr_scalar, type: sys_string100, code$: 1}, second$: {role: attr_scalar, type: sys_string100, code$: 2},
         third$: {role: attr_scalar, type: sys_string100, code$: 3},
     })}
+}
+class path_fields extends md_memory_object {
+    declare Text$: string
+    declare label$: string
+    static spec_$: MdModelClassSpec<typeof path_fields> = {staticFieldValues$: () => ({code$: 63105}), instanceFields$: () => ({
+        Text$: {role: attr_scalar, type: sys_string100, code$: 1},
+        label$: {role: attr_scalar, type: sys_string100, code$: 2},
+    })}
+}
+class path_record extends md_memory_object {
+    declare items$: path_fields
+    static spec_$: MdModelClassSpec<typeof path_record> = {staticFieldValues$: () => ({code$: 63106}),
+        instanceFields$: () => ({items$: {role: attr_memory, type: path_fields, code$: 1}})}
+}
+class path_editor extends md_form {
+    declare parameters$: Sys_ui_form_parameters & {main$: path_record, exact$: boolean}
+    static spec_$: MdModelClassSpec<typeof path_editor> = {
+        static$: () => ({owner$: path_record}),
+        staticFieldValues$: () => ({code$: 63107, main_object_form$: true}),
+    }
+    static render_form_$(form$: FForm<typeof path_editor>) {
+        const {Text$} = form$.createMaterializedItems_$(sys_ui_f_field_input)
+        return <form$.Form$><Text$ title$="Control" data_path$={form$.parameters$.exact$
+            ? form$.path_$.items$.Text$ : form$.path_$.items$.label$}/></form$.Form$>
+    }
 }
 class layout_editor extends md_form {
     declare text$: string
@@ -83,7 +110,7 @@ class layout_editor extends md_form {
                 <Map$ {...props("map")}/><Sheet$ {...props("sheet")} document$={emptyDocument()}/>
                 <Note$ {...props("decoration")} title$="Note"/>
                 <Inspect$ {...props("button")} command$={command}/>
-                <Column$ {...props("group")} group$={group.vertical$}><fields$.Child$ data_path$={path_$.text$}/></Column$>
+                <Column$ {...props("group")} group$={group.vertical$} vertical_spacing$={spacing.auto$}><fields$.Child$ data_path$={path_$.text$}/></Column$>
                 <Pages$ {...props("pages")}><Narrow$ {...props("page")} title$="Page"><fields$.TabField$ data_path$={path_$.text$}/></Narrow$></Pages$>
                 <Bar$ {...props("bar")} auto_fill$={false}><BarButton$ command$={command}/></Bar$>
                 <Buttons$ {...props("buttons")}><CompactButton$ command$={command}/></Buttons$>
@@ -111,7 +138,7 @@ class layout_editor extends md_form {
                                 <fields$.InRigid$ title$="Fixed X" data_path$={path_$.text$} width$={8} horizontal_stretch$={false}/>
                             </RigidGroup$>
                         </Row$>
-                        <Adaptive$ group$={group.horizontal_if_possible$} horizontal_spacing$={spacing.single$}>
+                        <Adaptive$ group$={group.horizontal_if_possible$}>
                             {["One","Two","Three"].map(name$ => {const Field$ = fields$[name$]; return <Field$ key={name$} title$={name$} data_path$={path_$.text$} width$={8} horizontal_stretch$={false}/>})}
                         </Adaptive$>
                         <Collapsed$ title$="Details" behavior$={ui_enum_usual_group_behavior.collapsible$} show_title$ representation$={ui_enum_usual_group_representation.strong_separation$}>
@@ -146,7 +173,7 @@ class layout_editor extends md_form {
                     </TableGroup$>
                     <Inner$><NestedA$ title$="Inner one"><fields$.InnerOne$ title$="Inner field" data_path$={path_$.text$}/></NestedA$>
                         <NestedB$ title$="Inner two"><fields$.InnerTwo$ title$="Inner wide field" width$={35} data_path$={path_$.text$}/>
-                            <Memos$ group$={group.vertical$} height$={16} vertical_stretch$={false}>
+                            <Memos$ group$={group.vertical$} height$={16} vertical_stretch$={false} vertical_spacing$={spacing.none$}>
                                 <Upper$ group$={group.vertical$}><fields$.Memo1$ title$="Top" title_location$={title.top$} data_path$={path_$.text$} multi_line$ height$={2} vertical_stretch$/></Upper$>
                                 <Lower$ group$={group.vertical$}><fields$.Memo2$ title$="Bottom" title_location$={title.bottom$} data_path$={path_$.text$} multi_line$ height$={2} vertical_stretch$/></Lower$>
                             </Memos$>
@@ -199,7 +226,9 @@ class shell extends md_form {
     async copy_system_link_$() { Object.assign(window, {fixtureLinkCopied: true}) }
 }
 class fixture extends md_metadata {
-    static spec_$: MdModelClassSpec<typeof fixture> = {children$: () => [destination, sample_row, layout_editor, shell], staticFieldValues$: () => ({code$: 63100})}
+    static spec_$: MdModelClassSpec<typeof fixture> = {children$: () => [destination, sample_row, layout_editor, shell,
+        path_fields, path_record, path_editor, note_detail, note_fields, note_group, note_record, note_editor],
+        staticFieldValues$: () => ({code$: 63100})}
 }
 
 function mountFixture() {
@@ -223,6 +252,45 @@ function mountFixture() {
         const boundary$ = document.getElementById("boundary")!
         form$.layout_states_$.rect$ = {left$: 550, top$: 540, width$: 940, height$: 1050}
         rootReact.render(<FormPortal form$={form$} manager$={manager$ as FForm<typeof shell>} visible$ zIndex$={2} boundary$={boundary$}/>)
+        return
+    }
+    if (scenario === "note" || scenario === "path") {
+        const params$ = new URLSearchParams(location.search)
+        const editor$ = scenario === "note"
+            ? new RuntimeForm(note_editor, {
+                main$: note_record.adjust_value$({items$: {Text$: {
+                    nested_note$: "before", title$: "before", current_data$: {nested_note$: "before"},
+                }}}),
+                sameName$: params$.has("same"), editTitle$: params$.has("title"), editCurrent$: params$.has("current"),
+            }, manager$)
+            : new RuntimeForm(path_editor, {
+                main$: path_record.adjust_value$({items$: {Text$: "before", label$: "before"}}),
+                exact$: params$.has("exact"),
+            }, manager$)
+        Object.assign(window, {pathForm: editor$})
+        editor$.layout_states_$.rect$ = {left$: 480, top$: 350, width$: 540, height$: 260}
+        rootReact.render(<FormPortal form$={editor$} manager$={manager$ as FForm<typeof shell>} visible$ zIndex$={2}
+            boundary$={document.getElementById("boundary")!}/>)
+        return
+    }
+    if (scenario === "required" || scenario === "owner") {
+        const main$ = scenario === "owner"
+            ? owned_card.adjust_value$({owner$: required_card.getRef$(1), code$: "99"})
+            : required_card.adjust_value$({})
+        const editor$ = new RuntimeForm(sys_ui_memory_object_properties, {main$}, manager$)
+        const boundary$ = document.getElementById("boundary")!
+        editor$.layout_states_$.rect$ = {left$: 480, top$: 350, width$: 540, height$: 510}
+        const childForms$: RuntimeForm<any>[] = []
+        const renderTree$ = () => rootReact.render(<>
+            <FormPortal form$={editor$} manager$={manager$ as FForm<typeof shell>} visible$ zIndex$={2} boundary$={boundary$}/>
+            {childForms$.map((child$, index$) => {
+                child$.layout_states_$.rect$ ??= {left$: 500, top$: 350, width$: 420, height$: 280}
+                return <FormPortal key={child$.form_instance_id_$} form$={child$}
+                    manager$={manager$ as FForm<typeof shell>} visible$ zIndex$={10 + index$} boundary$={boundary$}/>
+            })}
+        </>)
+        Object.assign(window, {requiredForm: editor$, fixtureChildForms$: childForms$, fixtureRerender$: renderTree$})
+        renderTree$()
         return
     }
     if (scenario === "theme-scope") {
@@ -253,10 +321,10 @@ function mountFixture() {
         return
     }
     if (scenario !== null) {
-        const nested = scenario === "nested"
+        const nested = scenario === "nested" || scenario === "dependent"
         const customRow = scenario === "custom-row"
         const staticSettings = scenario === "static-settings"
-        const fillCheck = scenario === "fill-check"
+        const fillCheck = scenario === "fill-check" || (scenario === "dependent" && new URLSearchParams(location.search).has("required"))
         let acceptedCount$ = 0
         const gridForm$ = new RuntimeForm(grid_editor, {trace: [], nested, customRow, staticSettings, fillCheck,
             main$: fillCheck ? grid_editor.adjust_value$({}) : undefined,
@@ -265,7 +333,7 @@ function mountFixture() {
             write_capability_$: viewOnly ? {type$: grid_editor.code$, mask$: TypeCapability.edit} : undefined,
             window_opening_mode$: new URLSearchParams(location.search).has("whole") ? ui_enum_form_window_open_lock_mode.lock_whole_interface$ : undefined,
             mainTable: new URLSearchParams(location.search).has("main"), defaultButton: scenario === "default", checkbox: scenario === "checkbox", check_mode$: scenario === "reuse", choice_mode$: scenario === "choice",
-            actionScenario: scenario && ["actions", "legacy", "hidden", "single", "choice", "reuse", "shortcuts"].includes(scenario) ? scenario : undefined}, manager$) as FForm<typeof grid_editor>
+            actionScenario: scenario && ["actions", "legacy", "hidden", "single", "choice", "reuse", "shortcuts", "dependent"].includes(scenario) ? scenario : undefined}, manager$) as FForm<typeof grid_editor>
         const rows$ = customRow ? gridForm$.custom_rows$ : nested ? gridForm$.nested_rows$ : gridForm$.rows$
         for (let i$ = 1; i$ <= (customRow ? 3 : 60); i$++) rows$.addLast({label$: "L" + i$, typed$: "T" + i$, skip$: "S" + i$, quantity$: i$, checked$: scenario === "reuse" && i$ === 3, tag$: "Tag" + i$})
         const boundary$ = document.getElementById("boundary")!
@@ -337,6 +405,8 @@ function mountFixture() {
             memoCaptionGaps: [memo1.top - caption("Memo1$").bottom, caption("Memo2$").top - memo2.bottom],
             guard, optional: !!cover("Hidden$"), collapsed: cover("Collapsed$").firstElementChild?.getAttribute("aria-expanded") === "false",
             captions: Math.abs(rect(input("Elastic$")).left - rect(input("Long$")).left) < 2,
+            gaps: {vertical: fixed.top - elastic.bottom, horizontal: adaptiveFields[1].left - adaptiveFields[0].right,
+                none: rect(cover("Lower$")).top - rect(cover("Upper$")).bottom, custom: getComputedStyle(custom).gap},
             custom: custom.className === "authored-layout" && !custom.hasAttribute("style") && getComputedStyle(custom).display === "grid" && custom.childElementCount === 1,
             row: getComputedStyle(row).columnGap === "10px" && rect(cover("ElasticGroup$")).width > rect(cover("RigidGroup$")).width &&
                 rect(cover("ElasticGroup$")).top === rect(cover("RigidGroup$")).top,

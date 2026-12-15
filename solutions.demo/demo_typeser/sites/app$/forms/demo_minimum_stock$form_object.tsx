@@ -40,7 +40,7 @@ function FormJSX(form$: FForm<Form>) {
     const {Pages$} = createMaterializedItems_$(sys_ui_f_group_pages)
     const {Items$} = createMaterializedItems_$(sys_ui_f_group_page)
     const {Header$} = createMaterializedItems_$(sys_ui_f_group_usual)
-    const {Message$, Prefix$, Summary$} = createMaterializedItems_$(Decoration)
+    const {Message$, Prefix$} = createMaterializedItems_$(Decoration)
     const {LineGuide$} = createMaterializedItems_$(sys_ui_f_field_label)
 
     const readOnly$ = isReadOnlySession$(form$, demo_minimum_stock)
@@ -50,9 +50,7 @@ function FormJSX(form$: FForm<Form>) {
     Prefix$.visible$ = false
 
     const updateSummary$ = () => {
-        const countText$ = lineCountCaption$([...form$.lines$].length)
-        Sku$.footer_text$ = countText$
-        Summary$.title$ = countText$
+        Sku$.footer_text$ = lineCountCaption$([...form$.lines$].length)
     }
 
     const refreshPrefix$ = () => showWarehouseSeriesPrefix$(form$, originalWarehouse$, "MN-", Prefix$, Message$)
@@ -74,7 +72,6 @@ function FormJSX(form$: FForm<Form>) {
             <Warehouse$ title$="Warehouse" data_path$={path_$.warehouse$} auto_mark_incomplete$/>
         </Header$>
         <Prefix$ visible$={Prefix$.visible$}/>
-        <Summary$/>
         <Pages$ class_name$={styles.documentLines} vertical_stretch$ horizontal_stretch$><Items$ title$="Lines" vertical_stretch$ horizontal_stretch$>
             <LineCommands$ command_source$={Lines$}/>
             <Message$ visible$={Message$.visible$}/>

@@ -139,10 +139,11 @@ export class TableRowEdit$<R extends object> {
         const field$ = this.fields$(row$).find(f$ => !skipOnDataEntry$(f$.item$))
         return !!field$ && this.begin$(row$, field$, true, clone$, undefined, previous$)
     }
-    async select$(row$: Row<R>, field$: Field<R>, edit$ = false) {
+    async select$(row$: Row<R>, field$: Field<R>, edit$ = false, current$?: () => boolean) {
         const session$ = this.session$
         if (session$?.row$ === row$ && session$.field$.item$ === field$.item$) return true
         if (session$ && !await this.moveFromCell$(session$, row$, field$)) return false
+        if (current$ && !current$()) return false
         if (!this.activate$(row$, field$)) return false
         if (session$ === this.session$ && session$) {
             session$.field$ = field$
@@ -279,7 +280,7 @@ export function InlineCell$<R extends object>({edit$, session$}: {edit$: TableRo
     const [binding$] = useState(() => {
         const column$ = field$.item$ as sys_ui_f_field_input & RuntimeItem<any>
         const input$ = createRef<HTMLElement>(), cover$ = createRef<HTMLElement>()
-        const rowPath$ = t$.form$.path_$.items$[t$.item$.name$].current_data$
+        const rowPath$ = t$.form$.path_$.control_items_$[t$.item$.name$].current_data$
         const bound$ = rowPath$[key$][PROXY_PATH]
         const links$ = column$.choice_parameter_links$?.map(link$ => {
             const path$ = choiceRuntimeSourcePath$(link$)

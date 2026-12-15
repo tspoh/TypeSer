@@ -1,5 +1,5 @@
 import {ui_enum_form_item_title_location as navTitleLocation} from "src/platform/ui/model/ui-enums"
-import {isEmptySubsystem$, includeInNavigation$} from "./navigation-visibility"
+import {compareNavigationOrder$, isEmptySubsystem$, includeInNavigation$} from "./navigation-visibility"
 import {isRegisterClass$, isSubtype$} from "src/platform/core/utils"
 import {configurationCommands$, commandCategory$, commandGroup$, commandTitle$, serviceCommand$} from "src/platform/metadata/configuration-commands"
 import {commandAvailable$, commandRequirement$, formCommandContext$, formCommands$, runConfigurationCommand$} from "./configuration-commands"
@@ -312,7 +312,7 @@ function fillNavigation$(form$: FForm<AppManager>, configuration$: Md_root, home
             sub_system$?: md_subsystem
         }
         return includeInNavigation$(navigationClass$)
-    })
+    }).sort(compareNavigationOrder$)
     const requiredSubsystems$ = new Set<md_subsystem>()
     for (const class$ of navigationClasses$) {
         let subsystem$ = (class$ as Md_root & {sub_system$?: md_subsystem}).sub_system$
@@ -1275,6 +1275,7 @@ export type AppManagerParameters = Sys_ui_form_parameters & {
     application_context$: ApplicationContext$
     classes$: readonly [Md_root, ...Md_root[]]
     on_web_socket$?: (event$: WebSocketMessage$) => void | Promise<void>
+    show_unavailable_commands$?: boolean
     system_menu$?: boolean | AppManagerSystemMenuOptions
     show_form_tabs$?: boolean
     replace_primary_page$?: boolean
@@ -1300,7 +1301,7 @@ export type AppManagerParameters = Sys_ui_form_parameters & {
 }
 
 export type AppManagerLaunchOptions = Pick<AppManagerParameters,
-    "system_menu$" | "show_form_tabs$" | "replace_primary_page$" | "object_forms_fullscreen$" | "initial_route$" | "header_content$" | "header_factory$" | "expand_header_on_home$" | "navigation_class_name$" | "navigation_query_keys$" | "navigation_search$" | "shell_factory$">
+    "show_unavailable_commands$" | "system_menu$" | "show_form_tabs$" | "replace_primary_page$" | "object_forms_fullscreen$" | "initial_route$" | "header_content$" | "header_factory$" | "expand_header_on_home$" | "navigation_class_name$" | "navigation_query_keys$" | "navigation_search$" | "shell_factory$">
 
 export class app_manager extends md_form {
     static standard_forms_$ = {} as StandardForms
@@ -1505,7 +1506,7 @@ export class app_manager extends md_form {
         const identity$ = () => JSON.stringify([initResponse$.configuration_schema, initResponse$.site_ref, initResponse$.real_user_ref,
             requestedUserFromUrl$()])
         const access$ = new LiveCapabilities$(initResponse$.capabilities, identity$, epoch$ =>
-            fetchPost("runtime/capabilities", {epoch: epoch$}, configurationRequestContext$(configuration$)))
+            fetchPost("runtime/capabilities", {epoch: epoch$}, configurationRequestContext$(configuration$)), form.parameters$.show_unavailable_commands$ === true)
         form.capabilities$ = access$
         form.on_dispose_$(connectPredefinedPresentations$(configuration$ as typeof md_metadata, access$, identity$, invalidateUI,
             error$ => console.error("Could not load predefined reference presentations", error$)))

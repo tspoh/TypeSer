@@ -15,7 +15,7 @@ import {STORE_PATH} from "src/platform/core/constants"
 import type {CorpMenuLayoutItem, CorpMenuLayoutProps} from "src/platform/ui/contracts/types-ui"
 import type {UiMenuLayoutInteraction$} from "src/platform/ui/contracts/ui-tabs-interaction"
 import type {UiCommandBarInteraction$} from "src/platform/ui/contracts/ui-interaction"
-import {typeAllows$} from "src/platform/runtime/live-capabilities"
+import {showStandardCommand$, typeAllows$} from "src/platform/runtime/live-capabilities"
 import {createPagesInteraction$} from "src/platform/ui/common/pages-interaction"
 
 export function notifyAutoCommandSource$(source$: object | undefined) {
@@ -198,7 +198,8 @@ export function CorpMenu({item$}: {item$: sys_ui_f_group_command_bar}) {
         for (const name$ in commands$) {
             const command$ = commands$[name$]
             if (name$ in {close_form$: 1} && (item$.form$.embedded_object_$ || item$.form$.parameters$.choice_mode$ || item$.form$.parameters$.owner$)) continue
-            if (command$.required_capability$ && !typeAllows$(item$.form$,command$.required_capability$)) continue
+            if (command$.required_capability$ && !typeAllows$(item$.form$,command$.required_capability$) &&
+                !showStandardCommand$(item$.form$, command$.required_capability$)) continue
             if (source$.metadata_$?.prototype instanceof sys_ui_f_tree && (source$ as sys_ui_f_tree).row_actions_enabled_$ &&
                 command$.current_row_use$ === ui_enum_current_row_use.use$) continue
             automaticCommands$.add(command$)
@@ -386,7 +387,7 @@ export function CorpMenu({item$}: {item$: sys_ui_f_group_command_bar}) {
         forced_default_ref$={forcedDefaultRef$}
         aria_label$={item$.title$ || "Form commands"}
         class_name$={item$.class_name$}
-        hide_all_actions$={item$.hide_all_actions$}
+        hide_all_actions$={item$.hide_all_actions$ === true}
         all_actions_text$={item$.all_actions_text$}
         toolbar_children$={toolbarChildren$.length ? toolbarChildren$ : undefined}
     >{menuChildren$}</CorpMenuLayout>

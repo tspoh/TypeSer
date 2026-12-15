@@ -51,6 +51,10 @@ Keep two operational boundaries in mind while developing:
 
 In a consumer project use the configuration directory created by the initializer. Change the files there and keep them in your application repository. To connect the packaged Warehouse sites without copying them, choose **Include the TypeSer demo (demo_typeser)?** during setup. For source layout and site registration see [First application](getting-started.md) and [Source authoring](source-authoring.md).
 
+Assign each schema a unique integer `localNumber` from 1 through 99 in each environment where it is registered. Keep existing numbers stable because publication snapshots use them to identify configurations. Site ports come from `entryPointId` independently of the schema number. Run `node scripts/typeser.mjs check` in the checkout to validate the connected registries.
+
+For an existing database, check the constraint on `app.entity_schema.local_number` before adding a configuration numbered 10 or higher. If the upper bound is still 9, plan a separate database migration to allow 1 through 99 while preserving the existing rows, uniqueness and non-null constraint. Update the Java host and the registry tooling together. The [bootstrap script](../src/sql/bootstrap/0100-app.sql) sets the range on new databases only. Neither registration nor Save to PG changes an existing constraint.
+
 ## Update your configuration
 
 An application with the npm dependency receives platform updates by installing the next version of `typeser` in its own repository. It retains its configuration and Java modules. For a private application linked to the platform checkout, Vite reads edits through the local dependency. [Package updates](source-authoring.md#install-the-platform-and-its-matching-java-host)

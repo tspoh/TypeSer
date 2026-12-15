@@ -89,6 +89,7 @@ class View { ${bodies$.join("\n")} }`)
     ProductProperty$.fields_$ = {}
     const inputs$ = {
         TypeCapability: {view: 1, create: 2, edit: 4, mark: 8, delete: 16}, typeAllows$: form$ => form$.canEdit$,
+        capabilitiesFor$: () => undefined, allowsAction$: form$ => form$.canEdit$,
         permittedCommands$: (_form$, commands$) => commands$,
         md_dynamic_view: ViewMetadata$,
         md_characteristic_type_plan: PlanMetadata$,
@@ -98,10 +99,10 @@ class View { ${bodies$.join("\n")} }`)
         sys_ui_picture: {adjust_value$: input$ => input$},
         refreshIcon: {},
         isRef$: value$ => !!value$,
-        md_document: class {}, attr_standard: class {},
+        md_enum: class {}, md_document: class {}, attr_standard: class {},
         standardObjectType$: type$ => type$.prototype instanceof PlanMetadata$,
         standardObjectCommand$: (title$, action$) => ({title$, action$}),
-        addIcon: {}, editIcon: {}, keyNames$: new Proxy({}, {get: (_o$, k$) => k$}),
+        addIcon: {}, editIcon: {}, viewIcon: {}, keyNames$: new Proxy({}, {get: (_o$, k$) => k$}),
         ui_enum_current_row_use: {use$: 1}, createGroupSupported$: () => false, postingField$: () => undefined,
     }
     const commandFactory$ = new Function(...Object.keys(inputs$), commandsSource$ + "\nreturn dynamicViewAutomaticCommands$;")(
