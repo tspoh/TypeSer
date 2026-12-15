@@ -23,13 +23,13 @@ function checkSiteImports$() {
     md_form.src_path_$ = "path=src/platform/metadata/metadata.ts:1"
     const host$ = {sourceReferences$: authoring$.sourceReferences$, relativeImportPath$: authoring$.relativeImportPath$, sourceName$: class$ => class$.name,
         md_root: {children: {fixture_entity, md_form}}}
-    const imports$ = vm.runInNewContext(stripTypeScriptTypes(generator$.slice(function$.start, function$.end), {mode: "transform"}) + "\ngeneratedImports$", host$)
+    const imports$ = vm.runInNewContext(stripTypeScriptTypes(generator$.slice(function$.start, function$.end)) + "\ngeneratedImports$", host$)
     const actualDriver$ = 'export function message$() {return "The fixture_entity must confirm physical receipt."}'
     assert.ok(actualDriver$.includes("The fixture_entity must confirm physical receipt."), "Exercise a neutral literal with the excluded metadata class name")
     const generate$ = code$ => imports$(code$, [], [], "../md", true, "solutions/work/sites/app$/forms/fixture_form.tsx", {allowedExternalModule$: module$ => module$.startsWith("src/platform/")})
     const formFile$ = "src/fixture/forms/fixture_form.tsx"
     const template$ = functions$.find(node$ => node$.type === "FunctionDeclaration" && node$.id.name === "newFormFile$")
-    const newForm$ = vm.runInNewContext(stripTypeScriptTypes(generator$.slice(template$.start, template$.end), {mode: "transform"}) + "\nnewFormFile$",
+    const newForm$ = vm.runInNewContext(stripTypeScriptTypes(generator$.slice(template$.start, template$.end)) + "\nnewFormFile$",
         {normalizeFormImports$: authoring$.normalizeFormImports$})
     const initialCode$ = "export type Form = typeof fixture_form; export class fixture_form extends md_form {}"
     const initialImports$ = generate$(initialCode$)
@@ -251,7 +251,7 @@ async function checkDynamicViewSave$() {
             completions$++
             return {ok: 1}
         }}
-    const api$ = vm.runInNewContext(stripTypeScriptTypes(functions$.map(node$ => source$.slice(node$.start, node$.end)).join("\n"), {mode: "transform"}) +
+    const api$ = vm.runInNewContext(stripTypeScriptTypes(functions$.map(node$ => source$.slice(node$.start, node$.end)).join("\n")) +
         "\n({saveDynamicViewInitializersToTs$, writeFiles$})", host$)
     const update$ = {form$: fixture_form, field_name$: "view$", next$: view$}
     await api$.saveDynamicViewInitializersToTs$([update$])

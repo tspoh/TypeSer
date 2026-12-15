@@ -36,6 +36,8 @@ export type Sys_ui_fill_check_table_cell<R extends object = any> = {
     readonly table$: Sys_ui_fill_check_table_target
     readonly row$: Row<R>
     readonly field$: Sys_ui_fill_check_field_target
+    /** Outer table first. Each child must be bound through the preceding current_data$. */
+    readonly parents$?: readonly {readonly table$: Sys_ui_fill_check_table_target, readonly row$: Row<any>}[]
 }
 
 export type Sys_ui_form_on_fill_check_processing_event<Item extends sys_ui_form = sys_ui_form> = (event$: {

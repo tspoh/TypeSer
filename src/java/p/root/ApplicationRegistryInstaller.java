@@ -26,6 +26,7 @@ public final class ApplicationRegistryInstaller {
             var numbers = new HashSet<Integer>();
             for (var row : expectedSchemas) {
                 if (row == null || row.id() == null || row.id().isBlank()
+                        || row.localNumber() < 1 || row.localNumber() > EntitySchema.maxLocalNumber()
                         || !schemaIds.add(row.id()) || !numbers.add(row.localNumber())) throw new IllegalArgumentException("registration_input_invalid");
             }
             var entryIds = new HashSet<Integer>();

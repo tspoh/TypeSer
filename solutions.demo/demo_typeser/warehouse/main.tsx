@@ -8,6 +8,6 @@ import {configuration} from "../sites/warehouse$/md"
 import {forms} from "../sites/warehouse$/md-forms"
 import styles from "../shared-ui/warehouse-portal.module.css"
 
-const Portal = app_manager.Launcher$({replace_primary_page$: true, show_form_tabs$: false,
+const Portal = app_manager.Launcher$({show_unavailable_commands$: true, replace_primary_page$: true, show_form_tabs$: false,
     shell_factory$: () => ({Frame$: ({children}) => <main className={styles.frame}>{children}</main>, host_class_name$: styles.host})})
 launchApp(context => <Portal application_context$={context} classes$={[configuration,...forms]}/>)

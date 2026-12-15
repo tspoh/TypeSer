@@ -84,6 +84,20 @@ public class ApplicationRegistryTests {
         assertThatThrownBy(() -> ApplicationRegistry.parse(tree.toString())).hasMessageContaining(message);
     }
 
+    @Test void schemaNumbersCoverTwoDigitsAndRemainUniquePerEnvironment() throws Exception {
+        var tree = (ObjectNode) new ObjectMapper().readTree(registryFixture());
+        for (int number : List.of(9, 10, 99)) {
+            tree.withObject("/schemas/fixture_a").put("localNumber", number);
+            var parsed = ApplicationRegistry.parse(tree.toString());
+            assertThat(parsed.schemas().get("fixture_a").localNumber()).isEqualTo(number);
+            assertThat(parsed.applications().get("fixture_a.public").targets().get("dev").entryPointId()).isEqualTo(5420);
+        }
+        for (int number : List.of(0, 100)) {
+            rejects(json -> json.withObject("/schemas/fixture_a").put("localNumber", number), "Schema local_number must be in 1..99");
+        }
+        rejects(json -> json.withObject("/schemas/fixture_a").put("localNumber", 2), "Duplicate schema localNumber");
+    }
+
     @Test void selectsDistinctRootPortsAndRejectsMixedOrMissingDeploymentProfiles() throws Exception {
         var registry = registry();
         for (var expected : java.util.Map.of("dev",5002,"local_prod",5012,"local_qa",5022,"prod",5010,"qa",5020).entrySet()) {

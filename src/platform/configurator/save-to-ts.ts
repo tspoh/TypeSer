@@ -5,7 +5,7 @@ import {characteristicTypeChoices$, isCharacteristicTypeField$, isReferenceUnion
 import {isSharedScalar$, md_scalars, md_scalar_ref_union, sys_info_register_periodicity} from "src/platform/metadata/metadata";
 import {STORE_PATH} from "src/platform/core/constants";
 import {commandSiteDependencies$, commandGroup$, commandMode$, commandTrigger$, commandTypes$, validateCommand$} from "src/platform/metadata/configuration-commands"
-import {attr_dynamic_view, attr_field, attr_ref, attr_standard, md_accumulation_register, md_blob, md_boolean, md_catalog, md_characteristic_type_plan, md_command, md_template, md_command_group, md_document_numerator, type Md_command, md_document, md_enum, md_form, md_info_register, md_independent_info_register, md_memory_object, md_metadata, md_number, md_persistent, md_root, type Md_root, md_settings, md_site, md_string, md_style, md_subsystem, md_temporal, md_trigger, md_turnover_register, md_union, sys_trigger_type, value_list_item_any,} from "src/platform/metadata/metadata";
+import {attr_dynamic_view, attr_field, attr_ref, attr_standard, md_accumulation_register, md_blob, md_boolean, md_catalog, md_characteristic_type_plan, md_command, md_template, md_command_group, md_document_numerator, type Md_command, md_document, md_enum, md_form, md_info_register, md_independent_info_register, md_memory_object, md_metadata, md_number, md_persistent, md_root, type Md_root, md_settings, md_site, md_string, md_style, md_subsystem, md_temporal, md_trigger, md_turnover_register, md_union, standardFieldRequiredByDefault$, sys_trigger_type, value_list_item_any,} from "src/platform/metadata/metadata";
 import type {MdTsSourceContext$, MdJsonInstance} from "src/platform/types/types";
 import {persistentGuid$, Ref, refTarget$} from "src/platform/runtime/impl-ref";
 import {metadataPathParts$} from "src/platform/metadata/metadata-path";
@@ -357,11 +357,14 @@ function fieldSpec$(context$: MdTsSourceContext$, owner$: Md_root, field$: attr_
         }
         if (key$ in {use_for$: 1} && value$ === sys_attribute_use.for_item$ ||
             key$ in {choice_folders_and_items$: 1} && value$ === ui_enum_folders_and_items.auto$) continue
-        if (key$ in {stored_data$: 1} && !(owner$ === md_form || owner$.prototype instanceof md_form)) {
-            if (value$ === true) throw new Error(`stored_data$ is allowed only for forms: ${owner$.name}.${field$.name$}`)
-            continue
+        if (key$ in {stored_data$: 1}) {
+            if (value$ === false) continue
+            if (!(owner$ === md_form || owner$.prototype instanceof md_form)) {
+                throw new Error(`stored_data$ is allowed only for forms: ${owner$.name}.${field$.name$}`)
+            }
         }
         if (field$ instanceof attr_standard && key$ in {code$: 1}) continue
+        if (key$ in {required$: 1} && value$ === (field$ instanceof attr_standard && standardFieldRequiredByDefault$(owner$, field$.name$))) continue
         if (key$ in {info_register_kind$: 1} &&
             !(owner$.prototype instanceof md_independent_info_register ||
                 owner$.prototype instanceof md_info_register ||

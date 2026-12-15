@@ -35,7 +35,7 @@ import toggleSwitchOutline from "@iconify-icons/mdi/toggle-switch-outline";
 import vectorUnion from "@iconify-icons/mdi/vector-union";
 import viewGridOutline from "@iconify-icons/mdi/view-grid-outline";
 import web from "@iconify-icons/mdi/web";
-import {assertMdJsonModeAvailable$, isMdTsSourceMode$, requireMdTsSourceContext$, type MdTsSourceContext$, type MdJsonMode, type MdModelClassSpec, type RU, type SpecFields, type SpecFixedFields, type SpecStatic, type SpecStaticFields, type SpecTypes, type SpecValues, type U} from "src/platform/types/types"
+import {assertMdJsonModeAvailable$, isMdTsSourceMode$, requireMdTsSourceContext$, type MdTsSourceContext$, type MdJsonMode, type MdModelClassSpec, type RU, type SpecFields, type SpecFixedFields, type SpecStatic, type SpecStaticFields, type SpecTypes, type SpecValues, type T, type U} from "src/platform/types/types"
 import type {FormFieldRuntime, MetadataClass} from "src/platform/types/types-todo";
 import {mdAlignUnion$, mdFormatUnion$, mdNewBoolean, mdNewInstance, mdNewNumber, mdNewString, mdNewTemporal, mdNewTemporalFormat$, mdNewUnion} from "src/platform/metadata/impl-metadata";
 import {formatNumber$, parseNumberFormat$, formatTemporal$} from "src/platform/core/format";
@@ -253,6 +253,8 @@ export const registerType = (Class: Md_root, spec: any): any => {
 export type Md_object = typeof md_object
 export class md_object extends md_root {
     declare static readonly navigation_text$: string
+    /** Lower values appear first within a menu. Ties retain registration order. */
+    declare static readonly navigation_order_$?: number
     declare static readonly default_hidden_list_fields_$?: () => readonly attr_field[]
     declare readonly [STORE_PATH]: Partial<this>
     declare static readonly render$: typeof AbstractMoJSX
@@ -517,7 +519,11 @@ export class md_temporal extends md_scalars {
     declare static readonly format$: sys_temporal_format | undefined
     declare static readonly edit_format$: sys_temporal_format | undefined
     static readonly adjust_value$ = mdNewTemporal
-    static readonly empty_value_$ = freeze(mdNewTemporal.call(this))
+    // Cyclic imports can define this class before the temporal cache is initialized.
+    static #emptyDate?: Readonly<T>
+    static get empty_value_$(): Readonly<T> {
+        return md_temporal.#emptyDate ??= freeze(mdNewTemporal.call(md_temporal))
+    }
     static format_value_$(value$: unknown): string {
         if (value$ == null) return ""
         if (!(value$ instanceof Date)) throw new Error("Expected a temporal value")
@@ -714,6 +720,7 @@ export class md_persistent extends md_object_with_empty {
     declare static readonly list_row_height$: number
     /** Initial grouping for the automatic list. Choice forms keep their own presentation. */
     declare static readonly default_list_group_fields_$?: () => readonly attr_field[]
+    declare static readonly default_list_tree_level_$?: () => -1 | 0 | 1
     declare static readonly default_list_guide_$?: () => {title$: string, link$?: string}
     /** Match word prefixes in ordinary list and reference input searches. */
     declare static readonly word_search_$?: boolean
@@ -872,6 +879,7 @@ export class md_catalog extends md_persistent {
     declare static readonly auto_numbering$: boolean | null
     declare static readonly check_unique$: boolean | null
     declare static readonly codes_series$: sys_codes_series
+    declare static readonly clear_code_on_owner_change$: boolean
     declare static readonly characteristics_binding_$?: () => ObjectCharacteristicsBinding$
     declare static readonly characteristic_columns$: boolean
 
@@ -889,7 +897,8 @@ export class md_catalog extends md_persistent {
             characteristic_columns$: {role: attr_scalar, type: sys_bool},
             auto_numbering$: {role: attr_scalar, type: sys_bool_null, description$: "Auto numbering"},
             check_unique$: {role: attr_scalar, type: sys_bool_null, description$: "Check unique"},
-            codes_series$: {role: attr_memory, type: sys_codes_series}
+            codes_series$: {role: attr_memory, type: sys_codes_series},
+            clear_code_on_owner_change$: {role: attr_scalar, type: sys_bool}
         } as const satisfies SpecStaticFields<Md_catalog>),
         instanceFields$: () => ({predefined_name$: {role: attr_scalar, type: sys_pg_name_dollar}} as const satisfies SpecFields<Md_catalog>),
     } as const satisfies MdModelClassSpec<Md_catalog>)
@@ -2129,10 +2138,11 @@ export class attr_field extends md_object {
     declare included_in_search_representation$: U<Sys_bool_null>
     declare indexing$: sys_field_indexing
     declare frozen$: U<Sys_bool_null>
-    declare stored_data$: boolean
+    declare stored_data$: U<Sys_bool_null>
+    declare required$: U<Sys_bool_null>
     declare info_register_kind$: sys_info_register_field_kind
-    declare master$: boolean
-    declare single_field_prevent_children$: boolean
+    declare master$: U<Sys_bool_null>
+    declare single_field_prevent_children$: U<Sys_bool_null>
     declare default_value$?: U<Sys_any_scalar_ref_union> | Ref<md_persistent>
 
     declare readonly getDescriptor$: typeof attrFieldGetDescriptor
@@ -2159,13 +2169,40 @@ export class attr_field extends md_object {
             included_in_search_representation$: {role: attr_scalar_ref_union, type: sys_bool_null, description$: "Reference search dependency"},
             indexing$: {role: attr_memory, type: sys_field_indexing, description$: "Indexing"},
             frozen$: {role: attr_scalar_ref_union, type: sys_bool_null},
-            stored_data$: {role: attr_scalar, type: sys_bool, description$: "Stored data"},
+            stored_data$: {role: attr_scalar_ref_union, type: sys_bool_null, description$: "Stored data"},
+            required$: {role: attr_scalar_ref_union, type: sys_bool_null, description$: "Required"},
             info_register_kind$: {role: attr_memory, type: sys_info_register_field_kind, description$: "Register field kind"},
-            master$: {role: attr_scalar, type: sys_bool, description$: "Master"},
-            single_field_prevent_children$: {role: attr_scalar, type: sys_bool},
+            master$: {role: attr_scalar_ref_union, type: sys_bool_null, description$: "Master"},
+            single_field_prevent_children$: {role: attr_scalar_ref_union, type: sys_bool_null},
             default_value$: {role: attr_scalar_ref_union, type: sys_any_scalar_ref_union, description$: "Default Value"}
         } as const satisfies SpecFields<Attr_field>),
     } as const satisfies MdModelClassSpec<Attr_field>)
+}
+
+/** Applies only to standard instance fields. Custom fields with the same names stay optional. */
+export function standardFieldRequiredByDefault$(owner$: Md_root, name$: string): boolean {
+    if (owner$.prototype instanceof md_catalog) return name$ in {owner$: 1, description$: 1}
+    if (owner$.prototype instanceof md_characteristic_type_plan) return name$ in {description$: 1}
+    if (owner$.prototype instanceof md_document) return name$ in {date$: 1}
+    return name$ in {period$: 1} && (owner$.prototype instanceof md_info_register ||
+        owner$.prototype instanceof md_independent_info_register || owner$.prototype instanceof md_accumulation_register ||
+        owner$.prototype instanceof md_turnover_register)
+}
+
+/** A materialized object always exists. Require its data fields, not the container. */
+export function supportsRequiredField$(field$: attr_field, owner$: Md_root): boolean {
+    if (field$ instanceof attr_standard) {
+        if (field$.name$ in {code$: 1}) return (owner$ as Md_catalog | Md_document | Md_characteristic_type_plan).auto_numbering$ === false
+        return field$.name$ in {description$: 1, date$: 1, owner$: 1, parent$: 1, period$: 1}
+    }
+    return field$ instanceof attr_scalar || field$ instanceof attr_register_resource || field$ instanceof attr_ref ||
+        field$ instanceof attr_ref_union || field$ instanceof attr_scalar_ref_union || field$ instanceof attr_memory_union ||
+        field$ instanceof attr_collection
+}
+
+export function validateRequiredField$(field$: attr_field, owner$: Md_root) {
+    if (field$.required$ === true && !supportsRequiredField$(field$, owner$))
+        throw new Error(`${owner$.name}.${field$.name$}: required$ needs a user-entered value or collection`)
 }
 
 export type Attr_standard = typeof attr_standard

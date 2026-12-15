@@ -1,9 +1,10 @@
-import {attr_memory, attr_memory_union, attr_ref, attr_ref_union, attr_scalar_ref_union, attr_scalar_ref_union_list, attr_table, attr_tree, md_catalog, md_document, md_form, md_memory_object, md_memory_union, md_metadata, md_ref_union, sys_any_catalog_ref, sys_any_document_ref, sys_any_scalar_ref_union, sys_string} from "src/platform/metadata/metadata"
+import {attr_standard, sys_codes_series, sys_integer, attr_memory, attr_memory_union, attr_ref, attr_ref_union, attr_scalar_ref_union, attr_scalar_ref_union_list, attr_table, attr_tree, md_catalog, md_document, md_form, md_memory_object, md_memory_union, md_metadata, md_ref_union, sys_any_catalog_ref, sys_any_document_ref, sys_any_scalar_ref_union, sys_string} from "src/platform/metadata/metadata"
 import {initMetadata} from "src/platform/metadata/metadata-init"
 import {metadataPathFromParts$} from "src/platform/metadata/metadata-path"
 import type {attr_list_wrapper, attr_table_wrapper, attr_tree_wrapper} from "src/platform/metadata/tree-wrappers"
 import type {Ref} from "src/platform/runtime/impl-ref"
 import {choiceParametersToWire$, choiceTypeAssignable$, effectiveChoicePolicy$, matchesChoiceParameters$, resolveChoiceParameters$, rowEditorChoiceLink$, validateChoicePolicy$} from "src/platform/runtime/choice-parameters"
+import {clearCodeOnOwnerChange$} from "src/platform/ui/field/field-input/FieldInputJSX"
 import {RuntimeForm} from "src/platform/ui/form/runtime-form"
 import {sys_ui_f_field_input, sys_ui_f_tree} from "src/platform/ui/model/ui-items"
 import {gAllOpenForms} from "src/platform/runtime/globals"
@@ -26,6 +27,23 @@ export function checkChoicePolicies$() {
         static spec_$ = {staticFieldValues$: () => ({code$: 713}), instanceFields$: () => ({owner$: {role: attr_ref_union, type: sys_any_catalog_ref, code$: 1}})}
     }
     class orders extends md_ref_union {static spec_$ = {types$: () => [order_a, order_b]}}
+    class ticket extends md_catalog {
+        declare code$: number
+        declare owner$: Ref<owner>
+        static spec_$ = {
+            staticFieldValues$: () => ({code$: 714, codes_series$: sys_codes_series.within_owner$, clear_code_on_owner_change$: true}),
+            instanceFields$: () => ({
+                owner$: {role: attr_standard, type: owner},
+                code$: {role: attr_standard, type: sys_integer},
+            }),
+        }
+    }
+    class keep_ticket extends ticket {
+        static spec_$ = {...ticket.spec_$, staticFieldValues$: () => ({code$: 715, codes_series$: sys_codes_series.within_owner$, clear_code_on_owner_change$: false})}
+    }
+    class shared_ticket extends ticket {
+        static spec_$ = {...ticket.spec_$, staticFieldValues$: () => ({code$: 716, codes_series$: sys_codes_series.whole_catalog$, clear_code_on_owner_change$: true})}
+    }
     const parameter$ = {field$: source$(order_a, "owner$")}
     class line extends md_memory_object {
         declare location$: Ref<owner>
@@ -65,10 +83,21 @@ export function checkChoicePolicies$() {
         static render_form_$() { return null }
         static spec_$ = {}
     }
-    class config extends md_metadata {static spec_$ = {children$: () => [owner, order_a, order_b, orders, line, embedded, header, editor, row_editor]}}
+    class config extends md_metadata {static spec_$ = {children$: () => [owner, ticket, keep_ticket, shared_ticket, order_a, order_b, orders, line, embedded, header, editor, row_editor]}}
     initMetadata(config)
     const ref$ = owner.getRef$("019afe10-0000-7000-8000-0000000002c7")
     const doc$ = order_a.getRef$("019afe10-0000-7000-8000-0000000002c8")
+    const next$ = owner.getRef$(2)
+    const codeAfter$ = (before$: Ref<owner> | null, after$: Ref<owner> | null, type$ = ticket, field$ = type$.fields_$.owner$) => {
+        const record$ = type$.adjust_value$({code$: 99})
+        clearCodeOnOwnerChange$(field$, record$, before$, after$)
+        return record$.code$
+    }
+    check$(codeAfter$(null, ref$) === 0 && codeAfter$(ref$, next$) === 0, "Selecting or replacing the owner resets a numeric code")
+    check$(codeAfter$(ref$, null) === 0 && codeAfter$(ref$, owner.getRef$()) === 0, "Null and typed empty owners clear the code")
+    check$(codeAfter$(ref$, ref$) === 99 && codeAfter$(null, owner.getRef$()) === 99, "An unchanged owner preserves the code")
+    check$(codeAfter$(ref$, next$, keep_ticket) === 99 && codeAfter$(ref$, next$, shared_ticket) === 99, "Reset requires opt-in and a per-owner series")
+    check$(codeAfter$(ref$, next$, ticket, header.fields_$.owner$) === 99, "A custom owner field never resets the catalog code")
     const row$ = {location$: ref$, bin$: ref$, keep$: ref$}
     const main$ = header.adjust_value$({owner$: ref$, order$: doc$, source$: doc$, nested$: line.adjust_value$(row$), variant$: line.adjust_value$(row$)})
     main$.rows$.addLast(row$)

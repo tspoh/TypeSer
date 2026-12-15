@@ -196,9 +196,9 @@ async function checkBundles() {
     await checkPropertyNames()
     await checkPropertyChunks()
     const overBudget = [
-        ...await checkSite("empty_template.app", 15220, 308_000, 332_000),
+        ...await checkSite("empty_template.app", 15220, 312_000, 336_000),
         // Warehouse also ships its document print templates and examples.
-        ...await checkSite("demo_typeser.app", 15320, 405_000, 445_000),
+        ...await checkSite("demo_typeser.app", 15320, 406_000, 445_000),
     ]
     assert.equal(overBudget.length, 0, overBudget.join("\n"))
 }

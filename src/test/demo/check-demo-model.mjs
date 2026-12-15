@@ -18,7 +18,7 @@ async function main() {
     assert.equal(process.argv.length, 2, 'This source check accepts no arguments and never writes configuration sources');
     await fs.writeFile(entry, `
 import {initMetadata} from 'src/platform/metadata/metadata-init';
-import {documentPrices$} from 'solutions.demo/demo_typeser/shared-ui/stock-document-ui';
+import {documentPrices$, showLineValuation$} from 'solutions.demo/demo_typeser/shared-ui/stock-document-ui';
 import {formItemLayout$, resolveFormItemLayout$, tabBodyStyle$} from 'src/platform/ui/group/group-usual/group-layout';
 import {sys_ui_f_field_check_box, sys_ui_f_field_input, sys_ui_f_group_page, sys_ui_f_group_usual} from 'src/platform/ui/model/ui-items';
 import {checkUuidScalar$} from 'src/test/fixtures/check-uuid-scalar';
@@ -26,7 +26,7 @@ import {md_trigger, md_independent_info_register, attr_standard, metadataFieldId
 import {qFieldPathIds$} from 'src/platform/query/dynamic-view-settings-context';
 import {checkListFieldRestrictions$} from 'src/test/demo/check-list-field-restrictions';
 import {checkListOptions$} from 'src/test/demo/check-list-options';
-import {demo_purchase_receipt, demo_sales_invoice, demo_stock_transfer, demo_stock_write_off, demo_warehouse_audit, demo_minimum_stock, demo_stock_access, demo_warehouse, demo_counterparty, demo_field_value, demo_feat_workstream, demo_feat_ui_step} from 'solutions.demo/demo_typeser/md';
+import {demo_purchase_receipt, demo_sales_invoice, demo_stock_transfer, demo_stock_write_off, demo_warehouse_audit, demo_doc_valuation_result, demo_minimum_stock, demo_stock_access, demo_warehouse, demo_counterparty, demo_field_value, demo_feat_workstream, demo_feat_ui_step} from 'solutions.demo/demo_typeser/md';
 import {demo_stock_access$form_object} from 'solutions.demo/demo_typeser/forms/demo_stock_access$form_object';
 import {effectiveChoiceFoldersAndItems$} from 'src/platform/metadata/hierarchy';
 import {md_boolean, md_number, sys_bool_null, sys_integer, sys_number_mode, ui_enum_folders_and_items} from 'src/platform/metadata/metadata';
@@ -34,6 +34,11 @@ import {autoCheckBoxProps$} from 'src/platform/ui/form/auto-object-field-policy'
 import {sys_ui_default_list, sys_ui_memory_object_properties, sys_ui_collection_view} from 'src/platform/ui/form/system-forms';
 import {sys_ui_list_options} from 'src/platform/query/list-options';
 import {q_comparison, q_filter, q_settings_item_view_mode} from 'src/platform/query/query-metadata';
+import {compareNavigationOrder$} from 'src/platform/runtime/navigation-visibility';
+import {LiveCapabilities$, allowsAction$} from 'src/platform/runtime/live-capabilities';
+import {dynamicViewAutomaticCommands$} from 'src/platform/query/dynamic-view-ui';
+import {persistentEditorParameters$} from 'src/platform/ui/form/standard-object-actions';
+import {recordView$} from 'solutions.demo/demo_typeser/shared-ui/record-view';
 import {RuntimeForm} from 'src/platform/ui/form/runtime-form';
 import {configuration, app_site, app_user, trigger, demo_request_state, demo_request, demo_request_permission} from 'solutions.demo/demo_typeser/md';
 import {forms} from 'solutions.demo/demo_typeser/md-forms';
@@ -191,12 +196,13 @@ export async function run$(confMode$: boolean) {
             item$.search_load_revision_$ ??= 0;
             return item$.request_window_$({kind$:'refresh'}, item$.search_load_revision_$);
         };
-        const open$ = (type$, route_search_$) => {
-            const form$ = new RuntimeForm(type$, {route_search_$});
+        const render$ = (type$, parameters$) => {
+            const form$ = new RuntimeForm(type$, parameters$);
             const root$ = form$.jsx_$.props.content$;
             Reflect.construct(root$.type, [root$.props]).render();
             return form$;
         };
+        const open$ = (type$, route_search_$) => render$(type$, {route_search_$});
         try {
             const movement$ = open$(demo_inventory_movements, '?period=2025-01&warehouse=south&sku=oats');
             const url$ = new URL(withResultQuery$('/inventory-movements?tab=1&row=stale&by_user=reader&begin=2020-01-01', movement$.result_route_$.values$),window.location.href);
@@ -322,11 +328,99 @@ export async function run$(confMode$: boolean) {
             await flush$();
             expect$(items$.Print$.enabled$ === false && items$.Status$.visible$, 'Failed refresh cannot print the previous statement');
             pnl$.close$();
+
+            const documentValuation$ = async (type$, lines$, total_surplus$ = 0) => {
+                const ref$ = type$.getRef$('12345678-1234-4234-8234-12345678' + type$.code$.toString(16).padStart(4, '0'));
+                const main$ = type$.adjust_value$({ref$, posted$: true, lines$: [{}, {}]});
+                const form$ = render$(type$.main_object_form$, {main$});
+                const result$ = demo_doc_valuation_result.adjust_value$({visible$: true, lines$, total_surplus$});
+                pending$.shift().finish(result$.toJSON('0'));
+                await flush$();
+                const column$ = form$.items$.Valuation$;
+                const cells$ = [...main$.lines$].map(row$ => column$.custom_table_cell$((...values$) => values$, row$));
+                const state$ = {visible$: column$.visible$, cells$, footer$: column$.footer_text$};
+                form$.close$();
+                return state$;
+            };
+            const zero$ = {line_no$: 1, cost$: 0, surplus$: 0};
+            const rounded$ = await documentValuation$(demo_warehouse_audit, [zero$]);
+            expect$(!rounded$.visible$ && !rounded$.footer$ && rounded$.cells$.join('|') === '|',
+                'Audit hides the empty valuation column when a movement rounds to zero');
+            const mixed$ = await documentValuation$(demo_warehouse_audit, [zero$, {line_no$: 2, surplus$: 30}], 30);
+            expect$(mixed$.visible$ && mixed$.cells$.join('|') === '|Surplus $30.00' && mixed$.footer$ === 'Surplus $30.00',
+                'Audit keeps a nonzero surplus on its own row beside a blank valuation');
+            const transfer$ = await documentValuation$(demo_stock_transfer, [zero$]);
+            expect$(transfer$.visible$ && transfer$.cells$.join('|') === '|' && transfer$.footer$ === '$0.00',
+                'Transfer retains a formatted zero total for a matching movement');
+            for (const lines$ of [[], [{line_no$: 3, cost$: 0}]]) {
+                const missing$ = await documentValuation$(demo_stock_transfer, lines$);
+                expect$(!missing$.visible$ && !missing$.footer$,
+                    'Transfer hides the total for ' + (lines$.length ? 'an unmatched line' : 'no movements'));
+            }
         } finally { window.fetch = previousFetch$; }
+    }
+    if (!confMode$) for (const show$ of [false, true]) {
+        const items$ = [demo_warehouse, demo_sku].sort(compareNavigationOrder$);
+        expect$(items$[0] === demo_sku, 'Items precede warehouses independently of registration order');
+        const property$ = demo_sku_kind_property.create_new_$();
+        const code$ = demo_sku_kind_property.code$;
+        const allowed$ = demo_sku_kind.ingredient$.ref$;
+        const scoped$ = new LiveCapabilities$({epoch:'owner', types:{[code$]:127},commands:{},system:0,
+            write_scopes:{[code$]:{field:-8,refs:[],values:[allowed$.ref_guid_$]}}},()=>'demo',async()=>undefined,show$);
+        const permitted$ = () => allowsAction$({layout_states_$:{manager$:{capabilities$:scoped$}}},{type$:code$,mask$:2,object$:property$});
+        property$.owner$ = allowed$;
+        expect$(permitted$(), 'Standard owner wire ID grants creation');
+        property$.owner$ = demo_sku_kind.product$.ref$;
+        expect$(!permitted$(), 'Changing the owner revokes creation');
+        scoped$.dispose$();
+        const type$ = demo_purchase_receipt;
+        const ref$ = type$.getRef$('12345678-1234-4234-8234-12345678' + type$.code$.toString(16).padStart(4,'0'));
+        for (const mode$ of ['edit','type','row','form','parameters','no-writer','unreadable']) {
+            const mask$ = mode$ === 'type' ? 1 : mode$ === 'unreadable' ? 0 : 127;
+            const access$ = new LiveCapabilities$({epoch:'demo', types:{[type$.code$]:mask$},commands:{},system:0},
+                ()=>'demo',async()=>undefined,show$);
+            const main$ = type$.adjust_value$({ref$});
+            if (mode$ === 'row') main$.object_capabilities_$ = {epoch:'demo',mask:1,reason:'Period closed'};
+            const params$ = mode$ === 'no-writer' ? {main$} : persistentEditorParameters$(main$,undefined);
+            const card$ = new RuntimeForm(type$.main_object_form$, {...params$,read_only$:mode$ === 'parameters'});
+            if (mode$ === 'form') card$.Form$.read_only$ = true;
+            card$.layout_states_$.manager$ = {capabilities$:access$};
+            const commands$ = card$.get_form_extension_commands_$();
+            const explicit$ = ['form','parameters','no-writer'].includes(mode$);
+            const state$ = command$ => !command$ ? 'hidden' : command$.action$ ? 'enabled' : 'disabled';
+            const expected$ = mode$ === 'edit' ? 'enabled' : mode$ === 'row' || (show$ && mask$) ? 'disabled' : 'hidden';
+            for (const name$ of ['save_object$','accept_object$','post_object$'])
+                expect$(state$(commands$[name$]) === expected$, 'Receipt '+mode$+' '+name$+' show='+show$+' expected '+expected$);
+            const item$ = {form$:card$, data_path$:recordView$(type$), object_forms_read_only_$:explicit$,current_data$:{ref$}};
+            const list$ = dynamicViewAutomaticCommands$(item$);
+            const create$ = mode$ === 'row' ? 'enabled' : expected$;
+            expect$(state$(list$.add_document$) === create$ && state$(dynamicViewAutomaticCommands$({...item$,current_data$:undefined}).add_document$) === create$,
+                'Receipt list and empty list '+mode$+' show='+show$);
+            for (const current_data$ of [undefined, {}]) {
+                const commands$ = dynamicViewAutomaticCommands$({...item$, current_data$});
+                expect$(state$(commands$.add_document$) === create$ && Object.keys(commands$).every(key => ['add_document$', 'refresh$', 'find_references$'].includes(key)),
+                    'No edit, view, copy, deletion or posting without a record '+mode$+' show='+show$);
+            }
+            if (mode$ === 'edit') expect$(state$(list$.edit_document$) === 'enabled', 'Edit requires a record');
+            if (explicit$ || mask$ === 1) expect$(state$(list$.view_object$) === 'enabled', 'View remains available');
+            for (const override$ of [{choice_mode$:true},{automatic_object_commands$:false},{change_row_set$:false}])
+                expect$(!dynamicViewAutomaticCommands$({...item$,...override$}).add_document$, 'Explicit list limit respected');
+            card$.layout_states_$.manager$ = undefined;
+            card$.close$();
+            access$.dispose$();
+        }
     }
     const journalForm$ = new RuntimeForm(sys_ui_default_list, {list_class$: demo_purchase_receipt});
     checkListFieldRestrictions$(expect$, demo_purchase_receipt, journalForm$.items$.DynamicList$);
     journalForm$.close$();
+    for (const choice_mode$ of [false, true]) {
+        const form$ = new RuntimeForm(sys_ui_default_list, {list_class$: demo_warehouse, choice_mode$});
+        const root$ = form$.jsx_$.props.content$;
+        Reflect.construct(root$.type, [root$.props]).render();
+        expect$(form$.items$.DynamicList$.initial_tree_view_level$ === (choice_mode$ ? 0 : -1),
+            choice_mode$ ? 'Warehouse picker retains its collapsed default' : 'Warehouses opens with all levels expanded');
+        form$.close$();
+    }
     expect$(configuration.code$ === 201 && app_site.code$ === 202 && app_user.code$ === 1 && trigger.code$ === 203 && demo_home.code$ === 204, 'Existing configuration identities preserved');
     expect$(trigger.initialize$.code$ === 1 && trigger.allow_local_substitution$.code$ === 2, 'Existing trigger identities preserved');
     const triggerContainers$ = Object.values(configuration.children).filter(type$ => type$.prototype instanceof md_trigger);
@@ -349,6 +443,24 @@ export async function run$(confMode$: boolean) {
         expect$(wire$[-8] === guid$ && demo_attachment.adjust_value$(wire$).owner$ === ref$, 'Attachment serializes and reopens ' + ownerType$.description$ + ' as the same typed reference');
         if (ownerType$ === demo_sku) continue; // SKU uses its generated Go to → Attachments command.
         const draftForm$ = new RuntimeForm(ownerType$.main_object_form$, {main$: ownerType$.create_new_$()});
+        const root$ = draftForm$.jsx_$.props.content$;
+        Reflect.construct(root$.type, [root$.props]).render();
+        expect$(!draftForm$.items$.Summary$ && !draftForm$.items$.ValuationLines$,
+            ownerType$.object_presentation$ + ' keeps totals and details inside the lines table');
+        if (ownerType$ !== demo_purchase_receipt && ownerType$ !== demo_minimum_stock) {
+            const column$ = draftForm$.items$.Valuation$;
+            expect$(column$?.visible$ === false && column$.read_only$ && column$.title$,
+                'Draft hides the read-only valuation column for ' + ownerType$.object_presentation$);
+            const rows$ = [{}, {}, {}];
+            const result$ = {visible$: true, lines$: [{line_no$: 3, cost$: 30}, {line_no$: 1, cost$: 10}], total_cost$: 40};
+            const show$ = value$ => showLineValuation$(column$, rows$, value$, line$ => String(line$.cost$), totals$ => String(totals$.total_cost$));
+            const cell$ = row$ => column$.custom_table_cell$((...values$) => values$, row$);
+            show$(result$);
+            expect$(column$.visible$ && rows$.map(cell$).join('|') === '10||30' && column$.footer_text$ === '40',
+                'Valuation follows document line numbers even with missing and unordered results');
+            show$(undefined);
+            expect$(!column$.visible$ && !cell$(rows$[0]) && !column$.footer_text$, 'Refreshing clears stale line values and totals');
+        }
         expect$(draftForm$.items$.Files$?.visible$ === false && !draftForm$.items$.FileList$.data_path$?.main_table$,
             'New ' + ownerType$.object_presentation$ + ' hides Files and has no attachment query');
         draftForm$.close$();

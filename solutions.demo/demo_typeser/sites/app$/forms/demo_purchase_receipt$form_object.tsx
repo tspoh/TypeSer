@@ -9,7 +9,7 @@ import {ui_enum_column_edit_mode} from "typeser/ui-enums";
 import {path} from "typeser/metadata/path";
 
 import {attachmentFilesTab$} from "../../../shared-ui/attachments";
-import {formatUsd$, isReadOnlySession$} from "../../../shared-ui/commerce-format";
+import {isReadOnlySession$} from "../../../shared-ui/commerce-format";
 import {createSkuLoader$, documentPrices$, lineCountCaption$, showWarehouseSeriesPrefix$, SkuDetail} from "../../../shared-ui/stock-document-ui";
 import styles from "../../../shared-ui/work-features.module.css";
 import type {Ref} from "typeser/ref";
@@ -41,7 +41,7 @@ function FormJSX(form$: FForm<Form>) {
     const {Pages$} = createMaterializedItems_$(sys_ui_f_group_pages)
     const {Items$} = createMaterializedItems_$(sys_ui_f_group_page)
     const {Header$} = createMaterializedItems_$(sys_ui_f_group_usual)
-    const {Message$, Prefix$, Summary$} = createMaterializedItems_$(Decoration)
+    const {Message$, Prefix$} = createMaterializedItems_$(Decoration)
     const {LineGuide$} = createMaterializedItems_$(sys_ui_f_field_label)
 
     const readOnly$ = isReadOnlySession$(form$, demo_purchase_receipt)
@@ -51,9 +51,7 @@ function FormJSX(form$: FForm<Form>) {
     Prefix$.visible$ = false
 
     const updateSummary$ = () => {
-        const countText$ = lineCountCaption$([...form$.lines$].length)
-        Sku$.footer_text$ = countText$
-        Summary$.title$ = `${countText$} · Total ${formatUsd$(form$.total_amount$)}`
+        Sku$.footer_text$ = lineCountCaption$([...form$.lines$].length)
     }
 
     const recompute$ = documentPrices$(form$, loadSku$, item$ => item$.purchase_price$, Message$, updateSummary$)
@@ -81,7 +79,6 @@ function FormJSX(form$: FForm<Form>) {
             <TotalAmount$ title$="Total (USD)" data_path$={path_$.total_amount$} read_only$/>
         </Header$>
         <Prefix$ visible$={Prefix$.visible$}/>
-        <Summary$/>
         <Pages$ class_name$={styles.documentLines} vertical_stretch$ horizontal_stretch$><Items$ title$="Lines" vertical_stretch$ horizontal_stretch$>
             <LineCommands$ command_source$={Lines$}/>
             <Message$ visible$={Message$.visible$}/>

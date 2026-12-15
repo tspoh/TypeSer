@@ -90,11 +90,18 @@ async function main(){
     }
     const cases=[
         {name:'equal',payload:input(),schemaIds:[A,B],entryIds:[0,2010,2020]},
+        {name:'two-digit-numbers',payload:{...input(),expectedSchemas:[{...schemas[0],localNumber:10},{...schemas[1],localNumber:99}]},
+            schemaIds:[A,B],entryIds:[0,2010,2020]},
         {name:'selected-subset',payload:input([A],[0,2010]),schemaIds:[A],entryIds:[0,2010]},
         {name:'permitted-proper-subset',payload:input([A,B],[0,2010,2020],[A],[0,2010]),seed:[B],schemaIds:[A,B],entryIds:[0,2010,2020]},
         {name:'permitted-empty',payload:input([A,B],[0,2010,2020],[],[]),seed:[A,B],schemaIds:[A,B],entryIds:[0,2010,2020]},
-        {name:'invalid-schema-subset',payload:input([A],[0,2010],[A,B],[0,2010]),invalid:true},
-        {name:'invalid-entry-subset',payload:input([A],[0,2010],[A],[0,2010,2020]),invalid:true},
+        {name:'invalid-schema-subset',payload:input([A],[0,2010],[A,B],[0,2010]),invalid:/P0001: Permitted insertion must be required by this registration input/},
+        {name:'invalid-entry-subset',payload:input([A],[0,2010],[A],[0,2010,2020]),invalid:/P0001: Permitted insertion must be required by this registration input/},
+        ...[0,100].map(localNumber=>({
+            name:'invalid-number-'+localNumber,
+            payload:{...input([A],[0,2010]),expectedSchemas:[schemas[0],{...schemas[1],localNumber}]},
+            invalid:/P0001: Invalid expected schema fields/
+        })),
         {name:'caller-failure',payload:input(),schemaIds:[A,B],entryIds:[0,2010,2020],callerFailure:true}
     ];
     let baseline=null,status='FAILED',failure=null,failureDetail=null;
@@ -107,11 +114,11 @@ async function main(){
             const before=await worker.tag('before');assert.ok(before.tx);assert.equal(before.tempInput,true);
             if(test.invalid){
                 worker.end('ROLLBACK;\n');const result=await worker.closed;assert.notEqual(result.code,0);assert.equal(result.signal,null);
-                assert.match(result.stderr,/P0001: Permitted insertion must be required by this registration input/);
-                assert.ok(!result.stdout.includes('T2_REG_after '));check(test.name+' rejects the exact known-but-not-required subset condition');
+                assert.match(result.stderr,test.invalid);
+                assert.ok(!result.stdout.includes('T2_REG_after '));check(test.name+' rejects the expected invalid input');
             }else{
                 const after=await worker.tag('after');assert.equal(after.tx,before.tx);assert.equal(after.pid,before.pid);assert.equal(after.locks,2);assert.equal(after.tempInput,true);
-                assert.deepEqual(after.schemas,schemas.filter(row=>test.schemaIds.includes(row.id)));
+                assert.deepEqual(after.schemas,test.payload.expectedSchemas.filter(row=>test.schemaIds.includes(row.id)));
                 assert.deepEqual(after.entries,entries.filter(row=>test.entryIds.includes(row.id)).map(row=>({...row,deleted:false})));
                 const outside=await observe(test.name+'-uncommitted',after.pid);assert.deepEqual(outside.schemas,[]);assert.deepEqual(outside.entries,[]);
                 check(test.name+' preserves caller transaction, both locks and uncommitted visibility');

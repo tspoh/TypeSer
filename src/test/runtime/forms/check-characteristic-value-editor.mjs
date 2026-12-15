@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
 import {stripTypeScriptTypes} from "node:module"
 import {parse} from "@babel/parser"
+import {transformWithOxc} from "vite"
 
 function functionSource$(file$, name$) {
     const source$ = readFileSync(file$, "utf8")
@@ -90,13 +91,14 @@ async function checkCharacteristicValueEditor$() {
 
 await checkCharacteristicValueEditor$()
 
-function checkObjectCharacteristicDraft$() {
+async function checkObjectCharacteristicDraft$() {
     const path$ = "src/platform/runtime/characteristic-object-runtime.ts"
     const source$ = readFileSync(path$, "utf8")
     const declarations$ = parse(source$, {sourceType: "module", plugins: ["typescript"]}).program.body
         .map(node$ => node$.declaration ?? node$)
         .filter(node$ => node$.type === "FunctionDeclaration" || node$.type === "ClassDeclaration")
-    const body$ = stripTypeScriptTypes(declarations$.map(node$ => source$.slice(node$.start, node$.end)).join("\n"), {mode: "transform"})
+    const draft$ = declarations$.map(node$ => source$.slice(node$.start, node$.end)).join("\n")
+    const {code: body$} = await transformWithOxc(draft$, "fixture.ts")
     class NumberType$ {}
     class Quantity$ extends NumberType$ {}
     const inputs$ = {
@@ -147,7 +149,7 @@ function checkObjectCharacteristicDraft$() {
     console.log("PASS: object characteristics retain drafts by definition across scopes and rebase only admitted changes")
 }
 
-checkObjectCharacteristicDraft$()
+await checkObjectCharacteristicDraft$()
 
 function checkStandardObjectFieldOwnership$() {
     const source$ = readFileSync("src/platform/ui/form/system-forms.tsx", "utf8")

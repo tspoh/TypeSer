@@ -37,7 +37,7 @@ open browser http://localhost:19551/?token=1
 open browser http://localhost:19571/home?token=1
 ~~~
 
-[Docker guide](docs/docker-dev.md) · [Port conflicts](docs/docker-dev.md#port-conflicts-and-local-access)
+[Docker guide](docs/docker-dev.md) · [Choose a different demo with `TYPESER_DEMO_PACKAGE`](docs/docker-dev.md#choose-a-configuration) · [Port conflicts](docs/docker-dev.md#port-conflicts-and-local-access)
 
 ### With npm
 
@@ -50,6 +50,8 @@ npm run dev
 ~~~
 
 Open the URLs printed by `npm run dev`. [Build your first application](docs/getting-started.md#npm) · [Set up a cloned workspace](docs/getting-started.md#set-up-a-cloned-workspace)
+
+To include other [configuration packages](docs/source-authoring.md#configuration-packages), repeat `--with=@scope/name@latest` after `--`. Keep `--with-demo` to include Warehouse too.
 
 ## Try the demo
 

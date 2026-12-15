@@ -11,6 +11,8 @@ import {assertNoEnumPresentationTemplate$, persistentRepresentation$, preparePre
 import {AttributeFormMap, ScalarTypeMap} from "src/platform/metadata/maps-impl";
 import {
     type Attr_collection_list,
+    standardFieldRequiredByDefault$,
+    validateRequiredField$,
     type attr_field,
     attr_collection_list,
     attr_standard,
@@ -273,7 +275,10 @@ export function init6(md: Md_root, confMode: boolean) {
         }
     }
     if (!confMode || md.code$ !== 0) validateRecorderRegister$(md)
-    for (const field$ of Object.values(md.fields_$ ?? {})) validateChoicePolicy$(field$, md)
+    for (const field$ of Object.values(md.fields_$ ?? {})) {
+        validateRequiredField$(field$, md)
+        validateChoicePolicy$(field$, md)
+    }
     const {[STORE_PATH]: storage} = (md as any)
     if ((md as typeof md_persistent).to_string$ === persistentRepresentation$ ||
         (md as typeof md_persistent).presentation_template$ != null) preparePresentationPlan$(md)
@@ -366,6 +371,10 @@ export function init3(md: Md_root, confMode: boolean, initializedTypes$: Md_root
         assign(attr[STORE_PATH], {value_type$, name$: key})
         if (Object.isFrozen(getPrototypeOf(attr))) assign(attr, raw_json_$)
         else assign(attr[STORE_PATH], raw_json_$)
+        // The configurator edits Auto / Yes / No. Resolve Auto only for the running application.
+        if (!confMode && attr instanceof attr_standard && attr[STORE_PATH].required$ == null && standardFieldRequiredByDefault$(md, key)) {
+            attr[STORE_PATH].required$ = true
+        }
         defineProperty(prototype, key, {...attr.getDescriptor$(), configurable: __IS_DEV__ && confMode});
     }
 

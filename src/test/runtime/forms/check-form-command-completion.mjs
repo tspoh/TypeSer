@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import fs from "node:fs"
 import vm from "node:vm"
-import {stripTypeScriptTypes} from "node:module"
+import {transformWithOxc} from "vite"
 import {parse} from "@babel/parser"
 
 async function check$() {
@@ -29,13 +29,13 @@ async function check$() {
         md_characteristic_type_plan: class extends md_persistent {}, sys_ui_form_command: identity$, sys_ui_shortcut: identity$,
         isRef$: ref$ => typeof ref$ === "object" && ref$ !== null, keyNames$: new Proxy({}, {get: (_target$, key$) => key$})}
     const shortcuts$ = fs.readFileSync("src/platform/ui/common/shortcut.ts", "utf8").replace(/^export /gm, "")
-    vm.runInNewContext(stripTypeScriptTypes(`${shortcuts$}
+    vm.runInNewContext((await transformWithOxc(`${shortcuts$}
         ${rules$}
         ${capabilities$}
         ${factories$.map(factory$ => actions$.slice(factory$.start, factory$.end)).join("\n")}
         class Subject$ {${source$.slice(persistentCommands$.start, persistentCommands$.end)}
         ${source$.slice(method$.start, method$.end)}}
-        exports.Subject$ = Subject$`, {mode: "transform"}), context$)
+        exports.Subject$ = Subject$`, "fixture.ts")).code, context$)
     const form$ = new context$.exports.Subject$(), main$ = {}
     form$.parameters$ = {main$, before_accept$: () => true}
     let release$, completed$ = 0
@@ -93,7 +93,9 @@ async function check$() {
     form$.Form$.read_only$ = true
     assert.deepEqual(Object.keys(form$.get_form_extension_commands_$()), ["find_references$", "reread_object$", "copy_object$"],
         "Read-only records can still be copied with create permission")
-    form$.layout_states_$ = {manager$: {capabilities$: {allows$: requirement$ => !requirement$.mask$}}}
+    form$.layout_states_$ = {manager$: {capabilities$: {
+        allows$: requirement$ => !requirement$.mask$, showUnavailable$: () => false, scopeAllows$: () => true,
+    }}}
     assert.deepEqual(Object.keys(form$.get_form_extension_commands_$()), ["find_references$", "reread_object$"])
     delete form$.layout_states_$
     form$.Form$.read_only$ = false

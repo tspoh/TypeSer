@@ -61,11 +61,16 @@ function main$() {
     const runtime$ = new Function(...Object.keys(dependencies$), compile$ + "\nreturn {standardAttributeRules, metadataTypeChoiceList, standardAttributeValueType, addStandardAttributes, reservedStandardAttributeName};")(...Object.values(dependencies$));
     const configuration$ = class extends md_root {};
     class Project$ extends classes$.md_catalog {}
+    class Line$ extends md_memory_object {}
     class Plan$ extends classes$.md_characteristic_type_plan {}
     class Document$ extends classes$.md_document {}
     class Status$ extends classes$.md_enum {}
     class Site$ extends md_persistent {}
     class MixedOwners$ extends md_ref_union {}
+    assert.equal(runtime$.reservedStandardAttributeName(Document$, "date$"), true);
+    assert.equal(runtime$.reservedStandardAttributeName(Line$, "date$"), false);
+    assert.equal(runtime$.reservedStandardAttributeName(Project$, "description$"), true);
+    assert.equal(runtime$.reservedStandardAttributeName(Document$, "description$"), false);
     configuration$.children = {CharacteristicValues$, Project$, Plan$, Document$, Status$, Site$, MixedOwners$};
     const find$ = (name$, owner$) => runtime$.standardAttributeRules.find(rule$ => rule$.name$ === name$ && rule$.owners.includes(owner$));
     const choices$ = rule$ => [...runtime$.metadataTypeChoiceList(configuration$, rule$.allowedTypeGroups, configuration$, rule$.typeFilter$)].map(row$ => row$.value$);

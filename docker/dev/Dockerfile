@@ -9,7 +9,7 @@ ENV JAVA_HOME=/opt/java/openjdk PATH="/opt/java/openjdk/bin:${PATH}"
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && node --version && npm --version && java --version && javac --version
 
-COPY start.sh ports.mjs /opt/typeser/
+COPY start.sh ports.mjs workspace.mjs /opt/typeser/
 ARG TYPESER_VERSION=latest
 ENV TYPESER_VERSION=${TYPESER_VERSION}
 LABEL org.opencontainers.image.source="https://github.com/tspoh/TypeSer" \

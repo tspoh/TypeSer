@@ -34,7 +34,7 @@ BEGIN
             OR NOT (item ?& ARRAY['id','localNumber','authOrigin'])
             OR jsonb_typeof(item->'id') IS DISTINCT FROM 'string' OR btrim(item->>'id') = ''
             OR jsonb_typeof(item->'localNumber') IS DISTINCT FROM 'number'
-            OR (item->>'localNumber') !~ '^[0-9]+$'
+            OR (item->>'localNumber') !~ '^[1-9][0-9]?$'
             OR jsonb_typeof(item->'authOrigin') NOT IN ('string','null') THEN
             RAISE EXCEPTION 'Invalid expected schema fields';
         END IF;

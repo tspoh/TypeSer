@@ -308,7 +308,7 @@ public class ConfigRoot implements jakarta.servlet.Filter {
             // The existing SPA fallback supplies index.html for sites without a static front page.
             var mode = entryPoint.getRequestMode();
             var staticHome = (mode == Enums.RequestMode.corp || mode == Enums.RequestMode.www)
-                    && requestURI.equals("/") && req.getQueryString() == null;
+                    && requestURI.equals("/") && isLandingQuery(req.getQueryString());
             if (!serveDeployedFile(entryPoint, staticHome ? "/landing.html" : requestURI, req, res, protectedOrigin)) {
                 res.setStatus(HttpServletResponse.SC_NOT_FOUND);
                 res.setContentType("text/html; charset=UTF-8");
@@ -327,6 +327,19 @@ public class ConfigRoot implements jakarta.servlet.Filter {
 
     HttpURLConnection openLocalProxyConnection(URL target) throws IOException {
         return (HttpURLConnection) target.openConnection();
+    }
+
+    private static boolean isLandingQuery(String query) {
+        if (query == null || query.isEmpty()) return true;
+        // Leave any application parameter (including mixed links) to the SPA.
+        for (String parameter : query.split("&")) {
+            if (parameter.isEmpty()) continue;
+            int separator = parameter.indexOf('=');
+            String name = separator < 0 ? parameter : parameter.substring(0, separator);
+            if (!name.startsWith("utm_") && !name.equals("ref") && !name.equals("gclid")
+                    && !name.equals("fbclid") && !name.equals("msclkid")) return false;
+        }
+        return true;
     }
 
     private boolean serveDeployedFile(EntityRootEntryPoint entryPoint, String requestedPath,

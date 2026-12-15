@@ -1,6 +1,6 @@
 # Run TypeSer in Docker
 
-Start a writable application and the Warehouse demo with Docker Compose. Node.js 24, JDK 21 and PostgreSQL 18 run in one Linux container. The default setup mounts no host directories. Docker keeps the project, database and generated credentials together in the `typeser-dev_workspace` volume.
+Start a writable application and one demo with Docker Compose. The default demo is Warehouse. Node.js 24, JDK 21 and PostgreSQL 18 run in one Linux container. The default setup mounts no host directories. Docker keeps the project, database and generated credentials together in the `typeser-dev_workspace` volume.
 
 ## Start
 
@@ -43,7 +43,29 @@ Follow the **Sales and gross profit** link in **Initial setup** to see the first
 
 ### First start
 
-Both commands use a prebuilt Linux image for AMD64 or ARM64. It includes the release's initializer, platform and Java host archives. The first start downloads application dependencies from npm. The initializer creates a private PostgreSQL cluster and runs the first **Save to PG** for `my_app` and `demo_typeser`. To follow progress, run `docker compose logs -f dev` in the checkout.
+Both commands use a prebuilt Linux image for AMD64 or ARM64. It includes the release's initializer, platform and Java host archives. The first start downloads application dependencies from npm. The initializer creates a private PostgreSQL cluster and runs the first **Save to PG** for `my_app` and the selected demo. To follow progress, run `docker compose logs -f dev` in the checkout.
+
+### Choose a configuration
+
+Set `TYPESER_DEMO_PACKAGE` to one trusted [configuration package](source-authoring.md#configuration-packages) before the first start. Replace `@example/orders@latest` with a package available to npm in the container. You can pin an exact version. If you omit the version, npm uses `latest`.
+
+From a checkout in a POSIX shell, run
+
+~~~sh
+TYPESER_DEMO_PACKAGE='@example/orders@latest' docker compose -p typeser-orders up -d --wait
+~~~
+
+From Docker Hub in PowerShell, run
+
+~~~powershell
+$env:TYPESER_DEMO_PACKAGE = '@example/orders@latest'
+docker compose -p typeser-orders -f oci://docker.io/typeser/demo:latest up -d --wait
+Remove-Item Env:TYPESER_DEMO_PACKAGE
+~~~
+
+Both Compose commands accept the same variable in either shell. Open the [selected app](http://localhost:19571/?token=1), its [Configurator](http://localhost:19551/?token=1) or the [editable app](http://localhost:19521/?token=1). The sign-in site uses port 19561. The initializer leaves `demo_typeser` out of the registry and database. The package can provide up to three additional sites on 19581, 19591 and 19601. Use [npm](getting-started.md#npm) for more sites or multiple packages.
+
+Keep using the same project name (`-p typeser-orders`) to restart with the installed version, even after clearing the variable. To try another package or version, stop the previous project to free its ports and choose a new project name. Compose keeps the previous volume. A conflicting selection on an existing volume stops startup with an error. An unavailable or invalid package also stops startup.
 
 ### Docker Hub releases
 

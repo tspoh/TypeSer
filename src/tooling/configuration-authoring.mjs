@@ -6,6 +6,7 @@ import {debuglog} from 'node:util';
 import {build} from 'vite';
 import {AppCatalog} from './app-catalog.ts';
 import {resolveApplication, validateRegistry} from './app-registry.ts';
+import {readConfigurationPackage} from './configuration-packages.ts';
 import {LauncherPaths} from './launcher-paths.ts';
 import {localDeployToken} from './local-settings.ts';
 import {localHttpFetch} from './application/local-http.mjs';
@@ -37,13 +38,15 @@ function authoringTarget(root, environment, schema, solution, packaged) {
     if (dbas.length !== 1) throw new Error(`Expected one registered authoring DBA for ${schema} in ${environment}, found ${dbas.length}`);
     const app = catalog ? catalog.resolve(source, environment, dbas[0][0]) : resolveApplication(source.registry, environment, dbas[0][0]);
     const sourcePath = source.registry.schemas[schema].sourcePath;
-    // Bundled demo metadata may be compiled for PG, but authoring writes belong to the consumer.
+    // Only registered, direct configuration packages and the bundled example can supply read-only metadata.
     const bundledDemo = packaged && schema === 'demo_typeser' && sourcePath === 'node_modules/typeser/solutions.demo/demo_typeser';
+    const installed = packaged && sourcePath.startsWith('node_modules/') && !bundledDemo
+        ? readConfigurationPackage(root, sourcePath) : null;
     const file = name => paths ? paths.file(sourcePath + '/' + name) : bundledDemo
         ? projectFile(realpathSync(path.join(root, sourcePath)), name) : projectFile(root, path.join(sourcePath, name));
     return {schema, environment, application: app.key, database: app.env.database, origin: app.proxyOrigin,
         siteId: app.app.siteId, sourcePath, assetsOrigin: app.assetsOrigin, registryFile: path.resolve(root, source.file),
-        md: file('md.tsx'), forms: file('md-forms.tsx')};
+        md: installed ? installed.md : file('md.tsx'), forms: installed ? installed.forms : file('md-forms.tsx')};
 }
 
 async function compileAuthoring(root, target, platform) {
@@ -145,7 +148,8 @@ async function executeAuthoring(compiled, target, operation, token, firstPublica
         const module = {exports: {}};
         compiled(module, module.exports, request, token, {...console, log: debuglog('typeser-authoring')});
         const {runConfigurationSave$, metadata, forms} = module.exports;
-        return await runConfigurationSave$(operation, metadata, forms, init.configuration_schema, firstPublicationOnly);
+        return await runConfigurationSave$(operation, metadata, forms, init.configuration_schema, firstPublicationOnly,
+            target.sourcePath.startsWith('node_modules/'));
     } finally {
         if (cookie) {
             try {
@@ -179,7 +183,7 @@ async function main() {
     const root = packaged ? realpathSync(process.cwd()) : fileURLToPath(new URL('../../', import.meta.url));
     const target = authoringTarget(root, environment, schema, flags[1], packaged);
     if (packaged && target.sourcePath.startsWith('node_modules/') && operation !== 'save-to-pg')
-        throw new Error('The bundled demo is read-only. Save TypeScript or site sources in your own configuration.');
+        throw new Error('Installed configurations are read-only. Save TypeScript or site sources in your own configuration.');
     const identity = {operation, environment, database: target.database, schema, application: target.application,
         origin: target.origin, sourcePath: target.sourcePath};
     if (dryRun) { console.log(JSON.stringify(identity, null, 2)); return; }

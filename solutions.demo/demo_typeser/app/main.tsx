@@ -11,6 +11,7 @@ import styles from "../shared-ui/demo-home.module.css";
 
 function launchDemoApplication$() {
     const AppManager = app_manager.Launcher$({
+        show_unavailable_commands$: true,
         system_menu$: true,
         header_content$: () =>
             <a className={styles.brand} href="/" aria-label="TypeSer home" title="TypeSer home">

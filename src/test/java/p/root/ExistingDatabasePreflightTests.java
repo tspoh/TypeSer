@@ -69,7 +69,7 @@ class ExistingDatabasePreflightTests {
                 if(key.equals("entries"))assertThat(sql).isEqualTo("SELECT id,site_id,schema,request_mode,deleted,secret,origin FROM ONLY app.entity_root_entry_point ORDER BY id LIMIT ?");
                 if(key.equals("namespaces"))assertThat(sql).isEqualTo(scenario.compatibility==null?"SELECT nspname FROM pg_catalog.pg_namespace WHERE nspname=ANY(?::text[]) ORDER BY nspname LIMIT ?":"SELECT nspname,oid::bigint FROM pg_catalog.pg_namespace WHERE nspname=ANY(?::text[]) ORDER BY nspname LIMIT ?");
                 doAnswer(value->{assertThat(value.getArgument(0,Integer.class)).isBetween(1,5);return null;}).when(statement).setQueryTimeout(anyInt());
-                doAnswer(value->{var expected=switch(key){case "identity","role","app"->2;case "columns","constraints"->32;case "schemas"->65;case "entries"->4097;case "namespaces"->10;default->throw new AssertionError(key);};assertThat(value.getArgument(0,Integer.class)).isEqualTo(expected);parameters.put(key+":maxRows",Integer.toString(expected));return null;}).when(statement).setMaxRows(anyInt());
+                doAnswer(value->{var expected=switch(key){case "identity","role","app"->2;case "columns","constraints"->32;case "schemas","namespaces"->100;case "entries"->4097;default->throw new AssertionError(key);};assertThat(value.getArgument(0,Integer.class)).isEqualTo(expected);parameters.put(key+":maxRows",Integer.toString(expected));return null;}).when(statement).setMaxRows(anyInt());
                 doAnswer(value->{assertThat(key).isIn("schemas","entries","namespaces");assertThat(value.getArgument(0,Integer.class)).isEqualTo(64);parameters.put(key+":fetchSize","64");return null;}).when(statement).setFetchSize(anyInt());
                 doAnswer(value->{parameters.put(key+":"+value.getArgument(0),value.getArgument(1));return null;}).when(statement).setString(anyInt(),anyString());
                 doAnswer(value->{parameters.put(key+":"+value.getArgument(0),Integer.toString(value.getArgument(1,Integer.class)));return null;}).when(statement).setInt(anyInt(),anyInt());
@@ -226,7 +226,7 @@ class ExistingDatabasePreflightTests {
         var f=fixture(new Scenario());var bytes=Files.readAllBytes(f.root.resolve("secrets/dev-secrets.json"));var result=f.check();assertThat(result).isInstanceOf(ExistingDatabasePreflight.Observed.class);var observed=(ExistingDatabasePreflight.Observed)result;
         assertThat(observed.target()).isEqualTo(new ExistingDatabasePreflight.TargetIdentity("typeser_dev","42","123456789"));assertThat(observed.originalTargetFacts().transactionReadOnly()).isFalse();assertThat(observed.diagnosticReadOnly()).isTrue();assertThat(observed.fullRegistrationSnapshotChecked()).isTrue();assertThat(observed.quickStartReady()).isFalse();assertThat(observed.fullDdlSemanticsAttested()).isFalse();
         assertThat(f.events.indexOf("facts:original")).isLessThan(f.events.indexOf("autoCommit:false"));assertThat(f.events.indexOf("set-read-only")).isLessThan(f.events.indexOf("facts:diagnostic"));assertThat(f.events.indexOf("facts:diagnostic")).isLessThan(f.events.indexOf("query:identity"));f.closed(true);
-        assertThat(f.parameters.get("entries:1")).isEqualTo("4097");assertThat(f.parameters.get("schemas:1")).isEqualTo("65");assertThat(f.parameters.get("namespaces:2")).isEqualTo("10");
+        assertThat(f.parameters.get("entries:1")).isEqualTo("4097");assertThat(f.parameters.get("schemas:1")).isEqualTo("100");assertThat(f.parameters.get("namespaces:2")).isEqualTo("100");
         for(var key:List.of("schemas","entries","namespaces"))assertThat(f.parameters.get(key+":fetchSize")).isEqualTo("64");
         assertThat(Files.readAllBytes(f.root.resolve("secrets/dev-secrets.json"))).isEqualTo(bytes);assertThat(Files.exists(f.root.resolve(".local"))).isFalse();
     }
@@ -375,10 +375,10 @@ class ExistingDatabasePreflightTests {
         var f=fixture(new Scenario(),List.of(action),"jdbc:postgresql://localhost:5432/typeser_dev","localhost",5432,"typeser_dev");Files.writeString(f.root.resolve("secrets/dev-secrets.json"),"invalid SYNTHETIC-SECRET");
         var result=f.observe();assertThat(result.status().code()).isEqualTo("context_start_request_required");assertThat(result.status().phase()).isEqualTo("action");assertThat(f.opens).isZero();verifyNoInteractions(f.connection);
     }
-    @ParameterizedTest @ValueSource(ints={64,65})
-    void schemaCollectorBoundaryDoesNotPretendThat64SchemasAreRegistrable(int count)throws Exception{
+    @ParameterizedTest @ValueSource(ints={64,65,99,100})
+    void schemaCollectorDistinguishesUnknownRegistrationsFromOverflow(int count)throws Exception{
         var scenario=new Scenario();scenario.schemaRows=values->{var result=new ArrayList<>(values);while(result.size()<count)result.add(new Object[]{"extra_"+result.size(),result.size()+1,null});return result;};var f=contextFixture(scenario);var result=f.observe();
-        assertThat(result.status().code()).isEqualTo(count==64?"registrations_mismatch":"observation_limit_exceeded");assertThat(result).isInstanceOf(ExistingDatabasePreflight.Blocked.class);assertThat(f.events).doesNotContain("query:namespaces");f.closed(true);f.resourcesClosed();
+        assertThat(result.status().code()).isEqualTo(count<=99?"registrations_mismatch":"observation_limit_exceeded");assertThat(result).isInstanceOf(ExistingDatabasePreflight.Blocked.class);assertThat(f.events).doesNotContain("query:namespaces");f.closed(true);f.resourcesClosed();
     }
     @ParameterizedTest @ValueSource(ints={4096,4097})
     void fullEntryCapIncludesUnknownDeletedRowsAndNeverTruncatesToSuccess(int count)throws Exception{
@@ -387,10 +387,10 @@ class ExistingDatabasePreflightTests {
         else{assertThat(result.status().code()).isEqualTo("observation_limit_exceeded");assertThat(result).isInstanceOf(ExistingDatabasePreflight.Blocked.class);}
         f.closed(true);f.resourcesClosed();
     }
-    @ParameterizedTest @ValueSource(ints={9,10})
+    @ParameterizedTest @ValueSource(ints={9,10,99,100})
     void namespaceBoundaryIsSeparateFromSelectedNamespaceValidity(int count)throws Exception{
         var scenario=new Scenario();scenario.namespaceRows=values->{var result=new ArrayList<Object[]>();for(int i=0;i<count;i++)result.add(new Object[]{"extra_"+i});return result;};var f=contextFixture(scenario);
-        assertThat(f.observe().status().code()).isEqualTo(count==9?"selected_bootstrap_required":"observation_limit_exceeded");f.closed(true);f.resourcesClosed();
+        assertThat(f.observe().status().code()).isEqualTo(count<=99?"selected_bootstrap_required":"observation_limit_exceeded");f.closed(true);f.resourcesClosed();
     }
     @ParameterizedTest @ValueSource(strings={"mode","origin"})
     void utf8CodePointFieldLimitsPreserveRawUnicodeAtTheBoundary(String field)throws Exception{

@@ -152,3 +152,15 @@ Do not confuse three separate mechanisms:
 - **`a_auth_user.debug` (PostgreSQL column):** Controls whether `d:` diagnostic messages leave PostgreSQL for that user account.
 - **Dev UI Source hints:** Development-mode browser UI annotations that link rendered form controls back to their TypeScript source locations; unrelated to database errors.
 - **Development sign-in (`vendor = 'debug'`, `<id>@localhost`):** Local development identity provider (`?token=1` / `1@localhost`) available only in local `dev` / `local_prod` profiles; unrelated to the `a_auth_user.debug` flag.
+
+## Refusing a write
+
+A configuration can call `a_log_error(result.msg, result.failed, 'Changes were not saved.')` from OnWrite. Use trusted server context such as the site and request mode to decide when to refuse. Earlier validation failures keep their own messages. OnWrite subscriptions run in declaration order and stop on failure. An empty object source list covers published catalogs, documents, characteristic type plans and settings. Put a shared handler after any posting handlers whose work it needs to check.
+
+Failure rolls back the current object write, including its nested movements and totals. Independent register writes need their own subscription with explicit register sources. Handle physical deletion in OnDelete. Check custom commands and other entry points separately. Keep irreversible effects out of these handlers. Bulk commands issue separate requests, so a later refusal cannot undo an earlier commit.
+
+For atomic calls the transaction owner must roll back on failure. Multipart uploads require a session. The Java host rolls back both the object and the bytes when saving fails. [Command visibility](commands-and-shortcuts.md#unavailable-commands) does not authorize a write.
+
+### Updating a dedicated preview host
+
+Keep the dedicated preview site offline while configuring write restrictions. Install the updated Java host, publish the configuration with its refusal handlers using Save to PG, then rebuild and publish the clients. Verify refusals and a writable control before reopening access. The host alone does not prevent writes on a designated site.

@@ -20,7 +20,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run check:docs
-      - run: node --test src/test/launcher/check-docker-release.mjs src/test/demo/check-warehouse-landing.mjs
+      - run: node --test src/test/launcher/check-docker-release.mjs src/test/launcher/check-configuration-packages.mjs src/test/demo/check-warehouse-landing.mjs
       - run: node --experimental-test-module-mocks --test src/test/launcher/check-create-macos.mjs src/test/launcher/check-host-cleanup.mjs src/test/launcher/check-local-http.mjs src/test/launcher/check-pack-release.mjs src/test/launcher/check-release-draft.mjs src/test/launcher/check-install-versions.mjs
       - run: npm run typecheck
       - run: npm run typecheck:tooling

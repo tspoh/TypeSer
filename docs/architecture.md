@@ -24,6 +24,14 @@ TypeSer groups an `md_memory_object` in the Configurator tree by its class name:
 - **Multiple nested tables under one owner:** When one document owns several related table sections or nested row types (for example, header → lines → sub-lines), each row type belongs to the same owner scope (`<document>$…`). Grouping several row types under one document is owner scoping, not a recursive tree.
 - **Preserving identities on rename:** Renaming a memory object class to move it into or out of an owner scope preserves the class's numeric metadata `code$` and the codes of all its fields.
 
+### Development folders in the Configurator
+
+Group related classes by their technical role within each metadata category. Under **Reference Unions**, use `owners` for unions that define allowed owners and `registrators` for unions that define which documents can record register entries. Check the fields that use the union, since a shared type may serve several registers. Keep one declaration in the folder that best describes its main use.
+
+Set `static folder_$ = "owners"` on the class or move it into that folder in the Configurator and save to TypeScript. Use the same approach in other categories when several classes serve a common purpose. Leave unrelated types at the category root. Reserve `sys` and `sys/…` for system types.
+
+These virtual folders organize the development tree. Keep application subsystems, [row ownership](#row-types-and-memory-objects-ownership), metadata codes and union membership unchanged.
+
 ## Read a field declaration
 
 The purchase receipt document declares `warehouse$: Ref<demo_warehouse>`. Its `spec_$.instanceFields$` entry gives the field the role `attr_ref`, the target class and a stable field code. The picker returns a warehouse reference. The document's write handler checks the chosen warehouse and the document date before accepting a change. [Warehouse model](../solutions.demo/demo_typeser/md.tsx) · [Document write rule](../solutions.demo/demo_typeser/triggers/demo_purchase_receipt$prepare-before_write.sql)
@@ -41,6 +49,12 @@ Use `attr_scalar` for a scalar field, `attr_ref` for a typed reference and `attr
 Keep existing type and field codes and predefined references stable when renaming a caption or moving a class. Published rows and saved settings use these identities.
 
 A catalog’s standard `owner$` can use any referenceable type, including a document or an enumeration, or a named `md_ref_union`. Declare a single owner as `Ref<Owner>` and a union owner as `RU<typeof OwnerUnion>`. The attachment catalog uses a union of warehouse documents and SKUs. The stored UUID identifies the chosen type when the object is reopened. [Warehouse template model](../solutions.demo/demo_typeser/md.tsx)
+
+### Boolean properties on fields and form items
+
+Use `U<Sys_bool_null>` with `{role: attr_scalar_ref_union, type: sys_bool_null}` for a new Boolean setting on a field descriptor, form or form item. Omission or `null` selects **Auto**. Explicit `true` and `false` select **Yes** and **No**. Evaluate Auto against the owning type and property before deciding whether a setting can be omitted from generated source. For example, [Required](reactive-forms.md#required-fields-and-code-editing) defaults to Yes for a catalog's standard name and No for an ordinary comment.
+
+Reserve `sys_bool` for a documented two-state contract, such as a live open/closed state or an existing numeric payload that carries a plain Boolean. A plain Boolean can lose an explicit No when the setter removes the empty value from storage. Check Auto, Yes, No and a reset to Auto in the configurator, then save and reopen the generated model. The [property regression test](../src/test/runtime/runtime-fixtures.ts) checks the exceptions. Ordinary application data such as a document's posted flag can still use `sys_bool`.
 
 ### String lengths and index budgets
 

@@ -66,13 +66,23 @@ async function check$() {
     assert.throws(() => representations$.preparePresentationPlan$(bad$), /no scalar formatter/)
     console.log(`PASS A01 representation: plan isolation, ${preparedEnumerations$} initial metadata scan(s), zero repeated scans, live unsaved values, draft mutation, fail-fast`)
 
+    // Both probes run the real scan on standalone forms without a persistent main object.
+    const scanForm$ = stripTypeScriptTypes(`
+        ${functions$("src/platform/runtime/live-capabilities.ts", ["capabilitiesFor$"])}
+        class md_persistent {}
+        class Form$ {
+            parameters$ = {}
+            render_state_$ = {failed$: false}
+            layout_states_$ = {visible$: true}
+            listeners_$ = new Map()
+            ${member$("src/platform/ui/form/runtime-form.tsx", "RuntimeForm", "doRender_$")}
+        }
+        exports.Form$ = Form$
+    `)
     const calls$ = {read$: 0, descriptor$: 0, text$: 0, notify$: 0}
     const formHost$ = {exports: {}, getFormDataByPath(form$, path$, row$) {calls$.read$++; return path$.read$(form$, row$)}, getAttributeByPath(form$, path$) {calls$.descriptor$++; return path$.attribute$}}
-    vm.runInNewContext(stripTypeScriptTypes(`class Form$ {${member$("src/platform/ui/form/runtime-form.tsx", "RuntimeForm", "doRender_$")}}; exports.Form$ = Form$`), formHost$)
+    vm.runInNewContext(scanForm$, formHost$)
     const form$ = new formHost$.exports.Form$()
-    form$.render_state_$ = {failed$: false}
-    form$.layout_states_$ = {visible$: true}
-    form$.listeners_$ = new Map()
     const listen$ = (path$, value$, text$ = "" + value$, attribute$ = 0, row$) => {
         const listener$ = () => {calls$.notify$++}
         form$.listeners_$.set(listener$, {paths$: new Map([[path$, {value$: value$, valueString$: text$, attribute$}]]), row$})
@@ -190,19 +200,39 @@ async function check$() {
     let queued$ = 0
     const graphHost$ = {exports: {}, queueMicrotask(callback$) {queued$++; queueMicrotask(callback$)}}
     const globals$ = module$("src/platform/runtime/globals.ts", graphHost$, "gAllOpenForms, invalidateUI")
-    const pathsSource$ = functions$("src/platform/ui/form/form-data-path.ts", ["getDataByPath", "getFormDataByPath", "getAttributeByPath"])
-    vm.runInNewContext(stripTypeScriptTypes(`${pathsSource$}\nclass GraphForm$ {${member$("src/platform/ui/form/runtime-form.tsx", "RuntimeForm", "doRender_$")}}; exports.GraphForm$ = GraphForm$; exports.read$ = getFormDataByPath`), graphHost$)
+    const pathApi$ = module$("src/platform/ui/form/form-data-path.ts", graphHost$, "getFormDataByPath, getAttributeByPath, formPathOwner$")
+    vm.runInNewContext(scanForm$, graphHost$)
+    const rowForm$ = new graphHost$.exports.Form$()
+    const part$ = () => ({quantity$: 7, metadata_$: {fields_$: {quantity$: {}}}})
+    const row$ = {part$: part$()}
+    const rowPath$ = Object.freeze(["row$", "part$", "quantity$"])
+    assert.equal(pathApi$.getFormDataByPath(rowForm$, [], row$), rowForm$)
+    assert.equal(pathApi$.getFormDataByPath(rowForm$, ["row$"], row$), row$)
+    assert.equal(pathApi$.formPathOwner$(rowForm$, ["row$", "part$"], row$), row$)
+    assert.equal(pathApi$.getFormDataByPath(rowForm$, rowPath$, row$), 7)
+    const attribute$ = row$.part$.metadata_$.fields_$.quantity$
+    assert.equal(pathApi$.getAttributeByPath(rowForm$, rowPath$, row$), attribute$)
+    let changes$ = 0
+    rowForm$.listeners_$.set(() => changes$++, {row$, paths$: new Map([[rowPath$, {value$: 7, valueString$: "7", attribute$}]])})
+    rowForm$.doRender_$()
+    assert.equal(changes$, 0)
+    row$.part$ = part$()
+    rowForm$.doRender_$()
+    assert.equal(changes$, 1, "A different row descriptor notifies even with the same value")
+    assert.equal(pathApi$.formPathOwner$(rowForm$, rowPath$, row$), row$.part$)
+    row$.part$ = undefined
+    assert.equal(pathApi$.getFormDataByPath(rowForm$, rowPath$, row$), undefined)
+    assert.equal(pathApi$.getAttributeByPath(rowForm$, rowPath$, row$), undefined)
+    console.log("PASS A01 row paths: direct and nested owners, descriptor replacement, missing intermediate")
+
     const makeForm$ = () => {
-        const result$ = new graphHost$.exports.GraphForm$()
-        result$.render_state_$ = {failed$: false}
-        result$.layout_states_$ = {visible$: true}
-        result$.listeners_$ = new Map()
+        const result$ = new graphHost$.exports.Form$()
         globals$.gAllOpenForms.add(result$)
         return result$
     }
     const producer$ = makeForm$(), consumer$ = makeForm$(), unrelated$ = makeForm$()
     const snapshot$ = (form$, path$) => {
-        const value$ = path$.version$ !== undefined ? path$.version$ : graphHost$.exports.read$(form$, path$)
+        const value$ = path$.version$ !== undefined ? path$.version$ : pathApi$.getFormDataByPath(form$, path$)
         return {value$, valueString$: "" + value$, attribute$: 0}
     }
     const watch$ = (form$, path$) => {

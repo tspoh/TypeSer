@@ -9,6 +9,15 @@
   <title>TypeSer · ERP and business apps with TypeScript and PostgreSQL</title>
   <script src="./typeser-theme.js"></script>
   <link rel="stylesheet" href="./typeser-v2-rea.css">
+  <style media="screen">
+    .masthead { position: sticky; top: 0; z-index: 1; background: var(--paper); }
+    .skip { position: fixed; z-index: 2; }
+    html { scroll-padding-top: 5rem; }
+    /* Allow for the second row of links on narrow screens. */
+    @media (max-width: 54rem) {
+      html { scroll-padding-top: 7.5rem; }
+    }
+  </style>
 
   <meta name="description" content="TypeSer is an open-source platform for ERP and business applications. One TypeScript model defines the PostgreSQL schema and generates types for each React site.">
   <meta property="og:type" content="website">

@@ -195,13 +195,13 @@ class RuntimeCompatibilityTests {
     }
     private ExistingDatabasePreflight.ObservationBudget budget(List<RuntimeCompatibility.Namespace> namespaces){
         var budget=new ExistingDatabasePreflight.ObservationBudget(System::nanoTime,true);
-        for(int i=0;i<11;i++)budget.beginQuery();budget.beginCompatibility();
+        for(int i=0;i<11;i++)budget.beginQuery();budget.beginCompatibility(namespaces.size());
         for(var namespace:namespaces){budget.row();budget.text(namespace.name(),63,252,true);}return budget;
     }
     private RuntimeCompatibility.CollectionResult collect(CatalogFixture fixture)throws Exception{return RuntimeCompatibility.collect(fixture.connection(),fixture.namespaces(),budget(fixture.namespaces()));}
     private void refuses(CatalogFixture fixture,String reason)throws Exception{assertThat(collect(fixture)).isEqualTo(new RuntimeCompatibility.Rejected(reason));fixture.closed();}
     private UnaryOperator<List<Object[]>> change(int row,int column,Object value){return rows->{var copy=new ArrayList<Object[]>();for(var item:rows)copy.add(item.clone());copy.get(row)[column-1]=value;return copy;};}
-    @ParameterizedTest @ValueSource(ints={1,9})
+    @ParameterizedTest @ValueSource(ints={1,9,10})
     void finiteUnpublishedAndMixedSchemasStayInOneBudgetWithoutUserBundleOrWitness(int count)throws Exception{
         var names=count==1?List.of("empty"):java.util.stream.IntStream.rangeClosed(1,count).mapToObj(i->"schema"+i).toList();
         var f=new CatalogFixture(names);if(count>1)f.published.add("schema2");
@@ -214,9 +214,13 @@ class RuntimeCompatibilityTests {
         assertThat(f.sqls).allMatch(sql->!sql.contains("app_user")&&!sql.contains("CALL ")&&!sql.contains("a_runtime_contract()"));
         assertThatThrownBy(()->report.schemas().clear()).isInstanceOf(UnsupportedOperationException.class);
     }
-    @Test void allNineUnpublishedUseExactly35AndThe36thRefusesBeforePrepare()throws Exception{
-        var f=new CatalogFixture(java.util.stream.IntStream.rangeClosed(1,9).mapToObj(i->"schema"+i).toList());var connection=f.connection();var budget=budget(f.namespaces());
-        assertThat(RuntimeCompatibility.collect(connection,f.namespaces(),budget)).isInstanceOf(RuntimeCompatibility.Matched.class);assertThat(budget.statements()).isEqualTo(35);int count=f.prepared.size();
+    @ParameterizedTest @ValueSource(ints={9,10,99})
+    void allUnpublishedExhaustTheBoundedStatementAllowance(int schemas)throws Exception{
+        var f=new CatalogFixture(java.util.stream.IntStream.rangeClosed(1,schemas).mapToObj(i->"schema"+i).toList());var connection=f.connection();var budget=budget(f.namespaces());
+        var result=RuntimeCompatibility.collect(connection,f.namespaces(),budget);
+        assertThat(result).isInstanceOf(RuntimeCompatibility.Matched.class);
+        assertThat(((RuntimeCompatibility.Matched)result).report().schemas()).hasSize(schemas);
+        assertThat(budget.statements()).isEqualTo(17+2*schemas);int count=f.prepared.size();
         assertThatThrownBy(()->ExistingDatabasePreflight.compatibleQuery(connection,budget,"SELECT 1",2)).hasMessage("observation_limit_exceeded");assertThat(f.prepared).hasSize(count);f.closed();
     }
     @ParameterizedTest @ValueSource(strings={"types","enums","relations","attributes","keys","routines"})
@@ -288,10 +292,14 @@ class RuntimeCompatibilityTests {
     }
     @Test void sharedBytesSubcapUtfAndClockDoNotAcquireASecondAllowance()throws Exception{
         var f=new CatalogFixture(List.of("empty"));var b=new ExistingDatabasePreflight.ObservationBudget(System::nanoTime,true);
-        b.text("x".repeat(4194304),4194304,4194304,true);b.beginCompatibility();
+        b.text("x".repeat(4194304),4194304,4194304,true);b.beginCompatibility(99);
         assertThatThrownBy(b::row).hasMessage("observation_limit_exceeded");
-        var section=new ExistingDatabasePreflight.ObservationBudget(System::nanoTime,true);section.beginCompatibility();section.text("x".repeat(524288),524288,524288,true);
+        var section=new ExistingDatabasePreflight.ObservationBudget(System::nanoTime,true);section.beginCompatibility(1);section.text("x".repeat(524288),524288,524288,true);
         assertThatThrownBy(section::row).hasMessage("observation_limit_exceeded");
+        var large=new ExistingDatabasePreflight.ObservationBudget(System::nanoTime,true);
+        assertThatThrownBy(()->large.beginCompatibility(100)).hasMessage("observation_limit_exceeded");
+        large.beginCompatibility(99);large.text("x".repeat(99*16384),99*16384,99*16384,true);
+        assertThatThrownBy(large::row).hasMessage("observation_limit_exceeded");
         var encoding=new ExistingDatabasePreflight.ObservationBudget(System::nanoTime,true);assertThatThrownBy(()->encoding.text("\uD800",1,4,true)).hasMessage("registrations_mismatch");
         var clock=new AtomicLong();var time=new ExistingDatabasePreflight.ObservationBudget(clock::get,true);time.querySeconds();time.querySeconds();assertThat(time.statements()).isZero();clock.set(60_000_000_000L);
         assertThatThrownBy(time::beginQuery).hasMessage("check_timeout");assertThat(time.statements()).isZero();verifyNoInteractions(f.connection());

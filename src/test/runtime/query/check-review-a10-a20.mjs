@@ -64,11 +64,23 @@ async function check$() {
     const ast$ = parse(formSource$, {sourceType: "module", plugins: ["typescript", "jsx"]})
     const form$ = ast$.program.body.find(node$ => node$.declaration?.id?.name === "RuntimeForm" && node$.declaration.type === "ClassDeclaration").declaration
     const names$ = ["render_state_$", "report_render_error_$", "doRender_$"]
+    const members$ = form$.body.body.filter(node$ => names$.includes(node$.key?.name))
+    const capabilities$ = fs.readFileSync("src/platform/runtime/live-capabilities.ts", "utf8")
+    const lookup$ = parse(capabilities$, {sourceType: "module", plugins: ["typescript"]}).program.body
+        .find(node$ => node$.declaration?.id?.name === "capabilitiesFor$")?.declaration
+    assert(lookup$, "capabilitiesFor$")
     const logs$ = [], notifications$ = []
     const formsHost$ = {exports: {}, console: {log: (...args$) => logs$.push(args$)}, queueMicrotask,
         getFormDataByPath: (_form$, path$) => path$.read$(), getAttributeByPath: () => 0}
     const globals$ = fs.readFileSync("src/platform/runtime/globals.ts", "utf8").replace(/^import .*$/gm, "").replace(/^export /gm, "")
-    vm.runInNewContext(stripTypeScriptTypes(`${globals$}\nclass Subject$ {${form$.body.body.filter(node$ => names$.includes(node$.key?.name)).map(node$ => formSource$.slice(node$.start, node$.end)).join("\n")}}\nexports = {Subject$, invalidateUI, gAllOpenForms}`), formsHost$)
+    vm.runInNewContext(stripTypeScriptTypes(`${globals$}
+        ${capabilities$.slice(lookup$.start, lookup$.end)}
+        class md_persistent {}
+        class Subject$ {
+            parameters$ = {}
+            ${members$.map(node$ => formSource$.slice(node$.start, node$.end)).join("\n")}
+        }
+        exports = {Subject$, invalidateUI, gAllOpenForms}`), formsHost$)
     const subjects$ = [0, 1, 2].map(index$ => {
         const subject$ = new formsHost$.exports.Subject$()
         subject$.form_class_$ = `form-${index$}`; subject$.open_id_$ = index$

@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.mock.env.MockEnvironment;
 
 import java.nio.file.Files;
@@ -212,12 +214,13 @@ class PgPublicationSnapshotsTests {
         assertThat(savedFiles(5201)).hasSize(3);
     }
 
-    @Test void standaloneAuthoringUsesDeploymentIdsAndKeepsCheckoutEvidenceSeparate() throws Exception {
+    @ParameterizedTest @ValueSource(ints={7,10,99})
+    void standaloneAuthoringUsesDeploymentIdsAndKeepsCheckoutEvidenceSeparate(int number) throws Exception {
         publish("dev", "fixture_b", "original");
         var devEvidence = savedFiles(5201);
         var manifest = root.resolve("deployment.json");
         var json = new ObjectMapper().readTree(ApplicationRegistryTests.registryFixture());
-        json.withObject("/schemas/fixture_b").put("localNumber", 7);
+        json.withObject("/schemas/fixture_b").put("localNumber", number);
         Files.writeString(manifest, json.toString());
         var env = new MockEnvironment().withProperty("r1.apps.file", manifest.toString());
         env.setActiveProfiles("local_qa");
@@ -226,12 +229,12 @@ class PgPublicationSnapshotsTests {
         var db = registry().environments().get("qa").database();
         assertThatThrownBy(() -> store.prepare(point, "other", Map.of())).hasMessageContaining("database/profile mismatch");
         try (var prepared = store.prepare(point, db, Map.of("value","published"))) {
-            assertThat(prepared.evidence().configurationId()).isEqualTo(7);
+            assertThat(prepared.evidence().configurationId()).isEqualTo(number);
             assertThat(prepared.evidence().port()).isEqualTo(6201);
             prepared.committing();
             prepared.committed();
         }
-        assertThat(new PgPublicationSnapshots(root, env).status().configurations().get(7).get("qa").available()).isTrue();
+        assertThat(new PgPublicationSnapshots(root, env).status().configurations().get(number).get("qa").available()).isTrue();
         assertThat(store("dev").status().configurations().get(2).get("qa").available()).isFalse();
         assertThat(savedFiles(5201)).isEqualTo(devEvidence);
     }

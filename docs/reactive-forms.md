@@ -80,6 +80,12 @@ On desktop, the standard navigation panel starts in automatic mode (`nav_tree_op
 
 Other router links keep their existing query context by default. When the pathname changes, `Link$` drops the source `row`, `open` and `tab` and honors parameters supplied by the destination. For custom per-form state, read query values in `route_parameters_$` and manage history updates explicitly. Use `unique$` when multiple contexts can stay open together.
 
+## Spacing between form items
+
+Forms, usual groups and tab pages leave a gap between adjacent items. With the default `Auto` setting the gap equals `ui_enum_form_item_spacing.half$`, or 5 CSS pixels at 100% form scale. It scales with the form and rounds to the nearest pixel. A field and its caption stay together.
+
+Leave `horizontal_spacing$` and `vertical_spacing$` unset for the default. Set the relevant property on the parent container when its children need a different gap. For example, `horizontal_spacing$={ui_enum_form_item_spacing.none$}` joins the items in a row. A container with its own `class_name$` controls its internal layout through CSS.
+
 ## Styling forms, themes and portaled overlays
 
 Choose the styling entry point that matches how much of TypeSer's built-in layout you want to keep:
@@ -141,6 +147,49 @@ TypeSer defines its base palette and focus/elevation tokens in [common-preload.c
 | `--v-popup-shadow` | Drop shadow for floating popups and portaled menus |
 
 **Compatibility rules:** Keep `light-dark()` pairs aligned with `color-scheme` on your theme container so portaled controls match light and dark modes automatically. Never override `box-sizing`, virtualized row `position`/`transform` or native top-layer `<dialog>` stacking inside custom theme scopes; customize table and overlay surfaces through the tokens above.
+
+## Data paths and form items
+
+A binding to a declared form field addresses that field. Other metadata fields on an object form address the main object. For example, `path_$.items$` can bind a scalar or file named `items$` on the main object. A column's `row$` root addresses the bound row. Reads, changes, validation and subscriptions resolve the same owner. Use typed paths to preserve these distinctions after property mangling.
+
+If the main object declares a nested field `items$.Text$` and the form registers a control named `Text$`, bind the input to `form$.path_$.items$.Text$`. Edits and subscriptions use the object field whenever the model declares the full path, including deeper fields such as `form$.path_$.items$.Text$.nested_note$`. Read the control itself through `form$.items$.Text$`. Use `Text$.path$.title$` for its title, even when `form$.path_$.items$.Text$.title$` is also a field of the model. Assigning a value directly to a control registry entry through a data path is rejected.
+
+## Required fields and code editing
+
+Select a field in the configurator and set **Required** to apply a rule wherever that type is edited. The same property is available as `required$` in `instanceFields$`. A required collection needs at least one row. Make a column required on the row type to check its value on every row, including collapsed tree branches.
+
+| Standard field | Default |
+| --- | --- |
+| Catalog `description$` and `owner$` when present | Required |
+| Characteristic type plan `description$` | Required |
+| Document `date$` | Required |
+| Information and accumulation register `period$` when present, including turnover registers | Required |
+| Custom fields and collections | Optional |
+
+**Auto** uses the standard field list above. The configurator shows the result as **Auto (Yes)** or **Auto (No)**. A document reserves `date$` for its standard date. A row type can have an ordinary `date$` field, which is optional by default.
+
+Choose **No** to make a catalog's standard `description$` optional. Save to TS keeps `required$: false` for that field. It omits the same setting on an ordinary optional field. Choose **Yes** to require a custom field. Clearing the setting restores [Auto](architecture.md#boolean-properties-on-fields-and-form-items).
+
+Auto-numbered codes stay available for assignment during the write. Editing a standard `code$` in an auto-numbered catalog, characteristic type plan or document asks for confirmation before accepting the first edit. Set `warning_on_edit_representation$` to `ui_enum_warning_on_edit_representation.dont_show$` on a particular input to suppress the question.
+
+Empty references, `null`, blank strings, zero and empty dates fail the check. Both Boolean values count as filled. The check follows embedded values and applicable fields, including fields omitted from the form. It stops at references. Use the embedded type's fields to require content in an always-present object.
+
+| Action | Automatic check |
+| --- | --- |
+| Save an ordinary object or a document without posting support | Yes |
+| Save a draft of a document that supports posting | No |
+| Post, post and close, or save an already posted document | Yes |
+| Cancel posting, set or clear the deletion mark | No |
+
+With `auto_fill_check$` omitted, standard form actions apply the type rules. Set it to `true` to also run the form handler and the checks selected by `auto_mark_incomplete$`. Set it to `false` to disable automatic checks on this form. Explicit `await form$.check_filling_$()` runs the full check even on a draft. A form handler can adjust its own checked paths. The type rules still apply. Posting directly from a list checks the document without opening its form.
+
+In a standard TypeSer project, import the helper for checks outside a form.
+
+```ts
+import {missingRequiredFields$} from "src/platform/runtime/required-fields"
+```
+
+Call `missingRequiredFields$(object$, object$.metadata_$)` from [the runtime helper](../src/platform/runtime/required-fields.ts). An empty result means the type rules passed. Programmatic `write_$()` and direct database operations do not run these interactive checks. Enforce business invariants in the server write pipeline.
 
 ## Boolean fields in generated forms
 

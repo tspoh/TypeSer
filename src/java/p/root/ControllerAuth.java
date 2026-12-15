@@ -194,6 +194,12 @@ public class ControllerAuth {
             } else {
                 browserSessions.setCookie(servletResponse, entryPoint, isServerSecure, browserOrigin, newCookie.secret());
             }
+        } else if (entryPoint.getRequestMode() == Enums.RequestMode.www
+                && cookieHash != null && !cookieHash.isBlank()
+                && !"embedded".equals(servletRequest.getHeader("X-R1-Session-Kind"))
+                && PgResponse.successful(resp)
+                && "00000000-0000-0000-0001-000000000001".equals(resp.get("real_user_ref"))) {
+            browserSessions.clearCookie(servletResponse, entryPoint, isServerSecure, browserOrigin);
         }
         var debugAllowed = DebugAuthPolicy.permits(
                 devAuthResolver.getIfAvailable() != null, isServerSecure, entryPoint, browserOrigin);

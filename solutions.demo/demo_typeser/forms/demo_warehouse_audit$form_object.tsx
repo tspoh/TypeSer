@@ -1,9 +1,9 @@
 import {md_form, sys_include_in_interface} from "typeser";
 import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "typeser/types";
 import type {FForm, Sys_ui_event} from "typeser/ui";
-import {app_site, demo_attachment, demo_attachment_owner, demo_doc_valuation_input, demo_doc_valuation_result, demo_stock_balance_input, demo_warehouse_audit, demo_warehouse_audit_line, trigger} from "../md";
+import {app_site, demo_attachment, demo_attachment_owner, demo_doc_valuation_input, demo_stock_balance_input, demo_warehouse_audit, demo_warehouse_audit_line, trigger} from "../md";
 import type {Sys_ui_form_parameters} from "src/platform/ui/model/ui-forms";
-import {sys_ui_f_button, sys_ui_f_field_input, sys_ui_f_field_label, sys_ui_f_group_command_bar, sys_ui_f_group_page, sys_ui_f_group_pages, sys_ui_f_group_usual, sys_ui_f_table_view} from "typeser/ui-items";
+import {sys_ui_f_button, sys_ui_f_field, sys_ui_f_field_input, sys_ui_f_field_label, sys_ui_f_group_command_bar, sys_ui_f_group_page, sys_ui_f_group_pages, sys_ui_f_group_usual, sys_ui_f_table_view} from "typeser/ui-items";
 import {Decoration} from "typeser/ui/decoration";
 import {ui_enum_column_edit_mode} from "typeser/ui-enums";
 import {isEmptyRef$, refGuid$} from "typeser/ref";
@@ -12,7 +12,7 @@ import {formCommand$} from "typeser/commands";
 import {attachmentFilesTab$} from "../shared-ui/attachments";
 import {readWarehouseStock$} from "../shared-ui/stock/warehouse-stock";
 import {formatUsd$, isReadOnlySession$} from "../shared-ui/commerce-format";
-import {createSkuLoader$, watchValuation$, lineCountCaption$, showWarehouseSeriesPrefix$, SkuDetail} from "../shared-ui/stock-document-ui";
+import {createSkuLoader$, watchValuation$, showLineValuation$, lineCountCaption$, showWarehouseSeriesPrefix$, SkuDetail} from "../shared-ui/stock-document-ui";
 import styles from "../shared-ui/work-features.module.css";
 
 // auto code here:
@@ -38,51 +38,37 @@ function FormJSX(form$: FForm<Form>) {
     const {Form$, path_$, use$, createMaterializedItems_$} = form$
     const {Commands$, LineCommands$} = createMaterializedItems_$(sys_ui_f_group_command_bar)
     const {Number$, Date$, Warehouse$, Comment$, Sku$, Plan$, Fact$, Unit$, SurplusPrice$, Code$} = createMaterializedItems_$(sys_ui_f_field_input)
+    const {Valuation$} = createMaterializedItems_$(sys_ui_f_field)
     const {Lines$} = createMaterializedItems_$(sys_ui_f_table_view<typeof form$.lines$>)
     const {Pages$} = createMaterializedItems_$(sys_ui_f_group_pages)
     const {Items$} = createMaterializedItems_$(sys_ui_f_group_page)
     const {Header$} = createMaterializedItems_$(sys_ui_f_group_usual)
     const {Fill$} = createMaterializedItems_$(sys_ui_f_button)
-    const {Message$, Prefix$, Summary$, ValuationLines$} = createMaterializedItems_$(Decoration)
+    const {Message$, Prefix$} = createMaterializedItems_$(Decoration)
     const {LineGuide$} = createMaterializedItems_$(sys_ui_f_field_label)
 
     const readOnly$ = isReadOnlySession$(form$, demo_warehouse_audit)
     const originalWarehouse$ = form$.warehouse$
     let revision$ = 0
-    let valuation$: demo_doc_valuation_result | undefined
 
     Message$.visible$ = false
     Prefix$.visible$ = false
-    ValuationLines$.visible$ = false
 
     const updateSummary$ = () => {
-        const countText$ = lineCountCaption$([...form$.lines$].length)
-        Sku$.footer_text$ = countText$
-        const parts$: string[] = [countText$]
-        if (valuation$?.visible$ && form$.posted$) {
-            if (valuation$.total_cost$ > 0) parts$.push("Shortage expense " + formatUsd$(valuation$.total_cost$))
-            if (valuation$.total_surplus$ > 0) parts$.push("Surplus valuation " + formatUsd$(valuation$.total_surplus$))
-        }
-        Summary$.title$ = parts$.join(" · ")
-        if (valuation$?.visible$ && form$.posted$ && valuation$.lines$.firstRow) {
-            const breakdown$: string[] = []
-            for (const v$ of valuation$.lines$) {
-                const items$: string[] = []
-                if (v$.cost$ > 0) items$.push(`Shortage ${formatUsd$(v$.cost$)}`)
-                if (v$.surplus$ > 0) items$.push(`Surplus ${formatUsd$(v$.surplus$)}`)
-                if (items$.length) breakdown$.push(`Line ${v$.line_no$}: ${items$.join(" · ")}`)
-            }
-            ValuationLines$.title$ = breakdown$.join("  |  ")
-            ValuationLines$.visible$ = breakdown$.length > 0
-        } else {
-            ValuationLines$.title$ = ""
-            ValuationLines$.visible$ = false
-        }
+        Sku$.footer_text$ = lineCountCaption$([...form$.lines$].length)
+    }
+
+    const formatVariance$ = ({cost$, surplus$}: {cost$: number, surplus$: number}) => {
+        const items$: string[] = []
+        if (cost$ > 0) items$.push(`Shortage ${formatUsd$(cost$)}`)
+        if (surplus$ > 0) items$.push(`Surplus ${formatUsd$(surplus$)}`)
+        return items$.join(" · ")
     }
 
     const loadValuation$ = watchValuation$(form$, trigger.demo_stock_document_valuation$, demo_doc_valuation_input, result$ => {
-        valuation$ = result$
-        updateSummary$()
+        showLineValuation$(Valuation$, form$.lines$, result$,
+            formatVariance$,
+            totals$ => formatVariance$({cost$: totals$.total_cost$, surplus$: totals$.total_surplus$}))
     })
 
     const refreshPrefix$ = () => showWarehouseSeriesPrefix$(form$, originalWarehouse$, "AU-", Prefix$, Message$)
@@ -137,8 +123,6 @@ function FormJSX(form$: FForm<Form>) {
             <Warehouse$ title$="Warehouse" data_path$={path_$.warehouse$} auto_mark_incomplete$/>
         </Header$>
         <Prefix$ visible$={Prefix$.visible$}/>
-        <Summary$/>
-        <ValuationLines$ visible$={ValuationLines$.visible$}/>
         <Pages$ class_name$={styles.documentLines} vertical_stretch$ horizontal_stretch$><Items$ title$="Lines" vertical_stretch$ horizontal_stretch$>
             <LineCommands$ command_source$={Lines$}>
                 <Fill$ command$={formCommand$("Fill quantity plan", fill$, {modifies_stored_data$: true})}/>
@@ -151,6 +135,8 @@ function FormJSX(form$: FForm<Form>) {
                 <Unit$ title$="Unit" data_path$={Lines$.rowPath_$.sku$.uom$} width$={10} read_only$ custom_table_cell$={(use$, row$: demo_warehouse_audit_line) => <SkuDetail refValue={use$(row$.sku$)[0]} load={loadSku$} code={false}/>}/>
                 <SurplusPrice$ title$="Surplus price (USD)" data_path$={Lines$.rowPath_$.surplus_price$} width$={13} edit_mode$={ui_enum_column_edit_mode.directly$}/>
                 <Code$ title$="SKU code" data_path$={Lines$.rowPath_$.sku$.code$} width$={9} read_only$ custom_table_cell$={(use$, row$: demo_warehouse_audit_line) => <SkuDetail refValue={use$(row$.sku$)[0]} load={loadSku$} code/>}/>
+                <Valuation$ title$="Shortage and surplus value" width$={38} read_only$ visible$={Valuation$.visible$}
+                    custom_table_cell$={Valuation$.custom_table_cell$} footer_text$={Valuation$.footer_text$}/>
             </Lines$>
             {!readOnly$ && <LineGuide$ markdown$ title$="**Warehouse audit.** Fill the plan, then enter counted quantities in **Quantity fact**. Shortages post at moving-average cost to *Inventory shortages*; surpluses with zero book stock require an explicit **Surplus price (USD)**."/>}
         </Items$>{attachmentFilesTab$(form$, demo_attachment, demo_attachment_owner)}</Pages$>

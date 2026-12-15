@@ -113,6 +113,9 @@ export class sys_ui_default_list extends md_form {
         }
         DynamicList$.representation$ = !groupFields$?.length && dynamicViewSourceParent$(dynamicView$)
             ? ui_enum_table_representation.tree$ : ui_enum_table_representation.list$
+        if (persistent$ && !choice_mode$ && DynamicList$.representation$ === ui_enum_table_representation.tree$) {
+            DynamicList$.initial_tree_view_level$ = list_class$.default_list_tree_level_$?.() ?? 0
+        }
         const {Select$, Create$, Refresh$} = createMaterializedItems_$(sys_ui_f_button)
         form$.set_main_item_$(DynamicList$)
         const floating$ = choice_mode$ || form$.parameters$.view_mode$ === ui_enum_form_view_mode.floating$

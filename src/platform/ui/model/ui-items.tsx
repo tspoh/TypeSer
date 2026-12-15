@@ -1,6 +1,6 @@
 import {formItemLayout$} from "src/platform/ui/group/group-usual/group-layout"
 import buttonStyles from "src/platform/ui/common/buttons.module.css"
-import {allowsAction$, typeAllows$} from "src/platform/runtime/live-capabilities"
+import {allowsAction$, showStandardCommand$, typeAllows$} from "src/platform/runtime/live-capabilities"
 import {invalidateUI} from "src/platform/runtime/globals"
 import {isSubtype$} from "src/platform/core/utils"
 import type {ChoiceFixedInput$, ChoiceLinkInput$} from "src/platform/types/choice-parameters";
@@ -38,7 +38,7 @@ import {TreeSearchAddition$} from "src/platform/ui/search/TreeSearchAddition";
 import {ui_enum_search_on_input} from "src/platform/ui/model/ui-enums";
 import {
     attr_data_path,
-    attr_standard, md_document, type Md_document,
+    attr_standard, md_catalog, md_characteristic_type_plan, md_document, type Md_document,
     attr_event,
     attr_memory,
     attr_scalar,
@@ -234,12 +234,12 @@ export class sys_ui_f_decoration extends sys_ui_f_item {
 }
 export type Sys_ui_picture = typeof sys_ui_picture
 export class sys_ui_picture extends md_object {
-    declare variant_set$: boolean
+    declare variant_set$: U<Sys_bool_null>
     declare icon$: IconifyIcon | string | readonly (IconifyIcon | string)[]
 
     static spec_$ = /* @__PURE__ */ registerType(this, {
         staticFieldValues$: () => ({description$: "Picture"} as const satisfies SpecStatic<Sys_ui_picture>),
-        instanceFields$: () => ({variant_set$: {role: attr_scalar, type: sys_bool}, icon$: {role: attr_unknown, type: null}} as const satisfies SpecFields<Sys_ui_picture>),
+        instanceFields$: () => ({variant_set$: {role: attr_scalar_ref_union, type: sys_bool_null}, icon$: {role: attr_unknown, type: null}} as const satisfies SpecFields<Sys_ui_picture>),
     } as const satisfies MdModelClassSpec<Sys_ui_picture>)
 }
 
@@ -301,7 +301,7 @@ export class sys_ui_form_command<T extends object = any> extends md_object_with_
     declare associated_table$?: RuntimeAttrTree<T>
     declare parameter_usage_mode$: sys_command_parameter_usage_mode
     declare current_row_use$: ui_enum_current_row_use
-    declare modifies_stored_data$: boolean
+    declare modifies_stored_data$: U<Sys_bool_null>
     declare only_in_all_actions$: U<Sys_bool_null>
     declare picture$: sys_ui_picture
     declare representation$: ui_enum_button_representation
@@ -311,7 +311,7 @@ export class sys_ui_form_command<T extends object = any> extends md_object_with_
 
     static spec_$ = /* @__PURE__ */ registerType(this, {
         staticFieldValues$: () => ({description$: "Form Command"} as const satisfies SpecStatic<Sys_ui_form_command>),
-        instanceFields$: () => ({required_capability$: {role: attr_unknown, type: null}, action$: {role: attr_event, type: null}, associated_table$: {role: attr_data_path, type: sys_string}, parameter_usage_mode$: {role: attr_memory, type: sys_command_parameter_usage_mode}, current_row_use$: {role: attr_memory, type: ui_enum_current_row_use}, modifies_stored_data$: {role: attr_scalar, type: sys_bool}, only_in_all_actions$: {role: attr_scalar_ref_union, type: sys_bool_null}, picture$: {role: attr_memory, type: sys_ui_picture}, representation$: {role: attr_memory, type: ui_enum_button_representation}, shortcut$: {role: attr_memory, type: sys_ui_shortcut}, title$: {role: attr_scalar, type: sys_string}, tooltip$: {role: attr_scalar, type: sys_string}} as const satisfies SpecFields<Sys_ui_form_command>),
+        instanceFields$: () => ({required_capability$: {role: attr_unknown, type: null}, action$: {role: attr_event, type: null}, associated_table$: {role: attr_data_path, type: sys_string}, parameter_usage_mode$: {role: attr_memory, type: sys_command_parameter_usage_mode}, current_row_use$: {role: attr_memory, type: ui_enum_current_row_use}, modifies_stored_data$: {role: attr_scalar_ref_union, type: sys_bool_null}, only_in_all_actions$: {role: attr_scalar_ref_union, type: sys_bool_null}, picture$: {role: attr_memory, type: sys_ui_picture}, representation$: {role: attr_memory, type: ui_enum_button_representation}, shortcut$: {role: attr_memory, type: sys_ui_shortcut}, title$: {role: attr_scalar, type: sys_string}, tooltip$: {role: attr_scalar, type: sys_string}} as const satisfies SpecFields<Sys_ui_form_command>),
     } as const satisfies MdModelClassSpec<Sys_ui_form_command>)
 }
 
@@ -387,13 +387,13 @@ export class sys_ui_f_tree<DataPath$ = RuntimeAttrTree<any>> extends sys_ui_f_it
     declare can_sort_current_column_$?: () => boolean
     declare sort_column_title_$?: () => string | undefined
     declare auto_add_incomplete$: U<Sys_bool_null>
-    declare auto_insert_new_row$: boolean
+    declare auto_insert_new_row$: U<Sys_bool_null>
 
     declare auto_max_height_in_table_rows$: U<Sys_bool_null>
     declare auto_max_card_height$: U<Sys_bool_null>
 
-    declare auto_mark_incomplete$: boolean
-    declare default_item$: boolean
+    declare auto_mark_incomplete$: U<Sys_bool_null>
+    declare default_item$: U<Sys_bool_null>
     declare height_control_variant$: ui_enum_item_height_control_variant
     declare vertical_scroll_bar$: ui_enum_scroll_bar_use
     declare vertical_lines$: U<Sys_bool_null>
@@ -419,14 +419,14 @@ export class sys_ui_f_tree<DataPath$ = RuntimeAttrTree<any>> extends sys_ui_f_it
     declare max_height_in_table_rows$: number
     declare max_card_height$: number
 
-    declare multiple_choice$: boolean
+    declare multiple_choice$: U<Sys_bool_null>
     declare initial_row_activation$: ui_enum_initial_row_activation
     declare initial_tree_view$: ui_enum_initial_tree_view
     declare initial_list_view$: ui_enum_initial_list_view
     declare icon_color_palette_description$: string //todo
     declare shape_color_palette_description$: string //todo
-    declare mark_incomplete$: boolean
-    declare mark_required_complete$: boolean
+    declare mark_incomplete$: U<Sys_bool_null>
+    declare mark_required_complete$: U<Sys_bool_null>
     declare show_command_bar$: U<Sys_bool_null>
     declare representation$: ui_enum_table_representation
     declare cell_hyperlinks_representation$: ui_enum_cell_hyperlinks_representation
@@ -435,7 +435,7 @@ export class sys_ui_f_tree<DataPath$ = RuntimeAttrTree<any>> extends sys_ui_f_it
     declare card_behavior_on_vertical_compression$: ui_enum_card_behavior_on_vertical_compression
     declare on_main_server_unavalable_behavior$: ui_enum_on_main_server_unavalable_behavior
     declare behavior_on_horizontal_compression$: ui_enum_table_behavior_on_horizontal_compression
-    declare footer$: boolean
+    declare footer$: U<Sys_bool_null>
     declare child_items$: string //todo
     declare search_on_input$: ui_enum_search_on_input
 
@@ -447,21 +447,21 @@ export class sys_ui_f_tree<DataPath$ = RuntimeAttrTree<any>> extends sys_ui_f_it
     declare data_path$: DataPath$
 
     declare row_picture_data_path$: string | number | boolean | sys_ui_picture
-    declare enable_start_drag$: boolean
-    declare enable_drag$: boolean
+    declare enable_start_drag$: U<Sys_bool_null>
+    declare enable_drag$: U<Sys_bool_null>
 
     declare row_input_mode$: ui_enum_table_row_input_mode
-    declare choice_mode$: boolean
+    declare choice_mode$: U<Sys_bool_null>
     declare selection_mode$: ui_enum_table_selection_mode
     declare row_selection_mode$: ui_enum_table_row_selection_mode
-    declare save_colors$: boolean
+    declare save_colors$: U<Sys_bool_null>
     declare shortcut$: sys_ui_shortcut
     declare current_parent$: string //todo
     declare current_item$: sys_ui_f_field | undefined
     declare editing_$?: () => boolean
     declare end_edit_row_$?: (cancel_edit$: boolean) => Promise<boolean>
     declare invalidate_fill_check_marks_$?: () => void
-    declare focus_fill_check_cell_$?: (row$: Row<any>, column$?: sys_ui_f_field, fieldName$?: string) => boolean
+    declare focus_fill_check_cell_$?: (row$: Row<any>, column$?: sys_ui_f_field, fieldName$?: string, current$?: () => boolean) => boolean
     declare on_start_edit$?: Sys_ui_f_tree_on_start_edit_event<this>
     declare on_edit_end$?: Sys_ui_f_tree_on_edit_end_event<this>
     declare on_activate_cell$?: Sys_ui_event<this>
@@ -478,7 +478,7 @@ export class sys_ui_f_tree<DataPath$ = RuntimeAttrTree<any>> extends sys_ui_f_it
     declare on_selection$?: Sys_ui_f_tree_on_selection_event<this>
     declare on_choice_processing$?: Sys_ui_f_tree_on_choice_processing_event<this>
     declare row_actions_show_type$: ui_enum_row_actions_show_type
-    declare read_only$: boolean
+    declare read_only$: U<Sys_bool_null>
     declare search_control$: sys_ui_addon
     declare border_color$: sys_ui_color
     declare text_color$: sys_ui_color
@@ -587,7 +587,7 @@ export class sys_ui_f_tree<DataPath$ = RuntimeAttrTree<any>> extends sys_ui_f_it
             sort_recursive_ascending$: {title$: "Sort ascending (recursively)", action$: sortTreeRecursiveAscending$, picture$: {icon$: sortAlphabeticalAscending}, only_in_all_actions$: true},
             sort_recursive_descending$: {title$: "Sort descending (recursively)", action$: sortTreeRecursiveDescending$, picture$: {icon$: sortAlphabeticalDescending}, only_in_all_actions$: true},
         } as const satisfies SpecCommands),
-        instanceFields$: () => ({fixed_row_height$: {role: attr_scalar, type: sys_integer}, auto_add_incomplete$: {role: attr_scalar_ref_union, type: sys_bool_null}, auto_insert_new_row$: {role: attr_scalar, type: sys_bool}, auto_max_height_in_table_rows$: {role: attr_scalar_ref_union, type: sys_bool_null}, auto_max_card_height$: {role: attr_scalar_ref_union, type: sys_bool_null}, auto_mark_incomplete$: {role: attr_scalar, type: sys_bool}, default_item$: {role: attr_scalar, type: sys_bool}, height_control_variant$: {role: attr_memory, type: ui_enum_item_height_control_variant}, vertical_scroll_bar$: {role: attr_memory, type: ui_enum_scroll_bar_use}, vertical_lines$: {role: attr_scalar_ref_union, type: sys_bool_null}, mobile_device_table_type$: {role: attr_memory, type: ui_enum_form_table_type}, output$: {role: attr_memory, type: ui_enum_use_output}, selected_rows$: {role: attr_unknown, type: null}, height_in_table_rows$: {role: attr_scalar, type: sys_integer}, footer_height$: {role: attr_scalar, type: sys_integer}, header_height$: {role: attr_scalar, type: sys_integer}, horizontal_scroll_bar$: {role: attr_memory, type: ui_enum_scroll_bar_use}, horizontal_lines$: {role: attr_scalar_ref_union, type: sys_bool_null}, refresh_request$: {role: attr_scalar, type: sys_todo}, change_row_order$: {role: attr_scalar_ref_union, type: sys_bool_null}, change_row_set$: {role: attr_scalar_ref_union, type: sys_bool_null}, current_row_use$: {role: attr_memory, type: ui_enum_current_row_use}, rows_picture$: {role: attr_memory, type: sys_ui_picture}, icon_colors_save_key$: {role: attr_scalar, type: sys_string}, shape_colors_save_key$: {role: attr_scalar, type: sys_string}, max_height_in_table_rows$: {role: attr_scalar, type: sys_integer}, max_card_height$: {role: attr_scalar, type: sys_integer}, multiple_choice$: {role: attr_scalar, type: sys_bool}, initial_row_activation$: {role: attr_memory, type: ui_enum_initial_row_activation}, initial_tree_view$: {role: attr_memory, type: ui_enum_initial_tree_view}, initial_list_view$: {role: attr_memory, type: ui_enum_initial_list_view}, icon_color_palette_description$: {role: attr_scalar, type: sys_todo}, shape_color_palette_description$: {role: attr_scalar, type: sys_todo}, mark_incomplete$: {role: attr_scalar, type: sys_bool}, mark_required_complete$: {role: attr_scalar, type: sys_bool}, show_command_bar$: {role: attr_scalar_ref_union, type: sys_bool_null}, representation$: {role: attr_memory, type: ui_enum_table_representation}, cell_hyperlinks_representation$: {role: attr_memory, type: ui_enum_cell_hyperlinks_representation}, view_status_representation$: {role: attr_memory, type: sys_ui_addon}, search_string_representation$: {role: attr_memory, type: sys_ui_addon}, card_behavior_on_vertical_compression$: {role: attr_memory, type: ui_enum_card_behavior_on_vertical_compression}, on_main_server_unavalable_behavior$: {role: attr_memory, type: ui_enum_on_main_server_unavalable_behavior}, behavior_on_horizontal_compression$: {role: attr_memory, type: ui_enum_table_behavior_on_horizontal_compression}, footer$: {role: attr_scalar, type: sys_bool}, child_items$: {role: attr_scalar, type: sys_todo}, search_on_input$: {role: attr_memory, type: ui_enum_search_on_input}, command_bar_location$: {role: attr_memory, type: ui_enum_form_command_bar_location}, hierarchy_panel_location$: {role: attr_memory, type: ui_enum_hierarchy_panel_location}, view_status_location$: {role: attr_memory, type: ui_enum_view_status_location}, search_string_location$: {role: attr_memory, type: ui_enum_search_string_location}, search_control_location$: {role: attr_memory, type: ui_enum_search_control_location}, data_path$: {role: attr_unknown, type: null}, row_picture_data_path$: {role: attr_data_path, type: sys_string}, enable_start_drag$: {role: attr_scalar, type: sys_bool}, enable_drag$: {role: attr_scalar, type: sys_bool}, row_input_mode$: {role: attr_memory, type: ui_enum_table_row_input_mode}, choice_mode$: {role: attr_scalar, type: sys_bool}, selection_mode$: {role: attr_memory, type: ui_enum_table_selection_mode}, row_selection_mode$: {role: attr_memory, type: ui_enum_table_row_selection_mode}, save_colors$: {role: attr_scalar, type: sys_bool}, shortcut$: {role: attr_memory, type: sys_ui_shortcut}, current_parent$: {role: attr_scalar, type: sys_todo}, current_item$: {role: attr_unknown, type: null}, on_start_edit$: {role: attr_event, type: null}, on_edit_end$: {role: attr_event, type: null}, on_activate_cell$: {role: attr_event, type: null}, on_activate_row$: {role: attr_event, type: null}, on_change$: {role: attr_event, type: null}, skip_on_input$: {role: attr_scalar_ref_union, type: sys_bool_null}, on_activate_field$: {role: attr_event, type: null}, current_row$: {role: attr_unknown, type: null}, on_after_delete_row$: {role: attr_event, type: null}, on_before_add_row$: {role: attr_event, type: null}, on_before_delete_row$: {role: attr_event, type: null}, on_before_edit_end$: {role: attr_event, type: null}, on_before_row_change$: {role: attr_event, type: null}, on_selection$: {role: attr_event, type: null}, on_choice_processing$: {role: attr_event, type: null}, row_actions_show_type$: {role: attr_memory, type: ui_enum_row_actions_show_type}, read_only$: {role: attr_scalar, type: sys_bool}, search_control$: {role: attr_memory, type: sys_ui_addon}, border_color$: {role: attr_memory, type: sys_ui_color}, text_color$: {role: attr_memory, type: sys_ui_color}, title_text_color$: {role: attr_memory, type: sys_ui_color}, back_color$: {role: attr_memory, type: sys_ui_color}, use_alternation_row_color$: {role: attr_scalar_ref_union, type: sys_bool_null}, header$: {role: attr_scalar_ref_union, type: sys_bool_null}, title_font$: {role: attr_memory, type: sys_ui_font}} as const satisfies SpecFields<Sys_ui_f_tree>),
+        instanceFields$: () => ({fixed_row_height$: {role: attr_scalar, type: sys_integer}, auto_add_incomplete$: {role: attr_scalar_ref_union, type: sys_bool_null}, auto_insert_new_row$: {role: attr_scalar_ref_union, type: sys_bool_null}, auto_max_height_in_table_rows$: {role: attr_scalar_ref_union, type: sys_bool_null}, auto_max_card_height$: {role: attr_scalar_ref_union, type: sys_bool_null}, auto_mark_incomplete$: {role: attr_scalar_ref_union, type: sys_bool_null}, default_item$: {role: attr_scalar_ref_union, type: sys_bool_null}, height_control_variant$: {role: attr_memory, type: ui_enum_item_height_control_variant}, vertical_scroll_bar$: {role: attr_memory, type: ui_enum_scroll_bar_use}, vertical_lines$: {role: attr_scalar_ref_union, type: sys_bool_null}, mobile_device_table_type$: {role: attr_memory, type: ui_enum_form_table_type}, output$: {role: attr_memory, type: ui_enum_use_output}, selected_rows$: {role: attr_unknown, type: null}, height_in_table_rows$: {role: attr_scalar, type: sys_integer}, footer_height$: {role: attr_scalar, type: sys_integer}, header_height$: {role: attr_scalar, type: sys_integer}, horizontal_scroll_bar$: {role: attr_memory, type: ui_enum_scroll_bar_use}, horizontal_lines$: {role: attr_scalar_ref_union, type: sys_bool_null}, refresh_request$: {role: attr_scalar, type: sys_todo}, change_row_order$: {role: attr_scalar_ref_union, type: sys_bool_null}, change_row_set$: {role: attr_scalar_ref_union, type: sys_bool_null}, current_row_use$: {role: attr_memory, type: ui_enum_current_row_use}, rows_picture$: {role: attr_memory, type: sys_ui_picture}, icon_colors_save_key$: {role: attr_scalar, type: sys_string}, shape_colors_save_key$: {role: attr_scalar, type: sys_string}, max_height_in_table_rows$: {role: attr_scalar, type: sys_integer}, max_card_height$: {role: attr_scalar, type: sys_integer}, multiple_choice$: {role: attr_scalar_ref_union, type: sys_bool_null}, initial_row_activation$: {role: attr_memory, type: ui_enum_initial_row_activation}, initial_tree_view$: {role: attr_memory, type: ui_enum_initial_tree_view}, initial_list_view$: {role: attr_memory, type: ui_enum_initial_list_view}, icon_color_palette_description$: {role: attr_scalar, type: sys_todo}, shape_color_palette_description$: {role: attr_scalar, type: sys_todo}, mark_incomplete$: {role: attr_scalar_ref_union, type: sys_bool_null}, mark_required_complete$: {role: attr_scalar_ref_union, type: sys_bool_null}, show_command_bar$: {role: attr_scalar_ref_union, type: sys_bool_null}, representation$: {role: attr_memory, type: ui_enum_table_representation}, cell_hyperlinks_representation$: {role: attr_memory, type: ui_enum_cell_hyperlinks_representation}, view_status_representation$: {role: attr_memory, type: sys_ui_addon}, search_string_representation$: {role: attr_memory, type: sys_ui_addon}, card_behavior_on_vertical_compression$: {role: attr_memory, type: ui_enum_card_behavior_on_vertical_compression}, on_main_server_unavalable_behavior$: {role: attr_memory, type: ui_enum_on_main_server_unavalable_behavior}, behavior_on_horizontal_compression$: {role: attr_memory, type: ui_enum_table_behavior_on_horizontal_compression}, footer$: {role: attr_scalar_ref_union, type: sys_bool_null}, child_items$: {role: attr_scalar, type: sys_todo}, search_on_input$: {role: attr_memory, type: ui_enum_search_on_input}, command_bar_location$: {role: attr_memory, type: ui_enum_form_command_bar_location}, hierarchy_panel_location$: {role: attr_memory, type: ui_enum_hierarchy_panel_location}, view_status_location$: {role: attr_memory, type: ui_enum_view_status_location}, search_string_location$: {role: attr_memory, type: ui_enum_search_string_location}, search_control_location$: {role: attr_memory, type: ui_enum_search_control_location}, data_path$: {role: attr_unknown, type: null}, row_picture_data_path$: {role: attr_data_path, type: sys_string}, enable_start_drag$: {role: attr_scalar_ref_union, type: sys_bool_null}, enable_drag$: {role: attr_scalar_ref_union, type: sys_bool_null}, row_input_mode$: {role: attr_memory, type: ui_enum_table_row_input_mode}, choice_mode$: {role: attr_scalar_ref_union, type: sys_bool_null}, selection_mode$: {role: attr_memory, type: ui_enum_table_selection_mode}, row_selection_mode$: {role: attr_memory, type: ui_enum_table_row_selection_mode}, save_colors$: {role: attr_scalar_ref_union, type: sys_bool_null}, shortcut$: {role: attr_memory, type: sys_ui_shortcut}, current_parent$: {role: attr_scalar, type: sys_todo}, current_item$: {role: attr_unknown, type: null}, on_start_edit$: {role: attr_event, type: null}, on_edit_end$: {role: attr_event, type: null}, on_activate_cell$: {role: attr_event, type: null}, on_activate_row$: {role: attr_event, type: null}, on_change$: {role: attr_event, type: null}, skip_on_input$: {role: attr_scalar_ref_union, type: sys_bool_null}, on_activate_field$: {role: attr_event, type: null}, current_row$: {role: attr_unknown, type: null}, on_after_delete_row$: {role: attr_event, type: null}, on_before_add_row$: {role: attr_event, type: null}, on_before_delete_row$: {role: attr_event, type: null}, on_before_edit_end$: {role: attr_event, type: null}, on_before_row_change$: {role: attr_event, type: null}, on_selection$: {role: attr_event, type: null}, on_choice_processing$: {role: attr_event, type: null}, row_actions_show_type$: {role: attr_memory, type: ui_enum_row_actions_show_type}, read_only$: {role: attr_scalar_ref_union, type: sys_bool_null}, search_control$: {role: attr_memory, type: sys_ui_addon}, border_color$: {role: attr_memory, type: sys_ui_color}, text_color$: {role: attr_memory, type: sys_ui_color}, title_text_color$: {role: attr_memory, type: sys_ui_color}, back_color$: {role: attr_memory, type: sys_ui_color}, use_alternation_row_color$: {role: attr_scalar_ref_union, type: sys_bool_null}, header$: {role: attr_scalar_ref_union, type: sys_bool_null}, title_font$: {role: attr_memory, type: sys_ui_font}} as const satisfies SpecFields<Sys_ui_f_tree>),
     } as const satisfies MdModelClassSpec<Sys_ui_f_tree>)
 }
 
@@ -666,10 +666,15 @@ export function editWarning$(item$: EditWarningField$) {
     if (mode$ === ui_enum_warning_on_edit_representation.dont_show$) return
     const field$ = item$.attributes$?.data_path$
     const main$ = item$.form$?.parameters$.main$
-    const number$ = field$ instanceof attr_standard && main$ instanceof md_document &&
-        field$ === main$.metadata_$.fields_$.code$ && (main$.metadata_$ as Md_document).auto_numbering$ !== false
-    if (!number$ && mode$ !== ui_enum_warning_on_edit_representation.show$) return
-    return item$.warning_on_edit$ || (number$ ? "Document numbers are assigned automatically.\nContinue editing?" : "Continue editing?")
+    const numbered$ = field$ instanceof attr_standard &&
+        (main$ instanceof md_document || main$ instanceof md_catalog || main$ instanceof md_characteristic_type_plan) &&
+        field$ === main$.metadata_$.fields_$.code$ &&
+        (main$.metadata_$ as Md_document | typeof md_catalog | typeof md_characteristic_type_plan).auto_numbering$ !== false
+    if (!numbered$ && mode$ !== ui_enum_warning_on_edit_representation.show$) return
+    if (item$.warning_on_edit$) return item$.warning_on_edit$
+    if (!numbered$) return "Continue editing?"
+    return main$ instanceof md_document ? "Document numbers are assigned automatically.\nContinue editing?"
+        : "Codes are assigned automatically.\nContinue editing?"
 }
 
 export function skipOnDataEntry$(item$: EditWarningField$ & {skip_on_input$?: U<Sys_bool_null>}) {
@@ -743,17 +748,17 @@ export type Sys_ui_f_group = typeof sys_ui_f_group
 export class sys_ui_f_group extends sys_ui_f_item {
     declare type$: ui_enum_form_group_type
 
-    declare enable_content_change$: boolean
+    declare enable_content_change$: U<Sys_bool_null>
 
     declare shortcut$: sys_ui_shortcut
-    declare read_only$: boolean
+    declare read_only$: U<Sys_bool_null>
     declare title_text_color$: sys_ui_color
 
     declare title_font$: sys_ui_font
 
     static spec_$ = /* @__PURE__ */ registerType(this, {
         staticFieldValues$: () => ({description$: "Form Group"} as const satisfies SpecStatic<Sys_ui_f_group>),
-        instanceFields$: () => ({type$: {role: attr_memory, type: ui_enum_form_group_type}, enable_content_change$: {role: attr_scalar, type: sys_bool}, shortcut$: {role: attr_memory, type: sys_ui_shortcut}, read_only$: {role: attr_scalar, type: sys_bool}, title_text_color$: {role: attr_memory, type: sys_ui_color}, title_font$: {role: attr_memory, type: sys_ui_font}} as const satisfies SpecFields<Sys_ui_f_group>),
+        instanceFields$: () => ({type$: {role: attr_memory, type: ui_enum_form_group_type}, enable_content_change$: {role: attr_scalar_ref_union, type: sys_bool_null}, shortcut$: {role: attr_memory, type: sys_ui_shortcut}, read_only$: {role: attr_scalar_ref_union, type: sys_bool_null}, title_text_color$: {role: attr_memory, type: sys_ui_color}, title_font$: {role: attr_memory, type: sys_ui_font}} as const satisfies SpecFields<Sys_ui_f_group>),
     } as const satisfies MdModelClassSpec<Sys_ui_f_group>)
 }
 
@@ -1051,24 +1056,24 @@ export class sys_ui_f_group_usual extends sys_ui_f_group {
 
     declare padding_enabled$: boolean
 
-    declare vertical_scroll_on_reduce_size$: boolean
+    declare vertical_scroll_on_reduce_size$: U<Sys_bool_null>
 
     declare child_items_vertical_align$: ui_enum_item_vertical_align
     declare vertical_spacing$: ui_enum_form_item_spacing
     declare representation_type$: ui_enum_card_representation_variant
     declare items_and_titles_align$: ui_enum_items_and_titles_align_variant
-    declare hyperlink$: boolean
+    declare hyperlink$: U<Sys_bool_null>
     declare child_items_horizontal_align$: ui_enum_item_horizontal_location
     declare horizontal_spacing$: ui_enum_form_item_spacing
     declare group$: ui_enum_child_form_items_group
-    declare collapsed$: boolean
+    declare collapsed$: U<Sys_bool_null>
     declare collapsed_representation_title$: string
     declare current_row_use$: ui_enum_current_row_use
     declare associated_table$: string //todo
-    declare united$: boolean
-    declare show_title$: boolean
-    declare show_as_card$: boolean
-    declare show_left_margin$: boolean
+    declare united$: U<Sys_bool_null>
+    declare show_title$: U<Sys_bool_null>
+    declare show_as_card$: U<Sys_bool_null>
+    declare show_left_margin$: U<Sys_bool_null>
     declare representation$: ui_enum_usual_group_representation
     declare control_representation$: ui_enum_usual_group_control_representation
     declare behavior$: ui_enum_usual_group_behavior
@@ -1087,23 +1092,23 @@ export class sys_ui_f_group_usual extends sys_ui_f_group {
         staticFieldValues$: () => ({description$: "Form Group Usual Group"} as const satisfies SpecStatic<Sys_ui_f_group_usual>),
         instanceFields$: () => ({
             padding_enabled$: {role: attr_scalar, type: sys_bool, code$: 1001},
-            vertical_scroll_on_reduce_size$: {role: attr_scalar, type: sys_bool},
+            vertical_scroll_on_reduce_size$: {role: attr_scalar_ref_union, type: sys_bool_null},
             child_items_vertical_align$: {role: attr_memory, type: ui_enum_item_vertical_align},
             vertical_spacing$: {role: attr_memory, type: ui_enum_form_item_spacing},
             representation_type$: {role: attr_memory, type: ui_enum_card_representation_variant},
             items_and_titles_align$: {role: attr_memory, type: ui_enum_items_and_titles_align_variant},
-            hyperlink$: {role: attr_scalar, type: sys_bool},
+            hyperlink$: {role: attr_scalar_ref_union, type: sys_bool_null},
             child_items_horizontal_align$: {role: attr_memory, type: ui_enum_item_horizontal_location},
             horizontal_spacing$: {role: attr_memory, type: ui_enum_form_item_spacing},
             group$: {role: attr_memory, type: ui_enum_child_form_items_group},
-            collapsed$: {role: attr_scalar, type: sys_bool},
+            collapsed$: {role: attr_scalar_ref_union, type: sys_bool_null},
             collapsed_representation_title$: {role: attr_scalar, type: sys_string},
             current_row_use$: {role: attr_memory, type: ui_enum_current_row_use},
             associated_table$: {role: attr_scalar, type: sys_todo},
-            united$: {role: attr_scalar, type: sys_bool},
-            show_title$: {role: attr_scalar, type: sys_bool},
-            show_as_card$: {role: attr_scalar, type: sys_bool},
-            show_left_margin$: {role: attr_scalar, type: sys_bool},
+            united$: {role: attr_scalar_ref_union, type: sys_bool_null},
+            show_title$: {role: attr_scalar_ref_union, type: sys_bool_null},
+            show_as_card$: {role: attr_scalar_ref_union, type: sys_bool_null},
+            show_left_margin$: {role: attr_scalar_ref_union, type: sys_bool_null},
             representation$: {role: attr_memory, type: ui_enum_usual_group_representation},
             control_representation$: {role: attr_memory, type: ui_enum_usual_group_control_representation},
             behavior$: {role: attr_memory, type: ui_enum_usual_group_behavior},
@@ -1197,10 +1202,10 @@ export type Sys_ui_f_group_page = typeof sys_ui_f_group_page
 export class sys_ui_f_group_page extends sys_ui_f_group {
 
     declare close_owner_$?: RuntimeForm<any>
-    declare closeable$: boolean
+    declare closeable$: U<Sys_bool_null>
     declare only_in_all_actions$: U<Sys_bool_null>
     declare representation$: ui_enum_button_representation
-    declare vertical_scroll_on_reduce_size$: boolean
+    declare vertical_scroll_on_reduce_size$: U<Sys_bool_null>
 
     declare child_items_vertical_align$: ui_enum_item_vertical_align
     declare vertical_spacing$: ui_enum_form_item_spacing
@@ -1209,7 +1214,7 @@ export class sys_ui_f_group_page extends sys_ui_f_group {
     declare horizontal_spacing$: ui_enum_form_item_spacing
     declare group$: ui_enum_child_form_items_group
     declare picture$: sys_ui_picture
-    declare show_title$: boolean
+    declare show_title$: U<Sys_bool_null>
     declare child_items_title_location$: ui_enum_form_item_title_location
     declare title_data_path$: string
     declare format$: string
@@ -1218,7 +1223,7 @@ export class sys_ui_f_group_page extends sys_ui_f_group {
 
     static spec_$ = /* @__PURE__ */ registerType(this, {
         staticFieldValues$: () => ({description$: "Form Group Page"} as const satisfies SpecStatic<Sys_ui_f_group_page>),
-        instanceFields$: () => ({closeable$: {role: attr_scalar, type: sys_bool}, only_in_all_actions$: {role: attr_scalar_ref_union, type: sys_bool_null}, representation$: {role: attr_memory, type: ui_enum_button_representation}, vertical_scroll_on_reduce_size$: {role: attr_scalar, type: sys_bool}, child_items_vertical_align$: {role: attr_memory, type: ui_enum_item_vertical_align}, vertical_spacing$: {role: attr_memory, type: ui_enum_form_item_spacing}, items_and_titles_align$: {role: attr_memory, type: ui_enum_items_and_titles_align_variant}, child_items_horizontal_align$: {role: attr_memory, type: ui_enum_item_horizontal_location}, horizontal_spacing$: {role: attr_memory, type: ui_enum_form_item_spacing}, group$: {role: attr_memory, type: ui_enum_child_form_items_group}, picture$: {role: attr_memory, type: sys_ui_picture}, show_title$: {role: attr_scalar, type: sys_bool}, child_items_title_location$: {role: attr_memory, type: ui_enum_form_item_title_location}, title_data_path$: {role: attr_data_path, type: sys_string}, format$: {role: attr_scalar, type: sys_string}, back_color$: {role: attr_memory, type: sys_ui_color}, child_items_width$: {role: attr_memory, type: ui_enum_child_form_items_width}} as const satisfies SpecFields<Sys_ui_f_group_page>),
+        instanceFields$: () => ({closeable$: {role: attr_scalar_ref_union, type: sys_bool_null}, only_in_all_actions$: {role: attr_scalar_ref_union, type: sys_bool_null}, representation$: {role: attr_memory, type: ui_enum_button_representation}, vertical_scroll_on_reduce_size$: {role: attr_scalar_ref_union, type: sys_bool_null}, child_items_vertical_align$: {role: attr_memory, type: ui_enum_item_vertical_align}, vertical_spacing$: {role: attr_memory, type: ui_enum_form_item_spacing}, items_and_titles_align$: {role: attr_memory, type: ui_enum_items_and_titles_align_variant}, child_items_horizontal_align$: {role: attr_memory, type: ui_enum_item_horizontal_location}, horizontal_spacing$: {role: attr_memory, type: ui_enum_form_item_spacing}, group$: {role: attr_memory, type: ui_enum_child_form_items_group}, picture$: {role: attr_memory, type: sys_ui_picture}, show_title$: {role: attr_scalar_ref_union, type: sys_bool_null}, child_items_title_location$: {role: attr_memory, type: ui_enum_form_item_title_location}, title_data_path$: {role: attr_data_path, type: sys_string}, format$: {role: attr_scalar, type: sys_string}, back_color$: {role: attr_memory, type: sys_ui_color}, child_items_width$: {role: attr_memory, type: ui_enum_child_form_items_width}} as const satisfies SpecFields<Sys_ui_f_group_page>),
     } as const satisfies MdModelClassSpec<Sys_ui_f_group_page>)
 
     get active$() {
@@ -1267,14 +1272,14 @@ export class sys_ui_f_group_command_bar extends sys_ui_f_group {
     declare all_actions_text$: U<Sys_string_null>
     declare auto_fill$: U<Sys_bool_null>
     declare command_source$: md_object | null
-    declare hidden$: boolean
-    declare hide_all_actions$: boolean
+    declare hidden$: U<Sys_bool_null>
+    declare hide_all_actions$: U<Sys_bool_null>
 
     declare appearance_mode$: ui_enum_form_command_bar_appearance_mode
 
     static spec_$ = /* @__PURE__ */ registerType(this, {
         staticFieldValues$: () => ({description$: "Form Group Command Bar"} as const satisfies SpecStatic<Sys_ui_f_group_command_bar>),
-        instanceFields$: () => ({all_actions_text$: {role: attr_scalar_ref_union, type: sys_string_null}, auto_fill$: {role: attr_scalar_ref_union, type: sys_bool_null}, command_source$: {role: attr_unknown, type: null}, hidden$: {role: attr_scalar, type: sys_bool}, hide_all_actions$: {role: attr_scalar, type: sys_bool}, appearance_mode$: {role: attr_memory, type: ui_enum_form_command_bar_appearance_mode}} as const satisfies SpecFields<Sys_ui_f_group_command_bar>),
+        instanceFields$: () => ({all_actions_text$: {role: attr_scalar_ref_union, type: sys_string_null}, auto_fill$: {role: attr_scalar_ref_union, type: sys_bool_null}, command_source$: {role: attr_unknown, type: null}, hidden$: {role: attr_scalar_ref_union, type: sys_bool_null}, hide_all_actions$: {role: attr_scalar_ref_union, type: sys_bool_null}, appearance_mode$: {role: attr_memory, type: ui_enum_form_command_bar_appearance_mode}} as const satisfies SpecFields<Sys_ui_f_group_command_bar>),
     } as const satisfies MdModelClassSpec<Sys_ui_f_group_command_bar>)
 
     render$() {
@@ -1399,7 +1404,8 @@ export class sys_ui_f_group_popup extends sys_ui_f_group {
           }
           const command$ = this.standard_command_key$ ? store$.resolved_standard_command_$ : this.command$
           if (!command$ || command$ === command$.metadata_$.empty_value_$ ||
-              (command$.required_capability$ && !typeAllows$(this.form$,command$.required_capability$))) return
+              (command$.required_capability$ && !typeAllows$(this.form$,command$.required_capability$) &&
+                  !showStandardCommand$(this.form$, command$.required_capability$))) return
           const commandSource$ = this.standard_command_key$ ? store$.resolved_standard_command_source_$ : this.command_source$
           const currentSource$ = this.current_source$ ?? (isSubtype$(commandSource$?.metadata_$, sys_ui_f_tree)
               ? (commandSource$ as sys_ui_f_tree_view).current_data$ : undefined)

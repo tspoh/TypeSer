@@ -5,6 +5,7 @@ import fs from "node:fs"
 import vm from "node:vm"
 import {stripTypeScriptTypes} from "node:module"
 import {parse} from "@babel/parser"
+import {transformWithOxc} from "vite"
 
 async function check$() {
     const treeSource$ = fs.readFileSync("src/platform/metadata/impl-tree.ts", "utf8")
@@ -57,7 +58,7 @@ async function check$() {
     {
         const searchSource$ = fs.readFileSync("src/platform/ui/tree/tree-search.ts", "utf8")
             .replace(/^import type .*$/gm, "").replace(/^export /gm, "")
-        vm.runInNewContext(stripTypeScriptTypes(searchSource$ + "\nexports.Search = TreeSearchRows$", {mode: "transform"}), host$)
+        vm.runInNewContext((await transformWithOxc(searchSource$ + "\nexports.Search = TreeSearchRows$", "fixture.ts")).code, host$)
         const source$ = new Tree$([{label$: "Root", _r: [
             {label$: "Unrelated"},
             {label$: "Items", _r: [{label$: "Item A"}, {label$: "Other", _r: [{label$: "Detail"}]}]},
@@ -305,11 +306,11 @@ async function check$() {
             strictSaveObjectResponse$: (_type$, response$) => ({decoded$: response$, views$: [], messages$: []}),
             admitRefTargetPatches$: (_ref$, decoded$) => {admissions$++; canonical$ = decoded$.value$[storage$]}, notifyChanged$: async () => {}, invalidateUI() {},
         }
-        vm.runInNewContext(stripTypeScriptTypes(`${blobSource$.slice(blobClass$.start, blobClass$.end)}
+        vm.runInNewContext((await transformWithOxc(`${blobSource$.slice(blobClass$.start, blobClass$.end)}
             ${writeBodies$.map(node$ => writeSource$.slice(node$.start, node$.end)).join("\n")}
             ${editorSource$.slice(editor$.start, editor$.end)}
             exports.editor$ = persistentEditorParameters$;
-            exports.write$ = persistentObjectWrite$; exports.Blob$ = BlobValue$`, {mode: "transform"}), writeHost$)
+            exports.write$ = persistentObjectWrite$; exports.Blob$ = BlobValue$`, "fixture.ts")).code, writeHost$)
         const Blob$ = writeHost$.exports.Blob$
         for (const close$ of [false, true]) for (const scenario$ of ["scalar", "clear", "nested", "list", "blob-replace", "blob-clear", "normal"]) {
             const race$ = create$(); let closes$ = 0

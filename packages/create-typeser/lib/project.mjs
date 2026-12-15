@@ -1,5 +1,7 @@
-import {execFileSync} from 'node:child_process';
+import {execFileSync, spawn} from 'node:child_process';
 import {createHash, randomBytes} from 'node:crypto';
+import {once} from 'node:events';
+import {text} from 'node:stream/consumers';
 import {chmodSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
     readdirSync, realpathSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync} from 'node:fs';
 import {createServer} from 'node:net';
@@ -65,6 +67,31 @@ export function assertOptionalMcpSupport(archive, withDemo, withMcp) {
     }
 }
 
+// Accept registry names, dist-tags and exact versions only. In particular, a
+// misspelled package must never become a path, URL, npm alias or Git checkout.
+export function configurationPackages(specs) {
+    const packages = {};
+    for (const spec of specs) {
+        const match = /^((?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*)(?:@([a-zA-Z][a-zA-Z0-9._-]*|\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?))?$/.exec(spec);
+        if (!match || match[1].length > 214 || ['node_modules', 'favicon.ico', 'typeser', 'create-typeser', '@typeser/java-host'].includes(match[1]))
+            throw new Error('Expected --with=<npm package>[@<version or tag>], received ' + spec);
+        const [, name, version = 'latest'] = match;
+        if (Object.hasOwn(packages, name)) throw new Error('Duplicate configuration package: ' + name);
+        packages[name] = version;
+    }
+    return packages;
+}
+
+// A successful publication can return more than execFileSync's 1 MiB limit.
+// Read the complete report and check the exit status before publishing the next schema.
+export async function publishSchema(root, cli, schema, flags) {
+    const child = spawn(process.execPath, [cli, 'save-to-pg', 'dev', schema, ...flags],
+        {cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'inherit']});
+    const [[code, signal], report] = await Promise.all([once(child, 'close'), text(child.stdout)]);
+    if (code !== 0) throw new Error('First Save to PG failed for ' + schema + ' (' + (signal ?? code) + ')');
+    return JSON.parse(report);
+}
+
 export async function freePort(port) {
     return await new Promise(resolve => {
         const server = createServer();
@@ -117,6 +144,32 @@ export function makeRegistry(platform, plan) {
     }
     return {version: 1, environments: {dev: {...defaults.environments.dev, database, authoringPort: base + 32}},
         schemas, assets: {}, applications};
+}
+
+export function configurationSitePorts(registry, plan) {
+    const reserved = reservedRegistryPorts(registry);
+    reserved.add(plan.port);
+    reserved.add(plan.base + 39);
+    let cursor = plan.base + (plan.withDemo ? 110 : 50);
+    // A package can have more sites than fit in the initial 150-port block.
+    return async () => {
+        while (cursor <= 65530) {
+            const base = cursor;
+            cursor += 10;
+            const ports = [base, base + 1, base + 2];
+            if (ports.some(port => reserved.has(port))) continue;
+            if ((await Promise.all(ports.map(freePort))).every(Boolean)) return base;
+        }
+        throw new Error('No free dev site ports for the selected packages');
+    };
+}
+
+async function registerPackages(stage, registry, plan) {
+    const require = createRequire(path.join(stage, 'package.json'));
+    if (!readJson(path.join(stage, 'node_modules/typeser/package.json')).exports?.['./configuration-packages'])
+        throw new Error('The selected TypeSer release does not support --with. Select a newer platform.');
+    const {addConfigurationPackages} = require('typeser/configuration-packages');
+    return addConfigurationPackages(stage, registry, Object.keys(plan.configurationPackages), configurationSitePorts(registry, plan));
 }
 
 export function protectSecrets(directory) {
@@ -457,7 +510,7 @@ export function assertAvailable(root) {
         throw new Error('Directory already contains files. Choose a new or empty application directory: ' + root);
 }
 
-export function scaffold(root, archive, plan, password) {
+export async function scaffold(root, archive, plan, password) {
     assertOptionalMcpSupport(archive, plan.withDemo, plan['with-mcp']);
     const parent = path.dirname(root);
     mkdirSync(parent, {recursive: true});
@@ -487,6 +540,11 @@ export function scaffold(root, archive, plan, password) {
             if (!version) throw new Error('This platform archive does not declare the optional module ' + id);
             manifest.dependencies[id] = version;
         }
+        for (const [name, version] of Object.entries(plan.configurationPackages ?? {})) {
+            if (name === manifest.name || Object.hasOwn(manifest.dependencies, name) || Object.hasOwn(manifest.devDependencies, name))
+                throw new Error('Configuration package conflicts with this project or its dependencies: ' + name);
+            manifest.dependencies[name] = version;
+        }
         delete manifest.imports; // These package-local aliases belong to the bundled configurator.
         manifest.scripts.dev = 'typeser dev';
         manifest.scripts.build = 'typeser build ' + plan.schema + '.app';
@@ -496,7 +554,8 @@ export function scaffold(root, archive, plan, password) {
         writeJson(path.join(stage, 'package.json'), manifest);
         if (!process.env.npm_execpath) throw new Error('Start this installer with npm create typeser');
         console.log('Installing typeser ' + archive.version + ' and the application dependencies...');
-        execFileSync(process.execPath, [process.env.npm_execpath, 'install', '--include=dev', '--workspaces=false', '--no-fund', '--no-audit'],
+        execFileSync(process.execPath, [process.env.npm_execpath, 'install', '--include=dev', '--workspaces=false', '--no-fund', '--no-audit',
+            ...(plan.configurationPackages ? ['--strict-peer-deps', '--no-legacy-peer-deps', '--package-lock'] : [])],
             {cwd: stage, windowsHide: true, stdio: 'inherit'});
         const platform = path.join(stage, 'node_modules/typeser');
         const source = path.join(platform, 'solutions.demo/empty_template');
@@ -529,7 +588,12 @@ export function scaffold(root, archive, plan, password) {
         writeFileSync(path.join(stage, 'java/pom.xml'), pom.replace('<groupId>example</groupId>', '<groupId>local</groupId>')
             .replace('<artifactId>application-module</artifactId>', '<artifactId>' + plan.name + '-module</artifactId>')
             .replace('>HOST_VERSION<', '>' + archive.typeserHost + '<'));
-        writeJson(path.join(stage, 'typeser-apps.json'), makeRegistry(platform, plan));
+        let registry = makeRegistry(platform, plan);
+        if (plan.configurationPackages) {
+            registry = await registerPackages(stage, registry, plan);
+            plan.schemas = Object.keys(registry.schemas);
+        }
+        writeJson(path.join(stage, 'typeser-apps.json'), registry);
         writeFileSync(path.join(stage, '.gitignore'), 'node_modules/\n/secrets/\n/.local/\ndist/\ntarget/\n*.log\n');
         mkdirSync(path.join(stage, '.local'), {mode: 0o700});
         writeJson(path.join(stage, '.local/create-typeser.json'), plan);

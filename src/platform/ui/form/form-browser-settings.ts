@@ -234,7 +234,7 @@ export function browserFormSettingsIdentity$(
 
 export function browserListSettingsAddress$(
     form$: RuntimeForm<any>,
-    item$: sys_ui_f_item & {readonly settings_identity$?: string; readonly choice_mode$?: boolean},
+    item$: sys_ui_f_item & {readonly settings_identity$?: string; readonly choice_mode$?: boolean | null},
 ): BrowserListSettingsAddress$ | undefined {
     if (item$.choice_mode$ || form$.parameters$.choice_mode$) return
     const init$ = formApplicationContext$(form$)?.init$

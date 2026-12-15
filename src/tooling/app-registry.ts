@@ -80,7 +80,7 @@ export function parseRegistry(input: unknown, packageApplication = false) {
             runtimeProfile: nullable(key), runtimePort: nullable(port), rootOrigin: nullable(origin),
         })),
         schemas: record(object({
-            name: text, sourcePath: (value, location) => packageApplication && value === '.' ? '.' : sourcePath(value, location), localNumber: integer(1, 9),
+            name: text, sourcePath: (value, location) => packageApplication && value === '.' ? '.' : sourcePath(value, location), localNumber: integer(1, 99),
             primaryApplication: (value, location) => value === undefined ? undefined : key(value, location),
             declareStorage: (value, location) => value === undefined ? undefined : boolean(value, location),
             targets: record(object({authOrigin: nullable(origin)})),

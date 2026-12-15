@@ -1,13 +1,17 @@
-import type {md_persistent} from "src/platform/metadata/metadata"
+import {valuesIncludingInherited} from "src/platform/core/helpers"
+import {metadataFieldId$, type md_persistent} from "src/platform/metadata/metadata"
 import type {RuntimeForm} from "src/platform/ui/form/runtime-form"
 import type {sys_ui_form_command} from "src/platform/ui/model/ui-items"
 
 export const enum TypeCapability {view = 1, create = 2, edit = 4, mark = 8, delete = 16, post = 32, unpost = 64}
 export const enum SystemCapability {allFunctions = 1, deleteMarked = 2, findReferences = 4, recalculateTotals = 8}
 
-export type CapabilityRequirement$ = {type$?: number, mask$?: number, command$?: number, system$?: SystemCapability, object$?: md_persistent}
+export type CapabilityRequirement$ = {type$?: number, mask$?: number, command$?: number, system$?: SystemCapability, object$?: md_persistent,
+    standard$?: boolean, refs$?: readonly string[]}
 export type ObjectCapabilities$ = {mask: number, reason?: string, epoch?: string}
-export type CapabilitySnapshot$ = {epoch: string, types: Record<string,number>, commands: Record<string,number>, system: number, object_types?: number[]}
+type WriteScope$ = {refs: string[], field?: number, values?: string[]}
+export type CapabilitySnapshot$ = {epoch: string, types: Record<string,number>, commands: Record<string,number>, system: number, object_types?: number[],
+    write_scopes?: Record<string,WriteScope$>}
 
 function validMask$(value$: unknown, max$: number): value$ is number {
     return typeof value$ === "number" && Number.isInteger(value$) && value$ >= 0 && value$ <= max$
@@ -31,6 +35,13 @@ function snapshot$(wire$: unknown): CapabilitySnapshot$ | undefined {
     if (!value$ || typeof value$.epoch !== "string" || !value$.epoch || !validMap$(value$.types,127) ||
         (value$.object_types !== undefined && (!Array.isArray(value$.object_types) || !value$.object_types.every(code$ => validMask$(code$,65535)))) ||
         !validMap$(value$.commands,1) || !validMask$(value$.system,15)) return
+    if (value$.write_scopes !== undefined) {
+        const ids$ = (a$: unknown) => Array.isArray(a$) && a$.every(id$ => typeof id$ === "string")
+        if (!value$.write_scopes || typeof value$.write_scopes !== "object" ||
+            Array.isArray(value$.write_scopes) || Object.entries(value$.write_scopes).some(([key$, s$]) =>
+                !/^\d+$/.test(key$) || !s$ || !ids$(s$.refs) || s$.field !== undefined &&
+                (!Number.isInteger(s$.field) || !ids$(s$.values)))) return
+    }
     const extra$ = value$.system_ext
     if (extra$ === undefined) return value$
     if (!validMask$(extra$, 0x7fffffff) || (extra$ & 7) !== 0) return
@@ -47,9 +58,28 @@ export class LiveCapabilities$ {
     private generation$ = 0
     private disposed$ = false
     constructor(initial$: unknown, private readonly identityNow$: () => string,
-        private readonly request$: (epoch$?: string) => Promise<unknown>) {
+        private readonly request$: (epoch$?: string) => Promise<unknown>,
+        private readonly showUnavailableCommands$ = false) {
         this.snapshot$ = snapshot$(initial$)
         this.identity$ = identityNow$()
+    }
+    showUnavailable$(type$: number) {
+        return this.showUnavailableCommands$ && this.allows$({type$})
+    }
+    scopeAllows$(required$: CapabilityRequirement$, storedOnly$ = false) {
+        const type$ = required$.type$
+        if (type$ === undefined || !((required$.mask$ ?? 0) & ~TypeCapability.view)) return true
+        const scope$ = this.snapshot$?.write_scopes?.[type$ & 65535]
+        if (!scope$) return true
+        const object$ = required$.object$
+        const ref$ = object$?.ref$
+        const refs$ = required$.refs$ ?? (ref$ && ref$ !== object$.metadata_$.empty_value_$ ? [ref$.ref_guid_$] : [])
+        if (refs$.some(id$ => !scope$.refs.includes(id$))) return false
+        if (storedOnly$ || !object$ || scope$.field === undefined) return true
+        const field$ = valuesIncludingInherited(object$.metadata_$.fields_$).find(field$ => metadataFieldId$(field$) === scope$.field)
+        if (!field$) return false
+        const guid$ = Reflect.get(object$, field$.name$)?.ref_guid_$
+        return !guid$ || /^00000000-0000-0000-0000-00000000/.test(guid$) || !!scope$.values?.includes(guid$)
     }
     checksObjects$(type$: number) { return this.snapshot$?.object_types?.includes(type$ & 65535) ?? true }
     readonly epoch$ = () => this.snapshot$?.epoch ?? ""
@@ -125,10 +155,15 @@ export function typeAllows$(form$: RuntimeForm<any>, required$: CapabilityRequir
     return capabilitiesFor$(form$)?.allows$(required$) ?? true
 }
 
-export function allowsAction$(form$: RuntimeForm<any>, required$: CapabilityRequirement$) {
+export function showStandardCommand$(form$: RuntimeForm<any>, required$: CapabilityRequirement$) {
+    return !!required$.standard$ && required$.type$ !== undefined && !!capabilitiesFor$(form$)?.showUnavailable$(required$.type$)
+}
+
+export function allowsAction$(form$: RuntimeForm<any>, required$: CapabilityRequirement$, storedOnly$ = false) {
     const mask$ = required$.mask$ ?? 0
     const row$ = required$.object$?.object_capabilities_$
-    return typeAllows$(form$,required$) && (!row$?.epoch || row$.epoch === capabilitiesFor$(form$)?.epoch$()) &&
+    return typeAllows$(form$,required$) && capabilitiesFor$(form$)?.scopeAllows$(required$, storedOnly$) !== false &&
+        (!row$?.epoch || row$.epoch === capabilitiesFor$(form$)?.epoch$()) &&
         ((row$?.mask ?? 127) & mask$) === mask$
 }
 
@@ -142,7 +177,7 @@ export function requireAction$(form$: RuntimeForm<any>, required$: CapabilityReq
 }
 
 export function permittedCommands$<T extends Record<string,sys_ui_form_command | undefined>>(form$: RuntimeForm<any>,
-    commands$: T, type$: number, main$?: md_persistent, write$ = TypeCapability.edit, posting$ = false): T {
+    commands$: T, type$: number, main$?: md_persistent, write$ = TypeCapability.edit, posting$ = false, selected$?: string, readOnly$ = false): T {
     const keys$: Record<string,number> = {
         add_document$: TypeCapability.create, add_catalog$: TypeCapability.create, add_characteristic_definition$: TypeCapability.create,
         create_group$: TypeCapability.create, copy_object$: TypeCapability.create, add_register_record$: TypeCapability.create,
@@ -158,14 +193,24 @@ export function permittedCommands$<T extends Record<string,sys_ui_form_command |
     for (const [key$, command$] of Object.entries(commands$)) {
         if (!command$) continue
         const mask$ = keys$[key$]
-        const required$: CapabilityRequirement$ | undefined = mask$ ? {type$, mask$, object$: mask$ === TypeCapability.create ? undefined : main$}
+        const add$ = key$ in {add_document$: 1, add_catalog$: 1, add_characteristic_definition$: 1, add_register_record$: 1, create_group$: 1}
+        const checkObject$ = !add$ && (!(key$ in {copy_object$: 1}) || !!main$?.ref$)
+        const required$: CapabilityRequirement$ | undefined = mask$ ? {
+            type$, mask$, object$: checkObject$ ? main$ : undefined,
+            standard$: true, refs$: !add$ && selected$ ? [selected$] : undefined,
+        }
             : key$ in {find_references$: 1} ? {system$: SystemCapability.findReferences} : undefined
         if (!required$) continue
         command$.required_capability$ = required$
-        if (!typeAllows$(form$,required$)) delete commands$[key$]
-        else if (!allowsAction$(form$,required$)) {
+        if (!typeAllows$(form$,required$) && !showStandardCommand$(form$,required$)) delete commands$[key$]
+        else if (readOnly$ && mask$ && mask$ !== TypeCapability.view) {
+            command$.action$ = undefined
+            command$.tooltip$ = "This form is read only."
+        } else if (!allowsAction$(form$,required$)) {
             command$.action$ = undefined
             if (main$?.object_capabilities_$?.reason) command$.tooltip$ = main$.object_capabilities_$.reason
+            else command$.tooltip$ = typeAllows$(form$,required$)
+                ? "Write access is required for the selected record." : "You do not have permission to perform this action."
         }
     }
     return commands$

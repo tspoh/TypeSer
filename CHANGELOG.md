@@ -6,11 +6,44 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.0.11] · 2026-12-15
+
 ### Core
+
+**Upgrading existing installations** — Update the Java host to `2.0.4` and run **Save to PG** for each schema to apply the runtime changes. For a dedicated preview site, [install configuration-level write guards before reopening access](docs/sql-triggers-and-rls.md#updating-a-dedicated-preview-host). Before using [configuration numbers](docs/operations.md#add-a-configuration) above 9, check `app.entity_schema.local_number`. If its constraint still caps numbers at 9, migrate it separately.
+
+#### Added
+
+- Repeat `--with=` to install [configuration packages](packages/create-typeser/README.md#configuration-packages) in a new project. In [Docker Compose](docs/docker-dev.md#choose-a-configuration), set `TYPESER_DEMO_PACKAGE` on a fresh volume to run one package on the Warehouse ports.
+- Applications can [show disabled standard commands](docs/commands-and-shortcuts.md#unavailable-commands) on readable forms and lists. Both demo clients enable this option. Edit, View, Copy, Delete and Post require a row with a reference. Record and draft restrictions apply independently.
+- Set [required fields](docs/reactive-forms.md#required-fields-and-code-editing) on a type in the configurator. Required collections need at least one row. Postable documents can still be saved as incomplete drafts. Save to TS preserves explicit overrides of standard requirements. After enabling automatic numbering, you can reset a conflicting code requirement to Auto.
 
 #### Changed
 
-- [Docker Compose](docs/docker-dev.md#start) now uses a prebuilt image on AMD64 and ARM64. You can also start Warehouse directly from Docker Hub without cloning the repository. Existing volumes keep their installed version.
+- Public (`www`) sites treat an invalid session cookie as a visitor session and clear the cookie on `init`. Protected modes, login links, bearer tokens and user substitution keep their existing checks. Public uploads still require a session.
+- [Boolean settings on fields and form items](docs/architecture.md#boolean-properties-on-fields-and-form-items) now distinguish Auto from an explicit No. Handle `null` in custom TypeScript by applying the property's default.
+- Application registries now accept configuration numbers from 1 through 99 per environment.
+- Auto-numbered catalogs and characteristic type plans ask before a user edits a code. Set `warning_on_edit_representation$` to `dont_show$` on an input to skip the prompt.
+- Catalogs numbered within each owner can enable `clear_code_on_owner_change$` to clear the code when the owner is selected, changed or removed, including for owners of multiple types. The default is off.
+- [Forms, usual groups and tab pages](docs/reactive-forms.md#spacing-between-form-items) now use 5 CSS pixels of spacing at 100% scale for Auto or omitted spacing. Use `ui_enum_form_item_spacing.none$` to keep items flush.
+- [Docker Compose](docs/docker-dev.md#start) uses a prebuilt AMD64 or ARM64 image. Existing volumes keep their installed version.
+
+#### Fixed
+
+- Required fields in table rows report one error per field path, even when several columns display the same value. In dependent tables, messages identify each parent row and take you to the affected cell.
+- Object forms can edit `items$` and its nested fields without overwriting a matching control or its properties. A nested field named `current_data$` no longer prevents the form from opening.
+- Resizing a window no longer blanks a form when table pagination appears or disappears.
+- Root links with only `ref`, `utm_*`, `gclid`, `fbclid` or `msclkid` open the landing page. Application parameters still open the app.
+
+### Demo solution
+
+#### Added
+
+- Start Warehouse directly from Docker Hub without cloning the repository. The landing page now includes a customer balance workflow you can rebuild in the demo.
+
+#### Changed
+
+- Warehouse shows posted costs and margins alongside document lines, with totals in the table footer. Empty valuation columns stay hidden. Editing the document hides the previous valuation. The warehouse tree opens fully expanded.
 
 ## [2.0.10] · 2026-12-13
 

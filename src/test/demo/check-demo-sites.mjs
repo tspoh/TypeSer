@@ -265,7 +265,7 @@ import {materializedRoutePath$} from 'src/platform/metadata/metadata-routes';
 import {Tree} from 'src/platform/metadata/impl-tree';
 import {sys_ui_default_list,sys_ui_memory_object_properties} from 'src/platform/ui/form/system-forms';
 import {resolvePersistentObjectForm$} from 'src/platform/metadata/hierarchy';
-import {isEmptySubsystem$, includeInNavigation$} from 'src/platform/runtime/navigation-visibility';
+import {compareNavigationOrder$, isEmptySubsystem$, includeInNavigation$} from 'src/platform/runtime/navigation-visibility';
 ${declarations(managerSource,['navigationCommands$','fillNavigation$'])}
 ${declarations(dynamicSource,['persistentObjectForm$'])}
 function actualListSelection$(isForm$,resolvedClass$,mainListForm$,app_manager) {return ${listExpression};}
@@ -297,6 +297,7 @@ export function run$() {
             ? [['Home','/home'],['Warehouse',''],['Finance',''],['Platform features',''],['Integrations','']]
             : [['Integration','/home'],['Integrations','']]);
         if (team) {
+            assert.equal(result.navigation.find(row => row.parent === 'Catalogs').path, '/items', 'SKU navigation precedes warehouses');
             const routes = parent => result.navigation.filter(row => row.parent === parent).map(row => row.path).sort();
             assert.deepEqual(routes('Documents'), ['/goods-expenses', '/goods-receipts', '/minimum-stock-levels', '/payments', '/stock-write-offs', '/warehouse-audits', '/warehouse-transfers']);
             assert.deepEqual(routes('Catalogs'), ['/attachments','/customers','/expense-categories','/item-kind-properties','/item-kinds','/item-properties','/items','/suppliers','/units-of-measure','/warehouse-access','/warehouses'].sort());

@@ -1,16 +1,15 @@
 import {md_form, sys_include_in_interface} from "typeser";
 import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "typeser/types";
 import type {FForm, Sys_ui_event} from "typeser/ui";
-import {app_site, demo_attachment, demo_attachment_owner, demo_doc_valuation_input, demo_doc_valuation_result, demo_stock_write_off, demo_stock_write_off_line, trigger} from "../md";
+import {app_site, demo_attachment, demo_attachment_owner, demo_doc_valuation_input, demo_stock_write_off, demo_stock_write_off_line, trigger} from "../md";
 import type {Sys_ui_form_parameters} from "src/platform/ui/model/ui-forms";
-import {sys_ui_f_field_input, sys_ui_f_field_label, sys_ui_f_group_command_bar, sys_ui_f_group_page, sys_ui_f_group_pages, sys_ui_f_group_usual, sys_ui_f_table_view} from "typeser/ui-items";
+import {sys_ui_f_field, sys_ui_f_field_input, sys_ui_f_field_label, sys_ui_f_group_command_bar, sys_ui_f_group_page, sys_ui_f_group_pages, sys_ui_f_group_usual, sys_ui_f_table_view} from "typeser/ui-items";
 import {Decoration} from "typeser/ui/decoration";
 import {ui_enum_column_edit_mode} from "typeser/ui-enums";
-import {isEmptyRef$} from "typeser/ref";
 
 import {attachmentFilesTab$} from "../shared-ui/attachments";
 import {formatUsd$, isReadOnlySession$} from "../shared-ui/commerce-format";
-import {createSkuLoader$, watchValuation$, lineCountCaption$, showWarehouseSeriesPrefix$, SkuDetail} from "../shared-ui/stock-document-ui";
+import {createSkuLoader$, watchValuation$, showLineValuation$, lineCountCaption$, showWarehouseSeriesPrefix$, SkuDetail} from "../shared-ui/stock-document-ui";
 import styles from "../shared-ui/work-features.module.css";
 
 // auto code here:
@@ -36,50 +35,28 @@ function FormJSX(form$: FForm<Form>) {
     const {Form$, path_$, use$, createMaterializedItems_$} = form$
     const {Commands$, LineCommands$} = createMaterializedItems_$(sys_ui_f_group_command_bar)
     const {Number$, Date$, Warehouse$, Comment$, Sku$, Category$, Quantity$, Unit$, Code$} = createMaterializedItems_$(sys_ui_f_field_input)
+    const {Valuation$} = createMaterializedItems_$(sys_ui_f_field)
     const {Lines$} = createMaterializedItems_$(sys_ui_f_table_view<typeof form$.lines$>)
     const {Pages$} = createMaterializedItems_$(sys_ui_f_group_pages)
     const {Items$} = createMaterializedItems_$(sys_ui_f_group_page)
     const {Header$} = createMaterializedItems_$(sys_ui_f_group_usual)
-    const {Message$, Prefix$, Summary$, ValuationLines$} = createMaterializedItems_$(Decoration)
+    const {Message$, Prefix$} = createMaterializedItems_$(Decoration)
     const {LineGuide$} = createMaterializedItems_$(sys_ui_f_field_label)
 
     const readOnly$ = isReadOnlySession$(form$, demo_stock_write_off)
     const originalWarehouse$ = form$.warehouse$
-    let valuation$: demo_doc_valuation_result | undefined
 
     Message$.visible$ = false
     Prefix$.visible$ = false
-    ValuationLines$.visible$ = false
 
     const updateSummary$ = () => {
-        const countText$ = lineCountCaption$([...form$.lines$].length)
-        Sku$.footer_text$ = countText$
-        const parts$: string[] = [countText$]
-        if (valuation$?.visible$ && form$.posted$) {
-            parts$.push("Written off " + formatUsd$(valuation$.total_cost$))
-        }
-        Summary$.title$ = parts$.join(" · ")
-        if (valuation$?.visible$ && form$.posted$ && valuation$.lines$.firstRow) {
-            const docRows$ = [...form$.lines$]
-            const breakdown$: string[] = []
-            for (const v$ of valuation$.lines$) {
-                const src$ = docRows$[v$.line_no$ - 1]
-                const tag$ = src$ && !isEmptyRef$(src$.expense_category$)
-                    ? `Line ${v$.line_no$} (${src$.expense_category$.description$})`
-                    : `Line ${v$.line_no$}`
-                if (v$.cost$ > 0) breakdown$.push(`${tag$}: ${formatUsd$(v$.cost$)}`)
-            }
-            ValuationLines$.title$ = breakdown$.join("  |  ")
-            ValuationLines$.visible$ = breakdown$.length > 0
-        } else {
-            ValuationLines$.title$ = ""
-            ValuationLines$.visible$ = false
-        }
+        Sku$.footer_text$ = lineCountCaption$([...form$.lines$].length)
     }
 
     const loadValuation$ = watchValuation$(form$, trigger.demo_stock_document_valuation$, demo_doc_valuation_input, result$ => {
-        valuation$ = result$
-        updateSummary$()
+        showLineValuation$(Valuation$, form$.lines$, result$,
+            v$ => v$.cost$ > 0 ? formatUsd$(v$.cost$) : "",
+            totals$ => formatUsd$(totals$.total_cost$))
     })
 
     const refreshPrefix$ = () => showWarehouseSeriesPrefix$(form$, originalWarehouse$, "WO-", Prefix$, Message$)
@@ -103,8 +80,6 @@ function FormJSX(form$: FForm<Form>) {
             <Warehouse$ title$="Warehouse" data_path$={path_$.warehouse$} auto_mark_incomplete$/>
         </Header$>
         <Prefix$ visible$={Prefix$.visible$}/>
-        <Summary$/>
-        <ValuationLines$ visible$={ValuationLines$.visible$}/>
         <Pages$ class_name$={styles.documentLines} vertical_stretch$ horizontal_stretch$><Items$ title$="Lines" vertical_stretch$ horizontal_stretch$>
             <LineCommands$ command_source$={Lines$}/>
             <Message$ visible$={Message$.visible$}/>
@@ -114,6 +89,8 @@ function FormJSX(form$: FForm<Form>) {
                 <Quantity$ title$="Quantity" data_path$={Lines$.rowPath_$.quantity$} width$={10} edit_mode$={ui_enum_column_edit_mode.directly$}/>
                 <Unit$ title$="Unit" data_path$={Lines$.rowPath_$.sku$.uom$} width$={10} read_only$ custom_table_cell$={(use$, row$: demo_stock_write_off_line) => <SkuDetail refValue={use$(row$.sku$)[0]} load={loadSku$} code={false}/>}/>
                 <Code$ title$="SKU code" data_path$={Lines$.rowPath_$.sku$.code$} width$={9} read_only$ custom_table_cell$={(use$, row$: demo_stock_write_off_line) => <SkuDetail refValue={use$(row$.sku$)[0]} load={loadSku$} code/>}/>
+                <Valuation$ title$="Write-off cost" width$={18} read_only$ visible$={Valuation$.visible$}
+                    custom_table_cell$={Valuation$.custom_table_cell$} footer_text$={Valuation$.footer_text$}/>
             </Lines$>
             {!readOnly$ && <LineGuide$ markdown$ title$="**Stock write-off.** Select an SKU, an **Expense category**, and a positive quantity. Posting writes off inventory at the warehouse's moving-average cost into operating expenses."/>}
         </Items$>{attachmentFilesTab$(form$, demo_attachment, demo_attachment_owner)}</Pages$>

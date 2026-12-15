@@ -37,7 +37,7 @@ public final class ExistingDatabasePreflight {
         public Status status(){return core.status();}
     }
     private record Limits(int schemas,int entries,int namespaces,long bytes,int fetch) {}
-    private static Limits limits(){return new Limits(64,4096,9,4194304L,64);}
+    private static Limits limits(){return new Limits(EntitySchema.maxLocalNumber(),4096,EntitySchema.maxLocalNumber(),4194304L,64);}
     private static final class Capture {
         private final ObservationBudget budget;
         Capture(ObservationBudget budget){this.budget=budget;}
@@ -67,14 +67,29 @@ public final class ExistingDatabasePreflight {
         private final long began;
         private final boolean compatible;
         private long bytes,compatibilityBegan=-1;
-        private int statements;
+        private int statements,compatibilitySchemas;
         ObservationBudget(java.util.function.LongSupplier clock,boolean compatible){this.clock=clock;this.began=clock.getAsLong();this.compatible=compatible;}
         int querySeconds(){var remaining=60000L-(clock.getAsLong()-began)/1_000_000L;if(remaining<=0)throw new Refusal("check_timeout");return (int)Math.min(5,(remaining+999)/1000);}
-        int beginQuery(){int seconds=querySeconds();if(compatible&&statements==35)throw new Refusal("observation_limit_exceeded");statements=Math.addExact(statements,1);return seconds;}
+        int beginQuery(){
+            int seconds=querySeconds();
+            // 11 preflight queries, 6 shared catalog queries, then publication and possibly DBA1 per schema.
+            if(compatible && statements>=17+2*compatibilitySchemas)throw new Refusal("observation_limit_exceeded");
+            statements=Math.addExact(statements,1);return seconds;
+        }
         int statements(){return statements;}
         long chargedBytes(){return bytes;}
-        void beginCompatibility(){if(!compatible||compatibilityBegan>=0)throw new IllegalStateException("compatibility_section_invalid");compatibilityBegan=bytes;}
-        private void charge(long count){bytes=observationBytes(bytes,count,4194304L);if(compatibilityBegan>=0&&bytes-compatibilityBegan>524288L)throw new Refusal("observation_limit_exceeded");}
+        void beginCompatibility(int schemas){
+            if(!compatible||compatibilityBegan>=0)throw new IllegalStateException("compatibility_section_invalid");
+            if(schemas<1||schemas>EntitySchema.maxLocalNumber())throw new Refusal("observation_limit_exceeded");
+            compatibilitySchemas=schemas;
+            compatibilityBegan=bytes;
+        }
+        private void charge(long count){
+            bytes=observationBytes(bytes,count,4194304L);
+            // Allow 16 KiB per schema for large selections within the same overall 4 MiB limit.
+            if(compatibilityBegan>=0 && bytes-compatibilityBegan>Math.max(524288L,16384L*compatibilitySchemas))
+                throw new Refusal("observation_limit_exceeded");
+        }
         void row(){charge(64);}
         String text(String value,int points,int octets,boolean required){charge(utf8Bytes(value,points,octets,required));return value;}
     }
@@ -182,7 +197,7 @@ public final class ExistingDatabasePreflight {
             if(present)for(var name:namespaces.names())if(readiness.missingSchemaIds().contains(name))
                 throw new Refusal("bootstrap_schema_unregistered");
             if(!namespaces.names().isEmpty()){
-                phase="compatibility";budget.beginCompatibility();var compatible=RuntimeCompatibility.collect(connection,namespaces.bindings(),budget);
+                phase="compatibility";budget.beginCompatibility(namespaces.bindings().size());var compatible=RuntimeCompatibility.collect(connection,namespaces.bindings(),budget);
                 if(compatible instanceof RuntimeCompatibility.Rejected rejected)throw new Refusal(rejected.code());
             }
             var missing=configured.stream().filter(name->!namespaces.names().contains(name)).toList();
@@ -305,7 +320,7 @@ public final class ExistingDatabasePreflight {
             phase="role";role(connection,budget);
             phase="infrastructure";infrastructure(connection,budget);
             phase="registrations";var registrations=registrations(connection,budget,selected,limits);
-            phase="schemas";if(compatible)budget.beginCompatibility();var namespaces=selectedSchemas(connection,budget,selected,limits,compatible);var present=namespaces.names();if(!present.equals(selected.request().run().scope().configurations()))throw new Refusal("selected_bootstrap_required");
+            phase="schemas";if(compatible)budget.beginCompatibility(selected.request().run().scope().configurations().size());var namespaces=selectedSchemas(connection,budget,selected,limits,compatible);var present=namespaces.names();if(!present.equals(selected.request().run().scope().configurations()))throw new Refusal("selected_bootstrap_required");
             RuntimeCompatibility.Report compatibility=null;
             if(compatible){phase="compatibility";var collected=RuntimeCompatibility.collect(connection,namespaces.bindings(),budget);if(collected instanceof RuntimeCompatibility.Rejected rejected)throw new Refusal(rejected.code());compatibility=((RuntimeCompatibility.Matched)collected).report();}
             phase="identity_recheck";assertInputsCurrent(selected,settingsSha);
@@ -339,7 +354,8 @@ public final class ExistingDatabasePreflight {
         catch(SQLException|RuntimeException error){statement.close();throw error;}
     }
     static PreparedStatement compatibleQuery(Connection connection,ObservationBudget budget,String sql,int rows)throws SQLException {
-        if(rows<1||rows>4097)throw new IllegalArgumentException("Bounded row limit required");
+        // The largest catalog query reads 42 enum labels per schema plus one overflow sentinel.
+        if(rows<1||rows>42*EntitySchema.maxLocalNumber()+1)throw new IllegalArgumentException("Bounded row limit required");
         var statement=query(connection,budget,sql,rows);
         try{statement.setFetchSize(64);return statement;}catch(SQLException|RuntimeException error){statement.close();throw error;}
     }

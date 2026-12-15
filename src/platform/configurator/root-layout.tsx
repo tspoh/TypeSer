@@ -35,6 +35,8 @@ import {
     attr_data_path,
     attr_dynamic_view,
     attr_field,
+    supportsRequiredField$,
+    standardFieldRequiredByDefault$,
     type Attr_field,
     attr_memory,
     attr_table,
@@ -286,6 +288,8 @@ function MetadataProperties(this: RuntimeItem<any>, {
         if (field$.name$ in {parent$: true} && !(isValueRow &&
             (dataPath$ instanceof md_catalog || dataPath$ instanceof md_characteristic_type_plan))) return true
         if (field$.name$ in {stored_data$: true} && !isFormField$) return true
+        if (field$.name$ in {required$: true} && dataPath$ instanceof attr_field &&
+            !showRequiredSetting$(dataPath$, fieldOwnerCandidate$)) return true
         if (field$.name$ in {info_register_kind$: true}) {
             if (dataPath$ instanceof attr_standard) return true
             const owner$ = dataRow$.parentRow?.parentRow?.md$
@@ -701,6 +705,11 @@ function allowsSharedRegisterValue$(owner$: Md_root, field$: attr_field) {
           owner$.prototype instanceof md_accumulation_register || owner$.prototype instanceof md_turnover_register)
 }
 
+export function showRequiredSetting$(field$: attr_field, owner$: MetadataData | undefined) {
+    // Keep Auto reachable until the user resolves a conflicting override.
+    return !!owner$ && isMetadataClassToken(owner$) && (field$.required$ === true || supportsRequiredField$(field$, owner$))
+}
+
 export function metadataFieldSaveError$(
     configuration$: Md_root,
     row$: MetadataSaveRow,
@@ -708,6 +717,7 @@ export function metadataFieldSaveError$(
 ) {
     if (!(row$.md$ instanceof attr_field)) return
     const field$ = row$.md$
+    if (field$.required$ && !supportsRequiredField$(field$, owner$)) return "Required needs a user-entered value or collection"
     if (isSharedScalar$(field$.value_type$) && !allowsSharedRegisterValue$(owner$, field$))
         return "Shared scalar register fields must be attributes"
     if (owner$.prototype instanceof md_independent_info_register) {
@@ -2329,7 +2339,10 @@ function confField(
     } : valueType$ === sys_bool_null ? {
         list_choice_mode$: true,
         choice_list$: new RuntimeAttrTable<value_list_item_any>([
-            {presentation$: "Auto", value$: null},
+            {presentation$: field$.name$ in {required$: 1} && editedField$ && editedFieldOwner$
+                ? editedField$ instanceof attr_standard && standardFieldRequiredByDefault$(editedFieldOwner$, editedField$.name$)
+                    ? "Auto (Yes)" : "Auto (No)"
+                : "Auto", value$: null},
             {presentation$: "Yes", value$: true},
             {presentation$: "No", value$: false},
         ]),

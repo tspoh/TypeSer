@@ -77,6 +77,12 @@ class PgRuntimeInstallerTests {
                 "runtime_role.rolcanlogin", "runtime_role.rolreplication", "runtime_role.rolbypassrls",
                 "CREATE SCHEMA app", "BEGIN;", "COMMIT;");
     }
+    @Test void bootstrapAndRegistrationUseTheSameLocalNumberRangeAsTheHost() throws Exception {
+        var bootstrap=Files.readString(Path.of("src/sql/bootstrap/0100-app.sql"));
+        assertThat(bootstrap).contains("local_number integer NOT NULL UNIQUE CHECK (local_number BETWEEN 1 AND "+EntitySchema.maxLocalNumber()+")");
+        var registration=Files.readString(Path.of("src/sql/bootstrap/0200-register-applications.sql"));
+        assertThat(registration).contains("(item->>'localNumber') !~ '^[1-9][0-9]?$'");
+    }
     @Test void prerequisitesRunWithoutConfigurationsWithoutWalBootstrapOrTransactionMutation() throws Exception {
         var f=primary();PgRuntimeInstaller.initializeMissingSchemas(f.source,List.of(),new MockEnvironment());
         verify(f.statement).executeQuery("SELECT pg_catalog.current_setting('server_version_num')::integer, pg_catalog.pg_is_in_recovery(), pg_catalog.current_setting('transaction_read_only')::boolean");

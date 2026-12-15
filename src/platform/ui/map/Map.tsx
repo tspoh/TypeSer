@@ -1,7 +1,7 @@
 import {formItemLayout$} from "src/platform/ui/group/group-usual/group-layout"
 import {useEffect, useRef} from "react";
-import type {MdModelClassSpec, SpecFields, SpecStatic, SpecValues} from "src/platform/types/types";
-import {attr_memory, attr_scalar, registerType, sys_bool, sys_enum} from "src/platform/metadata/metadata";
+import type {MdModelClassSpec, SpecFields, SpecStatic, SpecValues, U} from "src/platform/types/types";
+import {attr_memory, attr_scalar, attr_scalar_ref_union, registerType, sys_bool, type Sys_bool_null, sys_bool_null, sys_enum} from "src/platform/metadata/metadata";
 import {sys_ui_f_decoration, type sys_ui_f_item} from "src/platform/ui/model/ui-items";
 import type {RuntimeItem} from "src/platform/ui/form/runtime-form";
 import type {MapHandle$, MapProvider$, MapSource$} from "src/platform/ui/map/map-provider";
@@ -22,7 +22,7 @@ export class ui_map_load_state extends sys_enum {
 export class sys_ui_f_map<Key$ = string> extends sys_ui_f_decoration {
     declare map_open$: boolean;
     declare load_state$: ui_map_load_state;
-    declare selected_result_only$: boolean;
+    declare selected_result_only$: U<Sys_bool_null>;
     declare source_$: MapSource$<Key$>;
     declare dependencies_$: readonly sys_ui_f_item[];
     /** A selection can change independently of the version of the editor displaying it. */
@@ -33,7 +33,7 @@ export class sys_ui_f_map<Key$ = string> extends sys_ui_f_decoration {
     declare provider_$?: () => Promise<MapProvider$<Key$>>;
     static spec_$ = registerType(this, {
         staticFieldValues$: () => ({description$: "Map"} satisfies SpecStatic<typeof sys_ui_f_map>),
-        instanceFields$: () => ({map_open$: {role: attr_scalar, type: sys_bool}, load_state$: {role: attr_memory, type: ui_map_load_state}, selected_result_only$: {role: attr_scalar, type: sys_bool}} satisfies SpecFields<typeof sys_ui_f_map>),
+        instanceFields$: () => ({map_open$: {role: attr_scalar, type: sys_bool}, load_state$: {role: attr_memory, type: ui_map_load_state}, selected_result_only$: {role: attr_scalar_ref_union, type: sys_bool_null}} satisfies SpecFields<typeof sys_ui_f_map>),
     } satisfies MdModelClassSpec<typeof sys_ui_f_map>);
     render$() {
         if (this.visible$ === false) return <></>;

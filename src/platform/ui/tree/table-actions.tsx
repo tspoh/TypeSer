@@ -32,7 +32,7 @@ export function TableMenuPopup$({menu$, close$}: {menu$: TableMenu$; close$(): v
     }, [menu$.anchor$])
     return <DropDownPortal$ point$={menu$.point$} elementRef$={anchor$} returnFocusRef$={focus$}
         setClosed$={close$} level$={level$} registered_menu_ref$={level$.menu$}>
-        {menu$.options$.map(({key$, command$, shortcut$ = command$.shortcut$}) => <button key={key$} type="button" role="menuitem" aria-label={command$.title$} aria-keyshortcuts={formatShortcut$(shortcut$, true)}
+        {menu$.options$.map(({key$, command$, disabled$, shortcut$ = command$.shortcut$}) => <button key={key$} disabled={disabled$} title={command$.tooltip$ || undefined} type="button" role="menuitem" aria-label={command$.title$} aria-keyshortcuts={formatShortcut$(shortcut$, true)}
             ref={element$ => {if (element$) {level$.buttons$.add(element$); return () => {level$.buttons$.delete(element$)}}}}
             onClick={event$ => {event$.stopPropagation(); closeAllPortals$(); menu$.invoke$(key$)}}><span className={menuStyles.menuLabel}>{command$.title$}</span>
             <kbd className={menuStyles.shortcut} aria-hidden="true">{formatShortcut$(shortcut$)}</kbd></button>)}
@@ -59,7 +59,7 @@ export function RowTools$<R extends object>({table$, row$, active$}: {table$: Tr
     const quick$ = active$ ? table$.quickActions$(options$) : []
     return <td {...table$.fixedCellProps$("tools")} role="presentation" className={styles.rowToolsCell}>
         <div className={styles.rowTools} onClick={e$ => e$.stopPropagation()} onDoubleClick={e$ => e$.stopPropagation()}>
-            {quick$.map(option$ => <button key={option$.key$} type="button" className={styles.quickAction}
+            {quick$.map(option$ => <button key={option$.key$} type="button" className={styles.quickAction} disabled={option$.disabled$}
                 aria-label={option$.command$.title$} {...shortcutProps$(option$)} onClick={() => table$.invokeRow$(row$, option$.key$)}>
                 <Icon icon={actionPicture$(option$)} aria-hidden="true"/></button>)}
             <button type="button" tabIndex={active$ ? 0 : -1} aria-label="Row actions" aria-haspopup="menu" aria-expanded={false} title="Row actions" onClick={e$ =>
@@ -95,7 +95,7 @@ export function SelectionBar$<R extends object>({table$}: {table$: TreeTableStat
     return <div className={styles.selectionBar} role="toolbar" aria-label="Selected rows">
         <button type="button" aria-label={"Clear selection (" + selected$.length + ")"} onClick={() => table$.selection$.clear$()}>{selected$.length} selected ×</button>
         {item$.window_controller_$ && <small title="Select all applies to the currently loaded rows">{table$.selection$.scope$().length} loaded</small>}
-        {primary$.map(o$ => <button type="button" key={o$.key$}
+        {primary$.map(o$ => <button type="button" key={o$.key$} disabled={o$.disabled$}
             {...shortcutProps$(o$)} onClick={() => table$.invokeBulk$(o$.key$)}>{o$.command$.title$}</button>)}
         {extra$.length > 0 && <button className={styles.bulkMore} type="button" aria-label="More selected row actions" aria-haspopup="menu" aria-expanded={false}
             onClick={e$ => table$.showMenu$({anchor$: e$.currentTarget, returnFocus$: e$.currentTarget, options$: extra$, invoke$: k$ => table$.invokeBulk$(k$)})}>⋮</button>}

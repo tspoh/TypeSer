@@ -39,7 +39,7 @@ REVOKE ALL ON SCHEMA app FROM PUBLIC, r1_runtime;
 CREATE TABLE app.entity_schema (
     id varchar(63) PRIMARY KEY CHECK (id ~ '^[a-z][a-z0-9_]*$'
         AND id NOT IN ('app', 'information_schema') AND left(id, 3) <> 'pg_'),
-    local_number integer NOT NULL UNIQUE CHECK (local_number BETWEEN 1 AND 9),
+    local_number integer NOT NULL UNIQUE CHECK (local_number BETWEEN 1 AND 99),
     auth_origin varchar(2048)
 );
 CREATE TABLE app.entity_root_entry_point (

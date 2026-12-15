@@ -10,7 +10,7 @@ import {
     metadataPresentation$,
 } from "src/platform/metadata/metadata-representations"
 import type {Sys_ui_form_parameters} from "src/platform/ui/model/ui-forms"
-import {getFormDataByPath} from "src/platform/ui/form/form-data-path"
+import {getFormBinding$} from "src/platform/ui/form/form-data-path"
 import type {RuntimeForm} from "src/platform/ui/form/runtime-form"
 
 function persistentClassFromMain$(main$: md_object | undefined): Md_root | undefined {
@@ -72,8 +72,8 @@ export function effectiveFormTitle$(form$: RuntimeForm<any>): string {
 function formTitlePaths$(form$: RuntimeForm<any>): unknown[] {
     const dataPath$ = form$.path_$ as unknown as Record<string, unknown>
     const paths$: unknown[] = [
-        form$.path_$.items$.Form$.title$,
-        form$.path_$.items$.Form$.auto_title$,
+        form$.path_$.control_items_$.Form$.title$,
+        form$.path_$.control_items_$.Form$.auto_title$,
         dataPath$.description$,
         dataPath$.code$,
         dataPath$.number$,
@@ -93,7 +93,7 @@ export function useFormTitle$(form$: RuntimeForm<any>): string {
     for (const dependency$ of formTitlePaths$(form$)) {
         const path$ = proxyPath$(dependency$)
         if (!path$) continue
-        const value$ = getFormDataByPath(form$, path$)
+        const value$ = getFormBinding$(form$, path$)
         paths$.set(path$, {value$, valueString$: String(value$), attribute$: 0})
     }
     form$.listeners_$.set(setVersion$, {paths$})

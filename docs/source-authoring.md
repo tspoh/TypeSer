@@ -84,6 +84,40 @@ npm exec -- typeser save-to-pg dev my_schema
 
 For an update, stop the running host, install the next archive in the same application and start the host again. Java checks `typeserHost` against the host build stamp before loading platform SQL. When upgrading a project that used the bundled 2.0.0 JAR, add the matching `@typeser/java-host` dependency alongside `typeser` in the same install. For subsequent updates keep that dependency at the version requested by the platform. When developing against a local link, build the host with `npm run build:host` after Java changes and rebuild the Node save CLI with `npm run build:package-tools` after changes to that tool. Ordinary browser TypeScript edits use Vite directly. Site bundle deployment still uses the checkout publisher. [Site publication](operations.md#git-revisions-for-a-site-publication)
 
+### Configuration packages
+
+To install several configurations when you create an application, repeat `--with=` for each npm package. Replace the example names with trusted packages. Keep `--with-demo` for Warehouse or omit it to start with just your application and the selected packages.
+
+~~~sh
+npm create typeser my-app -- --with-demo --with=@example/orders@latest --with=example-shop@1.2.3
+cd my-app
+npm run dev
+~~~
+
+The wizard installs the dependencies once and reads only the packages you selected. The **project's** `typeser-apps.json` controls subsequent launches. A new database gets the first Save to PG for every selected schema. For an existing database, publish explicitly. Review the publisher, TypeScript and SQL before installation.
+
+#### Prepare a package
+
+1. Use a regular npm package with a compatible `peerDependencies.typeser` range. Test the packed archive against the project version. The project supplies the single platform installation.
+2. Include `md.tsx`, `md-forms.tsx`, all imported forms, handlers, site sources and assets, plus a version 1 `typeser-apps.json` at the package root. Use [the bundled registry](../common-resources/typeser-demo-apps.json) as a field reference. Keep credentials and local database files outside the package.
+3. Declare one schema with `sourcePath` set to `"."`, a `dev` target and no separate storage declaration. Use a unique, portable schema key. Set `primaryApplication` to the main site key or use `<schema>.app`.
+4. Provide one DBA, one sign-in site and the main application. Each dev site must support `start` and have `authoring.start` enabled. Use package-relative site directories containing `index.html` and package-relative asset paths. For platform sign-in use `node_modules/typeser/src/auth` and its `public` subdirectory. The wizard also recognizes `src/auth` for that site.
+5. Use valid standalone dev addresses in the package registry. The wizard assigns the project database, profile, local number, site ports and auth origin when registering the package. It keeps application keys, site IDs and request modes. Keys must be unique across the selected configurations. The project serves shared assets through the registered dev proxy.
+
+#### Register a package in an existing project
+
+Manage the dependency and lockfile yourself. For example, after installing `@example/orders`, copy its schema, applications and any shared asset bindings into the matching sections of your root `typeser-apps.json`. Keep the project environment. For a package with an `orders` schema and free ports starting at 24000, use these values.
+
+| Registry field | Example value |
+| --- | --- |
+| Schema source and unused local number | `node_modules/@example/orders`, `4` |
+| DBA source and dev entry point | `node_modules/@example/orders/dba`, `24000` |
+| Sign-in source and dev entry point | `node_modules/typeser/src/auth`, `24010` |
+| Schema dev auth origin | `http://localhost:24011` |
+| Main application source and dev entry point | `node_modules/@example/orders/app`, `24020` |
+
+Update each site's `assets.publicDir` under the chosen root and align its dev profiles with the project. Reserve the Vite base port, the next port for the Java proxy and, for non-DBA sites, the following bundle port. Restart the local host and run `npm exec -- typeser save-to-pg dev orders --first-publication-only` once for a new schema. Save to PG preserves installed files. Save to TS and Save Sites require an editable configuration. Installing a dependency, running `--setup` or starting the dev server never merges package registries.
+
 ### Add a Java module to an application
 
 In source mode the initializer creates `java/pom.xml` and the Maven Wrapper. Add Java classes under `java/src/main/java/` and Spring registrations under `java/src/main/resources/`. The next `npm run dev` compiles both source trees and launches `p.App` from the classpath. TypeScript and runtime SQL edits reuse the previous compilation. Maven dependencies use the normal local repository. Compiler outputs, launch arguments and build metadata live in the application’s `.local/java-host/`. Stop the host before removing this cache.

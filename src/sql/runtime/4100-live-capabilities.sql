@@ -141,6 +141,8 @@ BEGIN
         INTO commands FROM jsonb_each_text(commands);
     RETURN jsonb_build_object('epoch',epoch,'types',types,'commands',commands,
         'system',system_mask & coalesce((resolved->>'system')::int,0)) ||
+        CASE WHEN resolved ? 'write_scopes' THEN jsonb_build_object('write_scopes',resolved->'write_scopes')
+            ELSE '{}'::jsonb END ||
         CASE WHEN jsonb_typeof(resolved->'object_types')='array' THEN jsonb_build_object('object_types',
             (SELECT coalesce(jsonb_agg(key::int ORDER BY key::int),'[]') FROM jsonb_object_keys(types) key
              WHERE resolved->'object_types' @> jsonb_build_array(key::int))) ELSE '{}'::jsonb END;

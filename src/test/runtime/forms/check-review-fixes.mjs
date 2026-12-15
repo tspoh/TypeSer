@@ -4,6 +4,7 @@ import vm from 'node:vm';
 import {stripTypeScriptTypes} from 'node:module';
 import {parse} from '@babel/parser';
 import {transformWithOxc} from 'vite';
+import {getFormDataByPath} from '../../../platform/ui/form/form-data-path.ts';
 
 async function check$() {
     assert.equal(process.argv.length, 2, 'check-review-fixes takes no arguments');
@@ -28,7 +29,8 @@ async function check$() {
     const members$ = (source$, class$, names$) => source$.body$.find(node$ =>
         node$?.type === 'ClassDeclaration' && node$.id.name === class$).body.body
         .filter(node$ => names$.includes(node$.key?.name)).map(source$.code$).join('\n');
-    const host$ = {exports: {}, AbortController, Date, attr_standard: class {}, md_document: class {},
+    const host$ = {exports: {}, AbortController, Date, getFormDataByPath, attr_standard: class {}, md_document: class {},
+        md_catalog: class {}, md_characteristic_type_plan: class {},
         ui_enum_warning_on_edit_representation: {auto$: {}, show$: {}, dont_show$: {}}, folderCatalog$: () => false, STORE_PATH: Symbol('store'), PROXY_PATH: Symbol('path'),
         setPrototypeOf: Object.setPrototypeOf, md_root: class {}, listSettingLocked$: mode$ => mode$ === 'locked',
         invalidateUI() {}, choiceValueIsFilled$: value$ => value$?.filled === true,
@@ -46,7 +48,7 @@ async function check$() {
         }\n` +
         temporal$.code$(temporal$.body$.find(node$ => node$?.id?.name === 'mdNewTemporalFormat$')) +
         '\nObject.assign(exports, {Factory$, Form$, mdNewTemporalFormat$, documentDay$, editWarning$, skipOnDataEntry$});';
-    vm.runInNewContext(stripTypeScriptTypes(code$, {mode: 'transform'}), host$);
+    vm.runInNewContext(stripTypeScriptTypes(code$), host$);
 
     const fields$ = Object.assign(Object.create({
         inherited$: {name$: 'inherited$', default_value$: 7},
@@ -73,20 +75,25 @@ async function check$() {
     Factory$.adjust_value$ = () => ({date$: empty$});
     assert.equal(Factory$.create_new_$().date$, empty$);
     const modes$ = host$.ui_enum_warning_on_edit_representation;
-    for (const initial$ of ['', 0]) {
+    for (const type$ of [host$.md_document, host$.md_catalog, host$.md_characteristic_type_plan]) for (const initial$ of ['', 0, 'A-0001', 42]) {
         const code$ = new host$.attr_standard();
         const metadata_$ = {fields_$: {code$}};
-        const main$ = Object.assign(new host$.md_document(), {metadata_$, code$: initial$});
+        const main$ = Object.assign(new type$(), {metadata_$, code$: initial$});
         const field$ = {attributes$: {data_path$: code$}, form$: {parameters$: {main$}}};
-        assert.equal(editWarning$(field$), 'Document numbers are assigned automatically.\nContinue editing?');
+        const message$ = type$ === host$.md_document ? 'Document numbers are assigned automatically.\nContinue editing?'
+            : 'Codes are assigned automatically.\nContinue editing?';
+        assert.equal(editWarning$(field$), message$);
         assert.equal(skipOnDataEntry$(field$), true);
         assert.equal(skipOnDataEntry$({...field$, skip_on_input$: false}), false);
         field$.warning_on_edit_representation$ = modes$.dont_show$;
         assert.equal(editWarning$(field$), undefined);
         field$.warning_on_edit_representation$ = modes$.auto$;
+        metadata_$.auto_numbering$ = null;
+        assert.equal(editWarning$(field$), message$);
         metadata_$.auto_numbering$ = false;
         assert.equal(editWarning$(field$), undefined);
         metadata_$.auto_numbering$ = true;
+        assert.equal(editWarning$(field$), message$);
         field$.attributes$.data_path$ = new host$.attr_standard();
         assert.equal(editWarning$(field$), undefined);
         field$.warning_on_edit_representation$ = modes$.show$;
@@ -161,7 +168,7 @@ async function check$() {
         editTextChange$: t$ => edits$.push(t$), numericInteraction$: {current: {replace_$: t$ => edits$.push(Number(t$))}},
     };
     vm.runInNewContext(stripTypeScriptTypes(handlers$.join('\n') +
-        '\nfunction initial$(){' + input$.code$(initial$) + '}', {mode: 'transform'}), editHost$);
+        '\nfunction initial$(){' + input$.code$(initial$) + '}'), editHost$);
     const settle$ = () => new Promise(resolve => setImmediate(resolve));
     for (const name$ of [...actions$, 'initial$']) { editHost$[name$](); await settle$(); }
     editHost$.numberType$ = true;
