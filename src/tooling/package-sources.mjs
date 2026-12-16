@@ -1,6 +1,8 @@
 import {fileURLToPath} from 'node:url';
 import {createRequire} from 'node:module';
 import {existsSync} from 'node:fs';
+import {readFile} from 'node:fs/promises';
+import {parse} from '@babel/parser';
 import path from 'node:path';
 import {minify} from 'terser';
 
@@ -104,12 +106,59 @@ export function runtimeBuild() {
             minify: true,
             plugins: [checkLauncherImports()],
             codeSplitting: {groups: [
-                // Assign third-party modules before the launcher claims its platform dependencies.
+                // Keep application SVGs out of the shared React chunk loaded by the launcher.
+                {name: 'icons', test: /[\\/]node_modules[\\/]@iconify-icons[\\/]/, priority: 4},
                 {name: 'qr', test: /[\\/]node_modules[\\/](?:qrcode|dijkstrajs)[\\/]/, priority: 4},
                 {name: 'vendor', test: /[\\/]node_modules[\\/](?!typeser[\\/])/, priority: 3},
                 {name: 'pre-auth', test: /[\\/]platform[\\/]auth[\\/]pre-auth\.tsx$/, priority: 2},
                 {name: 'form-runtime', test: /[\\/]platform[\\/](?:ui[\\/]group[\\/]group-usual[\\/]group-layout\.ts|runtime[\\/](?:configuration-commands\.ts|app-manager\.tsx))$/, priority: 1},
             ]}}},
+    };
+}
+
+/** Filter the offline palette by the metadata imported by this site, including generated site projections. */
+export function subsystemIcons() {
+    let entry;
+    return {
+        name: 'typeser-subsystem-icons', apply: 'build', enforce: 'pre',
+        configResolved(config) {entry = path.join(config.root, 'main.tsx');},
+        async transform(source, id) {
+            if (!/[\\/]platform[\\/]metadata[\\/]subsystem-pictures\.ts$/.test(id)) return;
+            const parseModule = code => parse(code, {sourceType: 'module', plugins: ['typescript', 'jsx']}).program;
+            const readModule = async file => {
+                this.addWatchFile(file);
+                return parseModule(await readFile(file, 'utf8'));
+            };
+            // Only a statically bound site can prove which icons it needs. Never execute metadata in the builder.
+            if (!existsSync(entry)) return;
+            const imports = (await readModule(entry)).body.filter(node => node.type === 'ImportDeclaration' &&
+                (node.source.value === '#typeser/configuration' || /\/md(?:\.tsx)?$/.test(node.source.value)));
+            if (imports.length !== 1) return;
+            const metadata = await this.resolve(imports[0].source.value, entry);
+            if (!metadata || metadata.external) return;
+            const names = new Set();
+            function collect(node) {
+                if (node.type === 'ObjectProperty' && (node.key.name ?? node.key.value) === 'picture$') {
+                    if (node.value.type !== 'StringLiteral') return false;
+                    names.add(node.value.value);
+                }
+                for (const child of Object.values(node)) {
+                    if (Array.isArray(child)) {
+                        for (const item of child) if (item?.type && !collect(item)) return false;
+                    } else if (child?.type && !collect(child)) return false;
+                }
+                return true;
+            }
+            if (!collect(await readModule(metadata.id))) return;
+            const factory = parseModule(source).body.find(node => node.type === 'ExportNamedDeclaration' &&
+                node.declaration?.id?.name === 'subsystemPictures$')?.declaration;
+            const palette = factory?.body.body.find(node => node.type === 'ReturnStatement')?.argument;
+            if (palette?.type !== 'ObjectExpression') this.error('Expected the subsystem picture catalogue');
+            const entries = palette.properties.filter(entry => names.has(entry.key.name ?? entry.key.value))
+                .map(entry => source.slice(entry.start, entry.end));
+            // TypeScript removes the unused icon imports before bundling.
+            return {code: source.slice(0, palette.start) + '{' + entries.join(',') + '}' + source.slice(palette.end), map: null};
+        },
     };
 }
 
@@ -285,7 +334,8 @@ export function typeSerSources({configurator = false, projectRoot, mcpEnabled, m
     return {
         define: {__IS_DEV__: 0, __DEV_TOKEN__: '""'},
         build: runtimeBuild(),
-        plugins: [runtimePropertyNames(), configurationSqlBoundary(configurator), optionalQr(), optionalMcp({projectRoot, mcpEnabled, mcpSite, profile})],
+        plugins: [runtimePropertyNames(), configurationSqlBoundary(configurator), ...(configurator ? [] : [subsystemIcons()]),
+            optionalQr(), optionalMcp({projectRoot, mcpEnabled, mcpSite, profile})],
         resolve: {
             alias: {
                 'src/platform': fileURLToPath(new URL('../platform', import.meta.url)),

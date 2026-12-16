@@ -1,3 +1,4 @@
+import {Icon} from "@iconify/react/offline"
 import {
     buildSiteNavigationPreview$,
     type SiteNavigationPreviewNode$,
@@ -23,6 +24,7 @@ function PreviewNodeList$({
                         data-kind={node$.kind$}
                         onClick={() => onSelectTarget$(node$.target$!)}
                     >
+                        {node$.icon$ && <Icon aria-hidden="true" icon={node$.icon$}/>}
                         <span>{node$.title$}</span>
                         {node$.subtitle$ && <span className={styles.siteNavPreviewSubtitle}>{node$.subtitle$}</span>}
                     </button>

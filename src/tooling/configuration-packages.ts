@@ -1,6 +1,7 @@
 import {lstatSync, readFileSync, realpathSync} from 'node:fs';
 import * as path from 'node:path';
 import {validateRegistry, type AppRegistry} from './app-registry.ts';
+import {configurationSites} from './configuration-package-registry.ts';
 
 // A configuration is a direct dependency rooted at the package itself. Never search
 // parents, follow links or interpret a registry path as an npm module specifier.
@@ -48,30 +49,17 @@ export async function addConfigurationPackages(root: string, input: AppRegistry,
             const definition = registry.schemas[schema];
             if (['public', 'empty_template', 'demo_typeser'].includes(schema) || Object.hasOwn(result.schemas, schema))
                 throw new Error('Reserved or duplicate schema ' + schema);
-            const apps = Object.keys(registry.applications).filter(key => registry.applications[key].targets.dev);
-            const role = (mode: 'dba' | 'auth') => {
-                const matches = apps.filter(key => registry.applications[key].requestMode === mode);
-                if (matches.length !== 1) throw new Error('Expected one dev ' + mode + ' site');
-                return matches[0];
-            };
-            const auth = role('auth');
-            const primary = definition.primaryApplication ?? schema + '.app';
-            const first = [role('dba'), auth, primary];
-            if (!apps.includes(primary) || new Set(first).size !== first.length)
-                throw new Error('Missing primary application ' + primary);
-            // Preserve the configurator, sign-in and primary site slots regardless of JSON order.
-            for (const key of [...first, ...apps.filter(key => !first.includes(key))]) {
+            const {auth, platformAuth, keys} = configurationSites(registry, schema);
+            for (const key of keys) {
                 if (Object.hasOwn(result.applications, key)) throw new Error('Duplicate application ' + key);
                 const app = registry.applications[key];
-                if (!app.actions.includes('start') || !app.authoring.start) throw new Error('Expected a startable dev site: ' + key);
-                const platformAuth = key === auth && ['src/auth', 'node_modules/typeser/src/auth'].includes(app.sourcePath);
                 const local = (value: string) => {
                     if (value.split('/').some(part => part.startsWith('.') || part === 'node_modules'))
                         throw new Error('Expected a package-relative site path: ' + value);
                     return sourcePath + '/' + value;
                 };
-                const site = platformAuth ? 'node_modules/typeser/src/auth' : local(app.sourcePath);
-                const publicDir = platformAuth ? site + '/public' : local(app.assets.publicDir);
+                const site = key === auth && platformAuth ? 'node_modules/typeser/src/auth' : local(app.sourcePath);
+                const publicDir = key === auth && platformAuth ? site + '/public' : local(app.assets.publicDir);
                 physical(root, site + '/index.html');
                 physical(root, publicDir, true);
                 const entryPointId = await nextPort();

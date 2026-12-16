@@ -25,15 +25,20 @@ function publicationRepositories(root: string, registry: AppRegistry, schemas: s
             if (realpathSync(absolute) !== absolute) throw new Error('The solution requires a physical source directory.');
             const options = {cwd: absolute, encoding: 'utf8' as const, windowsHide: true, timeout: 5000};
             const owner = realpathSync(execFileSync('git', ['rev-parse', '--show-toplevel'], options).trim());
+            const ignored = spawnSync('git', ['check-ignore', '--', 'md.tsx', 'typeser-apps.json'], options);
+            if (ignored.status === 0) throw new Error('Solution sources are excluded from the recorded Git revision.');
+            if (ignored.status !== 1) throw new Error('Git could not verify the solution source paths.');
+            if (owner === absolute) {
+                // No pathspec after "--" checks the entire configuration repository.
+                repositories.set(owner, []);
+                continue;
+            }
             if (owner === solutionsRoot) {
                 repository = solutionsRoot;
                 directory = path.basename(directory);
             } else if (owner !== root) {
-                throw new Error('Unsupported separate Git history. Use the shared solutions repository.');
+                throw new Error('Unexpected Git repository for the solution source directory.');
             }
-            const ignored = spawnSync('git', ['check-ignore', '--', 'md.tsx', 'typeser-apps.json'], options);
-            if (ignored.status === 0) throw new Error('Solution sources are excluded from the recorded Git revision.');
-            if (ignored.status !== 1) throw new Error('Git could not verify the solution source paths.');
         }
         if (!repositories.has(repository)) repositories.set(repository, []);
         repositories.get(repository)!.push(directory);

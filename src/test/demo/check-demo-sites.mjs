@@ -265,6 +265,7 @@ import {materializedRoutePath$} from 'src/platform/metadata/metadata-routes';
 import {Tree} from 'src/platform/metadata/impl-tree';
 import {sys_ui_default_list,sys_ui_memory_object_properties} from 'src/platform/ui/form/system-forms';
 import {resolvePersistentObjectForm$} from 'src/platform/metadata/hierarchy';
+import {subsystemPicture$} from 'src/platform/metadata/subsystem-pictures';
 import {compareNavigationOrder$, isEmptySubsystem$, includeInNavigation$} from 'src/platform/runtime/navigation-visibility';
 ${declarations(managerSource,['navigationCommands$','fillNavigation$'])}
 ${declarations(dynamicSource,['persistentObjectForm$'])}

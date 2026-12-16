@@ -165,7 +165,7 @@ void url$; void uniqueSiteUrl$; void site$; void invalid$;
                 static spec_$ = {
                     staticFieldValues$: () => ({code$: 64102}),
                     values$: () => ({
-                        ops$: {description$: 'Operations'},
+                        ops$: {description$: 'Operations', picture$: 'storefront-outline'},
                         warehouse$: {description$: 'Warehouse', parent$: preview_subsystem.ops$},
                     }),
                 };
@@ -237,6 +237,8 @@ void url$; void uniqueSiteUrl$; void site$; void invalid$;
             check('Static preview preserves subsystem hierarchy and include_in_interface$ rules', () => {
                 const opsNode = appPreview.nodes$.find(n => n.kind$ === 'subsystem' && n.target$ === preview_subsystem.ops$);
                 assert.ok(opsNode, 'Top-level subsystem Operations must appear');
+                assert.ok(opsNode.icon$?.body, 'The selected subsystem icon must resolve offline');
+                assert.equal(opsNode.children$.find(n => n.target$ === preview_subsystem.warehouse$)?.icon$, undefined, 'Nested subsystems keep their own default');
                 assert.ok(opsNode.children$.some(n => n.kind$ === 'subsystem' && n.target$ === preview_subsystem.warehouse$), 'Nested subsystem Warehouse must appear under Operations');
                 assert.ok(!appFlat.some(n => n.target$ === hidden_catalog), 'route_only$ objects must stay out of navigation preview');
             });

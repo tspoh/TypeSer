@@ -10,6 +10,7 @@ import addIcon from "@iconify-icons/mdi/plus";
 import addGroupIcon from "@iconify-icons/mdi/folder-plus-outline";
 import delIcon from "@iconify-icons/mdi/delete-outline";
 import folderIcon from "@iconify-icons/mdi/folder-multiple";
+import fileTree from "@iconify-icons/mdi/file-tree";
 import valuesIcon from "@iconify-icons/mdi/format-list-numbered";
 import moveDownIcon from "@iconify-icons/mdi/arrow-down";
 import moveUpIcon from "@iconify-icons/mdi/arrow-up";
@@ -25,6 +26,7 @@ import {type DragEvent, type ReactNode, useEffect} from "react";
 import type {MdJsonInstance, MdModelClassSpec, SpecChildren, SpecFields, SpecStatic} from "src/platform/types/types";
 import {valuesIncludingInherited} from "src/platform/core/helpers";
 import type {FForm, MaterializedRuntimeFormItem, RuntimeFormItem, RuntimeTreeCell} from "src/platform/ui/contracts/types-ui";
+import {subsystemPicture$, subsystemPictures$} from "src/platform/metadata/subsystem-pictures"
 import {identifierCaption$, nameRepresentation$} from "src/platform/metadata/metadata-representations";
 import {isCommandListTarget$, commandTrigger$, commandFieldAccepts$} from "src/platform/metadata/configuration-commands";
 import {isValidRecorderType$} from "src/platform/metadata/recorder-register";
@@ -839,7 +841,8 @@ function MetadataCell(use$: <T extends any[]>(...p: T) => T, row$: Row<dba_metad
     const [md] = use$(mdPath);
     use$((mdPath as any).name$, (mdPath as any).value_type$, (mdPath as any).predefined_name$)
     const classToken = isMetadataClassToken(md) ? md : md.metadata_$
-    const icon = classToken.icon$ || (Object.getPrototypeOf(classToken) as Md_root).icon$ || questionIcon
+    const picture$ = md instanceof md_subsystem ? use$((mdPath as md_subsystem).picture$)[0] : undefined
+    const icon = (picture$ && subsystemPicture$(picture$)) || classToken.icon$ || (Object.getPrototypeOf(classToken) as Md_root).icon$ || questionIcon
     return <span className={styles.metadataCell}>
         <Icon icon={icon as typeof folderIcon}/>
         {metadataRowCaption$(md, metadataGroupTokens)}
@@ -2258,7 +2261,16 @@ function confField(
                 .filter(numberingCodeType$).map(value$ => ({value$, presentation$: value$.name$}))
     }
     const numberingList$ = numberingChoices$()
-    const listChoiceProps$ = numberingList$ ? {list_choice_mode$: true, choice_list$: new RuntimeAttrTable<value_list_item_any>(numberingList$)} : commandValueBase$ ? {
+    const subsystemIcon$ = row$.md$ instanceof md_subsystem && field$.name$ in {picture$: 1}
+    const listChoiceProps$ = subsystemIcon$ ? {
+        list_choice_mode$: true, choice_list$: new RuntimeAttrTable<value_list_item_any>([
+            {presentation$: "Default", value$: "", picture$: sys_ui_picture.adjust_value$({icon$: fileTree})},
+            ...Object.entries(subsystemPictures$()).map(([value$, icon$]) => ({
+                value$, presentation$: identifierCaption$(value$.replace(/-outline$/, "").replaceAll("-", "_")),
+                picture$: sys_ui_picture.adjust_value$({icon$}),
+            })),
+        ]),
+    } : numberingList$ ? {list_choice_mode$: true, choice_list$: new RuntimeAttrTable<value_list_item_any>(numberingList$)} : commandValueBase$ ? {
         list_choice_mode$: true, choice_list$: new RuntimeAttrTable<value_list_item_any>([
             {presentation$: "<empty>", value$: commandValueBase$.empty_value_$},
             ...[...commandValues$].map(value$ => {

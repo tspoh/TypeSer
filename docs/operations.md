@@ -80,9 +80,9 @@ Before cleaning up an installation already built with 2.0.9, verify that each fi
 
 ## Git revisions for a site publication
 
-Commit the platform and the selected configuration before running `node scripts/typeser.mjs publish <environment> <application>`. You can keep configurations in the platform checkout or initialize a second repository at `solutions/` and exclude that directory from the parent checkout. Each configuration then belongs to the shared solutions repository.
+Commit the platform and the selected configuration before running `node scripts/typeser.mjs publish <environment> <application>`. Configurations can share the platform repository, share a repository at `solutions/`, or have their own repositories at `solutions/<name>/`. You can mix these layouts. For an independent repository, exclude its directory from the parent repository and remove any previously tracked copies from the parent index while keeping the files on disk.
 
-Each published bundle includes `/.well-known/typeser-source-revision`. Its ASCII contents are the platform commit or, for a separate solutions repository, `<platform-commit>+<solutions-commit>`. The publisher checks the selected sources and their commits again before upload. The application's HTTP routing handles `/.well-known/` and can return 404 for this bundle file.
+Each published bundle includes `/.well-known/typeser-source-revision`. Its ASCII contents are the platform commit or, when a different repository owns the configuration, `<platform-commit>+<configuration-repository-commit>`. The publisher discovers that repository from the registered source directory. It checks the entire working tree of a standalone configuration and only the selected directories in a shared repository. It rechecks sources and commits before upload. The application's HTTP routing handles `/.well-known/` and can return 404 for this bundle file.
 
 Verify a release or local host with `GET /api/health-status` on the environment's Java root. Look up the exact `entryPointId` of the site you changed under `apps`:
 

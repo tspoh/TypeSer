@@ -1,3 +1,5 @@
+import type {IconifyIcon} from "@iconify/types"
+import {subsystemPicture$} from "src/platform/metadata/subsystem-pictures"
 import {isRegisterClass$, isSubtype$} from "src/platform/core/utils"
 import {metadataClassSourceName$} from "src/platform/configurator/class-source"
 import {includesSiteList$, isConfigurationApplicationUser$, mainFormSites$} from "src/platform/configurator/site-policy"
@@ -29,6 +31,7 @@ export type SiteNavigationPreviewNode$ = {
     readonly kind$: "home" | "subsystem" | "command_group" | "command" | "form" | "list"
     readonly title$: string
     readonly subtitle$?: string
+    readonly icon$?: IconifyIcon
     readonly target$?: Md_root | md_subsystem | md_command_group
     readonly missing_select_rls$?: boolean
     readonly rls_target_name$?: string
@@ -122,6 +125,7 @@ export function buildSiteNavigationPreview$(configuration$: Md_root, site$: md_s
             key$: `subsystem:${subsystem$.predefined_name$ || String(subsystem$)}`,
             kind$: "subsystem",
             title$: String(subsystem$),
+            icon$: subsystemPicture$(subsystem$.picture$),
             subtitle$: subsystem$.navigation_text$ || undefined,
             target$: subsystem$,
             children$: [],

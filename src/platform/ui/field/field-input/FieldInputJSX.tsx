@@ -13,9 +13,10 @@ import close from "@iconify-icons/mdi/close";
 import dotsHorizontal from "@iconify-icons/mdi/dots-horizontal";
 import openInNew from "@iconify-icons/mdi/open-in-new";
 import {Icon} from "@iconify/react/offline";
+import type {IconifyIcon} from "@iconify/types";
 import {type CSSProperties, type Dispatch, type FocusEvent, type KeyboardEvent, type SetStateAction, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from "react";
 import {createPortal, flushSync} from "react-dom";
-import {editWarning$, sys_ui_f_field_input} from "src/platform/ui/model/ui-items";
+import {editWarning$, sys_ui_f_field_input, sys_ui_picture} from "src/platform/ui/model/ui-items";
 import {Ref, isEmptyRef$, isRef$, sameRef$} from "src/platform/runtime/impl-ref";
 import {Tree} from "src/platform/metadata/impl-tree";
 import {RuntimeItem} from "src/platform/ui/form/runtime-form";
@@ -502,14 +503,18 @@ export function FieldInputJSX(
         (isSubtype$(choiceType$, sys_enum)) &&
         !!Object.keys(choiceType$.values_$ ?? {}).length
     )
-    type ChoiceRow$ = {key$: string, value$: unknown, presentation$: string}
+    type ChoiceRow$ = {key$: string, value$: unknown, presentation$: string, icon$?: IconifyIcon | string}
     const explicitChoiceRows$: ChoiceRow$[] = password$ ? [] : characteristicTypes$ ? characteristicTypes$.map(type$ => ({
         key$: `type-${type$.code$}`, value$: type$, presentation$: type$.description$ || identifierCaption$(type$.name$ || type$.name),
-    })) : [...item$.choice_list$].map((row$, index$) => ({
-        key$: `list-${row$.id ?? index$}`,
-        value$: row$.value$,
-        presentation$: row$.presentation$,
-    }))
+    })) : [...item$.choice_list$].map((row$, index$) => {
+        const icon$ = row$.picture$ instanceof sys_ui_picture ? row$.picture$.icon$ : undefined
+        return {
+            key$: `list-${row$.id ?? index$}`,
+            value$: row$.value$,
+            presentation$: row$.presentation$,
+            icon$: typeof icon$ === "string" || icon$ && "body" in icon$ ? icon$ : icon$?.[0],
+        }
+    })
     const suggestionCurrent$ = suggestions$.current.type$ === choiceType$ && suggestions$.current.text$ === suggestionText$ && suggestions$.current.quick$ === quickChoice$ && suggestions$.current.anchor$ === suggestionAnchor$ && suggestions$.current.choice_signature$ === choiceSignature$ && suggestions$.current.occurrence$ === choiceOccurrence$
     const suggestionValues$ = suggestionCurrent$ ? suggestions$.current.values$ : undefined
     const suggestionLoading$ = serverChoice$ && (!suggestionCurrent$ || !!suggestions$.current.loading$)
@@ -1816,6 +1821,7 @@ export function FieldInputJSX(
                 {typeListOpen$ && <span className={styles.fieldDropListTypeSymbol} aria-hidden="true">
                     {typeChoiceSymbol$(row$.value$ as Md_root)}
                 </span>}
+                {row$.icon$ && <Icon aria-hidden="true" icon={row$.icon$}/>}
                 <span className={styles.fieldDropListPresentation}>{row$.presentation$}</span>
                 {typeListOpen$ && <span className={styles.fieldDropListTypeBadge} aria-hidden="true">TYPE</span>}
             </div>)}

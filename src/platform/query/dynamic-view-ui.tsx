@@ -25,7 +25,9 @@ import {commandCategory$, commandMode$, commandTypes$, metadataIs$} from "src/pl
 import {sys_command_group_category, sys_command_parameter_usage_mode} from "src/platform/metadata/metadata"
 import {invalidateUI} from "src/platform/runtime/globals"
 import refreshIcon from "@iconify-icons/mdi/refresh"
+import {Icon} from "@iconify/react/offline"
 import addIcon from "@iconify-icons/mdi/plus"
+import minusIcon from "@iconify-icons/mdi/minus"
 import editIcon from "@iconify-icons/mdi/pencil-outline"
 import viewIcon from "@iconify-icons/mdi/eye-outline"
 import deleteIcon from "@iconify-icons/mdi/delete-outline"
@@ -54,6 +56,7 @@ import {
 } from "src/platform/runtime/impl-ref"
 import {metadataResolutionRoot$, metadataTypeByCode$, metadataTypeRoot$} from "src/platform/metadata/impl-attr"
 import {
+    md_accumulation_register,
     md_catalog,
     md_characteristic_type_plan,
     md_enum,
@@ -101,7 +104,7 @@ import {choicePathResolved$, type EffectiveChoiceParameter$} from "src/platform/
 import {metadataPathToJSON$} from "src/platform/metadata/impl-attr"
 import {applyPreparedReferencePresentations$, prepareReferencePresentations$} from "src/platform/runtime/reference-presentation-runtime"
 import {materializeServerFieldValue$, materializeServerRoleValue$} from "src/platform/runtime/server-value-runtime"
-import {ui_enum_update_on_data_change, ui_enum_current_row_use, ui_enum_form_view_mode, ui_enum_form_window_open_lock_mode, ui_enum_question_dialog_mode, ui_enum_dialog_return_code, ui_enum_form_item_addition_type, ui_enum_search_on_input, ui_enum_search_control_location, ui_enum_search_string_location, ui_enum_view_status_location, ui_enum_table_representation, ui_enum_usual_group_behavior} from "src/platform/ui/model/ui-enums"
+import {ui_enum_form_item_title_location, ui_enum_item_horizontal_location, ui_enum_update_on_data_change, ui_enum_current_row_use, ui_enum_form_view_mode, ui_enum_form_window_open_lock_mode, ui_enum_question_dialog_mode, ui_enum_dialog_return_code, ui_enum_form_item_addition_type, ui_enum_search_on_input, ui_enum_search_control_location, ui_enum_search_string_location, ui_enum_view_status_location, ui_enum_table_representation, ui_enum_usual_group_behavior} from "src/platform/ui/model/ui-enums"
 import {sys_ui_addon, sys_ui_f_item, sys_ui_f_field, sys_ui_f_field_input, sys_ui_f_group_command_bar, sys_ui_f_group_columns, sys_ui_f_group_page, sys_ui_f_group_pages, sys_ui_f_group_usual, sys_ui_f_tree_view, sys_ui_form_command, sys_ui_picture} from "src/platform/ui/model/ui-items"
 import {Tree, type Row, type TreeDataPathRuntimeRow} from "src/platform/metadata/impl-tree"
 import {MaterializedTreeJSX} from "src/platform/ui/tree/tree"
@@ -2452,6 +2455,9 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
             return
         }
         const fields$ = this.display_fields_$()
+        const main$ = this.data_path$.main_table$
+        const debitField$ = this.form$.form_class_$ === sys_ui_default_list && isSubtype$(main$, md_accumulation_register)
+            ? main$.fields_$.is_debit$ : undefined
         const previous$ = new Map(this.auto_columns_$?.map(column$ => [column$.name$, column$]))
         const factory$ = this.form$.createMaterializedItems_$(sys_ui_f_field)
         this.auto_columns_$ = fields$.map(field$ => {
@@ -2470,9 +2476,23 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
                     field$.value_role$ === attr_collection || field$.value_role$.prototype instanceof attr_collection) column$.visible$ = false
             }
             column$.title$ = field$.title$
+            const movementSign$ = debitField$ instanceof attr_standard && path$.length === 1 && field$.source_field$ === debitField$
+            if (movementSign$) {
+                column$.title_location$ = ui_enum_form_item_title_location.none$
+                column$.tooltip$ = field$.title$
+                column$.width$ = 2
+                column$.horizontal_stretch$ = false
+                column$.horizontal_align$ = ui_enum_item_horizontal_location.center$
+            }
             ;(column$ as typeof column$ & {runtime_value_type_$?: DynamicViewEffectiveField$["value_type$"]}).runtime_value_type_$ = field$.value_type$
             column$.custom_table_cell$ = (use$, row$) => {
                 const [value$, ref$] = use$(row$[field$.name$ as DollarKey], row$.ref$)
+                if (movementSign$ && typeof value$ === "boolean") {
+                    const label$ = value$ ? "Increase" : "Decrease"
+                    return <span className={tableStyles.movementSign} data-increase={value$} role="img" aria-label={label$} title={label$}>
+                        <Icon icon={value$ ? addIcon : minusIcon} aria-hidden="true"/>
+                    </span>
+                }
                 if (ref$ && value$ instanceof BlobValue$ && field$.source_field$ && field$.path$.length === 1) {
                     const url$ = value$.bind$(ref$.ref_guid_$, field$.source_field$.code$, configurationRequestContext$(ref$.metadata_$)).url$
                     return <span className={blobStyles.thumbnail}><BlobPicture$ url$={url$}/></span>

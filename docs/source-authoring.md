@@ -104,6 +104,20 @@ The wizard installs the dependencies once and reads only the packages you select
 4. Provide one DBA, one sign-in site and the main application. Each dev site must support `start` and have `authoring.start` enabled. Use package-relative site directories containing `index.html` and package-relative asset paths. For platform sign-in use `node_modules/typeser/src/auth` and its `public` subdirectory. The wizard also recognizes `src/auth` for that site.
 5. Use valid standalone dev addresses in the package registry. The wizard assigns the project database, profile, local number, site ports and auth origin when registering the package. It keeps application keys, site IDs and request modes. Keys must be unique across the selected configurations. The project serves shared assets through the registered dev proxy.
 
+#### Pack from a TypeSer checkout
+
+The checkout can generate the package registry from a registered schema. For example, keep the sources in `solutions/store` and register the `orders` schema with `sourcePath` set to `solutions/store`. The registry can live in a separate file such as `solutions/catalog/typeser-apps.json` referenced by the `include` list in `common-resources/typeser-apps.json`. A single registry can describe several configurations.
+
+Set the npm name, version, license and repository in the configuration's `package.json`. Keep `private: true` and the checkout dependency `"typeser": "file:../.."`. List the files and directories to ship in `files` using explicit relative paths without globs. Include the license file, both metadata entry points, all imported sources and each local site's directory. Keep private files outside those directories.
+
+From the checkout root, run the command with the **schema key**.
+
+~~~sh
+npm run pack:configuration -- orders
+~~~
+
+The command writes a tarball under `.local/npm-release/`. It generates `typeser-apps.json` inside the package for the selected schema and its dev sites, replaces local addresses with portable defaults and sets `peerDependencies.typeser` to the checkout version. The source registry and configuration directory stay unchanged. Inspect the archive and test it in a clean project before publishing.
+
 #### Register a package in an existing project
 
 Manage the dependency and lockfile yourself. For example, after installing `@example/orders`, copy its schema, applications and any shared asset bindings into the matching sections of your root `typeser-apps.json`. Keep the project environment. For a package with an `orders` schema and free ports starting at 24000, use these values.

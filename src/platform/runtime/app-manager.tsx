@@ -1,4 +1,5 @@
 import {ui_enum_form_item_title_location as navTitleLocation} from "src/platform/ui/model/ui-enums"
+import {subsystemPicture$} from "src/platform/metadata/subsystem-pictures"
 import {compareNavigationOrder$, isEmptySubsystem$, includeInNavigation$} from "./navigation-visibility"
 import {isRegisterClass$, isSubtype$} from "src/platform/core/utils"
 import {configurationCommands$, commandCategory$, commandGroup$, commandTitle$, serviceCommand$} from "src/platform/metadata/configuration-commands"
@@ -273,7 +274,7 @@ function fillNavigation$(form$: FForm<AppManager>, configuration$: Md_root, home
             presentation$: String(subsystem$),
             navigation_text$: subsystem$.navigation_text$,
             link$: "",
-            icon$: navigationIcon$(subsystem$.metadata_$ as unknown as Md_root),
+            icon$: subsystemPicture$(subsystem$.picture$) ?? navigationIcon$(subsystem$.metadata_$ as unknown as Md_root),
         })
         subsystemRows$.set(subsystem$, row$)
         adding$.delete(subsystem$)

@@ -6,6 +6,24 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.0.12] · 2026-12-15
+
+### Core
+
+#### Added
+
+- Choose an icon for each navigation subsystem in the configurator or set `picture$` in metadata. The icons work offline in the application menu and the site preview. [Configure subsystems](docs/metadata-first-guide.md#declare-the-metadata-model)
+- Run `npm run pack:configuration -- <schema>` in the TypeSer checkout to build an npm archive for one registered configuration. TypeSer generates a portable registry inside the archive so you can keep local settings outside the configuration repository. [Pack a configuration](docs/source-authoring.md#pack-from-a-typeser-checkout)
+- Site publication and source comparisons now support a separate Git repository for each configuration. Each site records its own configuration commit alongside the platform commit. [Repository layouts](docs/operations.md#git-revisions-for-a-site-publication)
+
+#### Changed
+
+- Standard accumulation register lists show a green plus for increases and a red minus for decreases. Hover over the blank heading to see the column name.
+
+#### Fixed
+
+- Table rows stay aligned with their headers when the selection checkbox column appears or disappears.
+
 ## [2.0.11] · 2026-12-15
 
 ### Core

@@ -43,9 +43,11 @@ function check() {
         file('.git/info/exclude', '/solutions/sample/\n');
         assert.throws(() => assertPublishSourcesCommitted(root, solution, ['sample']), /excluded from the recorded Git revision/);
         git('-C', 'solutions/sample', 'init', '--quiet');
-        assert.throws(() => assertPublishSourcesCommitted(root, solution, ['sample']), /separate Git history/);
-        assert.match(comparePublicationSources(root, solution, 'sample', null).error, /separate Git history/);
-        console.log('Publish Git guard: 15 scenarios passed.');
+        assert.throws(() => assertPublishSourcesCommitted(root, solution, ['sample']), /\?\? "md.tsx"/);
+        file('solutions/sample/.git/info/exclude', '/md.tsx\n');
+        assert.throws(() => assertPublishSourcesCommitted(root, solution, ['sample']), /excluded from the recorded Git revision/);
+        assert.match(comparePublicationSources(root, solution, 'sample', null).error, /excluded from the recorded Git revision/);
+        console.log('Publish Git guard: 16 scenarios passed.');
     } finally {
         assert.equal(path.dirname(root), temporaryRoot);
         assert.ok(path.basename(root).startsWith('typeser-publish-git-check-'));

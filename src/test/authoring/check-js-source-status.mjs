@@ -39,7 +39,11 @@ function check() {
         const solutionGit = (...args) => git('-C', 'solutions', ...args);
         const commitSolution = () => solutionGit('-c', 'user.name=Test', '-c', 'user.email=test@localhost', 'commit', '--quiet', '-m', 'solution');
         solutionGit('add', 'sample'); commitSolution();
-        const privateRegistry = {schemas: {sample: {sourcePath: 'solutions/sample'}}};
+        const privateRegistry = {schemas: {
+            sample: {sourcePath: 'solutions/sample'},
+            other: {sourcePath: 'solutions/other'},
+            third: {sourcePath: 'solutions/another-app'}
+        }};
         const revision = () => publicationRevision(root, privateRegistry, 'sample');
         const baseline = revision();
         assert.equal(baseline, publicationCommit(root) + '+' + solutionGit('rev-parse', 'HEAD').trim());
@@ -52,8 +56,38 @@ function check() {
         assert.equal(privateStatus(), true); assert.throws(verify, /sample\/new.ts/);
         solutionGit('add', 'sample/new.ts'); assert.throws(verify, /sample\/new.ts/);
         commitSolution(); verify(); assert.equal(privateStatus(), true); assert.notEqual(revision(), baseline);
+
+        write('solutions/.git/info/exclude', '/other/\n/another-app/\n');
+        const standalone = schema => {
+            const {sourcePath} = privateRegistry.schemas[schema];
+            const localGit = (...args) => git('-C', sourcePath, ...args);
+            write(`${sourcePath}/md.tsx`, schema);
+            localGit('init', '--quiet');
+            localGit('add', 'md.tsx');
+            localGit('-c', 'user.name=Test', '-c', 'user.email=test@localhost', 'commit', '--quiet', '-m', schema);
+            const published = publicationRevision(root, privateRegistry, schema);
+            assert.equal(published, publicationCommit(root) + '+' + localGit('rev-parse', 'HEAD').trim());
+            return {git: localGit, status: () => comparePublicationSources(root, privateRegistry, schema, published)};
+        };
+        const other = standalone('other');
+        const third = standalone('third');
+        const verifyGroup = () => assertPublishSourcesCommitted(root, privateRegistry, ['sample', 'other', 'third']);
+        verifyGroup();
+        assert.deepEqual(other.status(), {changed:false, error:''});
+        assert.equal(comparePublicationSources(root, privateRegistry, 'other', baseline).changed, null);
+        write('solutions/other/forms/new.ts', 'untracked');
+        assertPublishSourcesCommitted(root, privateRegistry, ['sample', 'third']);
+        assert.throws(verifyGroup, /forms\/new.ts/);
+        assert.equal(other.status().changed, true);
+        assert.deepEqual(third.status(), {changed:false, error:''});
+        unlinkSync(path.join(root, 'solutions/other/forms/new.ts'));
+        write('solutions/another-app/md.tsx', 'changed');
+        third.git('add', 'md.tsx');
+        assertPublishSourcesCommitted(root, privateRegistry, ['sample', 'other']);
+        assert.throws(verifyGroup, /M  "md.tsx"/);
+        assert.equal(third.status().changed, true);
         write('src/platform/base.ts', 'platform change'); assert.throws(verify, /src\/platform/);
-        console.log('Git publication comparison passed for single and shared solution repositories.');
+        console.log('Git publication comparison passed for platform, shared and standalone solution repositories.');
     } finally {
         assert.equal(path.dirname(root),path.resolve(tmpdir()));assert.ok(path.basename(root).startsWith('r1-source-status-test-'));
         rmSync(root,{recursive:true,force:true});
