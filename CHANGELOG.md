@@ -6,6 +6,24 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.0.13] · 2026-12-16
+
+### Core
+
+#### Changed
+
+- TypeSer sets `max_locks_per_transaction = 128` when it creates a PostgreSQL cluster. Existing clusters keep their settings. [PostgreSQL troubleshooting](docs/operations.md#troubleshooting)
+
+#### Fixed
+
+- Publishing large configurations and deleting many objects in one transaction now use fewer PostgreSQL locks, reducing the risk of running out of shared lock memory.
+
+### Demo solution
+
+#### Added
+
+- The TypeSer homepage and Warehouse Home now link to the [Restaurant demo](https://restaurant.typeser.com/).
+
 ## [2.0.12] · 2026-12-15
 
 ### Core

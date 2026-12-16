@@ -253,6 +253,9 @@ DECLARE
     prop_row demo_sku_property;
     doc_row demo_purchase_receipt;
     log_entries text[];
+    queue_oids oid[];
+    queue_oid oid;
+    queue_empty boolean;
     shared_reg_id text := '13996';
     shared_union_id text := '3997';
     non_master_reg_id text := '13998';
@@ -288,10 +291,25 @@ BEGIN
     ASSERT (SELECT count(*) = 3 FROM demo_warehouse WHERE ref$ IN (wh_f1, wh_f2, wh_it)), 'Rollback must preserve all hierarchy nodes';
     ASSERT (SELECT count(*) = 2 FROM demo_feature_ticket WHERE ref$ IN (t1, t2)), 'Rollback must preserve all subordinates';
     ASSERT NOT EXISTS (SELECT FROM pub05_audit WHERE event = '_$Data$_.Delete'), 'Rolled-back delete must emit zero audit notices';
+    SELECT array_agg(oid ORDER BY oid) INTO queue_oids
+      FROM pg_class WHERE relnamespace = pg_my_temp_schema() AND relkind = 'r'
+       AND relname ~ '^a_del_(audit|nested|watch)_[0-9a-f]{32}$';
+    ASSERT cardinality(queue_oids) = 3 AND nullif(current_setting('r1.delete_audit_token', true), '') IS NULL,
+        'Refusal should release one reusable set of audit tables';
 
     -- 2b. Full cascade succeeds top-down, deletes hierarchy + subordinates, leaves non-master tariff untouched
     UPDATE pub05_flags SET refuse_obj_desc = NULL, refuse_reg_id = NULL;
     TRUNCATE pub05_log; TRUNCATE pub05_audit;
+    -- Roll a successful root back to a savepoint. Its sequence advances even
+    -- though the rows, audit entries and transaction-local settings roll back.
+    BEGIN
+        r := NULL; r.failed := false;
+        CALL a_call_delete_obj(actor, r, wh_row, removed);
+        ASSERT NOT r.failed AND removed AND (SELECT count(*) = 5 FROM pub05_audit WHERE event = '_$Data$_.Delete');
+        RAISE EXCEPTION USING ERRCODE = 'P0501', MESSAGE = 'Rollback test cascade';
+    EXCEPTION WHEN SQLSTATE 'P0501' THEN NULL;
+    END;
+    ASSERT NOT EXISTS (TABLE pub05_audit) AND EXISTS (SELECT FROM demo_warehouse WHERE ref$ = wh_f1);
     r := NULL; r.failed := false;
     CALL a_call_delete_obj(actor, r, wh_row, removed);
     ASSERT NOT r.failed AND removed, r.msg::text;
@@ -335,6 +353,16 @@ BEGIN
     ASSERT EXISTS (SELECT FROM pub05_log WHERE entry = 'RBW:demo_feat_tariff:delete:1')
        AND EXISTS (SELECT FROM pub05_log WHERE entry = 'ROW:demo_feat_tariff:delete:1'),
         'Master register BeforeWrite and OnWrite must run on cascade delete';
+    ASSERT (SELECT count(*) = 6 AND count(DISTINCT object_ref) = 6 FROM pub05_audit WHERE event = '_$Data$_.Delete'),
+        'Each root must emit only its own successful deletes';
+    ASSERT nullif(current_setting('r1.delete_audit_token', true), '') IS NULL;
+    ASSERT queue_oids = (SELECT array_agg(oid ORDER BY oid)
+        FROM pg_class WHERE relnamespace = pg_my_temp_schema() AND relkind = 'r'
+        AND relname ~ '^a_del_(audit|nested|watch)_[0-9a-f]{32}$'), 'Root deletes must reuse the same physical tables';
+    FOREACH queue_oid IN ARRAY queue_oids LOOP
+        EXECUTE format('SELECT NOT EXISTS (TABLE %s)', queue_oid::regclass) INTO queue_empty;
+        ASSERT queue_empty, 'A completed delete left rows in its reusable tables';
+    END LOOP;
 
     -- 4. Dedicated characteristic register (demo_sku_value) + md_ref_union subordinate (demo_attachment)
     --    for catalog (demo_sku) AND characteristic plan (demo_sku_property)

@@ -50,6 +50,15 @@ BEGIN
 END $prepare$;
 
 \i :reinstall_file
+-- Multiple constrained domains in a shadow table must share one physical rewrite.
+CREATE TEMP TABLE shadow_rewrites (table_oid oid);
+CREATE FUNCTION pg_temp.observe_shadow_rewrite() RETURNS event_trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO pg_temp.shadow_rewrites VALUES (pg_event_trigger_table_rewrite_oid());
+END $$;
+CREATE EVENT TRIGGER observe_shadow_rewrite ON table_rewrite
+    WHEN TAG IN ('ALTER TABLE') EXECUTE FUNCTION pg_temp.observe_shadow_rewrite();
+
 DO $publication$
 DECLARE
     ctx a_ctx; res a_result; response jsonb; payload jsonb; pos int;
@@ -79,6 +88,9 @@ BEGIN
                        UNION ALL (TABLE demo_stock_pack_progress EXCEPT ALL TABLE saved_progress));
     ASSERT (SELECT count(*)=3 FROM pg_temp.tmp_conf_restructure_plan WHERE action='SHADOW_REBUILD'
         AND final_name IN ('demo_sku_stock','demo_sku_cost','demo_settlement'));
+    ASSERT (SELECT count(*)=3 AND count(DISTINCT table_oid)=3 FROM pg_temp.shadow_rewrites
+        WHERE table_oid IN ('demo_sku_stock'::regclass,'demo_sku_cost'::regclass,'demo_settlement'::regclass)),
+        'Each affected register should be rewritten once when adding domain columns';
     ASSERT (SELECT count(*)=2 FROM a_register_balance_options WHERE type_id IN (stock,cost)
         AND NOT use_totals AND needs_full_rebuild);
     ASSERT NOT EXISTS (TABLE demo_sku_stock$balance);

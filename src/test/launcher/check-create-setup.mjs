@@ -669,6 +669,7 @@ test('E2E: clone --setup (new before/after npm install, reusing secrets in exist
     assert.deepEqual(trackedHashes(cloneA), cloneABefore, 'All tracked files except package-lock.json must keep identical SHA-256');
     const cloneAPlan = readJson(path.join(cloneA, '.local/create-typeser.json'));
     assert.equal(cloneAPlan.ready, true);
+    assert.equal(runCmd(pgExe('postgres'), ['-D', path.join(cloneA, '.local/pgdata'), '-C', 'max_locks_per_transaction']).trim(), '128');
     assert.equal(cloneAPlan.attached, true);
     assert.equal(cloneAPlan.database, database);
     assert.deepEqual(cloneAPlan.schemas, ['origin_app', 'demo_typeser']);

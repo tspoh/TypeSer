@@ -72,6 +72,7 @@ Before cleaning up an installation already built with 2.0.9, verify that each fi
 | Symptom | What to check |
 | --- | --- |
 | Database bootstrap stops | Read the PostgreSQL error and check the login's schema permissions and its ability to assume `r1_runtime`. |
+| PostgreSQL reports `out of shared memory` and mentions `max_locks_per_transaction` during publication or bulk deletion | Check for other large transactions across the cluster. TypeSer sets this parameter to `128` when it initializes a new cluster. On an existing server, ask the administrator to review [PostgreSQL lock memory settings](https://www.postgresql.org/docs/18/runtime-config-locks.html#GUC-MAX-LOCKS-PER-TRANSACTION) and schedule a restart if the setting changes. |
 | Java reports a database mismatch | Compare the database in the selected environment with the JDBC URL in this checkout's `secrets/dev-secrets.json`. A valid existing settings file is reused. |
 | A site port is occupied | Inspect the dev routes and stop the earlier launcher or IDE run that owns that port. |
 | Save to PG or Save Sites is disabled or fails with a clean-tree error | Finish **Save to TS** and reload a clean metadata tree before continuing. See [Clean-tree and save diagnostics](source-authoring.md#clean-tree-and-save-diagnostics). |

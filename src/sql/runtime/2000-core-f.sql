@@ -668,7 +668,6 @@ DECLARE
     audit_entry jsonb;
     deleted boolean := false;
     delete_refused boolean := false;
-    active_audit_token text;
     audit_token text;
     audit_rel_name text;
     nested_rel_name text;
@@ -721,9 +720,15 @@ BEGIN
             RAISE EXCEPTION 'Delete scope does not belong to the active operation';
         END IF;
     END IF;
-    active_audit_token := nullif(current_setting('r1.delete_audit_token', true), '');
-    IF active_audit_token IS NOT NULL THEN
-        IF active_audit_token !~ '^[0-9a-f]{32}$' THEN
+    -- Nested calls (including marked deletion) join the active queue. Only a
+    -- standalone root may claim the empty tables of a completed root in this transaction.
+    audit_token := nullif(current_setting('r1.delete_audit_token', true), '');
+    IF audit_token IS NULL AND in_emit_audit IS NOT FALSE THEN
+        owns_audit_queue := true;
+        audit_token := nullif(current_setting('r1.delete_idle_audit_token', true), '');
+    END IF;
+    IF audit_token IS NOT NULL THEN
+        IF audit_token !~ '^[0-9a-f]{32}$' THEN
             RAISE EXCEPTION 'Delete audit queue does not belong to the active operation';
         END IF;
         SELECT format('%I.%I', n.nspname, c.relname)
@@ -731,10 +736,11 @@ BEGIN
           FROM pg_class c
           JOIN pg_namespace n ON n.oid = c.relnamespace
          WHERE c.relnamespace = pg_my_temp_schema()
-           AND c.relname = 'a_del_audit_' || active_audit_token
+           AND c.relname = 'a_del_audit_' || audit_token
            AND c.relkind = 'r'
            AND pg_get_userbyid(c.relowner) = current_user
-           AND obj_description(c.oid, 'pg_class') = 'typeser:delete_audit:' || active_audit_token
+           AND obj_description(c.oid, 'pg_class') =
+               CASE WHEN owns_audit_queue THEN 'typeser:delete_idle:' ELSE 'typeser:delete_audit:' END || audit_token
            AND NOT has_table_privilege('r1_runtime', c.oid, 'INSERT')
            AND NOT has_table_privilege('r1_runtime', c.oid, 'SELECT');
         SELECT format('%I.%I', n.nspname, c.relname)
@@ -742,10 +748,10 @@ BEGIN
           FROM pg_class c
           JOIN pg_namespace n ON n.oid = c.relnamespace
          WHERE c.relnamespace = pg_my_temp_schema()
-           AND c.relname = 'a_del_nested_' || active_audit_token
+           AND c.relname = 'a_del_nested_' || audit_token
            AND c.relkind = 'r'
            AND pg_get_userbyid(c.relowner) = current_user
-           AND obj_description(c.oid, 'pg_class') = 'typeser:delete_nested:' || active_audit_token
+           AND obj_description(c.oid, 'pg_class') = 'typeser:delete_nested:' || audit_token
            AND NOT has_table_privilege('r1_runtime', c.oid, 'INSERT')
            AND NOT has_table_privilege('r1_runtime', c.oid, 'SELECT');
         SELECT format('%I.%I', n.nspname, c.relname)
@@ -753,17 +759,16 @@ BEGIN
           FROM pg_class c
           JOIN pg_namespace n ON n.oid = c.relnamespace
          WHERE c.relnamespace = pg_my_temp_schema()
-           AND c.relname = 'a_del_watch_' || active_audit_token
+           AND c.relname = 'a_del_watch_' || audit_token
            AND c.relkind = 'r'
            AND pg_get_userbyid(c.relowner) = current_user
-           AND obj_description(c.oid, 'pg_class') = 'typeser:delete_watch:' || active_audit_token
+           AND obj_description(c.oid, 'pg_class') = 'typeser:delete_watch:' || audit_token
            AND NOT has_table_privilege('r1_runtime', c.oid, 'INSERT')
            AND NOT has_table_privilege('r1_runtime', c.oid, 'SELECT');
         IF audit_rel_name IS NULL OR nested_rel_name IS NULL OR watch_rel_name IS NULL THEN
             RAISE EXCEPTION 'Delete audit queue does not belong to the active operation';
         END IF;
-    ELSIF in_emit_audit IS NOT FALSE THEN
-        owns_audit_queue := true;
+    ELSIF owns_audit_queue THEN
         audit_token := replace(gen_random_uuid()::text, '-', '');
         audit_rel_name := format('pg_temp.%I', 'a_del_audit_' || audit_token);
         nested_rel_name := format('pg_temp.%I', 'a_del_nested_' || audit_token);
@@ -774,7 +779,6 @@ BEGIN
             'type_id text NOT NULL, object_ref uuid NOT NULL, presentation text, version bigint, is_deleted boolean, cascaded boolean NOT NULL DEFAULT false) ON COMMIT DROP',
             audit_rel_name);
         EXECUTE format('REVOKE ALL ON TABLE %s FROM PUBLIC, r1_runtime', audit_rel_name);
-        EXECUTE format('COMMENT ON TABLE %s IS %L', audit_rel_name, 'typeser:delete_audit:' || audit_token);
         EXECUTE format(
             'CREATE TEMP TABLE %s (seq bigint PRIMARY KEY, type_id text NOT NULL, object_ref uuid NOT NULL, '
             'presentation text, version bigint, is_deleted boolean, cascaded boolean NOT NULL DEFAULT false) ON COMMIT DROP',
@@ -786,9 +790,15 @@ BEGIN
             watch_rel_name);
         EXECUTE format('REVOKE ALL ON TABLE %s FROM PUBLIC, r1_runtime', watch_rel_name);
         EXECUTE format('COMMENT ON TABLE %s IS %L', watch_rel_name, 'typeser:delete_watch:' || audit_token);
+    END IF;
+    IF owns_audit_queue THEN
+        EXECUTE format('COMMENT ON TABLE %s IS %L', audit_rel_name, 'typeser:delete_audit:' || audit_token);
+        PERFORM set_config('r1.delete_idle_audit_token', '', true);
         PERFORM set_config('r1.delete_audit_token', audit_token, true);
     END IF;
     IF audit_rel_name IS NOT NULL THEN
+        -- Sequence increments survive savepoint rollback. Every frame starts
+        -- at the actual high-water mark, even when the tables are empty.
         audit_seq_reg := pg_get_serial_sequence(audit_rel_name, 'seq')::regclass;
         EXECUTE format('SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM %s', audit_seq_reg)
             INTO audit_seq_before;
@@ -1088,56 +1098,35 @@ BEGIN
     EXCEPTION
         WHEN SQLSTATE 'R1001' THEN
             PERFORM set_config('r1.delete_nest_depth', prev_nest_depth::text, true);
-            IF NOT delete_refused THEN
-                IF owns_audit_queue THEN
-                    EXECUTE format('DROP TABLE IF EXISTS %s', watch_rel_name);
-                    EXECUTE format('DROP TABLE IF EXISTS %s', nested_rel_name);
-                    EXECUTE format('DROP TABLE IF EXISTS %s', audit_rel_name);
-                    PERFORM set_config('r1.delete_audit_token', '', true);
-                END IF;
-                RAISE;
-            END IF;
+            IF NOT delete_refused THEN RAISE; END IF;
             deleted := false; -- Rolls back the root object, cascaded/nested deletions, and buffered audit entries while keeping result.failed and result.msg.
-        WHEN OTHERS THEN
-            PERFORM set_config('r1.delete_nest_depth', prev_nest_depth::text, true);
-            IF owns_audit_queue THEN
-                EXECUTE format('DROP TABLE IF EXISTS %s', watch_rel_name);
-                EXECUTE format('DROP TABLE IF EXISTS %s', nested_rel_name);
-                EXECUTE format('DROP TABLE IF EXISTS %s', audit_rel_name);
-                PERFORM set_config('r1.delete_audit_token', '', true);
-            END IF;
-            RAISE;
     END;
     IF deleted AND result.failed IS NOT TRUE THEN
         removed := true;
         deleted_audit := full_audit;
     END IF;
     IF owns_audit_queue THEN
-        BEGIN
-            IF removed THEN
-                FOR q_row IN EXECUTE format('SELECT * FROM %s ORDER BY seq', audit_rel_name) LOOP
-                    emit_ctx := NULL;
-                    emit_ctx.real_user_ref := q_row.real_user_ref;
-                    emit_ctx.current_user_ref := q_row.current_user_ref;
-                    emit_ctx.request_id := q_row.request_id;
-                    emit_ctx.session_id := q_row.session_id;
-                    emit_ctx.request_mode := q_row.request_mode::a_request_mode_enum;
-                    emit_ctx.site := q_row.site;
-                    emit_ctx.proc := q_row.proc;
-                    PERFORM a_event_log_emit(emit_ctx, '_$Data$_.Delete', q_row.object_ref, '', '', 3::smallint, q_row.presentation);
-                END LOOP;
-            END IF;
-            EXECUTE format('DROP TABLE IF EXISTS %s', watch_rel_name);
-            EXECUTE format('DROP TABLE IF EXISTS %s', nested_rel_name);
-            EXECUTE format('DROP TABLE IF EXISTS %s', audit_rel_name);
-            PERFORM set_config('r1.delete_audit_token', '', true);
-        EXCEPTION WHEN OTHERS THEN
-            EXECUTE format('DROP TABLE IF EXISTS %s', watch_rel_name);
-            EXECUTE format('DROP TABLE IF EXISTS %s', nested_rel_name);
-            EXECUTE format('DROP TABLE IF EXISTS %s', audit_rel_name);
-            PERFORM set_config('r1.delete_audit_token', '', true);
-            RAISE;
-        END;
+        IF removed THEN
+            FOR q_row IN EXECUTE format('SELECT * FROM %s ORDER BY seq', audit_rel_name) LOOP
+                emit_ctx := NULL;
+                emit_ctx.real_user_ref := q_row.real_user_ref;
+                emit_ctx.current_user_ref := q_row.current_user_ref;
+                emit_ctx.request_id := q_row.request_id;
+                emit_ctx.session_id := q_row.session_id;
+                emit_ctx.request_mode := q_row.request_mode::a_request_mode_enum;
+                emit_ctx.site := q_row.site;
+                emit_ctx.proc := q_row.proc;
+                PERFORM a_event_log_emit(emit_ctx, '_$Data$_.Delete', q_row.object_ref, '', '', 3::smallint, q_row.presentation);
+            END LOOP;
+        END IF;
+        -- Keep the physical tables until ON COMMIT DROP. Rows, ownership
+        -- markers and SET LOCAL changes roll back together on any exception.
+        EXECUTE format('DELETE FROM %s', watch_rel_name);
+        EXECUTE format('DELETE FROM %s', nested_rel_name);
+        EXECUTE format('DELETE FROM %s', audit_rel_name);
+        EXECUTE format('COMMENT ON TABLE %s IS %L', audit_rel_name, 'typeser:delete_idle:' || audit_token);
+        PERFORM set_config('r1.delete_audit_token', '', true);
+        PERFORM set_config('r1.delete_idle_audit_token', audit_token, true);
     END IF;
 END;
 $delete_tracked$ LANGUAGE plpgsql;

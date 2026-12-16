@@ -86,7 +86,8 @@ export async function startOwnedPostgres(coordinator: LauncherCoordinator, ports
         paths.mkdir('.local/postgres');
         paths.writeNew('.local/postgres/ownership.json',value);
         await oneShot('postgres-initdb','initdb',['-D',target.dataDirectory,'--username=' + target.owner,'--pwfile=' + paths.file('secrets/postgres-initdb.pw'),
-            '--auth-host=scram-sha-256','--auth-local=scram-sha-256','--encoding=UTF8','--no-locale']);
+            '--auth-host=scram-sha-256','--auth-local=scram-sha-256','--encoding=UTF8','--no-locale',
+            '-c','max_locks_per_transaction=128']);
     }
     const control = await oneShot('postgres-control','pg_controldata',['-D',target.dataDirectory]);
     const identifier = /^Database system identifier:\s*(\d+)\s*$/m.exec(control)?.[1];
