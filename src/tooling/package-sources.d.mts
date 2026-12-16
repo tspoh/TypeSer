@@ -1,5 +1,6 @@
 import type {BuildOptions, Plugin} from "vite";
 export function runtimePropertyNames(): Plugin;
+export function subsystemIcons(): Plugin;
 export function runtimeBuild(): BuildOptions & {rolldownOptions: {output: import("rolldown").OutputOptions}};
 export function optionalMcp(options?: {projectRoot?: string; mcpEnabled?: boolean; mcpSite?: boolean; profile?: string}): Plugin;
 export function staticFrontPage(requestMode: string): Plugin;

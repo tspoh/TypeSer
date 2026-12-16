@@ -24,7 +24,7 @@ In projects created by `npm create typeser`, the configuration root lives at `so
 Keep the canonical model inside the `/*<<MD*/ … /*MD>>*/` block in `md.tsx`:
 
 - **Root and sites:** List every top-level configuration class in the root's `children$`. Define application sites in `app_site` (extending `md_site`, with `admin$` at `ref$: 1` and `app$` at `ref$: 2`). Assign every domain type and form that belongs in the client UI via `sites$: [app_site.app$]`. Every scalar, reference target, union member or row type referenced by a site type must also be assigned to that site. [Site projection dependency contracts](source-authoring.md#site-projection-dependency-contracts)
-- **Subsystems:** Declare a class extending `md_subsystem` with `values$` entries (nesting subsections with `parent$`) and assign objects through `sub_system$`.
+- **Subsystems:** Declare a class extending `md_subsystem` with `values$` entries (nesting subsections with `parent$`) and assign objects through `sub_system$`. Select **Icon** on a subsystem in the configurator or set its `picture$` to a [bundled icon name](../src/platform/metadata/subsystem-pictures.ts), such as `"book-open-outline"`. Each level has its own choice. **Default** keeps the tree icon in the application menu. The configurator offers the full offline palette. For a site with literal `picture$` names, the production build includes just the selected subsystem icons. A computed icon name keeps the full palette available.
 - **Stable numeric codes:** Every configuration class, non-standard field and trigger value has a positive integer `code$` (`app_user` reserves `code$: 1`; ordinary configuration classes allocate above `100`). Use draft `code$: 0` for newly authored classes, fields and triggers — **Save to TS** allocates permanent positive codes automatically. Preserve positive codes across renames.
 - **Mandatory declarations:**
   - Every application site requires one Home form (`main_home_form$: true`, `sites$: [app_site.app$]`) exported from `md-forms.tsx`.
@@ -75,7 +75,7 @@ export class app_subsystems extends md_subsystem {
     declare static readonly directory$: app_subsystems;
     static spec_$: MdModelClassSpec<App_subsystems> = {
         staticFieldValues$: () => ({code$: 0, description$: "Subsystems"} as const satisfies SpecStaticValues<App_subsystems>),
-        values$: () => ({directory$: {description$: "Directory", navigation_text$: "Suppliers and reference lists"}} as const satisfies SpecValues<App_subsystems>),
+        values$: () => ({directory$: {description$: "Directory", navigation_text$: "Suppliers and reference lists", picture$: "book-open-outline"}} as const satisfies SpecValues<App_subsystems>),
     } as const satisfies MdModelClassSpec<App_subsystems>;
 }
 

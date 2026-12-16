@@ -1,6 +1,6 @@
 {
   "name": "typeser",
-  "version": "2.0.11",
+  "version": "2.0.12",
   "typeserHost": "2.0.4",
   "description": "Open-source ERP platform with a transactional PostgreSQL ledger, typed TypeScript metadata and reactive multi-site applications",
   "keywords": ["erp", "typescript", "postgresql", "ledger", "row-level-security", "inventory", "metadata"],
@@ -89,6 +89,7 @@
     "pack:release": "node scripts/pack-release.mjs",
     "pack:host": "node scripts/pack-release.mjs --host",
     "pack:create": "node scripts/pack-create.mjs",
+    "pack:configuration": "node scripts/pack-configuration.mjs",
     "precheck:create": "npm run build:package-tools && npm run build:host",
     "check:create": "node --test src/test/launcher/check-local-http.mjs && node --experimental-test-module-mocks --test src/test/launcher/check-create-macos.mjs src/test/launcher/check-create-mcp-prompt.mjs src/test/launcher/check-create-windows-postgres.mjs src/test/launcher/check-host-cleanup.mjs src/test/launcher/check-pack-release.mjs src/test/launcher/check-release-draft.mjs src/test/launcher/check-install-versions.mjs && node --test src/test/launcher/check-create-setup.mjs && npm run check:create-server && node src/test/launcher/check-create-typeser.mjs",
     "check:split-host": "node src/test/launcher/check-split-host.mjs",
@@ -113,7 +114,7 @@
     "check-source-layout": "node scripts/typeser.mjs tool check-source-layout"
   },
   "dependencies": {
-    "@babel/parser": "8.1.7",
+    "@babel/parser": "8.1.8",
     "@fontsource/roboto": "5.3.1",
     "@iconify-icons/bi": "^2.0.1",
     "@iconify-icons/mdi": "^2.0.0",
@@ -155,6 +156,6 @@
     "@types/react-dom": "19.3.0",
     "typescript": "^7.0.2",
     "unplugin-inline-const-enum": "^0.0.4",
-    "vite": "8.4.3"
+    "vite": "8.4.4"
   }
 }

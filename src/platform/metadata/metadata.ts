@@ -419,6 +419,7 @@ export class md_union extends md_root {
 export type Md_subsystem = typeof md_subsystem
 export class md_subsystem extends md_object_with_empty {
     declare navigation_text$: string
+    declare picture$: string
     declare predefined_name$: string
     declare description$: string
     declare parent$: md_subsystem
@@ -436,6 +437,7 @@ export class md_subsystem extends md_object_with_empty {
             predefined_name$: {role: attr_scalar, type: sys_pg_name_dollar},
             description$: {role: attr_scalar, type: sys_string100},
             navigation_text$: {role: attr_scalar, type: sys_string1000, ...(__IS_DEV__ ? {description$: "Navigation text"} : {})},
+            picture$: {role: attr_scalar, type: sys_string100, ...(__IS_DEV__ ? {description$: "Icon"} : {})},
             parent$: {role: attr_standard, type: md_subsystem}
         } as const satisfies SpecFields<Md_subsystem>),
     } as const satisfies MdModelClassSpec<Md_subsystem>)

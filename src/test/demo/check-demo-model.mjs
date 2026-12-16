@@ -26,7 +26,8 @@ import {md_trigger, md_independent_info_register, attr_standard, metadataFieldId
 import {qFieldPathIds$} from 'src/platform/query/dynamic-view-settings-context';
 import {checkListFieldRestrictions$} from 'src/test/demo/check-list-field-restrictions';
 import {checkListOptions$} from 'src/test/demo/check-list-options';
-import {demo_purchase_receipt, demo_sales_invoice, demo_stock_transfer, demo_stock_write_off, demo_warehouse_audit, demo_doc_valuation_result, demo_minimum_stock, demo_stock_access, demo_warehouse, demo_counterparty, demo_field_value, demo_feat_workstream, demo_feat_ui_step} from 'solutions.demo/demo_typeser/md';
+import {ui_enum_form_item_title_location} from 'src/platform/ui/model/ui-enums';
+import {demo_sku_stock, demo_sku_cost, demo_purchase_receipt, demo_sales_invoice, demo_stock_transfer, demo_stock_write_off, demo_warehouse_audit, demo_doc_valuation_result, demo_minimum_stock, demo_stock_access, demo_warehouse, demo_counterparty, demo_field_value, demo_feat_workstream, demo_feat_ui_step} from 'solutions.demo/demo_typeser/md';
 import {demo_stock_access$form_object} from 'solutions.demo/demo_typeser/forms/demo_stock_access$form_object';
 import {effectiveChoiceFoldersAndItems$} from 'src/platform/metadata/hierarchy';
 import {md_boolean, md_number, sys_bool_null, sys_integer, sys_number_mode, ui_enum_folders_and_items} from 'src/platform/metadata/metadata';
@@ -409,6 +410,26 @@ export async function run$(confMode$: boolean) {
             card$.close$();
             access$.dispose$();
         }
+    }
+    for (const [list_class$, heading$] of [[demo_sku_stock, 'Is debit'], [demo_sku_cost, 'Inbound']]) {
+        const form$ = new RuntimeForm(sys_ui_default_list, {list_class$});
+        const root$ = form$.jsx_$.props.content$;
+        Reflect.construct(root$.type, [root$.props]).render();
+        const list$ = form$.items$.DynamicList$;
+        list$.initialize_view_$();
+        const sign$ = list$.auto_columns_$.find(column$ => column$.title$ === heading$);
+        const active$ = list$.auto_columns_$.find(column$ => column$.title$ === 'Active');
+        expect$(sign$ && sign$.tooltip$ === heading$ && sign$.title_location$ === ui_enum_form_item_title_location.none$,
+            'Accumulation register direction keeps its heading for tooltips and column settings: ' + heading$);
+        const cell$ = (column$, value$) => column$.custom_table_cell$((...values$) => values$, {is_debit$: value$, active$: value$});
+        const plus$ = cell$(sign$, true), minus$ = cell$(sign$, false);
+        expect$(plus$.props['aria-label'] === 'Increase' && minus$.props['aria-label'] === 'Decrease' &&
+            plus$.props.children.props.icon.body !== minus$.props.children.props.icon.body && cell$(sign$, null).props.children === '',
+            'Direction signs distinguish both values and leave missing values empty');
+        expect$(active$ && active$.title_location$ !== ui_enum_form_item_title_location.none$ &&
+            cell$(active$, true).props.children === 'Yes' && cell$(active$, false).props.children === 'No',
+            'Ordinary register booleans retain their headings and text');
+        form$.close$();
     }
     const journalForm$ = new RuntimeForm(sys_ui_default_list, {list_class$: demo_purchase_receipt});
     checkListFieldRestrictions$(expect$, demo_purchase_receipt, journalForm$.items$.DynamicList$);

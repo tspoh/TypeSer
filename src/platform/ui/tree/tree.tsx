@@ -259,6 +259,10 @@ function treeColumnTitle$(item$: (sys_ui_f_field | sys_ui_f_group_columns) & Run
         identifierCaption$(field$?.name$ || item$.attributes$?.data_path$?.name$ || item$.name$)
 }
 
+function treeColumnTitleHidden$(column$: TreeColumnNode<any>) {
+    return column$.type$ === "field" && column$.item$.title_location$ === titleLocation.none$
+}
+
 function treeColumnDeclaredItems$(item$: TreeRuntimeItem<any>) {
     return item$.child_items_$.filter(child$ => {
         const metadata$ = child$.metadata_$
@@ -324,7 +328,7 @@ function computeColumnWidthPolicy$<R extends object>(column$: TreeColumnNode<R>,
     readonly document$: Document
     readonly header_visible$: boolean
 }): TableColumnWidthPolicy$ {
-    const titleFloor$ = settings$.header_visible$ ? measureTableColumnHeaderFloor$({
+    const titleFloor$ = settings$.header_visible$ && !treeColumnTitleHidden$(column$) ? measureTableColumnHeaderFloor$({
         title$: treeColumnTitle$(column$.item$),
         font$: settings$.font$,
         font_size_css_pixels$: settings$.font_size_css_pixels$,
@@ -404,6 +408,7 @@ function TreeColumnHeader$<R extends object>({column$, item$, onSelectField$}: {
         const sortable$ = item$.is_column_sortable_$?.(column$.item$) ?? !!item$.sort_by_column_$
         const sort$ = sortable$ ? item$.get_column_sort_state_$?.(column$.item$) : undefined
         const title$ = treeColumnTitle$(column$.item$)
+        const hideTitle$ = treeColumnTitleHidden$(column$)
         const sortAction$ = sort$?.direction$ === "asc"
             ? {label$: `${title$}: ascending sort, priority ${sort$.priority$}. Click for descending; Ctrl+click keeps other levels.`,
                 title$: "Sort descending (Ctrl+click keeps other levels)"}
@@ -414,7 +419,7 @@ function TreeColumnHeader$<R extends object>({column$, item$, onSelectField$}: {
                     title$: "Sort ascending (Ctrl+click adds a level)"}
         return <div className={headerClass$} style={columnPartStyle$(column$)}
             onPointerDown={() => { if (!item$.window_controller_$) onSelectField$?.(column$.item$) }}>
-            <span className={styles.tableColumnHeaderText} title={column$.item$.tooltip$ || undefined} data-has-sort-indicator={sort$ ? "" : undefined}>{title$}</span>
+            <span className={styles.tableColumnHeaderText} title={column$.item$.tooltip$ || undefined} data-has-sort-indicator={sort$ ? "" : undefined}>{hideTitle$ ? null : title$}</span>
             {sortable$ && item$.sort_by_column_$ && <button type="button" draggable={false}
                 ref={element$=>{
                     if(!element$){column$.item$.sort_interaction_$=undefined;return;}
@@ -423,7 +428,7 @@ function TreeColumnHeader$<R extends object>({column$, item$, onSelectField$}: {
                 className={styles.tableColumnSortButton}
                 data-sort-direction={sort$?.direction$}
                 aria-label={sortAction$.label$}
-                title={sortAction$.title$}
+                title={hideTitle$ ? title$ + " · " + sortAction$.title$ : sortAction$.title$}
                 onPointerDown={event$ => event$.stopPropagation()}
                 onClick={event$ => {
                     stopEvent$(event$)
@@ -2234,7 +2239,9 @@ export class TreeTableState<R extends object = any> {
         return <thead data-wrap={this.item$.header_height$ > 1 || columns$.some(column$ => column$.item$.title_height$ > 1) || undefined}><tr aria-rowindex={1} style={{height: this.headerHeight$}}>{this.selection$.width$ > 0 && <th {...this.fixedCellProps$("selection")} className={styles.selectionCell}><SelectRowsHeader$ table$={this}/></th>}{columns$.map((column$, index$) => <th key={column$.item$.name$} {...this.fixedCellProps$(index$)}
             className={this.selection$.reusedCheck$ === column$ ? styles.selectionCell : undefined}
             data-column-id={__IS_DEV__ ? column$.item$.name$ : undefined}
-            aria-label={column$.type$ === "field" && column$.check_box$ && column$.item$.show_in_header$ === false ? "Selected" : undefined}
+            aria-label={column$.type$ === "field" && column$.check_box$ && column$.item$.show_in_header$ === false ? "Selected"
+                : treeColumnTitleHidden$(column$) ? treeColumnTitle$(column$.item$) : undefined}
+            title={treeColumnTitleHidden$(column$) ? column$.item$.tooltip$ || treeColumnTitle$(column$.item$) : undefined}
             draggable={this.reorderableColumn$(column$) && !!this.declaredColumnForNode$(column$)}
             onDragStart={event$ => this.startColumnDrag$(column$, event$)}
             onDragOver={event$ => this.allowColumnDrop$(column$, event$)}

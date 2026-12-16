@@ -6,6 +6,9 @@ import path from 'node:path';
 import {test} from 'node:test';
 import {fileURLToPath} from 'node:url';
 import {gunzipSync} from 'node:zlib';
+import {makeRegistry} from '../../../packages/create-typeser/lib/project.mjs';
+import {packConfiguration} from '../../../scripts/pack-configuration.mjs';
+import {LauncherPaths} from '../../tooling/launcher-paths.ts';
 
 const repoRoot = realpathSync.native(fileURLToPath(new URL('../../../', import.meta.url)));
 
@@ -62,6 +65,75 @@ function readTarEntries(tgzPath) {
     }
     return entries;
 }
+
+test('pack one configuration from a separate registry and keep project settings outside the archive', t => {
+    const temp = new LauncherPaths(repoRoot).mkdir('.local/source-checks');
+    const work = mkdtempSync(path.join(temp, 'pack-configuration-'));
+    t.after(() => {
+        assert.equal(path.dirname(realpathSync(work)), temp);
+        rmSync(work, {recursive: true, force: true});
+    });
+    const write = (file, data = '') => {
+        const target = path.join(work, file);
+        mkdirSync(path.dirname(target), {recursive: true});
+        writeFileSync(target, typeof data === 'string' ? data : JSON.stringify(data));
+    };
+    write('pom.xml');
+    write('package.json', {name: 'typeser', version: '2.0.7'});
+    const bundled = 'common-resources/typeser-demo-apps.json';
+    const defaults = JSON.parse(readFileSync(path.join(repoRoot, bundled), 'utf8'));
+    write(bundled, defaults);
+    const index = 'solutions/catalog/typeser-apps.json';
+    write('common-resources/typeser-apps.json', {include: [index]});
+    const source = 'solutions/store';
+    const registration = makeRegistry(repoRoot, {base: 23000, schema: 'orders', name: 'Orders', database: 'local_db'});
+    registration.environments = defaults.environments;
+    Object.assign(registration.schemas.orders, {sourcePath: source, localNumber: 40, primaryApplication: 'orders.web'});
+    const apps = registration.applications;
+    apps['orders.web'] = apps['orders.app'];
+    delete apps['orders.app'];
+    apps['orders.assets'] = {...structuredClone(apps['orders.web']), requestMode: 'www', siteId: 3};
+    apps['orders.assets'].targets.dev.entryPointId = 23040;
+    registration.assets.static = {application: 'orders.assets', access: {dev: 'bundle'}};
+    apps['orders.web'].assets.shared = 'static';
+    for (const site of ['web', 'dba', 'assets']) {
+        const app = apps['orders.' + site];
+        app.sourcePath = source + '/' + site;
+        app.assets.publicDir = app.sourcePath + '/public';
+        write(app.sourcePath + '/index.html');
+    }
+    write(index, registration);
+    const manifest = {name: '@example/shop', version: '1.0.0', private: true, dependencies: {typeser: 'file:../..'},
+        files: ['md.tsx', 'md-forms.tsx', 'web', 'dba', 'assets']};
+    write(source + '/package.json', manifest);
+    write(source + '/md.tsx');
+    write(source + '/md-forms.tsx');
+    write(source + '/web/.local/settings.json');
+    write(source + '/notes.txt');
+    const pack = () => packConfiguration(work, 'orders', resolveNpmCli());
+    const {archive} = pack();
+    assert.equal(path.basename(archive), 'example-shop-1.0.0.tgz');
+    const entries = readTarEntries(archive);
+    const release = JSON.parse(entries.get('package/package.json'));
+    assert.equal(release.peerDependencies.typeser, '2.0.7');
+    assert.equal(release.dependencies.typeser, undefined);
+    assert.equal(release.private, undefined);
+    assert(!entries.has('package/web/.local/settings.json') && !entries.has('package/notes.txt'));
+    const registry = JSON.parse(entries.get('package/typeser-apps.json'));
+    assert.deepEqual(Object.keys(registry.schemas), ['orders']);
+    assert.equal(registry.environments.dev.database, 'orders');
+    assert.equal(registry.schemas.orders.sourcePath, '.');
+    assert.equal(registry.schemas.orders.primaryApplication, 'orders.web');
+    assert.equal(registry.applications['orders.web'].targets.dev.entryPointId, 18020);
+    assert.equal(registry.applications['orders.auth'].sourcePath, 'node_modules/typeser/src/auth');
+    assert.equal(registry.applications['orders.assets'].assets.publicDir, 'assets/public');
+    assert.deepEqual(registry.assets.static.access, {dev: 'proxy'});
+    assert(!existsSync(path.join(work, source, 'typeser-apps.json')));
+    assert.deepEqual(JSON.parse(readFileSync(path.join(work, index), 'utf8')), registration);
+    apps['orders.web'].sourcePath = 'solutions/other/web';
+    write(index, registration);
+    assert.throws(pack, /Expected a site path inside/);
+});
 
 test('TSR207-M01: pack-release copies tracked, modified and untracked sources and assets byte-for-byte from disk and preserves README line endings', () => {
     const temp = realpathSync.native(tmpdir());

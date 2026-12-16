@@ -408,6 +408,17 @@ export function checkWindowSelection$(): string[] {
     selection.configure$(false)
     const passed: string[] = []
     function check(ok: boolean, title: string) { if (!ok) throw Error(title); passed.push(title) }
+    const visibleRows = () => portion.map((row, index) => table.rowElement$(row, start + index))
+    const checkedRows = visibleRows()
+    item.selection_mode$ = ui_enum_table_selection_mode.single_row$
+    selection.configure$(false)
+    const plainRows = visibleRows()
+    check(plainRows.every((row, i) => row !== checkedRows[i]), "removing the checkbox column updates every visible row")
+    selection.configure$(false)
+    check(visibleRows().every((row, i) => row === plainRows[i]), "unchanged selection mode keeps cached rows")
+    item.selection_mode$ = ui_enum_table_selection_mode.multi_row$
+    selection.configure$(false)
+    check(visibleRows().every((row, i) => row !== plainRows[i]), "restoring the checkbox column updates every visible row")
     const loaded = selection.scope$()
     check(loaded.length === 3 && !loaded.includes(pinned), "header excludes pinned row and remote placeholders")
     check(readIndices.join() === [start,start+1,start+2].join(), "header visits just the loaded window of a million-row list")

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import {createHash} from "node:crypto"
 import {execFileSync} from "node:child_process"
-import {readFile, readdir, stat} from "node:fs/promises"
+import {mkdir, mkdtemp, readFile, readdir, stat, writeFile} from "node:fs/promises"
 import path from "node:path"
 import {fileURLToPath} from "node:url"
 import {runInNewContext} from "node:vm"
@@ -53,6 +53,8 @@ async function checkSite(site, port, initialBudget, totalBudget) {
     }
     assert.ok(publicLauncher.size > 0, site + " must have a public launcher")
     assert.ok(![...publicLauncher].some(name => /^(?:main|form-runtime)-/.test(name)), site + " loads application code before authentication")
+    const icons = [...initial].find(name => /^icons-.*\.js$/.test(name))
+    assert.ok(icons && !publicLauncher.has(icons), site + " should load application icons only after sign-in")
     for (const group of ["pre-auth", "vendor"]) {
         const chunks = [...publicLauncher].filter(name => name.startsWith(group + "-") && /\.m?js$/.test(name))
         assert.equal(chunks.length, 1, site + " launcher must import one " + group + " JavaScript chunk")
@@ -203,4 +205,44 @@ async function checkBundles() {
     assert.equal(overBudget.length, 0, overBudget.join("\n"))
 }
 
+async function checkSubsystemPictures() {
+    const directory = path.join(root, ".local/verification")
+    await mkdir(directory, {recursive: true})
+    const fixture = await mkdtemp(path.join(directory, "subsystem icons-"))
+    const site = path.join(fixture, "app")
+    await mkdir(site)
+    const schema = path.join(fixture, "md.tsx")
+    const projected = path.join(site, "md.tsx")
+    await writeFile(schema, 'export const sections = {root$: {picture$: "warehouse"}}')
+    async function buildPalette(binding, configurator = false) {
+        await writeFile(path.join(site, "main.tsx"), 'import {sections} from ' + JSON.stringify(binding))
+        const config = typeSerSources({configurator, mcpEnabled: false})
+        config.resolve.alias["#typeser/configuration"] = schema
+        const result = await build({
+            ...config, configFile: false, root: site, envFile: false, publicDir: false, logLevel: "error",
+            build: {write: false, lib: {entry: path.join(root, "src/platform/metadata/subsystem-pictures.ts"),
+                formats: ["iife"], name: "Pictures"}},
+        })
+        const script = [result].flat().flatMap(item => item.output).find(item => item.isEntry)
+        const api = runInNewContext(script.code + "\nPictures")
+        const icons = api.subsystemPictures$()
+        const modules = script.moduleIds.filter(id => normalizePath(id).includes("/@iconify-icons/mdi/"))
+        assert.equal(modules.length, Object.keys(icons).length, "Unused picture imports must leave the build graph")
+        assert.equal(api.subsystemPicture$("constructor"), undefined)
+        for (const [name, icon] of Object.entries(icons)) assert.ok(icon.body && api.subsystemPicture$(name) === icon)
+        return Object.keys(icons).sort()
+    }
+    await writeFile(projected, 'export const sections = {root$: {description$: "picture$: warehouse"}}')
+    assert.deepEqual(await buildPalette("./md"), [])
+    assert.deepEqual(await buildPalette("#typeser/configuration"), ["warehouse"])
+    await writeFile(projected, 'export const sections = {x$: {picture$: "chef-hat"}, y$: {"picture$": "chart-line"}, z$: {picture$: "chef-hat"}}')
+    assert.deepEqual(await buildPalette("./md"), ["chart-line", "chef-hat"])
+    const all = await buildPalette("./md", true)
+    assert.ok(all.includes("warehouse") && all.includes("chef-hat") && all.includes("cart-outline"))
+    await writeFile(projected, 'export const sections = {x$: {picture$: chooseAtRuntime()}}')
+    assert.deepEqual(await buildPalette("./md"), all)
+    console.log("Subsystem icons: empty, packaged, projected, configurable and computed choices passed")
+}
+
+await checkSubsystemPictures()
 await checkBundles()

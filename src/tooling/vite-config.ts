@@ -12,7 +12,7 @@ import {localHttpFetch, openHttpRequest} from "./application/local-http.mjs"
 import {isMcpApplication, isProjectMcpEnabled} from "./application/mcp.mjs"
 import {devClassSourcePlugin} from "./vite-dev-class-source.ts"
 import {configurationSqlBoundary} from "./configuration-sql-boundary.mjs"
-import {configuratorSourceDefines, optionalMcp, runtimeBuild, runtimePropertyNames, staticFrontPage} from "./package-sources.mjs"
+import {configuratorSourceDefines, optionalMcp, runtimeBuild, runtimePropertyNames, staticFrontPage, subsystemIcons} from "./package-sources.mjs"
 import {assertDeploymentTarget} from "./app-registry.ts"
 import {AppCatalog} from "./app-catalog.ts"
 import {LauncherPaths} from "./launcher-paths.ts"
@@ -456,6 +456,7 @@ const deployJS = (options = {} as any): Plugin => {
                 platformCssImports(projectRoot),
                 runtimePropertyNames(),
                 configurationSqlBoundary(isConfigurator),
+                !isConfigurator && subsystemIcons(),
                 optionalMcp({projectRoot, mcpEnabled, mcpSite, profile: mcpProfile}),
                 staticFrontPage(application.app.requestMode),
                 {

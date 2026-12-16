@@ -13,9 +13,13 @@ export class TableSelection$<R extends object> {
     enabled$ = false
     configure$(authoredBulk$: boolean) {
         const item$ = this.table$.item$
-        this.enabled$ = !item$.choice_mode$ && !item$.form$.parameters$.choice_mode$ &&
+        const enabled$ = !item$.choice_mode$ && !item$.form$.parameters$.choice_mode$ &&
             item$.selection_mode$ !== ui_enum_table_selection_mode.single_row$ &&
             (item$.selection_mode$ === ui_enum_table_selection_mode.multi_row$ || authoredBulk$ || !!item$.command_multi_select_$)
+        if (this.enabled$ === enabled$) return
+        this.enabled$ = enabled$
+        // Cached rows include the selection cell even when the data columns are unchanged.
+        this.table$.renderedRows$.clear()
     }
     get reusedCheck$() {
         if (!this.enabled$) return

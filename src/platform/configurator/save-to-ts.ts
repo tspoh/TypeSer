@@ -473,7 +473,7 @@ function valuePayload$(context$: MdTsSourceContext$,
         if (excludedFields$?.has(key$)) continue
         if (target$ instanceof md_settings && key$ in {description$: 1}) continue
         if (key$ in {ref$: 1, predefined_name$: 1} || dynamicView$ && key$ === "query_text$" || value$ === undefined) continue
-        if (key$ in {navigation_text$: 1} && !value$) continue
+        if (!value$ && (key$ in {navigation_text$: 1} || target$ instanceof md_subsystem && key$ in {picture$: 1})) continue
         if (target$ instanceof md_subsystem && key$ in {parent$: 1}) {
             const parent$ = valueRow$?.parentRow?.md$
             if (parent$ instanceof md_subsystem && parent$.metadata_$ === target$.metadata_$) {
