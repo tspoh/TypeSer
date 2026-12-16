@@ -730,6 +730,9 @@ BEGIN
         END LOOP;
     END LOOP;
     FOR item IN SELECT * FROM pg_temp.tmp_types WHERE affected AND t_typ = 't' ORDER BY id LOOP
+        -- Adding a constrained domain can rewrite even an empty heap. Group all
+        -- columns so PostgreSQL can perform one rewrite per shadow table.
+        columns_sql := '{}'::text[];
         FOR item2 IN SELECT a.* FROM unnest(item.attributes) WITH ORDINALITY a
             WHERE a.new_name IS NOT NULL ORDER BY a.ordinality
         LOOP
@@ -746,9 +749,11 @@ BEGIN
                     ) THEN ''
                     ELSE ' NOT NULL'
                 END;
-            EXECUTE format('ALTER TABLE %I.%I ADD COLUMN %I %s',
-                current_schema(), item.shadow_name, item2.new_name, type_sql);
+            columns_sql := array_append(columns_sql, format('ADD COLUMN %I %s', item2.new_name, type_sql));
         END LOOP;
+        IF cardinality(columns_sql) > 0 THEN
+            EXECUTE format('ALTER TABLE %I.%I %s', current_schema(), item.shadow_name, array_to_string(columns_sql, ', '));
+        END IF;
     END LOOP;
 
     IF fault_stage = 'after_shadow_types' THEN RAISE EXCEPTION 'FAULT_INJECTION: after_shadow_types'; END IF;

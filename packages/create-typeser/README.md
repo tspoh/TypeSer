@@ -49,7 +49,7 @@ When you select **install**, choose the download for each tool separately. **ver
 
 | Database mode | When to choose it | First Save to PG |
 | --- | --- | --- |
-| `new` | Let the project initialize and manage a cluster under `.local/pgdata/`. | Automatic for the application and every selected configuration. |
+| `new` | Let the project initialize and manage a cluster under `.local/pgdata/` with `max_locks_per_transaction = 128`. | Automatic for the application and every selected configuration. |
 | `server` | Create a dedicated database on a running local PostgreSQL 18+ service. | Automatic for the application and every selected configuration. |
 | `existing` | Attach to a prepared TypeSer development database using its application login. | Run explicitly when needed. |
 

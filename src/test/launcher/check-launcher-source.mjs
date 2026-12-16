@@ -217,6 +217,8 @@ async function main() {
                 if(Object.keys(scenario).length)await assert.rejects(operation(),/prepared_role_or_server_state_unsafe|connected_cluster_identity_mismatch|foreign_port_occupied/);
                 else {
                     const record=await operation();assert.equal(record.target.format,2);assert.equal(record.phase,'ready');
+                    const init=world.calls.find(call=>path.basename(call.executable)==='initdb.exe');assert.ok(init);
+                    assert.ok(init.args.some((arg,i)=>arg==='-c'&&init.args[i+1]==='max_locks_per_transaction=128'));
                     const postgres=world.calls.find(call=>path.basename(call.executable)==='postgres.exe');assert.ok(postgres);
                     assert.ok(!postgres.args.some(arg=>arg.includes('wal_level')));
                     const ownerQuery=world.calls.find(call=>call.args.some(arg=>arg.includes("current_user='typeser_owner'")));
@@ -235,6 +237,7 @@ async function main() {
             await world.api.startOwnedPostgres(world.coordinator,ports=>world.api.assertPortsFree(item.paths,ports));
             assert.deepEqual(fs.readFileSync(item.paths.file('.local/postgres/ownership.json')),before);
             assert.ok(!world.calls.some(call=>/initdb|createdb/.test(call.executable)||call.args.includes('-f')));
+            assert.ok(!world.calls.some(call=>call.args.some(arg=>arg.includes('max_locks_per_transaction'))));
             const query=world.calls.find(call=>call.args.some(arg=>arg.includes('FROM pg_roles')));
             assert.ok(query.args.some(arg=>arg.includes("pg_has_role(current_user,'r1_runtime','SET')")&&arg.includes('rolbypassrls')));
         } finally {await world.cleanup();}

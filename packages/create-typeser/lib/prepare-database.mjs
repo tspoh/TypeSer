@@ -71,7 +71,8 @@ export function prepareDatabase(root, plan, {dataPath, pgProgram, startDatabase,
         privateFile(root, password + '\n', file => {
             execFileSync(pgProgram(root, plan, 'initdb'), ['-D', data, '-U', plan.user, '--pwfile=' + file,
                 '--auth=scram-sha-256', '--encoding=UTF8', '--locale=C', '--locale-provider=builtin', '--builtin-locale=C.UTF-8',
-                '-c', 'listen_addresses=127.0.0.1', '-c', 'unix_socket_directories=', '-c', 'port=' + plan.port],
+                '-c', 'listen_addresses=127.0.0.1', '-c', 'unix_socket_directories=', '-c', 'port=' + plan.port,
+                '-c', 'max_locks_per_transaction=128'],
             {windowsHide: true, stdio: 'inherit'});
         });
     }

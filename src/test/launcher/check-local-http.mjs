@@ -200,8 +200,11 @@ test('TSR207-01: local CLI requests bypass HTTP_PROXY with NO_PROXY=localhost wh
             `const targetPort = ${targetPort};`,
             `const registry = ${JSON.stringify(registry)};`,
             `const work = ${JSON.stringify(work)};`,
-            // Confirm that NODE_USE_ENV_PROXY=1 + NO_PROXY=localhost genuinely proxies plain fetch("http://127.0.0.1:...").
-            'await assert.rejects(fetch("http://127.0.0.1:65432/baseline-check"));',
+            // A forwarded GET returns the fixture's 502. A refused CONNECT tunnel rejects fetch.
+            'await fetch("http://127.0.0.1:65432/baseline-check").then(',
+            '    response => assert.equal(response.status, 502),',
+            '    error => assert.ok(error instanceof TypeError),',
+            ');',
             // 1. javaRefresh must bypass the proxy and send X-Deploy-Token directly to the local IPv4 server.
             'const refreshed = await javaRefresh(["java-refresh", "dev"], registry, () => "secret-refresh-token");',
             'assert.equal(refreshed, `Java refreshed on http://localhost:${targetPort}; entry points: 3`);',
@@ -238,8 +241,10 @@ test('TSR207-01: local CLI requests bypass HTTP_PROXY with NO_PROXY=localhost wh
         });
 
         assert.ok(proxyHits.length >= 1, 'Baseline global fetch check must prove HTTP_PROXY is active');
-        assert.ok(proxyHits.every(hit => hit.method === 'CONNECT' && hit.url === '127.0.0.1:65432'),
-            'Only the baseline CONNECT check may touch HTTP_PROXY: ' + JSON.stringify(proxyHits));
+        assert.ok(proxyHits.every(hit =>
+            (hit.method === 'CONNECT' && hit.url === '127.0.0.1:65432') ||
+            (hit.method === 'GET' && hit.url === 'http://127.0.0.1:65432/baseline-check')),
+            'Only the baseline request may touch HTTP_PROXY: ' + JSON.stringify(proxyHits));
         assert.equal(proxyHits.some(hit => hit.headers['x-deploy-token'] || hit.headers.cookie), false);
 
         const envHit = targetHits.find(h => h.url === '/api/root/environment');

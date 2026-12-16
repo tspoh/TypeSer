@@ -133,7 +133,8 @@ node --input-type=module -e '
   writeFileSync("secrets/dev-secrets.json", JSON.stringify(settings), {flag:"wx", mode:0o600});
   process.stdout.write(password + "\n");
 ' | "$pgbin/initdb" -D "$state/pgdata" --pwfile=/dev/stdin \
-      --auth-local=peer --auth-host=scram-sha-256 --encoding=UTF8 --locale=C.UTF-8
+      --auth-local=peer --auth-host=scram-sha-256 --encoding=UTF8 --locale=C.UTF-8 \
+      -c max_locks_per_transaction=128
 "$pgbin/pg_ctl" -D "$state/pgdata" -l "$state/postgres.log" \
   -o "-h 127.0.0.1 -p 15432 -k '$state/socket'" -w start
 psql=("$pgbin/psql" -X -w -h "$state/socket" -p 15432 -v ON_ERROR_STOP=1)
