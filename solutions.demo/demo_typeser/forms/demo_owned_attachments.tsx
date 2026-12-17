@@ -1,12 +1,12 @@
-import {md_form, sys_include_in_interface} from "src/platform/metadata/metadata";
-import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "src/platform/types/types";
-import type {FForm, Sys_ui_event} from "src/platform/ui/contracts/types-ui";
+import {md_form, sys_include_in_interface} from "typeser";
+import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "typeser/types";
+import type {FForm, Sys_ui_event} from "typeser/ui";
 import type {Sys_ui_form_parameters} from "src/platform/ui/model/ui-forms";
 import {app_site, demo_attachment, demo_attachment_owner} from "../md";
-import type {Ref} from "src/platform/runtime/impl-ref";
+import type {Ref} from "typeser/ref";
 import {sys_ui_f_dynamic_view} from "src/platform/query/dynamic-view-ui";
-import {sys_ui_f_group_command_bar} from "src/platform/ui/model/ui-items";
-import {ui_enum_row_actions_show_type} from "src/platform/ui/model/ui-enums";
+import {sys_ui_f_group_command_bar} from "typeser/ui-items";
+import {ui_enum_row_actions_show_type} from "typeser/ui-enums";
 import {attachmentActions$, attachmentView$} from "../shared-ui/attachments";
 // auto code here:
 /*<<MD*/

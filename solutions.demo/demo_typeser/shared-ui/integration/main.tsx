@@ -5,7 +5,7 @@ import "src/platform/styles/corp-preload.css";
 import {configuration} from "../../sites/integration$/md";
 import {forms} from "../../sites/integration$/md-forms";
 import {launchApp} from "./launcher";
-import {app_manager} from "src/platform/runtime/app-manager";
+import {app_manager} from "typeser/app-manager";
 import {rootReact} from "src/platform/auth/pre-helpers";
 import {MCP_DISABLED_MESSAGE$, mcpEnabled$} from "src/platform/integrations/mcp/mcp-availability";
 import {openRequestWidget$} from "./request-widget";

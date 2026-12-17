@@ -14,7 +14,7 @@ function probe(program, args) {
     } catch { return ''; }
 }
 
-function compatibleBin(tool, directory, clientOnly = false) {
+function compatibleBin(tool, directory, clientOnly = false, preview = false) {
     if (!directory) return;
     for (const bin of [directory, path.join(directory, 'bin')]) {
         if (!existsSync(path.join(bin, executable(tool === 'java' ? 'javac' : clientOnly ? 'psql' : 'postgres')))) continue;
@@ -23,6 +23,12 @@ function compatibleBin(tool, directory, clientOnly = false) {
             const javac = path.join(bin, executable('javac'));
             const real = realpathSync(javac);
             if (process.platform === 'darwin' && real === '/usr/bin/javac') continue;
+            if (preview) {
+                const release = path.resolve(path.dirname(real), '..', 'release');
+                if (existsSync(path.join(path.dirname(real), executable('java'))) && existsSync(release) &&
+                    /^JAVA_VERSION="2[1-6](?:\.|")/m.test(readFileSync(release, 'utf8'))) return path.dirname(real);
+                continue;
+            }
             if (/^(?:openjdk|java) 2[1-6]\b/i.test(probe(java, ['--version'])) && /^javac 2[1-6]\b/.test(probe(javac, ['--version'])))
                 return path.dirname(real);
         } else {
@@ -33,7 +39,7 @@ function compatibleBin(tool, directory, clientOnly = false) {
     }
 }
 
-export function detectedBin(tool) {
+export function detectedBin(tool, {preview = false} = {}) {
     const directories = tool === 'java' ? [process.env.JAVA_HOME] : [probe('pg_config', ['--bindir'])];
     if (process.platform === 'darwin') {
         for (const prefix of [probe('brew', ['--prefix']), '/opt/homebrew', '/usr/local'].filter(Boolean))
@@ -53,7 +59,7 @@ export function detectedBin(tool) {
         for (const major of [19, 18]) directories.push('/usr/lib/postgresql/' + major + '/bin');
     }
     for (const directory of new Set(directories)) {
-        const bin = compatibleBin(tool, directory);
+        const bin = compatibleBin(tool, directory, false, preview);
         if (bin) return bin;
     }
 }

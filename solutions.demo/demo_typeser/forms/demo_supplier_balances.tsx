@@ -1,11 +1,11 @@
-import {attr_dynamic_view, attr_ref, attr_ref_union, attr_scalar, attr_unknown, md_form, sys_bool, sys_include_in_interface, sys_integer, sys_register_boundary, sys_string100, sys_timestamp} from "src/platform/metadata/metadata";
-import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "src/platform/types/types";
-import type {FForm, Sys_ui_event} from "src/platform/ui/contracts/types-ui";
-import type {Ref} from "src/platform/runtime/impl-ref";
+import {attr_dynamic_view, attr_ref, attr_ref_union, attr_scalar, attr_unknown, md_form, sys_bool, sys_include_in_interface, sys_integer, sys_register_boundary, sys_string100, sys_timestamp} from "typeser";
+import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "typeser/types";
+import type {FForm, Sys_ui_event} from "typeser/ui";
+import type {Ref} from "typeser/ref";
 import {app_site, demo_counterparty, demo_debt_kind, demo_money, demo_settlement, demo_settlement_recorder, demo_subsystems} from "../md";
-import {keyNames$} from "src/platform/core/key-names";
-import type {DynamicViewResultRow} from "src/platform/query/dynamic-view";
-import {md_dynamic_view, q_dynamic_list_key_type, q_dynamic_query_language} from "src/platform/query/dynamic-view";
+import {keyNames$} from "typeser/key-names";
+import type {DynamicViewResultRow} from "typeser/query/dynamic-view";
+import {md_dynamic_view, q_dynamic_list_key_type, q_dynamic_query_language} from "typeser/query/dynamic-view";
 import {settlementBalancesForm$} from "../shared-ui/settlement-balances";
 
 // auto code here:

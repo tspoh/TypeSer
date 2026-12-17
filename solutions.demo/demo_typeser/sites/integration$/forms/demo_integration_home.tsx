@@ -1,10 +1,10 @@
-import {md_form} from "src/platform/metadata/metadata";
-import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "src/platform/types/types";
-import type {FForm, Sys_ui_event} from "src/platform/ui/contracts/types-ui";
+import {md_form} from "typeser";
+import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "typeser/types";
+import type {FForm, Sys_ui_event} from "typeser/ui";
 import {app_user, configuration, demo_request, demo_request_state, demo_subsystems, demo_widget_input, demo_widget_result, mcp_create_request_input, mcp_get_request_input, mcp_request_result, site_http_request, site_http_response, trigger} from "../md";
-import {Decoration} from "src/platform/ui/field/decoration/Decoration";
-import {sys_ui_f_button, sys_ui_f_group_command_bar, sys_ui_form_command} from "src/platform/ui/model/ui-items";
-import type {Ref} from "src/platform/runtime/impl-ref";
+import {Decoration} from "typeser/ui/decoration";
+import {sys_ui_f_button, sys_ui_f_group_command_bar, sys_ui_form_command} from "typeser/ui-items";
+import type {Ref} from "typeser/ref";
 import {openApplicationSite$} from "src/platform/ui/form/application-site-command";
 
 // auto code here:

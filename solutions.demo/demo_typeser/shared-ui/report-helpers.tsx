@@ -1,6 +1,6 @@
-import type {md_persistent} from "src/platform/metadata/metadata";
-import type {Ref} from "src/platform/runtime/impl-ref";
-import {isEmptyRef$, refGuid$} from "src/platform/runtime/impl-ref";
+import type {md_persistent} from "typeser";
+import type {Ref} from "typeser/ref";
+import {isEmptyRef$, refGuid$} from "typeser/ref";
 import {withRequestedUser$} from "src/platform/auth/requested-user";
 import type {RuntimeForm} from "src/platform/ui/form/runtime-form";
 import {resolveStandardPeriod$, sys_standard_period, sys_standard_period_variant} from "src/platform/ui/field/field-period/standard-period";

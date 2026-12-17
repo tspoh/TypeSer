@@ -6,6 +6,36 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.0.14] · 2026-12-17
+
+### Core
+
+#### Added
+
+- Preview a project with `--dry-run`, prepare editable sources with `--sources-only` or automate local setup with `--non-interactive --db-mode=new`. Use `--json` for machine-readable results.
+- `create-typeser` supports `--template=<package>[@<version>]` and `--template-archive <config.tgz>` to copy a configuration into `solutions/<schema>/` with its class names, `code$` identities and license notices. Add `--clean` for templates that provide a clean initializer. `npm run pack:configuration` validates optional `typeserTemplate` metadata. [Start from a configuration template](packages/create-typeser/README.md#start-from-a-configuration-template)
+- The [application examples](docs/application-examples.md) and optional [coding agent skill](skills/typeser-erp/SKILL.md) show how to build internal tools and business applications, from request tracking to Warehouse and Restaurant ERP workflows. New npm projects link to the examples from `AGENTS.md` when the installed platform includes them.
+
+#### Changed
+
+- `npm run pack:configuration` includes the configuration's optional `description`, `keywords` and `homepage` in its npm package. [Package metadata](docs/source-authoring.md#pack-from-a-typeser-checkout)
+
+#### Fixed
+
+- The initializer checks package schemas and application keys before installation. Use `--schema` to choose your own name. Repeating a command reports conflicting options before resuming setup.
+- The initializer now rejects incompatible TypeSer prereleases during preview and creation when npm simplifies a configuration's peer range to `*`, as in `* || >=2.1.0-rc.1`.
+- Source import normalization treats equivalent public exports (`typeser/ui-items`, `typeser/ui-enums`, `typeser/app-manager`) and their internal platform modules as the same source, preventing import conflicts when saving or checking forms and managed blocks.
+
+### Demo solution
+
+#### Added
+
+- [How to Build Your Own ERP with AI Coding Agents](solutions.demo/demo_typeser/app/public/build-your-own-erp.html) helps business owners prototype a workflow before hiring a developer. The guide traces both sides of a Warehouse transfer and compares recorded Restaurant profit with a hypothetical change in coffee prices.
+
+#### Changed
+
+- The homepage lists Warehouse and Restaurant together under **Live demos**, with direct links to the applications and their source. [Under the hood](solutions.demo/demo_typeser/app/public/under-the-hood.html) brings together the Warehouse walkthroughs and twelve interactive platform examples.
+
 ## [2.0.13] · 2026-12-16
 
 ### Core

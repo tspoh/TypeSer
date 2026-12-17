@@ -228,7 +228,7 @@ async function checkFeaturePresentation({go, click, includes, until, evaluate, v
     }
     await viewport(1440,900)
     await open("landing.html")
-    assert.equal(await evaluate("document.querySelectorAll('#capabilities article:has(a[href])').length"),6)
+    assert.equal(await evaluate("document.querySelectorAll('#capabilities article:has(a[href])').length"),8)
     const showroomTour = await evaluate(`document.querySelector('#capabilities a[href="/feature-text-view"]')
         .closest('article').querySelector('a[href^="https://showroom.click/"]')?.href`)
     assert.equal(showroomTour,"https://showroom.click/show-ai-workspace?reading_pause_ms=0&tour=ai&play=playing")

@@ -1,7 +1,7 @@
-import {metadataFieldId$, sys_any_scalar_ref_union, type attr_field, type Md_object, type md_persistent} from "src/platform/metadata/metadata";
-import {autoDynamicViewGuid$, md_dynamic_view, type DynamicViewResultRow} from "src/platform/query/dynamic-view";
+import {metadataFieldId$, sys_any_scalar_ref_union, type attr_field, type Md_object, type md_persistent} from "typeser";
+import {autoDynamicViewGuid$, md_dynamic_view, type DynamicViewResultRow} from "typeser/query/dynamic-view";
 import {q_comparison, q_settings_item_view_mode} from "src/platform/query/query-metadata";
-import type {Ref} from "src/platform/runtime/impl-ref";
+import type {Ref} from "typeser/ref";
 
 export type RecordView$<Source$ extends Md_object> = md_dynamic_view<DynamicViewResultRow<{main_table$: Source$}>>
 

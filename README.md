@@ -1,8 +1,10 @@
 # TypeSer
 
-**An open-source platform for building ERP and business applications with TypeScript and PostgreSQL.**
+**TypeSer is an open-source platform for building custom business applications and internal tools with TypeScript and PostgreSQL.**
 
-TypeSer builds a PostgreSQL schema and generates site-specific types from a shared TypeScript model. In the Warehouse demo, an ERP workspace and a web portal share inventory records and PostgreSQL row-level security policies. Reposting a corrected receipt replaces its earlier stock movements and updates balances in one transaction.
+Build a team task tracker, a CRM, a project management tool or a complete ERP. Define your records, workflows and permissions. Start from scratch or adapt an existing application with an AI coding agent.
+
+TypeSer generates a PostgreSQL schema and types for each React site from one TypeScript model. [Trace a request](docs/engineering-tour.md) from a form to its access policy. In the Warehouse ERP demo, [follow a stock correction](docs/application-examples.md#follow-a-stock-correction) across the warehouse workspace and portal. See how [TypeSer Restaurant](https://github.com/tspoh/TypeSer-restaurant) calculates recipe costs, tracks ingredients and reports gross profit by dish.
 
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE) [![npm](https://img.shields.io/npm/v/typeser?label=npm)](https://www.npmjs.com/package/typeser) [![CI](https://github.com/tspoh/TypeSer/actions/workflows/ci.yml/badge.svg)](https://github.com/tspoh/TypeSer/actions/workflows/ci.yml)
 
@@ -51,7 +53,7 @@ npm run dev
 
 Open the URLs printed by `npm run dev`. [Build your first application](docs/getting-started.md#npm) · [Set up a cloned workspace](docs/getting-started.md#set-up-a-cloned-workspace)
 
-To include other [configuration packages](docs/source-authoring.md#configuration-packages), repeat `--with=@scope/name@latest` after `--`. Keep `--with-demo` to include Warehouse too.
+For [TypeSer Restaurant](https://github.com/tspoh/TypeSer-restaurant), pair `create-typeser` and `typeser` 2.0.14 with `@typeser/restaurant` 0.0.3. Once your registry serves these versions, use `npm create typeser@2.0.14 explore -- --with=@typeser/restaurant@0.0.3` for a read-only example alongside your own app. To edit Restaurant, choose a [learning copy or a clean project](packages/create-typeser/README.md#choose-a-starting-point). [Try local archives before publication](packages/create-typeser/README.md#try-the-unpublished-packages).
 
 ## Try the demo
 
@@ -94,6 +96,8 @@ The ERP and portal views share the same North warehouse balance for Rolled oats 
 | ![Guest dashboard showing 71 kg of Rolled oats at North warehouse](solutions.demo/demo_typeser/app/public/assets/warehouse-portal-north.webp) | ![Receipt NTH000001 showing two line items, 100 kilograms of rolled oats and 24 boxes of black tea](docs/images/receipt-preview.webp) |
 
 ## Build an application
+
+Working with a coding agent? Give it the [source examples](docs/application-examples.md) or the optional [`typeser-erp` skill](skills/typeser-erp/SKILL.md). Ask it to trace one correction from the document to the balance before changing your application.
 
 Keep your configuration, forms, registry, and any Java extensions in your own Git repository. You can keep that repository private or publish a configuration that other teams can run and adapt. Your application takes `typeser` as an npm dependency. The package supplies platform sources, PostgreSQL scripts, and two example configurations. The prebuilt host comes from `@typeser/java-host`. Start with the [blank template](solutions.demo/empty_template) or study the [Warehouse demo](solutions.demo/demo_typeser) for its ERP workspace, branded portal, and MCP integration. [Application package and Java modules](docs/source-authoring.md#install-the-platform-and-its-matching-java-host)
 

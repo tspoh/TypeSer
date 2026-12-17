@@ -1,13 +1,13 @@
-import {attr_scalar, attr_table, md_form, sys_bool, sys_include_in_interface, sys_string100} from "src/platform/metadata/metadata";
-import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "src/platform/types/types";
-import type {FForm, Sys_ui_event} from "src/platform/ui/contracts/types-ui";
-import type {Ref} from "src/platform/runtime/impl-ref";
+import {attr_scalar, attr_table, md_form, sys_bool, sys_include_in_interface, sys_string100} from "typeser";
+import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "typeser/types";
+import type {FForm, Sys_ui_event} from "typeser/ui";
+import type {Ref} from "typeser/ref";
 import {app_site, demo_feat_release, demo_feat_workstream, demo_purchase_receipt, demo_request, demo_subsystems} from "../md";
-import {Decoration} from "src/platform/ui/field/decoration/Decoration";
-import {sys_ui_f_button, sys_ui_f_field_check_box, sys_ui_f_field_input, sys_ui_f_field_label, sys_ui_f_group_command_bar, sys_ui_f_group_page, sys_ui_f_group_pages, sys_ui_f_group_popup, sys_ui_f_group_usual, sys_ui_f_table_view, sys_ui_form_command, sys_ui_picture} from "src/platform/ui/model/ui-items";
+import {Decoration} from "typeser/ui/decoration";
+import {sys_ui_f_button, sys_ui_f_field_check_box, sys_ui_f_field_input, sys_ui_f_field_label, sys_ui_f_group_command_bar, sys_ui_f_group_page, sys_ui_f_group_pages, sys_ui_f_group_popup, sys_ui_f_group_usual, sys_ui_f_table_view, sys_ui_form_command, sys_ui_picture} from "typeser/ui-items";
 import {sys_ui_f_dynamic_view} from "src/platform/query/dynamic-view-ui";
-import {ui_enum_button_representation, ui_enum_column_edit_mode} from "src/platform/ui/model/ui-enums";
-import {attr_table_wrapper} from "src/platform/metadata/tree-wrappers";
+import {ui_enum_button_representation, ui_enum_column_edit_mode} from "typeser/ui-enums";
+import {attr_table_wrapper} from "typeser/tree-wrappers";
 import {recordView$, type RecordView$} from "../shared-ui/record-view"
 
 import {openReferenceObject$} from "src/platform/ui/form/reference-tools"

@@ -1,10 +1,10 @@
-import type {Md_form} from "src/platform/metadata/metadata";
-import {md_dynamic_view} from "src/platform/query/dynamic-view";
+import type {Md_form} from "typeser";
+import {md_dynamic_view} from "typeser/query/dynamic-view";
 import {sys_ui_f_dynamic_view} from "src/platform/query/dynamic-view-ui";
 import type {RuntimeForm} from "src/platform/ui/form/runtime-form";
-import {Decoration} from "src/platform/ui/field/decoration/Decoration";
-import {sys_ui_f_group_command_bar} from "src/platform/ui/model/ui-items";
-import {ui_enum_table_representation} from "src/platform/ui/model/ui-enums";
+import {Decoration} from "typeser/ui/decoration";
+import {sys_ui_f_group_command_bar} from "typeser/ui-items";
+import {ui_enum_table_representation} from "typeser/ui-enums";
 import styles from "./feature-list.module.css";
 
 /** Use the same standard list commands and object editor as the application navigation. */

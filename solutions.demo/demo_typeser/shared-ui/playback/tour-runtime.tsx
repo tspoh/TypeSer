@@ -1,6 +1,6 @@
 import type {ShowPlaybackActor$} from "./playback";
-import type {MdModelClassSpec, SpecStaticValues, SpecValues} from "src/platform/types/types";
-import {registerType, sys_enum} from "src/platform/metadata/metadata";
+import type {MdModelClassSpec, SpecStaticValues, SpecValues} from "typeser/types";
+import {registerType, sys_enum} from "typeser";
 
 export class show_tour_track extends sys_enum {
     /** Retired ID 1 remains readable; route boundaries map it to solutions$. Never reuse it. */

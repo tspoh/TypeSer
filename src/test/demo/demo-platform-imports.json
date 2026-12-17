@@ -1,0 +1,416 @@
+{
+  "migratedModules": {
+    "src/platform/metadata/metadata": "typeser",
+    "src/platform/types/types": "typeser/types",
+    "src/platform/ui/contracts/types-ui": "typeser/ui",
+    "src/platform/runtime/impl-ref": "typeser/ref",
+    "src/platform/core/key-names": "typeser/key-names",
+    "src/platform/query/dynamic-view": "typeser/query/dynamic-view",
+    "src/platform/ui/field/decoration/Decoration": "typeser/ui/decoration",
+    "src/platform/metadata/tree-wrappers": "typeser/tree-wrappers",
+    "src/platform/metadata/metadata-path": "typeser/metadata/path",
+    "src/platform/ui/model/ui-items": "typeser/ui-items",
+    "src/platform/ui/model/ui-enums": "typeser/ui-enums",
+    "src/platform/runtime/app-manager": "typeser/app-manager"
+  },
+  "allowedInternal": {
+    "forms/demo_attachment$form_object.tsx": {
+      "import": {
+        "src/platform/ui/field/FieldFile": 1,
+        "src/platform/ui/field/FieldPicture": 1,
+        "src/platform/ui/model/ui-forms": 1
+      }
+    },
+    "forms/demo_expenses_by_category.tsx": {
+      "import": {
+        "src/platform/query/dynamic-view-ui": 1,
+        "src/platform/ui/field/field-period/standard-period": 1
+      }
+    },
+    "forms/demo_feat_characteristics.tsx": {
+      "import": {
+        "src/platform/query/dynamic-view-ui": 1,
+        "src/platform/runtime/characteristic-object-runtime": 1,
+        "src/platform/ui/form/reference-tools": 1
+      }
+    },
+    "forms/demo_feat_dashboard.tsx": {
+      "import": {
+        "src/platform/query/dynamic-view-ui": 1,
+        "src/platform/runtime/live-capabilities": 1
+      }
+    },
+    "forms/demo_feat_erp_controls.tsx": {
+      "import": {
+        "src/platform/ui/field/field-period/standard-period": 2
+      }
+    },
+    "forms/demo_feat_grant_paths.tsx": {
+      "import": {
+        "src/platform/query/dynamic-view-ui": 1,
+        "src/platform/runtime/application-context": 1
+      }
+    },
+    "forms/demo_feat_index.tsx": {
+      "import": {
+        "src/platform/auth/requested-user": 1
+      }
+    },
+    "forms/demo_feat_indexing.tsx": {
+      "import": {
+        "src/platform/runtime/application-context": 1,
+        "src/platform/runtime/custom-trigger-runtime": 1,
+        "src/platform/runtime/live-capabilities": 1,
+        "src/platform/runtime/persistent-runtime-api": 1,
+        "src/platform/ui/form/reference-tools": 1
+      }
+    },
+    "forms/demo_feat_link_map.tsx": {
+      "import": {
+        "src/platform/ui/map/Map": 1,
+        "src/platform/ui/map/google-maps-session": 1,
+        "src/platform/ui/map/map-provider": 1
+      }
+    },
+    "forms/demo_feat_link_mcp.tsx": {
+      "import": {
+        "src/platform/runtime/custom-trigger-runtime": 1,
+        "src/platform/runtime/live-capabilities": 1,
+        "src/platform/ui/form/application-site-command": 1
+      }
+    },
+    "forms/demo_feat_link_notifications.tsx": {
+      "import": {
+        "src/platform/runtime/custom-trigger-runtime": 1,
+        "src/platform/runtime/globals": 1,
+        "src/platform/runtime/live-capabilities": 1,
+        "src/platform/runtime/web-socket-runtime": 1
+      }
+    },
+    "forms/demo_feat_link_text_view.tsx": {
+      "import": {
+        "src/platform/query/dynamic-view-settings-context": 1,
+        "src/platform/query/dynamic-view-ui": 1
+      }
+    },
+    "forms/demo_feat_print.tsx": {
+      "import": {
+        "src/platform/query/dynamic-view-ui": 1
+      }
+    },
+    "forms/demo_feat_sites.tsx": {
+      "import": {
+        "src/platform/runtime/application-context": 1
+      }
+    },
+    "forms/demo_feat_stock_turnovers.tsx": {
+      "import": {
+        "src/platform/query/dynamic-view-ui": 1,
+        "src/platform/query/query-metadata": 1,
+        "src/platform/ui/field/field-period/standard-period": 2
+      }
+    },
+    "forms/demo_feat_ui_lists.tsx": {
+      "import": {
+        "src/platform/ui/form/system-forms": 1
+      }
+    },
+    "forms/demo_feat_ui_reactive.tsx": {
+      "import": {
+        "src/platform/query/dynamic-view-ui": 1,
+        "src/platform/ui/form/reference-tools": 1
+      }
+    },
+    "forms/demo_feat_work_entry$form_object.tsx": {
+      "import": {
+        "src/platform/core/format": 1,
+        "src/platform/ui/model/ui-forms": 1
+      }
+    },
+    "forms/demo_home.tsx": {
+      "import": {
+        "src/platform/runtime/custom-trigger-runtime": 1,
+        "src/platform/ui/common/Link": 1,
+        "src/platform/ui/form/application-site-command": 1
+      }
+    },
+    "forms/demo_integration_home.tsx": {
+      "import": {
+        "src/platform/ui/form/application-site-command": 1
+      }
+    },
+    "forms/demo_inventory_movements.tsx": {
+      "import": {
+        "src/platform/query/dynamic-view-ui": 1,
+        "src/platform/ui/field/field-period/standard-period": 1
+      }
+    },
+    "forms/demo_inventory_valuation.tsx": {
+      "import": {
+        "src/platform/query/dynamic-view-ui": 1
+      }
+    },
+    "forms/demo_minimum_stock$form_object.tsx": {
+      "import": {
+        "src/platform/ui/model/ui-forms": 1
+      }
+    },
+    "forms/demo_owned_attachments.tsx": {
+      "import": {
+        "src/platform/query/dynamic-view-ui": 1,
+        "src/platform/ui/model/ui-forms": 1
+      }
+    },
+    "forms/demo_payment$form_object.tsx": {
+      "import": {
+        "src/platform/runtime/custom-trigger-runtime": 1,
+        "src/platform/ui/model/ui-forms": 1
+      }
+    },
+    "forms/demo_profit_loss.tsx": {
+      "import": {
+        "src/platform/runtime/custom-trigger-runtime": 1,
+        "src/platform/runtime/operation-messages": 1,
+        "src/platform/ui/field/field-period/standard-period": 1
+      }
+    },
+    "forms/demo_purchase_receipt$form_object.tsx": {
+      "import": {
+        "src/platform/ui/model/ui-forms": 1
+      }
+    },
+    "forms/demo_request$form_object.tsx": {
+      "import": {
+        "src/platform/ui/model/ui-forms": 1
+      }
+    },
+    "forms/demo_sales_invoice$form_object.tsx": {
+      "import": {
+        "src/platform/ui/model/ui-forms": 1
+      }
+    },
+    "forms/demo_sales_profit.tsx": {
+      "import": {
+        "src/platform/query/dynamic-view-ui": 1,
+        "src/platform/ui/field/field-period/standard-period": 1
+      }
+    },
+    "forms/demo_stock_access$form_object.tsx": {
+      "import": {
+        "src/platform/ui/model/ui-forms": 1
+      }
+    },
+    "forms/demo_stock_report.tsx": {
+      "import": {
+        "src/platform/query/dynamic-view-ui": 1,
+        "src/platform/query/query-metadata": 1
+      }
+    },
+    "forms/demo_stock_setup.tsx": {
+      "import": {
+        "src/platform/runtime/custom-trigger-runtime": 1,
+        "src/platform/runtime/operation-messages": 1
+      }
+    },
+    "forms/demo_stock_transfer$form_object.tsx": {
+      "import": {
+        "src/platform/ui/model/ui-forms": 1
+      }
+    },
+    "forms/demo_stock_write_off$form_object.tsx": {
+      "import": {
+        "src/platform/ui/model/ui-forms": 1
+      }
+    },
+    "forms/demo_warehouse_audit$form_object.tsx": {
+      "import": {
+        "src/platform/ui/model/ui-forms": 1
+      }
+    },
+    "forms/demo_warehouse_home.tsx": {
+      "import": {
+        "src/platform/runtime/application-context": 1,
+        "src/platform/runtime/custom-trigger-runtime": 1,
+        "src/platform/runtime/operation-messages": 1
+      }
+    },
+    "shared-ui/attachments.tsx": {
+      "import": {
+        "src/platform/query/dynamic-view-ui": 1,
+        "src/platform/runtime/live-capabilities": 1,
+        "src/platform/ui/form/runtime-form": 1,
+        "src/platform/ui/form/standard-object-actions": 1
+      }
+    },
+    "shared-ui/checklist-progress.ts": {
+      "import": {
+        "src/platform/metadata/impl-tree": 1,
+        "src/platform/ui/form/runtime-form": 1
+      }
+    },
+    "shared-ui/commerce-format.ts": {
+      "import": {
+        "src/platform/auth/requested-user": 1,
+        "src/platform/core/format": 1,
+        "src/platform/query/query-metadata": 1,
+        "src/platform/runtime/live-capabilities": 1,
+        "src/platform/ui/form/reference-tools": 1,
+        "src/platform/ui/form/runtime-form": 1
+      }
+    },
+    "shared-ui/counterparty-list.tsx": {
+      "import": {
+        "src/platform/query/dynamic-view-ui": 1
+      }
+    },
+    "shared-ui/feature-guide.tsx": {
+      "import": {
+        "src/platform/ui/form/runtime-form": 1
+      }
+    },
+    "shared-ui/feature-list.tsx": {
+      "import": {
+        "src/platform/query/dynamic-view-ui": 1,
+        "src/platform/ui/form/runtime-form": 1
+      }
+    },
+    "shared-ui/integration/launcher.tsx": {
+      "export-named": {
+        "src/platform/auth/pre-auth": 1
+      }
+    },
+    "shared-ui/integration/main.tsx": {
+      "import": {
+        "src/platform/auth/pre-helpers": 1,
+        "src/platform/integrations/mcp/mcp-availability": 1
+      },
+      "side-effect": {
+        "src/platform/styles/common-preload.css": 1,
+        "src/platform/styles/corp-preload.css": 1
+      }
+    },
+    "shared-ui/integration/request-widget.tsx": {
+      "import": {
+        "src/platform/auth/configuration-version": 1,
+        "src/platform/auth/pre-helpers": 1,
+        "src/platform/core/helpers": 1,
+        "src/platform/runtime/application-context": 1
+      }
+    },
+    "shared-ui/link-map.ts": {
+      "import": {
+        "src/platform/ui/map/map-provider": 1
+      }
+    },
+    "shared-ui/playback/form-playback.tsx": {
+      "import": {
+        "src/platform/ui/common/scalar-input-interaction": 1,
+        "src/platform/ui/contracts/ui-interaction": 1,
+        "src/platform/ui/contracts/ui-query-interaction": 1,
+        "src/platform/ui/contracts/ui-tabs-interaction": 1,
+        "src/platform/ui/form/runtime-form": 1,
+        "src/platform/ui/model/ui-forms": 1
+      }
+    },
+    "shared-ui/playback/playback.ts": {
+      "import": {
+        "src/platform/ui/contracts/ui-tabs-interaction": 1,
+        "src/platform/ui/form/runtime-form": 1
+      }
+    },
+    "shared-ui/playback/request-draft-playback.ts": {
+      "import": {
+        "src/platform/ui/contracts/ui-interaction": 1
+      }
+    },
+    "shared-ui/printing/report-print.ts": {
+      "import": {
+        "src/platform/core/format": 1,
+        "src/platform/spreadsheet/preview-form": 1,
+        "src/platform/spreadsheet/schema": 1,
+        "src/platform/ui/form/reference-tools": 1,
+        "src/platform/ui/form/runtime-form": 1
+      }
+    },
+    "shared-ui/printing/stock-print.ts": {
+      "import": {
+        "src/platform/spreadsheet/document": 1,
+        "src/platform/spreadsheet/preview-form": 1,
+        "src/platform/spreadsheet/templates": 1,
+        "src/platform/ui/form/reference-tools": 1,
+        "src/platform/ui/form/runtime-form": 1
+      }
+    },
+    "shared-ui/printing/view-report.ts": {
+      "import": {
+        "src/platform/query/dynamic-view-ui": 1,
+        "src/platform/ui/form/runtime-form": 1
+      }
+    },
+    "shared-ui/printing/warehouse-note.ts": {
+      "import": {
+        "src/platform/spreadsheet/document": 1
+      }
+    },
+    "shared-ui/printing/warehouse-print.ts": {
+      "import": {
+        "src/platform/runtime/app-system-menu": 1,
+        "src/platform/runtime/custom-trigger-runtime": 1,
+        "src/platform/runtime/operation-messages": 1,
+        "src/platform/spreadsheet/preview": 1,
+        "src/platform/spreadsheet/preview-form": 1,
+        "src/platform/spreadsheet/templates": 1,
+        "src/platform/ui/form/reference-tools": 1,
+        "src/platform/ui/form/runtime-form": 1
+      }
+    },
+    "shared-ui/record-view.ts": {
+      "import": {
+        "src/platform/query/query-metadata": 1
+      }
+    },
+    "shared-ui/report-helpers.tsx": {
+      "import": {
+        "src/platform/auth/requested-user": 1,
+        "src/platform/ui/field/field-period/standard-period": 1,
+        "src/platform/ui/form/runtime-form": 1
+      }
+    },
+    "shared-ui/settlement-balances.tsx": {
+      "import": {
+        "src/platform/query/dynamic-view-ui": 1,
+        "src/platform/ui/field/field-period/standard-period": 1
+      }
+    },
+    "shared-ui/stock-document-ui.tsx": {
+      "import": {
+        "src/platform/runtime/custom-trigger-runtime": 1
+      }
+    },
+    "shared-ui/stock/warehouse-stock.ts": {
+      "import": {
+        "src/platform/runtime/custom-trigger-runtime": 1,
+        "src/platform/runtime/operation-messages": 1
+      }
+    },
+    "shared-ui/warehouse-dashboard.tsx": {
+      "import": {
+        "src/platform/runtime/application-context": 1
+      }
+    },
+    "shared-ui/warehouse-perspectives.tsx": {
+      "import": {
+        "src/platform/runtime/application-context": 1,
+        "src/platform/ui/form/runtime-form": 1
+      }
+    },
+    "shared-ui/work-features.tsx": {
+      "import": {
+        "src/platform/query/dynamic-view-ui": 1,
+        "src/platform/runtime/custom-trigger-runtime": 1,
+        "src/platform/runtime/live-capabilities": 1,
+        "src/platform/runtime/operation-messages": 1
+      }
+    }
+  }
+}

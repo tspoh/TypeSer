@@ -1,10 +1,10 @@
-import {attr_scalar, md_form, sys_include_in_interface, sys_string} from "src/platform/metadata/metadata";
+import {attr_scalar, md_form, sys_include_in_interface, sys_string} from "typeser";
 import {app_site, demo_link_input, demo_request, demo_subsystems, trigger} from "../md";
-import {Decoration} from "src/platform/ui/field/decoration/Decoration";
-import {sys_ui_f_button, sys_ui_f_field_label, sys_ui_f_field_input, sys_ui_f_group_command_bar, sys_ui_f_group_page, sys_ui_f_group_pages, sys_ui_form_command} from "src/platform/ui/model/ui-items";
-import type {FForm, Sys_ui_event} from "src/platform/ui/contracts/types-ui";
-import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "src/platform/types/types";
-import type {Ref} from "src/platform/runtime/impl-ref";
+import {Decoration} from "typeser/ui/decoration";
+import {sys_ui_f_button, sys_ui_f_field_label, sys_ui_f_field_input, sys_ui_f_group_command_bar, sys_ui_f_group_page, sys_ui_f_group_pages, sys_ui_form_command} from "typeser/ui-items";
+import type {FForm, Sys_ui_event} from "typeser/ui";
+import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "typeser/types";
+import type {Ref} from "typeser/ref";
 import {callCustomTrigger$} from "src/platform/runtime/custom-trigger-runtime";
 import {openApplicationSite$} from "src/platform/ui/form/application-site-command";
 import {canCreateInSession$} from "../shared-ui/commerce-format";

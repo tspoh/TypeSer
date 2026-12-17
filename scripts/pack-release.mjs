@@ -1,3 +1,4 @@
+import {releaseDirectory, releaseFile} from './release-directory.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {copyFile, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile} from 'node:fs/promises';
@@ -9,11 +10,7 @@ async function packRelease() {
     const npm = process.env.npm_execpath;
     if (!npm) throw new Error('Run npm run pack:release from the platform checkout');
     const root = await realpath(fileURLToPath(new URL('../', import.meta.url)));
-    const destination = path.join(root, '.local', 'npm-release');
-    for (const dir of [path.dirname(destination), destination]) {
-        await mkdir(dir, {recursive: true});
-        if (await realpath(dir) !== dir) throw new Error('Expected a physical release directory: ' + dir);
-    }
+    const destination = releaseDirectory(root);
 
     function pack(cwd, options) {
         const args = [npm, 'pack', '--json', '--ignore-scripts', '--workspaces=false', ...options];
@@ -36,7 +33,7 @@ async function packRelease() {
             const release = pack(stage, ['--pack-destination', stage]);
             assert.equal(release.filename, 'typeser-java-host-' + host.version + '.tgz');
             assert.deepEqual(release.files.map(file => file.path).sort(), ['LICENSE', 'NOTICE', 'README.md', 'package.json', 'typeser-host.jar']);
-            await rename(path.join(stage, release.filename), path.join(destination, release.filename));
+            await rename(path.join(stage, release.filename), releaseFile(destination, release.filename));
             console.log(path.join(destination, release.filename) + '\n' + release.integrity);
         } finally {
             if (await realpath(stage) !== stage || path.dirname(stage) !== destination) throw new Error('Invalid host staging directory');
@@ -115,7 +112,7 @@ async function packRelease() {
         const outputs = manifest.files.filter(name => name.startsWith('dist/'));
         assert.deepEqual(release.files.map(file => file.path).sort(), [...sources, ...outputs, ...compatibility].sort(),
             'The staged package must contain the selected sources and every declared build artifact');
-        await rename(path.join(stage, filename), path.join(destination, filename));
+        await rename(path.join(stage, filename), releaseFile(destination, filename));
         console.log(path.join(destination, filename) + '\n' + release.integrity);
     } finally {
         if (path.dirname(stage) !== destination || await realpath(stage) !== stage) throw new Error('Invalid release staging directory');

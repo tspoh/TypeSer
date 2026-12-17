@@ -1,3 +1,4 @@
+import {releaseDirectory, releaseFile} from './release-directory.mjs';
 import {execFileSync} from 'node:child_process';
 import {copyFileSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync} from 'node:fs';
 import path from 'node:path';
@@ -37,14 +38,32 @@ export function packConfiguration(root, schema, npm) {
         throw new Error('Expected a registered configuration in solutions: ' + schema);
     const registry = configurationPackageRegistry(catalog.combined.registry, schema);
     const platform = paths.read('package.json');
-    const {name, version, license, type, imports, dependencies, repository, files} = paths.read(source + '/package.json');
+    const {name, version, description, keywords, homepage, license, type, imports, dependencies, repository, files, typeserTemplate} =
+        paths.read(source + '/package.json');
     if (platform.name !== 'typeser' || dependencies?.typeser !== 'file:../..')
         throw new Error('Expected a configuration linked to the local TypeSer checkout');
     if (typeof name !== 'string' || !/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(name) || name === 'typeser')
         throw new Error('Expected a configuration package name');
+    let templateMeta;
+    if (typeserTemplate !== undefined) {
+        if (!typeserTemplate || typeof typeserTemplate !== 'object' || Array.isArray(typeserTemplate))
+            throw new Error('Expected typeserTemplate to be an object in package.json');
+        templateMeta = {};
+        for (const key of ['initializer', 'cleanInitializer', 'verifyScript']) {
+            if (typeserTemplate[key] === undefined) continue;
+            const value = typeserTemplate[key];
+            if (typeof value !== 'string' || !value || value.startsWith('/') || value.includes('\\') ||
+                value.split('/').some(part => !part || part === '.' || part === '..' || part.startsWith('.') || part.toLowerCase() === 'node_modules'))
+                throw new Error(`Invalid typeserTemplate.${key} path: ${value}`);
+            templateMeta[key] = value;
+        }
+        if (templateMeta.cleanInitializer && !templateMeta.initializer)
+            throw new Error('typeserTemplate.cleanInitializer requires typeserTemplate.initializer');
+    }
     delete dependencies.typeser;
-    const release = {name, version, license, type, imports, dependencies, peerDependencies: {typeser: platform.version}, repository};
-    const output = paths.mkdir('.local/npm-release');
+    const release = {name, version, description, keywords, homepage, license, type, imports, dependencies,
+        peerDependencies: {typeser: platform.version}, repository, ...(templateMeta ? {typeserTemplate: templateMeta} : {})};
+    const output = releaseDirectory(root);
     const stage = mkdtempSync(path.join(output, '.configuration-'));
     try {
         copySources(paths, source, stage, files);
@@ -60,10 +79,13 @@ export function packConfiguration(root, schema, npm) {
         for (const app of Object.values(registry.applications)) {
             if (app.sourcePath !== 'node_modules/typeser/src/auth') required.push(app.sourcePath + '/index.html');
         }
+        if (templateMeta) {
+            for (const file of Object.values(templateMeta)) required.push(file);
+        }
         for (const file of required) {
             if (!packed.has(file)) throw new Error('Missing packed configuration file: ' + file);
         }
-        const archive = paths.file('.local/npm-release/' + expected);
+        const archive = releaseFile(output, expected);
         renameSync(path.join(stage, expected), archive);
         return {archive, integrity: info.integrity};
     } finally {

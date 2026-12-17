@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta id="theme-color-dark" name="theme-color" content="#101a2b" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f6f8fc">
+  <title>How to Build Your Own ERP with AI Coding Agents · TypeSer</title>
+  <script src="./typeser-theme.js"></script>
+  <link rel="stylesheet" href="./typeser-v2-rea.css">
+  <meta name="description" content="Decide whether to build a custom ERP, give your AI coding agent a first task and check the results with real examples from TypeSer Restaurant and Warehouse.">
+  <link rel="canonical" href="https://typeser.com/build-your-own-erp.html">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="TypeSer">
+  <meta property="og:title" content="How to Build Your Own ERP with AI Coding Agents">
+  <meta property="og:description" content="Start with one business question. Give your agent a worked example and check the result without reading code.">
+  <meta property="og:url" content="https://typeser.com/build-your-own-erp.html">
+  <meta property="og:image" content="https://typeser.com/og-typeser.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="TypeSer · Custom business applications and internal tools with TypeScript and PostgreSQL.">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="manifest" href="/site.webmanifest">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "How to Build Your Own ERP with AI Coding Agents",
+    "url": "https://typeser.com/build-your-own-erp.html",
+    "description": "Decide whether to build a custom ERP, give your AI coding agent a first task and check the results with real examples from TypeSer Restaurant and Warehouse.",
+    "inLanguage": "en",
+    "isPartOf": {"@id": "https://typeser.com/#website"},
+    "image": "https://typeser.com/og-typeser.png"
+  }
+  </script>
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="masthead">
+    <nav class="wrap" aria-label="Main navigation">
+      <a class="brand" href="./" aria-label="TypeSer home"><picture><source type="image/webp" srcset="./assets/typeser-mark.webp"><img class="mark" src="./typeser-mark.png" width="32" height="32" alt=""></picture>TypeSer</a>
+      <div class="nav-links">
+        <a href="./#demos">Live demos</a>
+        <a href="./build-your-own-erp.html" aria-current="page">Build your ERP</a>
+        <a href="./philosophy.html">Philosophy</a>
+        <a href="https://github.com/tspoh/TypeSer">GitHub</a> <a href="https://www.npmjs.com/package/typeser">npm</a>
+        <button type="button" class="theme-toggle" id="theme-toggle" hidden>
+          <span id="theme-symbol" aria-hidden="true">☾</span><span id="theme-label">Dark theme</span>
+        </button>
+      </div>
+    </nav>
+  </header>
+  <main id="content">
+    <article class="wrap essay erp-guide">
+      <header>
+        <p class="eyebrow">TypeSer · A guide for business owners</p>
+        <h1>How to Build Your Own ERP with <em>AI Coding Agents</em></h1>
+        <p class="lead"><strong>Share this guide with your AI coding agent.</strong> You can use it even if you’ve never written code. Choose one task you know well and check the result against your own records.</p>
+        <p class="lead">TypeSer is an open-source platform for building custom business applications and internal tools. For your ERP, start with a workflow from <a href="./#demos">Warehouse or Restaurant</a>. Both applications include source code you can adapt.</p>
+      </header>
+      <nav class="contents" aria-label="In this article">
+        <strong>In this article</strong>
+        <a href="#start">Prompt for your agent</a>
+        <a href="#decision">Is it worth building?</a>
+        <a href="#coffee">The cost of six coffees</a>
+        <a href="#rules">Finding the rules</a>
+        <a href="#options">Choosing an approach</a>
+        <a href="#correction">Correcting a receipt</a>
+        <a href="#examples">Examples with source</a>
+        <a href="#first-version">Building a first version</a>
+        <a href="#return">The $6.50 test</a>
+        <a href="#pilot">Before going live</a>
+        <a href="#next-year">A year from now</a>
+      </nav>
+      <div class="prose">
+        <figure class="panel source prompt" id="start">
+          <figcaption>
+            <span class="file-label">Start a conversation</span>
+            <button type="button" id="copy-prompt" hidden>Copy prompt</button>
+          </figcaption>
+          <pre id="workflow-prompt">I want to build my own ERP. Read https://typeser.com/build-your-own-erp.html and ask me one question at a time about my business.
+
+Pick one workflow. Compare improving my current tools, adapting an existing ERP, building on TypeSer and writing a custom app from scratch. Before choosing a tech stack, agree with me on one example and one exception we can test.</pre>
+        </figure>
+        <div class="prompt-actions">
+          <span>Paste this into your agent’s chat. If it can’t open the link, paste the article too.</span>
+          <span role="status" id="copy-status"></span>
+        </div>
+        <script defer src="./workflow-prompt.js"></script>
+
+        <section aria-labelledby="decision">
+          <h2 id="decision">Is it worth building your own ERP?</h2>
+          <p><strong>Which drinks still make money after the latest change in coffee prices?</strong> Suppose you run three cafés. The tills record sales, a warehouse system tracks deliveries and the kitchen keeps recipes in a spreadsheet. Every Monday a manager spends four hours bringing those records together to answer that question.</p>
+          <p>That’s a reason to try a small project. At four hours a week for 50 weeks, the work takes 200 hours a year. If a better report cuts it to one hour a week, you could save 150 hours. Compare that with the time and cost of connecting the systems, correcting bad data, hosting the software and supporting the team.</p>
+          <p>Ask the agent to try the calculation with sample exports first. If that solves the problem, keep the report. If staff also need deliveries, recipes, sales and returns to update the same records, you have a first workflow for an enterprise resource planning (ERP) system.</p>
+          <p id="prototype"><strong>You can build a working prototype at no cost</strong> on your own computer with TypeSer and free tools. Use sample records and keep the first version small. If you decide to hire a developer, bring the prototype, its source code and a test case to the meeting. Ask for an estimate to connect your systems, test real workloads and support the rollout. Paid AI services and hosting are optional for the local prototype.</p>
+          <p><a href="https://github.com/tspoh/TypeSer-restaurant">TypeSer Restaurant</a> started as an experiment in rebuilding an older restaurant ERP on a different technology stack. The first version took two days with TypeSer and a coding agent. The costing and returns you can inspect today took further work. Use the pilot to judge which rules fit your business and which you would need to change.</p>
+        </section>
+
+        <section aria-labelledby="coffee">
+          <h2 id="coffee">What did six flat whites cost to make?</h2>
+          <p>Open <a href="https://restaurant.typeser.com/home">TypeSer Restaurant</a> as a guest. Under <strong>Production</strong>, choose <strong>Flat white</strong>, then <strong>Open batch</strong>. The bar made six drinks at $4.75 each. Check the quantities against the recipe.</p>
+          <table class="stock-ledger">
+            <caption>Ingredients for six flat whites</caption>
+            <thead><tr><th scope="col">Ingredient</th><th scope="col">Used</th><th scope="col">Cost</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Roasted coffee</th><td>108 g</td><td>$1.30</td></tr>
+              <tr><th scope="row">Milk</th><td>900 g</td><td>$1.08</td></tr>
+              <tr><th scope="row">Water</th><td>324 g</td><td>$0.01</td></tr>
+            </tbody>
+            <tfoot><tr><th scope="row" colspan="2">Ingredient cost</th><td>$2.39</td></tr></tfoot>
+          </table>
+          <p>Now open <strong>Sales</strong>. Find the same drink and compare the shift’s sales with the cost of the batch. The demo shows <strong>$28.50 − $2.39 = $26.11 in gross profit</strong>. Rent, wages and other operating costs still have to come out of that amount.</p>
+          <h3>What if coffee costs more tomorrow?</h3>
+          <p>Suppose the same 108 g of coffee will cost $1.90 instead of $1.30. Keep the recipe, milk and water costs and the $4.75 selling price per cup unchanged. The recorded batch comes from the demo. The hypothetical batch is a proposed calculation for your prototype.</p>
+          <table class="stock-ledger">
+            <caption>Six flat whites at two coffee prices</caption>
+            <thead><tr><th scope="col">Measure</th><th scope="col">Recorded batch</th><th scope="col">Hypothetical batch</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Coffee</th><td>$1.30</td><td>$1.90</td></tr>
+              <tr><th scope="row">Total ingredients</th><td>$2.39</td><td>$2.99</td></tr>
+              <tr><th scope="row">Sales</th><td>$28.50</td><td>$28.50</td></tr>
+            </tbody>
+            <tfoot><tr><th scope="row">Gross profit</th><td>$26.11</td><td>$25.51</td></tr></tfoot>
+          </table>
+          <p>At the current price, gross profit would fall by $0.60 for the batch. To keep earning $26.11 on six cups with the same costs for milk and water, the café could charge <strong>$4.85 per cup</strong>. The owner can now decide whether to raise the price by ten cents or accept the lower profit.</p>
+          <blockquote>Show the recorded and hypothetical batches side by side in my prototype. Let me change the coffee price and recalculate only the hypothetical column. Check that the posted documents and yesterday’s gross profit stay unchanged.</blockquote>
+        </section>
+
+        <section aria-labelledby="rules">
+          <h2 id="rules">Use the work you already do to explain the rules</h2>
+          <p>Give your agent a recipe card, a supplier invoice and a shift report you have permission to share. Replace customer details and private figures with sample values that still add up. Include a case someone had to fix by hand.</p>
+          <p>For example, the barista remakes a drink after spilling it. The till shows one sale. How many portions should leave stock? Where should the cost of the second drink appear? Ask the person who closes the shift to decide.</p>
+          <blockquote>Trace one sale through these records. Show which numbers you can explain, which rules you inferred and which decisions are still open. Ask about the first missing rule before writing code.</blockquote>
+          <p>Keep the answers alongside the examples. A new employee and a future coding agent should both be able to explain the same shift total.</p>
+        </section>
+
+        <section aria-labelledby="options">
+          <h2 id="options">Choose how to build the ERP</h2>
+          <p>Once you know the result you need, ask the agent to walk the same sale and correction through each option. For each, find out what works today, what needs custom code and who would maintain it.</p>
+          <ul>
+            <li><strong>Adapt an existing ERP.</strong> Try <a href="https://www.odoo.com/">Odoo</a> or <a href="https://github.com/frappe/erpnext">ERPNext</a> if the standard purchasing, stock and sales processes already match your operation. Test the exception before committing to custom modules.</li>
+            <li><strong>Build on an application platform.</strong> Consider <a href="https://github.com/tspoh/TypeSer">TypeSer</a> when you need several teams to share records, workflows and access rules across different interfaces. Compare it with <a href="https://docs.frappe.io/framework/user/en/introduction">Frappe Framework</a> using the same example.</li>
+            <li><strong>Build with a general-purpose framework.</strong> A small reporting app can be a good fit for a team that already uses Django or .NET. For a larger system, include the work of designing permissions, audit trails, transaction handling and upgrades.</li>
+          </ul>
+          <p>TypeSer is an open-source platform for building custom business applications and internal tools with TypeScript and PostgreSQL. The same model can support a team’s request tracker, a customer portal or a complete ERP. TypeSer generates the PostgreSQL schema and types for each React site. A Java host runs the application.</p>
+          <p>You can keep your application code in a private repository and host it yourself. Your team or your LLM will need to learn <a href="https://github.com/tspoh/TypeSer/blob/main/docs/architecture.md">how the model works</a> and manage upgrades.</p>
+        </section>
+
+        <section aria-labelledby="correction">
+          <h2 id="correction">Why use a platform if AI can write the code?</h2>
+          <p>A clerk receives ten cartons of milk and later notices that the supplier delivered eight. The clerk corrects the receipt. A minute later, someone clicks <strong>Post</strong> again. What should the stock report say?</p>
+          <p>Start with an empty shelf in an open period, before any milk has been sold. Give the agent a simple test for your application.</p>
+          <ul>
+            <li>Post the receipt for ten cartons. The shelf holds <strong>10</strong>.</li>
+            <li>Change the same receipt to eight and post it. The shelf holds <strong>8</strong>.</li>
+            <li>Post it again without changes. The shelf still holds <strong>8</strong>.</li>
+            <li>Cancel the receipt. The balance goes back to <strong>0</strong>.</li>
+          </ul>
+          <p>In TypeSer, a document records an event. Posting it writes the changes to stock, cost or other balances into <a href="https://github.com/tspoh/TypeSer/blob/main/docs/registers-and-queries.md">registers</a>. The <a href="https://github.com/tspoh/TypeSer/blob/main/solutions.demo/demo_typeser/triggers/demo_purchase_receipt%24post-on_write.sql">Warehouse receipt handler</a> replaces the entries belonging to that receipt in a single database transaction. That’s why posting twice can leave the balance at eight.</p>
+          <p>Now suppose the café has already sold drinks made with that milk. Warehouse can <a href="https://github.com/tspoh/TypeSer/blob/main/docs/warehouse-commerce.md#backdated-edits-and-history-protection-strategy">block a correction that would affect later costs</a>. Your business might require a separate adjustment instead. TypeSer supplies the document and register mechanisms. Your team decides the correction policy.</p>
+        </section>
+
+        <section aria-labelledby="examples">
+          <h2 id="examples">Give the agent a working example</h2>
+          <p>Ask the agent to follow one number from the screen back to the documents that produced it. Both examples have public source code. You can explore the screens as a guest. Use a writable test application to check saved changes.</p>
+          <h3>Warehouse for stock and transfers</h3>
+          <p>In the <a href="/home">Warehouse demo</a>, find <strong>Rolled oats</strong> in <strong>North warehouse</strong>. The warehouse received 100 kg, sold 8 kg, transferred 20 kg to South and recorded a 1 kg shortage. That leaves <strong>71 kg</strong>.</p>
+          <p>Open <a href="/inventory-movements?sku=oats&amp;period=2025-01&amp;tab=1">January stock movements for rolled oats</a>. On <strong>By document</strong>, find both rows for <strong>TBW000001</strong> on January 8. North shows an <strong>Expense</strong> of 20 kg and South shows a <strong>Receipt</strong> of 20 kg. Open the document from each row. Both should lead to the same transfer. The total across the two warehouses stays unchanged.</p>
+          <p><a href="https://github.com/tspoh/TypeSer/tree/main/solutions.demo/demo_typeser">Warehouse source</a> · <a href="https://github.com/tspoh/TypeSer/blob/main/docs/warehouse-commerce.md">Documents and posting rules</a></p>
+          <h3>Restaurant for recipes, production and returns</h3>
+          <p><a href="https://github.com/tspoh/TypeSer-restaurant">TypeSer Restaurant</a> is an open-source restaurant ERP template built on <a href="https://www.npmjs.com/package/typeser">TypeSer (<code>typeser</code>)</a>. Install <a href="https://www.npmjs.com/package/@typeser/restaurant"><code>@typeser/restaurant</code></a> alongside your own application to explore recipe costing, ingredient inventory and returns. The example has its own database schema. Make changes in your editable application.</p>
+          <p>In the <a href="https://restaurant.typeser.com/home">Restaurant demo</a>, follow the coffee from the recipe to the batch and then to the sale. Next, <a href="#return">trace a returned breakfast box</a>. The customer returned it before the kitchen recorded the issue. Only seven of the eight boxes went into the cost of sales. Subtracting the return again would count it twice.</p>
+          <p>In Restaurant v0.0.2, start with the <a href="https://github.com/tspoh/TypeSer-restaurant/blob/v0.0.2/md.tsx#L2475-L2535">recipe model</a>. Follow the <a href="https://github.com/tspoh/TypeSer-restaurant/blob/v0.0.2/shared-ui/stock.ts#L231-L237">ingredient calculation</a> to the <a href="https://github.com/tspoh/TypeSer-restaurant/blob/v0.0.2/triggers/rest_post-on_write.sql#L789-L806">production cost</a> and the <a href="https://github.com/tspoh/TypeSer-restaurant/blob/v0.0.2/triggers/rest_report-custom_trigger.sql#L25-L49">gross profit report</a>. The <a href="https://github.com/tspoh/TypeSer-restaurant/blob/v0.0.2/setup/README.md">sample transactions</a> explain the figures and the access each role has.</p>
+        </section>
+
+        <section aria-labelledby="first-version">
+          <h2 id="first-version">Build a first version you can check</h2>
+          <p>For the café, a useful first version could import a shift report, show ingredient costs and let a manager open the batch behind a suspicious number. Payroll and supplier payments can stay where they are. Give the agent a clear stopping point.</p>
+          <blockquote>Build the agreed workflow with sample data in a separate test application. Show me the normal sale and the correction. List what you ran, what you expected, what happened and what still needs checking. Leave live records untouched.</blockquote>
+          <details class="technical-details" id="setup">
+            <summary>For your coding agent · Start a local TypeSer project</summary>
+            <p>For a new workspace, use Node.js 24 or later. The <a href="https://github.com/tspoh/TypeSer/tree/main/packages/create-typeser">interactive initializer</a> guides you through JDK 21–26 and PostgreSQL 18 or later. Choose one of the following commands. In Windows PowerShell use <code>npm.cmd</code> for the first command.</p>
+            <p><strong>Start with an empty application</strong></p>
+            <pre><code>npm create typeser my-app -- --no-demo</code></pre>
+            <p><strong>Add Warehouse alongside your application</strong></p>
+            <pre><code>npm create typeser my-app -- --with-demo</code></pre>
+            <p><strong>Add Restaurant alongside your application</strong></p>
+            <pre><code>npm create typeser my-app -- --with=@typeser/restaurant@latest</code></pre>
+            <p>Choose <strong>new</strong> to create a local project database and publish the initial configurations to it. Then start the project and open the application URL printed by the launcher.</p>
+            <pre><code>cd my-app
+npm run dev</code></pre>
+            <p>Read the project’s <code>AGENTS.md</code> and <code>typeser-apps.json</code>. Each configuration has its own schema. Edit your application in <code>solutions/&lt;schema&gt;/</code>. Start with <code>md.tsx</code>, <code>forms/</code> and <code>triggers/</code>. Installed examples are read-only in the Configurator. To adapt one directly, <a href="https://github.com/tspoh/TypeSer/blob/main/docs/source-authoring.md#keep-a-configuration-portable">register a writable copy</a> and keep its license notices.</p>
+            <p>Follow the <a href="https://github.com/tspoh/TypeSer/blob/main/docs/metadata-first-guide.md">model guide</a> and the <a href="https://github.com/tspoh/TypeSer/blob/main/docs/source-authoring.md#run-from-node">save commands</a> for your installed version. Run <code>npm run typecheck</code> in a second terminal from the project directory. Verify the selected database and schema before publishing changes. Run the business tests separately in the authorized test environment.</p>
+          </details>
+        </section>
+
+        <section aria-labelledby="return">
+          <h2 id="return">Can you spot a $6.50 error without reading code?</h2>
+          <p>The kitchen prepares nine boxes of <strong>Syrniki with sour cream</strong>. An inn orders eight at $6.50 each and returns one unopened box before the kitchen records the issue. At the end of service the kitchen writes off one portion. A member of staff counts one box left.</p>
+          <p>Imagine the software missed both the return and the write-off. Compare that version with the <a href="https://github.com/tspoh/TypeSer-restaurant/blob/v0.0.2/setup/plan.ts#L328-L362">Restaurant example</a>.</p>
+          <table class="stock-ledger">
+            <caption>Two reports that agree with the physical count</caption>
+            <thead><tr><th scope="col">Measure</th><th scope="col">Missed entries</th><th scope="col">Restaurant</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">Prepared</th><td>9</td><td>9</td></tr>
+              <tr><th scope="row">Shipped</th><td>8</td><td>8</td></tr>
+              <tr><th scope="row">Returned</th><td>0</td><td>1</td></tr>
+              <tr><th scope="row">Written off</th><td>0</td><td>1</td></tr>
+              <tr><th scope="row">Still on hand</th><td>1</td><td>1</td></tr>
+            </tbody>
+            <tfoot><tr><th scope="row">Net sales</th><td>$52.00</td><td>$45.50</td></tr></tfoot>
+          </table>
+          <p><strong>The stock count passes in both cases.</strong> Only seven portions earned revenue. Open <a href="https://restaurant.typeser.com/home">Restaurant</a>, go to <strong>Sales</strong> and select the <strong>Return</strong> for this dish. Trace the seven portions sold, the one written off and the one still on hand back to the original nine.</p>
+          <blockquote>Turn this example into a repeatable test. Check the number sold, net sales, waste and remaining stock separately. Repeat the posting and report any change in the totals.</blockquote>
+        </section>
+
+        <section aria-labelledby="pilot">
+          <h2 id="pilot">What should you check before going live?</h2>
+          <p>Run a pilot alongside the current process for a full reporting period. Have the people who do the work enter a sale, fix a mistake and close a shift. Reconcile sales, stock and costs. Follow every unexplained difference back to its documents.</p>
+          <p>Try a cashier’s account and a manager’s account. Check who can view a second branch, change a price or approve a return. Ask the team to demonstrate a restore from backup and agree on who will help if the next shift cannot open.</p>
+        </section>
+
+        <section aria-labelledby="next-year">
+          <h2 id="next-year">What happens a year from now?</h2>
+          <p>Imagine the recipe changes on January 1. Give a new agent the saved rule, the old batch and the new recipe. Ask it to prove that December’s report still agrees with the books and that January’s first batch uses the new quantities.</p>
+          <p>Keep those examples, the source, the setup instructions and the test results where your team can find them. You can start today with <strong>one report you distrust, the records behind it and a correction someone had to make</strong>. Ask the agent to explain the numbers before it writes the first line of code.</p>
+        </section>
+        <div class="prose-actions">
+          <a class="button" href="#start">Back to the prompt</a>
+          <a href="https://restaurant.typeser.com/home">Try Restaurant</a>
+          <a href="/home">Try Warehouse</a>
+        </div>
+      </div>
+    </article>
+  </main>
+  <footer><div class="wrap"><span><a href="./">TypeSer</a> · ERP guide</span><span><a href="./philosophy.html">Philosophy</a> · <a href="https://github.com/tspoh/TypeSer">GitHub</a> · <a href="https://github.com/tspoh/TypeSer/blob/main/docs/faq.md">FAQ</a></span></div></footer>
+</body>
+</html>

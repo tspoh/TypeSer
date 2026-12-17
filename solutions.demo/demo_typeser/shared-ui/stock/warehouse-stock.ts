@@ -1,6 +1,6 @@
 import {callCustomTrigger$} from "src/platform/runtime/custom-trigger-runtime";
 import {operationResponseError$} from "src/platform/runtime/operation-messages";
-import type {Ref} from "src/platform/runtime/impl-ref";
+import type {Ref} from "typeser/ref";
 import type {demo_stock_balance_input, demo_warehouse, demo_warehouse_audit, trigger} from "../../md";
 
 export async function readWarehouseStock$(inputs$: typeof demo_stock_balance_input, report$: typeof trigger.demo_stock_balance$,

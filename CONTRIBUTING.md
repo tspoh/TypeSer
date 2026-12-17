@@ -106,6 +106,25 @@ Run the upgrade check separately with the **previous initializer and previous pl
 npm run check:create -- .local/npm-release/create-typeser-2.0.9.tgz .local/npm-release/typeser-2.0.9.tgz
 ```
 
+### Test the installation matrix
+
+Run `npm run check:docs` for local links and the [known startup commands](packages/create-typeser/README.md#choose-a-starting-point). The check parses the table with the initializer's real argument parser. It never runs Markdown. For pinned Restaurant links, supply a checkout with the named Git tags using `npm run check:docs -- --restaurant-tags <checkout>`. This checks the referenced file and the code inside each linked line range locally. Without that checkout, the check reports the skipped content verification.
+
+For local trials set `TYPESER_RELEASE_SET` to a fresh simple name before running the pack commands and `check:create`. The archives go under `.local/npm-release/<name>/` and packing refuses to replace an archive in that set. Leave it unset for the default directory. Use the actual archive paths in the following order.
+
+```sh
+npm run check:candidate -- --database --built-here <initializer.tgz> <platform.tgz> <host.tgz>
+npm run check:candidate -- --database --built-here <initializer.tgz> <platform.tgz> <host.tgz> <configuration.tgz> --configuration-source <configuration-checkout>
+```
+
+Use `--built-here` only when the first three archives came from the current Git checkout. Supply the configuration checkout only if it produced the fourth archive. The report under `.local/candidate-*/report.json` records the supplied provenance, working tree state, versions, SHA-512 digests and scenario results. Keep the archives with the report. A working tree trial does not establish the contents of a published package.
+
+The first command uses the packaged blank configuration to exercise blank, Warehouse, installed packages, editable sample and clean copies, extra sites, source preparation, setup and interrupted first publication. It runs `npm create` from an isolated client with a temporary registry for configuration packages. The second command tests a separately supplied sample and clean template, including its `verify` script with `--stage dataset,server` when present. Pass a trusted `--clean-check <file.sql>` to check package-specific starting data in the disposable clean database. The SQL must return `PASS`. No external configuration is required by CI.
+
+With `--database`, add `--previous-platform <older-typeser.tgz>` to test substitution of a different platform version at the original archive path. The first command also moves `latest` and `next` to that version in a temporary registry after setup. Without an older archive the test removes those tags and checks replacement with different bytes of the current version. All substitutions use private test copies.
+
+Omit `--database` to run just the archive, dependency, source, target, type and build checks. Full runs need JDK 21–26 and PostgreSQL 18+ and create disposable local clusters. Check the reported schema versions and test the UI separately. Keep `check:create` for interactive setup, server attachment, MCP and upgrade coverage.
+
 ### Review and update project dependencies
 
 Before every public TypeSer release, check all project dependencies and update them to the latest stable versions compatible with the platform.

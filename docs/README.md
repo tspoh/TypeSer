@@ -1,6 +1,10 @@
 # TypeSer documentation
 
+TypeSer is an open-source platform for building custom business applications and internal tools with TypeScript and PostgreSQL.
+
 ## Start here
+
+[Choose a TypeSer example](application-examples.md) for request tracking, a shared portal, inventory management or recipe costing. Follow [a request from form to database](engineering-tour.md) or trace an ERP transaction in Warehouse or [TypeSer Restaurant](https://github.com/tspoh/TypeSer-restaurant).
 
 [Build your first application](getting-started.md) · [Run in Docker](docker-dev.md) · [Metadata-first onboarding](metadata-first-guide.md) · [Explore the warehouse](demo.md) · [Warehouse trading and costing](warehouse-commerce.md) · [Frequently asked questions](faq.md) · [Current scope](limitations.md)
 

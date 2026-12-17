@@ -1,3 +1,4 @@
+import {releaseDirectory} from '../../../scripts/release-directory.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
@@ -8,12 +9,13 @@ import path from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {createServer} from 'vite';
 import {verifiedArtifact} from '../../../packages/create-typeser/lib/install-versions.mjs';
+import {planProject} from '../../../packages/create-typeser/lib/plan.mjs';
 import {inspectArchive, scaffold} from '../../../packages/create-typeser/lib/project.mjs';
 
 process.env.npm_config_prefer_offline = 'true';
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const {version} = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
-const archive = path.join(root, '.local/npm-release/typeser-' + version + '.tgz');
+const archive = path.join(releaseDirectory(root), 'typeser-' + version + '.tgz');
 // Expand Windows 8.3 short names (e.g. RUNNER~1) so Vite's fs.allow check accepts the temp path.
 const temp = realpathSync.native(tmpdir());
 const work = mkdtempSync(path.join(temp, 'typeser host '));
@@ -33,8 +35,10 @@ try {
     for (const mode of ['binary', 'source']) {
         const app = path.join(work, mode);
         const toolArtifacts = process.platform === 'darwin' ? {} : {java: verifiedArtifact('java'), postgresql: verifiedArtifact('postgresql')};
-        await scaffold(app, inspectArchive(archive), {format: 1, toolArtifacts, name: 'smoke', schema: 'smoke', javaHost: mode, base: 32000,
-            mode: 'existing', host: '127.0.0.1', port: 5432, database: 'smoke', user: 'smoke'}, 'fixture');
+        const platformArchive = inspectArchive(archive);
+        const prepared = await planProject(app, platformArchive, null, {schema: 'smoke', 'java-host': mode});
+        Object.assign(prepared.plan, {toolArtifacts, mode: 'existing', host: '127.0.0.1', port: 5432, user: 'smoke'});
+        await scaffold(app, platformArchive, prepared, 'fixture');
         assert.deepEqual(JSON.parse(readFileSync(path.join(app, '.local/create-typeser.json'))).toolArtifacts, toolArtifacts);
         const platform = path.join(app, 'node_modules/typeser');
         const cli = path.join(platform, 'bin/typeser.mjs');

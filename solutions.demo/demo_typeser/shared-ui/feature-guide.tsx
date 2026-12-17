@@ -1,7 +1,7 @@
-import type {Md_form} from "src/platform/metadata/metadata";
+import type {Md_form} from "typeser";
 import type {RuntimeForm} from "src/platform/ui/form/runtime-form";
-import {sys_ui_f_field_label, sys_ui_f_group_usual} from "src/platform/ui/model/ui-items";
-import {ui_enum_usual_group_behavior, ui_enum_usual_group_representation} from "src/platform/ui/model/ui-enums";
+import {sys_ui_f_field_label, sys_ui_f_group_usual} from "typeser/ui-items";
+import {ui_enum_usual_group_behavior, ui_enum_usual_group_representation} from "typeser/ui-enums";
 import type excerpts from "./feature-excerpts.json";
 import styles from "./feature-list.module.css";
 

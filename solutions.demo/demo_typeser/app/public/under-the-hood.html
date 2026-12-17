@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta id="theme-color-dark" name="theme-color" content="#101a2b" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f6f8fc">
+  <title>Under the hood · TypeSer Warehouse</title>
+  <script src="./typeser-theme.js"></script>
+  <link rel="stylesheet" href="./typeser-v2-rea.css">
+  <meta name="description" content="Trace a stock correction through TypeSer Warehouse, follow a field from TypeScript to PostgreSQL and explore how one model supplies three sites.">
+  <link rel="canonical" href="https://typeser.com/under-the-hood.html">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="TypeSer">
+  <meta property="og:title" content="Under the hood · TypeSer Warehouse">
+  <meta property="og:description" content="Trace a stock correction through TypeSer Warehouse, follow a field from TypeScript to PostgreSQL and explore how one model supplies three sites.">
+  <meta property="og:url" content="https://typeser.com/under-the-hood.html">
+  <meta property="og:image" content="https://typeser.com/og-typeser.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="TypeSer · Custom business applications and internal tools with TypeScript and PostgreSQL.">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="manifest" href="/site.webmanifest">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "TechArticle",
+    "headline": "Under the hood · TypeSer Warehouse",
+    "url": "https://typeser.com/under-the-hood.html",
+    "description": "Trace a stock correction through TypeSer Warehouse, follow a field from TypeScript to PostgreSQL and explore how one model supplies three sites.",
+    "inLanguage": "en",
+    "isPartOf": {"@id": "https://typeser.com/#website"},
+    "image": "https://typeser.com/og-typeser.png"
+  }
+  </script>
+</head>
+<body>
+  <a class="skip" href="#content">Skip to content</a>
+  <header class="masthead">
+    <nav class="wrap" aria-label="Main navigation">
+      <a class="brand" href="./" aria-label="TypeSer home"><picture><source type="image/webp" srcset="./assets/typeser-mark.webp"><img class="mark" src="./typeser-mark.png" width="32" height="32" alt=""></picture>TypeSer</a>
+      <div class="nav-links">
+        <a href="./#demos">Live demos</a>
+        <a href="./build-your-own-erp.html">Build your ERP</a>
+        <a href="./philosophy.html">Philosophy</a>
+        <a href="https://github.com/tspoh/TypeSer">GitHub</a> <a href="https://www.npmjs.com/package/typeser">npm</a>
+        <button type="button" class="theme-toggle" id="theme-toggle" hidden>
+          <span id="theme-symbol" aria-hidden="true">☾</span><span id="theme-label">Dark theme</span>
+        </button>
+      </div>
+    </nav>
+  </header>
+  <main id="content">
+    <section class="wrap setup" aria-labelledby="intro">
+      <p class="eyebrow">TypeSer Warehouse · Under the hood</p>
+      <h1 id="intro">How <em>TypeSer</em> works</h1>
+      <p class="lead">Share this page with your AI coding agent, even if you’ve never written code. Together you can check that correcting a delivery changes the stock report exactly once.</p>
+      <div class="pair">
+        <div>
+          <h2 class="try-receipt">How does a receipt change stock?</h2>
+          <p class="section-intro">A clerk enters ten cartons, then counts eight. In a writable test application, start at zero in an open period with no later sales. Post the receipt, correct the same receipt and post it twice. The balance should go from <strong>10 to 8 and stay at 8</strong>.</p>
+          <p><a href="#warehouse">Stock ledger</a> · <a href="#example">Field types</a> · <a href="#how-changes-ship">Schema changes</a> · <a href="#configurator">Configurator</a> · <a href="#site-model">Sites</a> · <a href="#capabilities">12 interactive examples</a></p>
+        </div>
+        <div>
+          <figure class="panel source prompt">
+            <figcaption>
+              <span class="file-label">Coding agent prompt</span>
+              <button type="button" id="copy-prompt" hidden>Copy prompt</button>
+            </figcaption>
+            <pre id="workflow-prompt">Read https://typeser.com/under-the-hood.html and trace the Warehouse receipt from the form to the stock report. Explain why correcting 10 to 8 and posting again leaves 8. Show the relevant code and propose a test without changing my data.</pre>
+          </figure>
+          <div class="prompt-actions"><span role="status" id="copy-status"></span></div>
+          <script defer src="./workflow-prompt.js"></script>
+        </div>
+      </div>
+    </section>
+    <section class="warehouse wrap" id="warehouse" aria-labelledby="warehouse-title">
+      <p class="eyebrow">Inside the warehouse demo</p>
+      <h2 id="warehouse-title">Transactional documents and registers</h2>
+      <div class="walkthrough">
+        <div>
+          <p>The <a href="./#statement">bakery’s two invoices</a> account for both sales in the stock ledger. North supplied 8 kg at a cost of $80. South supplied 7 kg at a cost of $84. Together they explain the $164 cost of goods sold. TypeSer writes each document’s register entries in one PostgreSQL transaction.</p>
+          <p>Compare the quantities in <a href="/sku-stock">SKU stock</a> with the January 31 <a href="/inventory-valuation?as_of=2025-01-31">inventory valuation</a>. The $1,550 total includes $600 of black tea.</p>
+          <section id="commerce-guide" aria-label="Commerce guide">
+            <h3>Why did 7 kg of oats cost $84?</h3>
+            <p>Open <a href="/inventory-movements?warehouse=south&amp;sku=oats&amp;period=2025-01">South’s January stock movements</a> and choose <strong>By document</strong>. A transfer brought in 20 kg worth $200. A purchase added 10 kg worth $160. That put the average at $12/kg.</p>
+            <p>Find the $84 cost in <a href="/sales-profit?period=2025-01&amp;warehouse=south&amp;sku=oats">Sales and gross profit</a>. In <a href="/profit-and-loss?period=2025-01">Profit and loss</a>, follow the source documents from $300 in sales to $90 in net profit.</p>
+            <p><a href="#receipt-posting">Posting rules and SQL</a> · <a href="./#local-setup">Run the demo locally</a></p>
+          </section>
+        </div>
+        <table class="stock-ledger">
+          <caption>Rolled oats · kilograms (moving average per warehouse)</caption>
+          <thead><tr><th scope="col">Posted document</th><th scope="col">North ($10/kg)</th><th scope="col">South ($12/kg)</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Purchase receipt (North)</th><td>+100</td><td>0</td></tr>
+            <tr><th scope="row">Sales invoice (North)</th><td>−8</td><td>0</td></tr>
+            <tr><th scope="row">Stock transfer</th><td>−20</td><td>+20</td></tr>
+            <tr><th scope="row">Warehouse audit (North)</th><td>−1</td><td>0</td></tr>
+            <tr><th scope="row">Purchase receipt (South @ $16)</th><td>0</td><td>+10</td></tr>
+            <tr><th scope="row">Sales invoice (South)</th><td>0</td><td>−7</td></tr>
+            <tr><th scope="row">Stock write-off (South)</th><td>0</td><td>−3</td></tr>
+          </tbody>
+          <tfoot><tr><th scope="row">Stock balance &amp; value</th><td>71 kg · $710.00</td><td>20 kg · $240.00</td></tr></tfoot>
+        </table>
+      </div>
+      <h3>How much stock did South have on January 10?</h3>
+      <p>South held <a href="/inventory-valuation?as_of=2025-01-10&amp;warehouse=south&amp;sku=oats">30 kg of rolled oats worth $360</a>. A 7 kg sale and a 3 kg write-off left <a href="/inventory-valuation?as_of=2025-01-31&amp;warehouse=south&amp;sku=oats">20 kg worth $240 at month-end</a>.</p>
+      <p>With monthly balances enabled, TypeSer can work backward from the February 1 opening balance using just those two transactions.</p>
+      <h3 id="receipt-posting">What happens when you repost a corrected receipt?</h3>
+      <p>Warehouse checks the stock and payment history first. A later sale that depends on the original cost can block a correction. If the checks pass, the handler replaces the receipt’s quantities, costs and supplier debt in one transaction. Cancelling the posting passes empty sets to the same calls.</p>
+      <div class="sql-example">
+        <pre><code>CALL a_call_save_register_set(ctx, result, doc.ref$::uuid, stock_moves, 'replace');
+IF result.failed THEN RETURN; END IF;
+CALL a_call_save_register_set(ctx, result, doc.ref$::uuid, cost_moves, 'replace');
+IF result.failed THEN RETURN; END IF;
+CALL a_call_save_register_set(ctx, result, doc.ref$::uuid, sett_moves, 'replace');</code></pre>
+      </div>
+      <p>See the <a href="https://github.com/tspoh/TypeSer/blob/main/solutions.demo/demo_typeser/triggers/demo_purchase_receipt%24post-on_write.sql">Warehouse receipt handler</a> for this correction policy and the <a href="https://github.com/tspoh/TypeSer/blob/main/docs/registers-and-queries.md">platform guide</a> for register operations.</p>
+    </section>
+    <section class="example" id="example" aria-labelledby="example-title">
+      <div class="wrap">
+        <p class="eyebrow">Inside the warehouse demo</p>
+        <h2 id="example-title">Follow one field from TypeScript to PostgreSQL</h2>
+        <p class="section-intro">For Rolled oats, <strong>Item kind</strong> is Ingredient. In the <a href="#configurator">Configurator</a>, <code>kind$</code> refers to <code>demo_sku_kind</code>. That reference determines which catalog the picker opens and which UUID domain PostgreSQL uses. <a href="https://github.com/tspoh/TypeSer/blob/main/docs/faq.md#why-do-field-names-end-in-a-dollar-sign">Why do field names end in a dollar sign?</a></p>
+        <div class="pair">
+          <figure class="panel source">
+            <figcaption><span class="file-label">TypeScript · demo_sku</span></figcaption>
+            <pre><code><span class="key">declare</span> parent$: Ref&lt;demo_sku&gt;
+<span class="key">declare</span> kind$: Ref&lt;demo_sku_kind&gt;
+<span class="key">declare</span> uom$: Ref&lt;demo_uom&gt;</code></pre>
+            <pre><code>oats$: {
+  ref$: 3, description$: "Rolled oats", code$: 101,
+  parent$: demo_sku.pantry$,
+  kind$: demo_sku_kind.ingredient$,
+  uom$: demo_uom.kg$
+}</code></pre>
+          </figure>
+        <figure class="panel inspector"><figcaption><span class="file-label">Configurator · Rolled oats</span><a href="./configurator-sku.png">Full size</a></figcaption>
+          <a class="image-link" href="./configurator-sku.png"><picture><source type="image/webp" srcset="./assets/configurator-sku.webp"><img loading="lazy" src="./configurator-sku.png" width="970" height="934" alt="Configuration tree with the Rolled oats SKU selected. Its item folder is Pantry, its kind is Ingredient and its unit is Kilogram."></picture></a>
+        </figure>
+        </div>
+        <details class="database technical-details"><summary>Inspect the stored reference types in PostgreSQL</summary>
+          <div class="pair">
+            <figure class="panel source">
+              <figcaption><span class="file-label">Run in your local Warehouse demo</span></figcaption>
+              <pre><code><span class="key">SELECT</span> description$ AS item,
+       pg_typeof(parent$) AS parent_type,
+       pg_typeof(kind$) AS kind_type,
+       pg_typeof(uom$) AS unit_type
+<span class="key">FROM</span> demo_typeser.demo_sku
+<span class="key">WHERE</span> predefined_name$ = 'oats$';</code></pre>
+            </figure>
+            <figure class="panel inspector">
+              <figcaption><span class="file-label">PostgreSQL query result</span><a href="./postgres-sku.png">Full size</a></figcaption>
+              <a class="image-link" href="./postgres-sku.png"><picture><source type="image/webp" srcset="./assets/postgres-sku.webp"><img loading="lazy" src="./postgres-sku.png" width="1056" height="340" alt="psql returns Rolled oats and three reference domains in demo_typeser. The kind_type column contains demo_sku_kind$_ref."></picture></a>
+            </figure>
+          </div>
+          <table class="type-map"><caption>Reference types on the Rolled oats row</caption>
+              <thead><tr><th>Field</th><th>Value</th><th>PostgreSQL domain</th></tr></thead>
+              <tbody><tr><th scope="row">parent$</th><td data-label="Value">Pantry</td><td data-label="PostgreSQL domain"><code>demo_sku$_ref</code></td></tr>
+                <tr><th scope="row">kind$</th><td data-label="Value">Ingredient</td><td data-label="PostgreSQL domain"><code>demo_sku_kind$_ref</code></td></tr>
+                <tr><th scope="row">uom$</th><td data-label="Value">Kilogram</td><td data-label="PostgreSQL domain"><code>demo_uom$_ref</code></td></tr></tbody>
+            </table>
+        </details>
+        <p class="section-intro">In <a class="text-link" href="/items">Items (SKUs)</a>, expand Pantry and open Rolled oats. Its item kind makes Shelf life available. Compare it with Black tea.</p>
+      </div>
+    </section>
+    <section class="setup" id="how-changes-ship" aria-labelledby="ship-title">
+      <div class="wrap">
+        <h2 id="ship-title">Renaming a field without losing data</h2>
+        <p class="section-intro"><strong>Start in the right project.</strong> In a local Warehouse demo you can post a receipt and inspect <code>demo_sku.kind$</code>. The installed demo’s Configurator is read-only. The blank application does not include the Warehouse item catalog <code>demo_sku</code>.</p>
+        <p class="section-intro">To save the rename, use a writable copy of Warehouse in a separate test project. In the project’s <a href="https://github.com/tspoh/TypeSer/blob/main/docs/source-authoring.md#keep-a-configuration-portable">application registry</a>, set the copy’s source directory and database schema. Check that the Configurator points to the copy.</p>
+        <p class="section-intro">Rename <code>kind$</code> to <code>item_kind$</code> in the Configurator. Keep the numeric field code. Update every reference to the old field in TypeScript and SQL.</p>
+        <div class="capability-grid">
+          <article><h3>Save to TS</h3><p>Write the model to the copy’s source files. Review the rename and the updated references in Git.</p></article>
+          <article><h3>Save Sites</h3><p>Regenerate the site types and forms. Run <code>npm run typecheck</code> and check SQL references separately.</p></article>
+          <article><h3>Save to PG</h3><p>Confirm the test database and schema before publishing. TypeSer uses the field code to rename the column in place. Reopen Rolled oats and check that its item kind is still Ingredient.</p></article>
+        </div>
+        <p class="section-intro">When a change requires a rebuild, TypeSer copies rows into a shadow table and checks the converted values before switching tables. PostgreSQL rolls back the transaction if a conversion or constraint check fails.</p>
+        <p><a href="https://github.com/tspoh/TypeSer/blob/main/docs/source-authoring.md#publish-a-model-change">Source and publication workflow</a> · <a href="https://github.com/tspoh/TypeSer/blob/main/docs/architecture.md">Explore the application model</a></p>
+      </div>
+    </section>
+    <section class="example" id="configurator" aria-labelledby="configurator-title">
+      <div class="wrap">
+        <h2 id="configurator-title">Explore and edit the metadata tree</h2>
+        <p class="section-intro">Inspect a site, form, type or register in the Warehouse Configurator. In a writable copy you can edit its properties or open the source in your IDE. <strong>Save to TS</strong> writes the model to <code>md.tsx</code>.</p>
+        <div class="metadata-examples">
+          <figure>
+            <a class="panel inspector metadata-preview" href="./configurator-stock-quantity.png">
+              <span class="preview-title"><strong class="file-label">Stock quantity</strong><span>Full size</span></span>
+              <picture><source type="image/webp" srcset="./assets/configurator-stock-quantity.webp"><img loading="lazy" width="668" height="716" src="./configurator-stock-quantity.png" alt="demo_stock_quantity selected under Scalars → Numbers. The inspector shows Digit count 15 and Precision 3."></picture>
+            </a>
+            <figcaption>Receipt lines and stock movements share <code>demo_stock_quantity</code>. Its 15 digits include three decimal places, so both can record a quantity such as 1.250 kg.</figcaption>
+          </figure>
+          <figure>
+            <a class="panel inspector metadata-preview" href="./configurator-register-read-policy.png">
+              <span class="preview-title"><strong class="file-label">Register read policy</strong><span>Full size</span></span>
+              <picture><source type="image/webp" srcset="./assets/configurator-register-read-policy.webp"><img loading="lazy" width="668" height="716" src="./configurator-register-read-policy.png" alt="The read$ trigger under the demo_feat_time turnover register. Its RlsSelectPermissive properties include a link to the SQL file."></picture>
+            </a>
+            <figcaption>Follow <code>read$</code> on <code>demo_feat_time</code> to its PostgreSQL row policy. Users can read their own time entries and sample entries for warehouses they can see.</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+    <section class="warehouse wrap" id="site-model" aria-labelledby="model-title">
+      <h2 id="model-title">How TypeSer builds the three sites in the Warehouse demo</h2>
+        <p class="section-intro">Use <code>sites$</code> to assign objects, forms and triggers to each site. <strong>Save Sites</strong> generates separate TypeScript projections. Each site has its own browser bundle and can run on its own domain.</p>
+        <div class="sites-grid">
+          <div class="sites-note">
+            <div class="sql-example">
+              <p>The Requests declaration in <code>md.tsx</code></p>
+              <pre><code><span class="key">sites$</span>: [app_site.<span class="member">app$</span>, app_site.<span class="member">integration$</span>]</code></pre>
+            </div>
+            <p>The ERP and integration site share the <code>demo_request</code> table and its PostgreSQL access policies. The integration site also exposes requests through MCP.</p>
+            <p>For stock transfers, PostgreSQL checks access to both warehouses.</p>
+          </div>
+          <table class="type-map sites-table">
+            <caption>Three sites built from this demo configuration</caption>
+            <thead>
+              <tr>
+                <th scope="col">Site</th>
+                <th scope="col">Mode &amp; style</th>
+                <th scope="col">Projection</th>
+                <th scope="col">Included in bundle</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row"><code>app$</code></th>
+                <td data-label="Mode &amp; style"><code>corp</code> · ERP workspace</td>
+                <td data-label="Projection">116 types · 42 forms</td>
+                <td data-label="Included in bundle">Purchasing, sales, warehouse, finance, attachments, requests and developer examples</td>
+              </tr>
+              <tr>
+                <th scope="row"><code>integration$</code></th>
+                <td data-label="Mode &amp; style"><code>www</code> · custom portal / MCP</td>
+                <td data-label="Projection">12 types · 1 form</td>
+                <td data-label="Included in bundle">Requests, statuses, application users and MCP contracts. The integration site has its own styles.</td>
+              </tr>
+              <tr><th scope="row"><code>warehouse$</code></th><td data-label="Mode &amp; style"><code>www</code> · Warehouse Portal</td>
+                <td data-label="Projection">45 types · 1 form</td><td data-label="Included in bundle">Inventory, documents, movements and stock printing</td></tr>
+            </tbody>
+          </table>
+        </div>
+    </section>
+    <section class="example" id="capabilities" aria-labelledby="capabilities-title">
+      <div class="wrap">
+        <h2 id="capabilities-title">Built-in platform capabilities</h2>
+        <p class="section-intro">Try these twelve examples in Warehouse. Each link opens the relevant screen. Some actions require a signed-in user or a writable local project.</p>
+        <div class="capability-grid">
+          <article>
+            <h3>Stock balances</h3>
+            <p>Compare the opening balance, receipts and issues for a period. Check how the closing balance changes with the dates.</p>
+            <a href="/feature-turnovers">Compare periods</a>
+          </article>
+          <article>
+            <h3>Rates by date</h3>
+            <p>Find the rate in effect on the day work took place. Check which rate applies after the next change.</p>
+            <a href="/features-work-turnovers">Inspect work and rates</a>
+          </article>
+          <article>
+            <h3>Item characteristics</h3>
+            <p>Compare the fields available for different item kinds. Find where a shelf life belongs on an ingredient.</p>
+            <a href="/feature-characteristics">Explore item properties</a>
+          </article>
+          <article>
+            <h3>Access rules</h3>
+            <p>Open a receipt and trace the permissions that let a user see its warehouse and its lines.</p>
+            <a href="/feature-grant-paths">Inspect access</a>
+          </article>
+          <article>
+            <h3>Dynamic lists</h3>
+            <p>Find Practice ticket 9998 in a list of 10,000 rows. See which records the current filter includes.</p>
+            <a href="/feature-dashboard?tab=1">Search the ticket list</a>
+          </article>
+          <article>
+            <h3>Grouping and filters</h3>
+            <p>Group rows and change the filter. Use conditional formatting to make exceptions stand out.</p>
+            <a href="/feature-grouping">Organize a list</a>
+          </article>
+          <article>
+            <h3>Inline tables</h3>
+            <p>Open Checklist and add a step. Try changing a row without leaving the form.</p>
+            <a href="/feature-lists">Try a checklist</a>
+          </article>
+          <article>
+            <h3>Printing and Excel</h3>
+            <p>Preview a stock workbook with links back to the items, then compare the printed and XLSX versions.</p>
+            <a href="/feature-print">Preview a workbook</a>
+          </article>
+          <article>
+            <h3>Multiple sites</h3>
+            <p>Compare which features belong to the ERP workspace, Warehouse Portal and integration site.</p>
+            <a href="/feature-sites">Compare the sites</a>
+          </article>
+          <article>
+            <h3>Text-to-View</h3>
+            <p>Try “Ingredients sorted by code”. The demo recognizes a fixed set of phrases and checks the proposed fields.</p>
+            <a href="/feature-text-view">Try a text request</a>
+          </article>
+          <article>
+            <h3>MCP tools and widgets</h3>
+            <p>Inspect the tools available to a coding agent and the widgets used to present their results.</p>
+            <a href="/feature-mcp">Inspect the tools</a>
+          </article>
+          <article>
+            <h3>Notifications</h3>
+            <p>Compare the delivery screen with the event journal to see how to investigate a missing notification.</p>
+            <a href="/feature-notifications">Explore event diagnostics</a>
+          </article>
+        </div>
+        <a href="/demo-features">Browse all interactive examples in Warehouse →</a>
+      </div>
+    </section>
+    <section class="warehouse" aria-labelledby="verify-title">
+      <div class="wrap">
+        <h2 id="verify-title">Check the result in a test project</h2>
+        <p class="section-intro">Use Node.js 24 or later. In Windows PowerShell use <code>npm.cmd</code> for the first command. Choose <strong>new</strong> in the initializer to create a local database and publish the initial configurations.</p>
+        <div class="sql-example">
+          <pre><code>npm create typeser my-app -- --with-demo
+cd my-app
+npm run dev</code></pre>
+        </div>
+        <p class="section-intro">Open the local Warehouse workspace to try the correction. Check both the stock balance and the movements for the receipt. The installed example’s Configurator is read-only. To change the model, edit your own application or <a href="https://github.com/tspoh/TypeSer/blob/main/docs/source-authoring.md#keep-a-configuration-portable">register a writable copy</a>. Run <code>npm run typecheck</code> in the project directory after source changes.</p>
+        <a href="#warehouse">Follow the stock ledger</a> · <a href="/home">Open Warehouse</a> · <a href="./#demos">Explore both demos</a>
+      </div>
+    </section>
+  </main>
+  <footer><div class="wrap"><span><a href="./">TypeSer</a> · Under the hood</span><span><a href="https://github.com/tspoh/TypeSer/tree/main/solutions.demo/demo_typeser">Warehouse source</a> · <a href="https://github.com/tspoh/TypeSer/blob/main/docs/architecture.md">Architecture</a> · <a href="https://github.com/tspoh/TypeSer/blob/main/docs/faq.md">FAQ</a></span></div></footer>
+</body>
+</html>

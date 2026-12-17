@@ -1,11 +1,11 @@
-import {isEmptyRef$, refGuid$} from "src/platform/runtime/impl-ref";
+import {isEmptyRef$, refGuid$} from "typeser/ref";
 import {sys_ui_f_dynamic_view} from "src/platform/query/dynamic-view-ui";
-import {Decoration, formattedString$} from "src/platform/ui/field/decoration/Decoration";
-import {sys_ui_f_button, sys_ui_f_field, sys_ui_f_field_input, sys_ui_f_field_period, sys_ui_f_group_command_bar, sys_ui_f_group_page, sys_ui_f_group_pages, sys_ui_f_group_usual} from "src/platform/ui/model/ui-items";
-import {ui_enum_child_form_items_group, ui_enum_fixing_in_table, ui_enum_row_actions_show_type} from "src/platform/ui/model/ui-enums";
+import {Decoration, formattedString$} from "typeser/ui/decoration";
+import {sys_ui_f_button, sys_ui_f_field, sys_ui_f_field_input, sys_ui_f_field_period, sys_ui_f_group_command_bar, sys_ui_f_group_page, sys_ui_f_group_pages, sys_ui_f_group_usual} from "typeser/ui-items";
+import {ui_enum_child_form_items_group, ui_enum_fixing_in_table, ui_enum_row_actions_show_type} from "typeser/ui-enums";
 import {formatStandardPeriod$, resolveStandardPeriod$, sys_standard_period, sys_standard_period_variant} from "src/platform/ui/field/field-period/standard-period";
-import {path} from "src/platform/metadata/metadata-path";
-import type {FForm} from "src/platform/ui/contracts/types-ui";
+import {path} from "typeser/metadata/path";
+import type {FForm} from "typeser/ui";
 import type {demo_customer_balances} from "../forms/demo_customer_balances";
 import type {demo_supplier_balances} from "../forms/demo_supplier_balances";
 import type {demo_counterparty, demo_debt_kind} from "../md";

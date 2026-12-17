@@ -455,6 +455,9 @@ function packageImport$(module$: string) {
         case "src/platform/metadata/metadata-path": return "typeser/metadata/path"
         case "src/platform/metadata/tree-wrappers": return "typeser/tree-wrappers"
         case "src/platform/core/key-names": return "typeser/key-names"
+        case "src/platform/ui/model/ui-items": return "typeser/ui-items"
+        case "src/platform/ui/model/ui-enums": return "typeser/ui-enums"
+        case "src/platform/runtime/app-manager": return "typeser/app-manager"
         default: return module$
     }
 }

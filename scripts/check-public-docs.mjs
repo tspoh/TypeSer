@@ -1,6 +1,8 @@
 import {existsSync, readFileSync, readdirSync, realpathSync, statSync} from 'node:fs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {parseArgs} from 'node:util';
+import {checkExampleTags, checkStartCommands} from './check-start-commands.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 function markdownFiles(directory) {
@@ -12,7 +14,8 @@ function markdownFiles(directory) {
 }
 
 const files = ['README.md', 'CONTRIBUTING.md', 'SECURITY.md', 'AGENTS.md', 'agent-typeser.md',
-    'packages/create-typeser/README.md'].map(file => path.join(root, file)).concat(markdownFiles(path.join(root, 'docs')));
+    'packages/create-typeser/README.md', 'skills/typeser-erp/SKILL.md']
+    .map(file => path.join(root, file)).concat(markdownFiles(path.join(root, 'docs')));
 const errors = [];
 function withinPublicTree(target) {
     const relative = path.relative(root, target);
@@ -82,6 +85,11 @@ for (const file of files) {
         }
     }
 }
+const {values} = parseArgs({options: {'restaurant-tags': {type: 'string'}}});
+const guide = readFileSync(path.join(root, 'packages/create-typeser/README.md'), 'utf8');
+console.log('Verified ' + checkStartCommands(guide) + ' startup examples using the initializer argument parser.');
+console.log(checkExampleTags([...files, path.join(root, 'solutions.demo/demo_typeser/app/public/llms.txt')]
+    .map(file => readFileSync(file, 'utf8')), values['restaurant-tags']));
 if (errors.length) {
     console.error(errors.join('\n'));
     process.exitCode = 1;

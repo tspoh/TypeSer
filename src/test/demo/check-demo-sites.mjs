@@ -657,7 +657,7 @@ export async function run$(){
         for (const [file, expected] of Object.entries(demo.repeatHashes)) assert.equal(hash(await fs.readFile(await physical(root, file))), expected, 'Supplied files match the real repeated generator output: ' + file);
         report.generation = {command: [process.execPath, ...args], exitCode: generation.status, report: summary.report, reportSha256: hash(await fs.readFile(summary.report)),
             cases: generated.cases.length, outputs: demo.repeatHashes, suppliedOutputsMatch: true, canonicalReload: true, repeatedSaveSitesStable: true};
-        const landing = await fs.readFile(path.join(root,'solutions.demo/demo_typeser/app/public/landing.html'),'utf8');
+        const guide = await fs.readFile(path.join(root,'solutions.demo/demo_typeser/app/public/under-the-hood.html'),'utf8');
         for (const site of ['app$','integration$','warehouse$']) {
             const prefix='solutions.demo/demo_typeser/sites/'+site+'/';
             const md=await fs.readFile(path.join(root,prefix+'md.tsx'),'utf8');
@@ -676,7 +676,7 @@ export async function run$(){
             }
             const types=[...md.matchAll(/^export class (\w+)/gm)].filter(m=>m[1]!=='configuration').length;
             const forms=expectedOutputs.filter(file=>file.startsWith(prefix+'forms/')).length;
-            assert.ok(landing.includes(types+' types · '+forms+' form'+(forms===1?'':'s')+'</td>'),site+' landing counters');
+            assert.ok(guide.includes(types+' types · '+forms+' form'+(forms===1?'':'s')+'</td>'),site+' site guide counters');
         }
         report.browserGraphs = [];
         for (const site of ['app', 'integration','warehouse']) {const graph = await browserGraph(site); const {code, ...evidence} = graph; report.browserGraphs.push(evidence);}

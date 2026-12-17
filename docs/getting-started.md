@@ -10,13 +10,15 @@ Follow [Run TypeSer in Docker](docker-dev.md) to run Node.js, Java and PostgreSQ
 
 ### npm
 
-Use Node.js 24 or later. In Windows PowerShell, use `npm.cmd` for the first command to preserve the arguments after `--`. To test an unpublished build, install the local archives as described in the [initializer guide](https://github.com/tspoh/TypeSer/tree/main/packages/create-typeser).
+Use Node.js 24 or later. In Windows PowerShell, use `npm.cmd` for the first command to preserve the arguments after `--`. The command below installs Warehouse with the released wizard.
 
 ~~~sh
 npm create typeser my-app -- --with-demo
 cd my-app
 npm run dev
 ~~~
+
+For an editable Restaurant project, use `npm create typeser@2.0.14 cafe -- --template=@typeser/restaurant@0.0.3` once your registry serves both packages and `typeser` 2.0.14. This creates a learning copy with The Quay. To start with DBA1 and starter references, change `cafe` to `shop` and add `--clean`. [Use local archives before publication](https://github.com/tspoh/TypeSer/blob/main/packages/create-typeser/README.md#try-the-unpublished-packages). The receiving tutorial continues with `my-app` and Warehouse.
 
 The initializer can reuse an installed JDK (21–26) and PostgreSQL (18 or later). On Windows x64 and Linux x64 or arm64, choose `install` to download project-local copies under `.local/toolchains/`. On macOS, you can install missing tools with Homebrew. [Why Java?](faq.md#why-is-there-a-java-host)
 

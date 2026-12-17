@@ -1,6 +1,6 @@
-import type {Md_form} from "src/platform/metadata/metadata"
+import type {Md_form} from "typeser"
 import type {Row, Rows} from "src/platform/metadata/impl-tree"
-import type {attr_tree_wrapper} from "src/platform/metadata/tree-wrappers"
+import type {attr_tree_wrapper} from "typeser/tree-wrappers"
 import type {RuntimeForm} from "src/platform/ui/form/runtime-form"
 import type {demo_feat_ui_step} from "../md"
 

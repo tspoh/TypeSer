@@ -1,7 +1,7 @@
 import {attr_dynamic_view, attr_scalar, md_form, sys_include_in_interface, sys_string} from "typeser";
 import {app_site, demo_sku, demo_sku_kind, demo_subsystems, demo_uom} from "../md";
 import {Decoration} from "typeser/ui/decoration";
-import {sys_ui_f_button, sys_ui_f_field, sys_ui_f_field_input, sys_ui_f_group_command_bar} from "src/platform/ui/model/ui-items";
+import {sys_ui_f_button, sys_ui_f_field, sys_ui_f_field_input, sys_ui_f_group_command_bar} from "typeser/ui-items";
 import type {FForm, Sys_ui_event} from "typeser/ui";
 import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "typeser/types";
 import type {DynamicViewResultRow} from "typeser/query/dynamic-view";
@@ -10,7 +10,7 @@ import {sys_ui_f_dynamic_view} from "src/platform/query/dynamic-view-ui";
 import type {Ref} from "typeser/ref";
 import {effectiveDynamicViewGrouping$} from "src/platform/query/dynamic-view-settings-context";
 import {keyNames$} from "typeser/key-names";
-import {ui_enum_table_representation} from "src/platform/ui/model/ui-enums";
+import {ui_enum_table_representation} from "typeser/ui-enums";
 import {formCommand$} from "typeser/commands"
 import {featureGuide$} from "../shared-ui/feature-guide";
 
