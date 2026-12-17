@@ -3,6 +3,8 @@ import * as path from 'node:path';
 import {validateRegistry, type AppRegistry} from './app-registry.ts';
 import {configurationSites} from './configuration-package-registry.ts';
 
+export {validateRegistry};
+
 // A configuration is a direct dependency rooted at the package itself. Never search
 // parents, follow links or interpret a registry path as an npm module specifier.
 function physical(root: string, relative: string, optionalDirectory = false): string {

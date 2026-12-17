@@ -292,6 +292,98 @@ import "./custom.css";`
     assert$(wrappers$.includes('import {attr_table_wrapper, attr_tree_wrapper} from "typeser/tree-wrappers";') &&
         wrappers$.includes('import type {attr_type_list_wrapper} from "typeser/types";'), "A wrapper that becomes a value uses its runtime package export; other types stay in place")
     reject$(() => normalize$(wrapperSource$.replace("import type", "import"), wrapperRequired$), "Reject a runtime wrapper from the type-only re-export")
+    const rejectWith$ = (run$: () => unknown, expected$: string, label$: string) => {
+        let message$ = ""
+        try { run$() } catch (error$) { message$ = error$ instanceof Error ? error$.message : String(error$) }
+        assert$(message$.includes(expected$), label$)
+    }
+    const publicPairs$ = [
+        ["sys_ui_f_button", "src/platform/ui/model/ui-items", "typeser/ui-items"],
+        ["ui_enum_row_actions_show_type", "src/platform/ui/model/ui-enums", "typeser/ui-enums"],
+        ["app_manager", "src/platform/runtime/app-manager", "typeser/app-manager"],
+    ] as const
+    const forcePackageStyle$ = (import.meta as {env?: {TYPESER_PACKAGE_IMPORTS?: string}}).env?.TYPESER_PACKAGE_IMPORTS === "true"
+    for (const [symbol$, internal$, public$] of publicPairs$) {
+        for (const authorModule$ of [internal$, public$]) for (const requiredModule$ of [internal$, public$]) {
+            const formSrc$ = `import {${symbol$}} from "${authorModule$}";\n/*<<MD*/class Form { field = ${symbol$} }/*MD>>*/\n`
+            api$.validateSourceSyntax$(formSrc$)
+            const reqSrc$ = `import {${symbol$}} from "${requiredModule$}";`
+            const once$ = normalize$(formSrc$, reqSrc$)
+            assert$(once$ === formSrc$ && normalize$(once$, reqSrc$) === formSrc$,
+                `Preserve authored import path across equivalent modules (${symbol$}: ${authorModule$} vs ${requiredModule$})`)
+        }
+        const internalReq$ = `import {${symbol$}} from "${internal$}";`
+        const publicStyled$ = `import {md_form} from "typeser";\n/*<<MD*/class Form extends md_form { field = ${symbol$} }/*MD>>*/\n`
+        const addedPublic$ = normalize$(publicStyled$, internalReq$)
+        const publicHeader$ = addedPublic$.slice(0, addedPublic$.indexOf("/*<<MD*/"))
+        assert$(publicHeader$.includes(`import {${symbol$}} from "${public$}";`) &&
+            !publicHeader$.includes(internal$) &&
+            (publicHeader$.match(new RegExp(`\\b${symbol$}\\b`, "g")) ?? []).length === 1 &&
+            normalize$(addedPublic$, internalReq$) === addedPublic$,
+            `Inserted missing binding follows public import style (${symbol$})`)
+        const internalStyled$ = `import {md_form} from "src/platform/metadata/metadata";\n/*<<MD*/class Form extends md_form { field = ${symbol$} }/*MD>>*/\n`
+        const addedInternal$ = normalize$(internalStyled$, internalReq$)
+        const internalHeader$ = addedInternal$.slice(0, addedInternal$.indexOf("/*<<MD*/"))
+        const expectedModule$ = forcePackageStyle$ ? public$ : internal$
+        assert$(internalHeader$.includes(`import {${symbol$}} from "${expectedModule$}";`) &&
+            (internalHeader$.match(new RegExp(`\\b${symbol$}\\b`, "g")) ?? []).length === 1 &&
+            normalize$(addedInternal$, internalReq$) === addedInternal$,
+            `Inserted missing binding follows file import style (${symbol$})`)
+    }
+    const managedPublic$ = `/*<<MD*/\nimport "./boot.css";\nimport {sys_ui_f_button} from "typeser/ui-items";\nimport {ui_enum_row_actions_show_type} from "typeser/ui-enums";\nimport {app_manager} from "typeser/app-manager";\nimport "./after.css";\n\nclass Model { use() { return [sys_ui_f_button, ui_enum_row_actions_show_type, app_manager] } }\n/*MD>>*/\nexport const outsideModel$ = 1;\n`
+    const managedInternalReq$ = `import {sys_ui_f_button} from "src/platform/ui/model/ui-items";\nimport {ui_enum_row_actions_show_type} from "src/platform/ui/model/ui-enums";\nimport {app_manager} from "src/platform/runtime/app-manager";`
+    const managedExpectedModules$ = ["./boot.css", "typeser/ui-items", "typeser/ui-enums", "typeser/app-manager", "./after.css"]
+    const managedOnce$ = api$.normalizeManagedImports$(managedPublic$, managedInternalReq$, "src/test/fixtures/source/md.tsx")
+    const managedModules$ = api$.sourceModulePaths$(api$.sourceMdBlockContents$(managedOnce$, 1)[0])
+    const managedTwice$ = api$.normalizeManagedImports$(managedOnce$, managedInternalReq$, "src/test/fixtures/source/md.tsx")
+    assert$(managedOnce$ === managedPublic$ &&
+        managedTwice$ === managedOnce$ &&
+        managedModules$.length === managedExpectedModules$.length &&
+        managedModules$.every((module$, index$) => module$ === managedExpectedModules$[index$]) &&
+        managedOnce$.endsWith("export const outsideModel$ = 1;\n"),
+        "Managed model block reconciles public imports against internal requirements and preserves side-effect order")
+    const typeOnlyManager$ = `// manager type comment\nimport "./first.css";\nimport type {app_manager} from "typeser/app-manager";\nimport "./second.css";\n/*<<MD*/class Form { owner?: app_manager }/*MD>>*/\n`
+    const typeOnlyNorm$ = normalize$(typeOnlyManager$, 'import {app_manager} from "src/platform/runtime/app-manager";')
+    assert$(typeOnlyNorm$ === typeOnlyManager$ && !typeOnlyNorm$.includes("import {app_manager}"),
+        "Type-only app_manager import avoids creating an unnecessary runtime import")
+    const mixedUiItems$ = `// mixed import comment\nimport "./first.css";\nimport {sys_ui_f_button, /* inline */ type sys_ui_f_item} from "typeser/ui-items";\nimport "./second.css";\n/*<<MD*/class Form { button = sys_ui_f_button; item?: sys_ui_f_item }/*MD>>*/\n`
+    const mixedUiReq$ = 'import {sys_ui_f_button} from "src/platform/ui/model/ui-items"; import type {sys_ui_f_item} from "src/platform/ui/model/ui-items";'
+    const mixedUiNorm$ = normalize$(mixedUiItems$, mixedUiReq$)
+    assert$(mixedUiNorm$ === mixedUiItems$ &&
+        mixedUiNorm$.indexOf("./first.css") < mixedUiNorm$.indexOf("typeser/ui-items") &&
+        mixedUiNorm$.indexOf("typeser/ui-items") < mixedUiNorm$.indexOf("./second.css"),
+        "Mixed value and type ui-items import preserves comments, CSS and evaluation order")
+    const aliasedEnum$ = `// alias comment\nimport "./first.css";\nimport {ui_enum_row_actions_show_type as rowActions$} from "typeser/ui-enums";\nimport "./second.css";\n/*<<MD*/class Form { mode = rowActions$ }/*MD>>*/\n`
+    const aliasedEnumReq$ = 'import {ui_enum_row_actions_show_type as rowActions$} from "src/platform/ui/model/ui-enums";'
+    const aliasedEnumNorm$ = normalize$(aliasedEnum$, aliasedEnumReq$)
+    assert$(aliasedEnumNorm$ === aliasedEnum$ &&
+        aliasedEnumNorm$.indexOf("./first.css") < aliasedEnumNorm$.indexOf("rowActions$") &&
+        aliasedEnumNorm$.indexOf("rowActions$") < aliasedEnumNorm$.indexOf("./second.css"),
+        "Aliased public ui-enums import preserves local alias, comments, CSS and evaluation order")
+    const conflictControl$ = 'import {sys_ui_f_button} from "typeser/ui-items";\n/*<<MD*/class Form { field = sys_ui_f_button }/*MD>>*/\n'
+    api$.validateSourceSyntax$(conflictControl$)
+    assert$(normalize$(conflictControl$, 'import {sys_ui_f_button} from "src/platform/ui/model/ui-items";') === conflictControl$,
+        "Control case accepts matching export and equivalent public module")
+    const wrongExportSrc$ = 'import {sys_ui_f_field as sys_ui_f_button} from "typeser/ui-items";\n/*<<MD*/class Form { field = sys_ui_f_button }/*MD>>*/\n'
+    api$.validateSourceSyntax$(wrongExportSrc$)
+    rejectWith$(() => normalize$(wrongExportSrc$, 'import {sys_ui_f_button} from "src/platform/ui/model/ui-items";'),
+        "imports sys_ui_f_field from typeser/ui-items; expected sys_ui_f_button from src/platform/ui/model/ui-items",
+        "Reject conflicting export name under the same local identifier")
+    const wrongModuleSrc$ = 'import {app_manager} from "src/platform/runtime/other";\n/*<<MD*/class Form { field = app_manager }/*MD>>*/\n'
+    api$.validateSourceSyntax$(wrongModuleSrc$)
+    rejectWith$(() => normalize$(wrongModuleSrc$, 'import {app_manager} from "src/platform/runtime/app-manager";'),
+        "imports app_manager from src/platform/runtime/other; expected app_manager from src/platform/runtime/app-manager",
+        "Reject unrelated module bound to a managed metadata identifier")
+    const suffixPublicSrc$ = 'import {sys_ui_f_button} from "typeser/ui-items-extra";\n/*<<MD*/class Form { field = sys_ui_f_button }/*MD>>*/\n'
+    api$.validateSourceSyntax$(suffixPublicSrc$)
+    rejectWith$(() => normalize$(suffixPublicSrc$, 'import {sys_ui_f_button} from "src/platform/ui/model/ui-items";'),
+        "imports sys_ui_f_button from typeser/ui-items-extra; expected sys_ui_f_button from src/platform/ui/model/ui-items",
+        "Reject suffixed public path that only shares a module prefix")
+    const suffixInternalSrc$ = 'import {sys_ui_f_button} from "src/platform/ui/model/ui-items-extra";\n/*<<MD*/class Form { field = sys_ui_f_button }/*MD>>*/\n'
+    api$.validateSourceSyntax$(suffixInternalSrc$)
+    rejectWith$(() => normalize$(suffixInternalSrc$, 'import {sys_ui_f_button} from "typeser/ui-items";'),
+        "imports sys_ui_f_button from src/platform/ui/model/ui-items-extra; expected sys_ui_f_button from typeser/ui-items",
+        "Reject suffixed internal path that only shares a module prefix")
     const descriptor$ = (name$: string, code$: number, fieldCode$ = 0) => `export class ${name$} extends md_memory_object {
         static spec_$ = {staticFieldValues$: () => ({code$: ${code$}}), instanceFields$: () => ({field$: {role: attr_scalar, type: sys_integer, code$: ${fieldCode$}}})}
     }`

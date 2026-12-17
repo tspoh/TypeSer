@@ -1,5 +1,9 @@
 # TypeSer FAQ
 
+## What can I build with TypeSer?
+
+TypeSer is an open-source platform for building custom business applications and internal tools with TypeScript and PostgreSQL. A team might start with a request tracker, define who can see and change each request, then add a customer portal. Other uses include CRM, project management, workflow automation and ERP. [Explore the examples](application-examples.md) or [start your own application](getting-started.md).
+
 ## Why is there a Java host?
 
 The Java host serves browser bundles, authenticates sessions, verifies OAuth requests and transports calls to PostgreSQL. An application can add a JVM extension. The Warehouse demo posts stock and calculates balances in SQL. The initializer installs the prebuilt JAR from `@typeser/java-host` at the version specified by `typeser`, which supplies the TypeScript and SQL sources. [How the platform and host are packaged](source-authoring.md#install-the-platform-and-its-matching-java-host)

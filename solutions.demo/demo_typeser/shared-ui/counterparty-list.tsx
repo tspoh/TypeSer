@@ -1,8 +1,8 @@
-import {ui_enum_row_actions_show_type, ui_enum_table_selection_mode} from "src/platform/ui/model/ui-enums";
+import {ui_enum_row_actions_show_type, ui_enum_table_selection_mode} from "typeser/ui-enums";
 import {sys_ui_f_dynamic_view} from "src/platform/query/dynamic-view-ui";
-import {sys_ui_f_field, sys_ui_f_field_label, sys_ui_f_group_command_bar} from "src/platform/ui/model/ui-items";
-import type {FForm} from "src/platform/ui/contracts/types-ui";
-import type {md_form} from "src/platform/metadata/metadata";
+import {sys_ui_f_field, sys_ui_f_field_label, sys_ui_f_group_command_bar} from "typeser/ui-items";
+import type {FForm} from "typeser/ui";
+import type {md_form} from "typeser";
 import type {demo_counterparty} from "../md";
 import {recordView$, type RecordView$} from "./record-view";
 import {isReadOnlySession$} from "./commerce-format";

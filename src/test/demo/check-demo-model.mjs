@@ -7,15 +7,17 @@ import {build} from 'vite';
 import {devClassSourcePlugin} from '../../tooling/vite-dev-class-source.ts';
 import {createFixtureBrowserContext} from '../fixtures/browser-context.mjs';
 import {readWorkbook} from '../runtime/spreadsheet/read-workbook.mjs';
+import {checkDemoPlatformImports} from './check-demo-platform-imports.mjs';
 
 async function main() {
     const root = realpathSync(process.cwd());
     await fs.access(path.join(root, 'common-resources/typeser-demo-apps.json'));
+    assert.equal(process.argv.length, 2, 'This source check accepts no arguments and never writes configuration sources');
+    await checkDemoPlatformImports(root);
     const checksRoot = path.join(root, '.local/demo-model-checks');
     await fs.mkdir(checksRoot, {recursive: true});
     const directory = await fs.mkdtemp(path.join(checksRoot, 'run-'));
     const entry = path.join(directory, 'os03-demo-model-entry.tsx');
-    assert.equal(process.argv.length, 2, 'This source check accepts no arguments and never writes configuration sources');
     await fs.writeFile(entry, `
 import {initMetadata} from 'src/platform/metadata/metadata-init';
 import {documentPrices$, showLineValuation$} from 'solutions.demo/demo_typeser/shared-ui/stock-document-ui';

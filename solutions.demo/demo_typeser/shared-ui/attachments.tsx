@@ -1,10 +1,10 @@
 import {capabilitiesFor$, requireAction$, TypeCapability} from "src/platform/runtime/live-capabilities";
 import {confirmObjectAction$} from "src/platform/ui/form/standard-object-actions";
-import type {Md_form, md_persistent} from "src/platform/metadata/metadata";
+import type {Md_form, md_persistent} from "typeser";
 import {sys_ui_f_dynamic_view} from "src/platform/query/dynamic-view-ui";
 import {getProxy, type RuntimeForm} from "src/platform/ui/form/runtime-form";
-import {ui_enum_current_row_use, ui_enum_row_actions_show_type, ui_enum_form_view_mode, ui_enum_form_window_open_lock_mode} from "src/platform/ui/model/ui-enums";
-import {sys_ui_f_button, sys_ui_f_field, sys_ui_f_group_command_bar, sys_ui_f_group_page, sys_ui_form_command} from "src/platform/ui/model/ui-items";
+import {ui_enum_current_row_use, ui_enum_row_actions_show_type, ui_enum_form_view_mode, ui_enum_form_window_open_lock_mode} from "typeser/ui-enums";
+import {sys_ui_f_button, sys_ui_f_field, sys_ui_f_group_command_bar, sys_ui_f_group_page, sys_ui_form_command} from "typeser/ui-items";
 import type {demo_attachment, demo_attachment_owner} from "../md";
 import {recordView$} from "./record-view";
 import {isReadOnlyAccount$} from "./commerce-format";

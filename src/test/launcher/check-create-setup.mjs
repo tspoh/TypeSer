@@ -1,3 +1,4 @@
+import {releaseDirectory} from '../../../scripts/release-directory.mjs';
 import assert from 'node:assert/strict';
 import {spawn, spawnSync} from 'node:child_process';
 import {createHash, randomBytes} from 'node:crypto';
@@ -10,9 +11,9 @@ import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath, pathToFileURL} from 'node:url';
 import {detectedBin} from '../../../packages/create-typeser/lib/tools.mjs';
-import {inspectExistingProject, prepareExistingProject} from '../../../packages/create-typeser/lib/project.mjs';
+import {inspectExistingProject, portBase, prepareExistingProject} from '../../../packages/create-typeser/lib/project.mjs';
 import {settings, startDatabase, stopDatabase} from '../../tooling/application/database.mjs';
 import {withDev} from './create-dev-session.mjs';
 
@@ -20,7 +21,7 @@ const repoRoot = realpathSync.native(fileURLToPath(new URL('../../../', import.m
 const wizardBin = path.join(repoRoot, 'packages/create-typeser/bin/create-typeser.mjs');
 const platformVersion = JSON.parse(readFileSync(path.join(repoRoot, 'package.json'), 'utf8')).version;
 const initializerVersion = JSON.parse(readFileSync(path.join(repoRoot, 'packages/create-typeser/package.json'), 'utf8')).version;
-const releaseDir = path.join(repoRoot, '.local/npm-release');
+const releaseDir = releaseDirectory(repoRoot);
 const platformArchive = path.join(releaseDir, `typeser-${platformVersion}.tgz`);
 const initializerArchive = path.join(releaseDir, `create-typeser-${initializerVersion}.tgz`);
 
@@ -179,6 +180,56 @@ function makeFakeNpmScript(sandbox, {markerFile, fail = false, delayMs = 0, writ
     return file;
 }
 
+test('an unsupported first publication CLI and unconfirmed results stop before the next schema and ready', async t => {
+    const root = mkdtempSync(path.join(realpathSync.native(tmpdir()), 'typeser-outcome-'));
+    t.after(() => rmSync(root, {recursive: true, force: true}));
+    const base = await portBase(root);
+    makeMinimalClonedProject(root, {withNodeModules: true, entryBase: base, authoringPort: base + 32});
+    const plan = {format: 1, base, name: 'cloned-app', schema: 'cloned_app', schemas: ['cloned_app', 'second'],
+        template: {name: 'fixture', version: '1.0.0'}, javaHost: 'binary', mode: 'new',
+        java: detectedBin('java'), postgresql: detectedBin('postgresql'), host: '127.0.0.1',
+        port: base + 40, database: 'cloned_app', user: 'typeser_owner'};
+    const control = randomBytes(24).toString('hex');
+    const marker = path.join(root, 'publications');
+    const dir = path.join(root, 'node_modules/typeser');
+    const db = pathToFileURL(path.join(repoRoot, 'src/tooling/application/database.mjs')).href;
+    writeFileSync(path.join(dir, 'local-runtime.mjs'), [
+        'export {pgProgram, dataPath, startDatabase, stopDatabase} from ' + JSON.stringify(db) + ';',
+        'export async function startHost() { return {pgBySchema: {}, async stop() {}}; }',
+    ].join('\n'));
+    mkdirSync(path.join(dir, 'src/sql/bootstrap'), {recursive: true});
+    writeFileSync(path.join(dir, 'src/sql/bootstrap/0100-app.sql'), 'SELECT 1;\n');
+    writeFileSync(path.join(dir, 'bin/typeser.mjs'), [
+        'import {appendFileSync} from "node:fs";',
+        'if (!process.argv.includes("--first-publication-only")) process.exit(3);',
+        'if (process.argv.includes("--dry-run")) process.exit(process.env.OUTCOME === "unsupported" ? 1 : 0);',
+        'appendFileSync("publications", process.argv[4] + "\\n");',
+        'console.error(process.env.CONTROL);',
+        'if (process.env.OUTCOME !== "empty") console.log(JSON.stringify({publication_outcome: process.env.OUTCOME === "nonzero" ? "committed" : process.env.OUTCOME}));',
+        'if (process.env.OUTCOME === "nonzero") process.exitCode = 1;',
+    ].join('\n'));
+    prepareExistingProject(root, inspectExistingProject(root), plan, control);
+    const state = path.join(root, '.local/create-typeser.json');
+    const original = readFileSync(state, 'utf8');
+    assert.ok(!original.includes(control));
+    const outcomes = ['unsupported', 'unknown', 'empty', 'nonzero'];
+    for (const [index, outcome] of outcomes.entries()) {
+        const reply = runWizard([root, '--json'], {cwd: root, expected: 1, secretsToCheck: [control],
+            env: {OUTCOME: outcome, CONTROL: control}});
+        const status = JSON.parse(reply.stdout);
+        assert.equal(status.status, 'failed');
+        if (outcome === 'unsupported') {
+            assert.match(status.error.reason, /--first-publication-only/);
+            assert.ok(!existsSync(path.join(root, '.local/pgdata')));
+            assert.ok(!existsSync(marker));
+        } else {
+            assert.equal(status.error.step, 'publish', status.error.reason);
+            assert.equal(readFileSync(marker, 'utf8'), 'cloned_app\n'.repeat(index));
+        }
+        assert.equal(readFileSync(state, 'utf8'), original);
+    }
+});
+
 test('--setup accepts a hoisted Java host and respects an incomplete nearer package', t => {
     const sandbox = mkdtempSync(path.join(realpathSync.native(tmpdir()), 'typeser-setup-hoist-'));
     t.after(() => rmSync(sandbox, {recursive: true, force: true}));
@@ -220,6 +271,11 @@ test('CLI flags, --help, mandatory --setup, non-project rejections, and database
         ['--setup', '--with-demo'],
         ['--setup', '--with=@example/orders@latest'],
         ['--setup', '--no-demo'],
+        ['--setup', '--schema=orders'],
+        ['--setup', '--db-mode=new'],
+        ['--setup', '--dry-run'],
+        ['--setup', '--sources-only'],
+        ['--setup', '--template=@example/orders'],
         ['--setup', '--platform', 'typeser.tgz'],
         ['--setup', '--platform-version', '2.0.10'],
         ['--setup', '--java-host', 'source'],

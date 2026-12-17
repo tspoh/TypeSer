@@ -1,26 +1,26 @@
 import {paintShowPlayback$, ShowPointerTargetUnavailable$, type ShowPlaybackActor$, type ShowPlaybackTarget$} from "./playback";
 import type {UiCommandBarInteraction$, UiScalarInputInteraction$, UiTreeInteraction$, UiFieldAuxiliaryInteraction$, UiReferenceInputInteraction$} from "src/platform/ui/contracts/ui-interaction";
-import {sys_ui_f_tree, sys_ui_f_group_command_bar, type sys_ui_f_group_page, type sys_ui_f_item, type sys_ui_f_button} from "src/platform/ui/model/ui-items";
+import {sys_ui_f_tree, sys_ui_f_group_command_bar, type sys_ui_f_group_page, type sys_ui_f_item, type sys_ui_f_button} from "typeser/ui-items";
 
-import {Decoration} from "src/platform/ui/field/decoration/Decoration";
+import {Decoration} from "typeser/ui/decoration";
 import type {RuntimeItem, RuntimeForm} from "src/platform/ui/form/runtime-form";
-import type {Md_root, md_form} from "src/platform/metadata/metadata";
+import type {Md_root, md_form} from "typeser";
 import styles$ from "./tour-header.module.css";
 
 import type {UiPagesInteraction$} from "src/platform/ui/contracts/ui-tabs-interaction";
 import {awaitUiInteraction$} from "src/platform/ui/common/scalar-input-interaction";
 
-import type {FForm} from "src/platform/ui/contracts/types-ui";
+import type {FForm} from "typeser/ui";
 import type {UiQueryInteraction$} from "src/platform/ui/contracts/ui-query-interaction";
-import type {ui_enum_dialog_return_code} from "src/platform/ui/model/ui-enums";
+import type {ui_enum_dialog_return_code} from "typeser/ui-enums";
 
 import type {Sys_ui_form_parameters} from "src/platform/ui/model/ui-forms";
 import type {ShowPlaybackCallback$} from "./tour-runtime";
 
 export type ShowPlaybackParameters$ = Sys_ui_form_parameters & {playback_callback$?: ShowPlaybackCallback$; manual_replay$?: boolean};
 
-import type {MdModelClassSpec, SpecStaticValues} from "src/platform/types/types";
-import {registerType} from "src/platform/metadata/metadata";
+import type {MdModelClassSpec, SpecStaticValues} from "typeser/types";
+import {registerType} from "typeser";
 import {ShowPlaybackCover$} from "./playback-cover";
 
 export class show_ui_playback_status extends Decoration {

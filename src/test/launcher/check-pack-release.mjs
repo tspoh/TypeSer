@@ -104,6 +104,8 @@ test('pack one configuration from a separate registry and keep project settings 
     }
     write(index, registration);
     const manifest = {name: '@example/shop', version: '1.0.0', private: true, dependencies: {typeser: 'file:../..'},
+        description: 'A TypeSer shop with inventory and order tracking', keywords: ['typeser', 'inventory', 'orders'],
+        homepage: 'https://example.org/shop', scripts: {dev: 'vite'},
         files: ['md.tsx', 'md-forms.tsx', 'web', 'dba', 'assets']};
     write(source + '/package.json', manifest);
     write(source + '/md.tsx');
@@ -115,6 +117,10 @@ test('pack one configuration from a separate registry and keep project settings 
     assert.equal(path.basename(archive), 'example-shop-1.0.0.tgz');
     const entries = readTarEntries(archive);
     const release = JSON.parse(entries.get('package/package.json'));
+    assert.equal(release.description, manifest.description);
+    assert.deepEqual(release.keywords, manifest.keywords);
+    assert.equal(release.homepage, manifest.homepage);
+    assert.equal(release.scripts, undefined);
     assert.equal(release.peerDependencies.typeser, '2.0.7');
     assert.equal(release.dependencies.typeser, undefined);
     assert.equal(release.private, undefined);
@@ -146,6 +152,7 @@ test('TSR207-M01: pack-release copies tracked, modified and untracked sources an
         mkdirSync(path.join(work, 'src/tooling'), {recursive: true});
         mkdirSync(path.join(work, 'solutions.demo/demo_typeser/app/public/assets'), {recursive: true});
 
+        copyFileSync(path.join(repoRoot, 'scripts/release-directory.mjs'), path.join(work, 'scripts/release-directory.mjs'));
         copyFileSync(path.join(repoRoot, 'scripts/pack-release.mjs'), path.join(work, 'scripts/pack-release.mjs'));
         writeFileSync(path.join(work, 'scripts/build-package-tools.mjs'), [
             'import {mkdirSync, writeFileSync} from "node:fs";',
@@ -243,7 +250,7 @@ test('TSR207-M01: pack-release copies tracked, modified and untracked sources an
         writeFileSync(path.join(assetsDir, 'untracked-small.cborseq'), smallCborSeqBytes);
 
         const npmCli = resolveNpmCli();
-        execFileSync(process.execPath, [npmCli, 'run', 'pack:release'], {cwd: work, stdio: 'pipe', windowsHide: true});
+        execFileSync(process.execPath, [npmCli, 'run', 'pack:release'], {cwd: work, stdio: 'pipe', windowsHide: true, env: {...process.env, TYPESER_RELEASE_SET: ''}});
 
         const tarball = path.join(work, '.local/npm-release/typeser-2.0.7.tgz');
         assert.ok(existsSync(tarball), 'Expected packed platform archive');
@@ -289,7 +296,7 @@ test('TSR207-M01: pack-release copies tracked, modified and untracked sources an
 
         // Clean-checkout LF README.md must keep LF line endings when links are rewritten.
         writeFileSync(path.join(work, 'README.md'), '# Fixture\n![Logo](docs/logo.png)\n[Guide](docs/guide.md)\n');
-        execFileSync(process.execPath, [npmCli, 'run', 'pack:release'], {cwd: work, stdio: 'pipe', windowsHide: true});
+        execFileSync(process.execPath, [npmCli, 'run', 'pack:release'], {cwd: work, stdio: 'pipe', windowsHide: true, env: {...process.env, TYPESER_RELEASE_SET: ''}});
         const entriesLf = readTarEntries(tarball);
         assert.deepEqual(
             entriesLf.get('package/README.md'),
@@ -314,6 +321,7 @@ test('TSR207-P01: pack-create copies initializer sources byte-for-byte from disk
         mkdirSync(path.join(work, 'packages/create-typeser/bin'), {recursive: true});
         mkdirSync(path.join(work, 'packages/create-typeser/lib'), {recursive: true});
 
+        copyFileSync(path.join(repoRoot, 'scripts/release-directory.mjs'), path.join(work, 'scripts/release-directory.mjs'));
         copyFileSync(path.join(repoRoot, 'scripts/pack-create.mjs'), path.join(work, 'scripts/pack-create.mjs'));
         writeFileSync(path.join(work, 'package.json'), JSON.stringify({
             name: 'typeser',
@@ -347,7 +355,7 @@ test('TSR207-P01: pack-create copies initializer sources byte-for-byte from disk
         writeFileSync(path.join(work, 'packages/create-typeser/lib/provision-server.sql'), sqlCrlf);
 
         const npmCli = resolveNpmCli();
-        execFileSync(process.execPath, [npmCli, 'run', 'pack:create'], {cwd: work, stdio: 'pipe', windowsHide: true});
+        execFileSync(process.execPath, [npmCli, 'run', 'pack:create'], {cwd: work, stdio: 'pipe', windowsHide: true, env: {...process.env, TYPESER_RELEASE_SET: ''}});
 
         const tarball = path.join(work, '.local/npm-release/create-typeser-2.0.7.tgz');
         assert.ok(existsSync(tarball), 'Expected packed initializer archive');
@@ -373,7 +381,7 @@ test('TSR207-P01: pack-create copies initializer sources byte-for-byte from disk
         // Executable LF guard must still reject CRLF in bin/create-typeser.mjs and preserve the previous archive.
         writeFileSync(path.join(work, 'packages/create-typeser/bin/create-typeser.mjs'), '#!/usr/bin/env node\r\nconsole.log("bad");\r\n');
         assert.throws(
-            () => execFileSync(process.execPath, [npmCli, 'run', 'pack:create'], {cwd: work, stdio: 'pipe', windowsHide: true}),
+            () => execFileSync(process.execPath, [npmCli, 'run', 'pack:create'], {cwd: work, stdio: 'pipe', windowsHide: true, env: {...process.env, TYPESER_RELEASE_SET: ''}}),
             err => /Expected LF in package\/bin\/create-typeser\.mjs/.test(String(err.stderr ?? err.message)),
             'pack:create must reject CRLF in bin/create-typeser.mjs',
         );

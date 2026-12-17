@@ -175,6 +175,53 @@ function observePublishedChunks(onNetwork, origin) {
     }
 }
 
+export async function checkDemoLanding({send,evaluate,until,viewport},origin) {
+    assert.ok(["localhost","127.0.0.1"].includes(new URL(origin).hostname))
+    await send("Page.navigate",{url:new URL("/landing.html",origin).href})
+    await until(()=>evaluate("document.readyState === 'complete' && document.getElementById('demos')?.getElementsByTagName('article').length === 2"))
+    for (const width of [320,390,800,1024,1440]) {
+        await viewport(width,900)
+        await evaluate("document.getElementsByClassName('hero-actions')[0].getElementsByTagName('a')[0].click()")
+        await until(()=>evaluate("location.hash === '#demos' && document.getElementById('demos-title').getBoundingClientRect().top < innerHeight / 2"))
+        const result = await evaluate(`(() => {
+            const demos = document.getElementById('demos')
+            const [first,second] = Array.from(demos.getElementsByTagName('article'), a => a.getBoundingClientRect())
+            return {
+                columns:first.top === second.top ? 2 : 1,
+                fits:document.documentElement.scrollWidth <= innerWidth,
+                visible:document.getElementById('demos-title').getBoundingClientRect().top >= document.getElementsByTagName('header')[0].getBoundingClientRect().bottom,
+                loaded:Array.from(demos.getElementsByTagName('img')).every(image => image.naturalWidth > 0)
+            }
+        })()`)
+        assert.deepEqual(result,{columns:width < 1024 ? 1 : 2,fits:true,visible:true,loaded:true},"live demos at "+width)
+    }
+    await evaluate("Array.from(document.getElementById('demos').getElementsByTagName('a')).find(a => a.hash === '#return').click()")
+    await until(()=>evaluate("location.hash === '#return' && document.readyState === 'complete' && !!document.getElementById('return')"))
+    const article = await evaluate(`(() => ({
+        packageVisible:document.body.innerText.includes('@typeser/restaurant'),
+        setupOpen:document.getElementById('setup').open,
+        transfer:Array.from(document.links).find(a => a.pathname === '/inventory-movements')?.search,
+        recorded:document.body.innerText.includes('$26.11'),
+        hypothetical:document.body.innerText.includes('$25.51')
+    }))()`)
+    assert.deepEqual(article,{packageVisible:true,setupOpen:false,transfer:"?sku=oats&period=2025-01&tab=1",recorded:true,hypothetical:true})
+    for (const width of [320,390,1440]) {
+        await viewport(width,900)
+        assert.ok(await evaluate("document.documentElement.scrollWidth <= innerWidth"), "owner guide fits at "+width)
+    }
+    await send("Page.navigate",{url:new URL("/under-the-hood.html",origin).href})
+    await until(()=>evaluate("document.readyState === 'complete' && ['sites-table','stock-ledger'].every(name => document.getElementsByClassName(name)[0]?.tBodies[0].rows.length)"))
+    for (const [width, tableDisplay] of [[390,"block"],[1440,"table"]]) {
+        await viewport(width,900)
+        const display = await evaluate("getComputedStyle(document.getElementsByClassName('type-map sites-table')[0]).display")
+        assert.equal(display,tableDisplay,"sites table layout at "+width)
+        assert.ok(await evaluate("document.documentElement.scrollWidth <= innerWidth"), "guide fits at "+width)
+    }
+    await evaluate("document.getElementsByClassName('nav-links')[0].getElementsByTagName('a')[0].click()")
+    await until(()=>evaluate("location.pathname === '/' && location.hash === '#demos' && document.getElementById('demos-title')?.getBoundingClientRect().top < innerHeight / 2"))
+    console.log("PASS live demos, responsive cards, screenshots, owner guide, transfer link and technical tables")
+}
+
 export async function checkStandardWorkspace({send,evaluate,until,errors,onNetwork,profile,viewport},origin,devLogin) {
     assert.ok(["localhost","127.0.0.1"].includes(new URL(origin).hostname))
     const published = devLogin ? undefined : observePublishedChunks(onNetwork, origin)
@@ -191,15 +238,7 @@ export async function checkStandardWorkspace({send,evaluate,until,errors,onNetwo
         const state = await evaluate("({path:location.pathname, screen:document.body.innerText.slice(-1600), requests:performance.getEntriesByType('resource').filter(e=>e.responseStatus>=400).map(e=>[new URL(e.name).pathname,e.responseStatus])})")
         throw new Error(label + " did not finish opening: " + JSON.stringify(state) + " " + errors.join(", "), {cause:error})
     })
-    if (devLogin) {
-        await send("Page.navigate",{url:new URL("/landing.html",origin).href})
-        await until(()=>evaluate("!!document.querySelector('.type-map.sites-table tbody tr') && !!document.querySelector('.stock-ledger tbody tr')"))
-        for (const [width, tableDisplay] of [[390,"block"],[1440,"table"]]) {
-            await viewport(width,900)
-            const display = await evaluate("getComputedStyle(document.querySelector('.type-map.sites-table')).display")
-            assert.equal(display,tableDisplay,"sites table layout at "+width)
-        }
-    }
+    if (devLogin) await checkDemoLanding({send,evaluate,until,viewport},origin)
     await send("Page.navigate",{url:path("/home")})
     await until(()=>evaluate("document.body.innerText.includes('One model, three sites')"))
     if (devLogin) {

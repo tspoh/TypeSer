@@ -4,7 +4,7 @@ import type {FForm, Sys_ui_event} from "typeser/ui";
 import {app_site, demo_feature_ticket, demo_link_input, demo_sku, demo_subsystems, demo_warehouse, trigger} from "../md";
 import type {Ref} from "typeser/ref";
 import {Decoration} from "typeser/ui/decoration";
-import {sys_ui_f_button, sys_ui_form_command} from "src/platform/ui/model/ui-items";
+import {sys_ui_f_button, sys_ui_form_command} from "typeser/ui-items";
 import {findReferencesForm$, referenceWindow$} from "src/platform/ui/form/reference-tools";
 import {SystemCapability, TypeCapability} from "src/platform/runtime/live-capabilities";
 import {formCommand$, withObjectCommandErrors$} from "typeser/commands"

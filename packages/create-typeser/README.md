@@ -1,37 +1,69 @@
 # create-typeser
 
-The wizard installs the matching TypeSer version as a normal dependency. To create an application with the Warehouse demo from npm, run `npm create typeser my-app -- --with-demo`. `--platform-version` accepts an exact version or npm tag. Use `--platform` for a local archive.
+Start a custom business application or internal tool with [TypeSer](https://github.com/tspoh/TypeSer) and Node.js 24+. For a blank project with the released wizard, run `npm create typeser my-app -- --no-demo`. Choose **new** for a local cluster, then run `cd my-app` and `npm run dev`.
+
+## Choose a starting point
+
+Use a fresh directory for each example. Edit the model in `solutions/<schema>/md.tsx`, forms in `forms/` and handlers in `triggers/` under that schema. Leave generated `sites/` and installed files under `node_modules/` untouched. The table assumes the suggested schema and **new** for interactive database setup. **New** initializes PostgreSQL and runs the first Save to PG for each schema. [Other database modes](#local-setup)
+
+**Versions.** These commands select `create-typeser` 2.0.14, which installs `typeser` 2.0.14 by default. Restaurant 0.0.3 requires that exact platform version. Use the commands once your registry serves those versions. Until then, [try the local archives](#try-the-unpublished-packages). The 2.0.13 wizard supports `--with` but lacks `--template`, and Restaurant 0.0.2 has no clean initializer.
+
+| Start | Command | Editable schema / installed references | Initial data and accounts | Database and next check |
+| --- | --- | --- | --- | --- |
+| Blank | `npm create typeser@2.0.14 orders -- --no-demo` | `orders` only | DBA1, no examples | New. Run `npm run dev` and open the blank app. |
+| Warehouse | `npm create typeser@2.0.14 training -- --with-demo` | `training` plus read-only `demo_typeser` | Warehouse sample and demo users, QR enabled | New for both. Open the Warehouse site printed by `npm run dev`. |
+| Installed package | `npm create typeser@2.0.14 explore -- --with=@typeser/restaurant@0.0.3` | Editable `explore` plus read-only `restaurant` in `node_modules` | Blank app and a separate Restaurant with The Quay and preview accounts | New for both. Check the two source paths in `typeser-apps.json`. |
+| Editable template | `npm create typeser@2.0.14 cafe -- --template=@typeser/restaurant@0.0.3` | `solutions/cafe/` with the MIT license | The Quay and preview accounts | New. Run `npm run verify -- --stage dataset,server` in this learning copy. |
+| Clean template | `npm create typeser@2.0.14 shop -- --template=@typeser/restaurant@0.0.3 --clean` | `solutions/shop/` with the MIT license | DBA1 and starter references, no The Quay or preview accounts | New. Sign in as DBA1 and add your first catalog entry. |
+| Preview | `npm create typeser@2.0.14 preview -- --schema=orders_app --dry-run --json` | Proposed `orders_app`, no files written | None | No database. Review the paths, tools and provisional ports. |
+| Sources only | `npm create typeser@2.0.14 draft -- --no-demo --sources-only --json` | `draft`, npm dependencies installed | No rows or accounts created | Deferred. Run `npm run typecheck`, then use setup inside the project. |
+| Local setup | `npm create typeser@2.0.14 . -- --setup` | Existing files and registered dependencies | Uses the project's initializers for a new database | Interactive. Review the [existing .local rule](#set-up-a-cloned-application), then run `npm run dev`. |
+| Automated setup | `npm create typeser@2.0.14 depot -- --with-demo --db-mode=new --non-interactive --json` | `depot` plus read-only Warehouse | Warehouse sample and demo users | New using installed tools. Check for `ready` and run `npm run dev`. |
+
+## Preview and automation
+
+For an agent, start with this request.
+
+> Run `npm create typeser@2.0.14 preview -- --schema=orders_app --dry-run --json` with a registry that serves 2.0.14. Report the editable folder, exact versions, intended database actions and any missing tools. Stop after preview.
+
+In Windows PowerShell use `npm.cmd` to forward arguments after `--`. Use the executable directly or npm's silent mode to parse stdout.
+
+~~~powershell
+npm.cmd --silent create typeser@2.0.14 preview -- --schema=orders_app --dry-run --json
+~~~
+
+`--dry-run` resolves versions and checks package archives and provisional ports. It can contact npm and use its cache. It removes its temporary archives and creates no project, dependencies, toolchains, database or publication. A new invocation resolves tags again and checks ports again. A plan cannot prove that a project will build or start. In an existing application `npm run save:pg -- --dry-run` shows only the publication target.
+
+`--json` implies `--non-interactive`. The initializer emits one JSON object with `format: 1`, `status`, `project`, `packages`, `tools`, `database` and `actions` for a project plan. Check for `planned`, `sources-ready` or `ready`. A nonzero exit with `failed` includes `error.code`, `step`, `reason` and `fix`. npm can print its own banners and errors outside the initializer.
+
+Automatic creation needs a directory. Defaults are a blank app without Warehouse, binary Java host, sample mode for a template and MCP off. Preview shows an undecided database mode as `choose`. For a full run, pass `--db-mode=new` with JDK 21–26 and PostgreSQL 18+ already installed. The wizard generates the local password and uses the normal ignored secrets file. Choose **server** or **existing** in the interactive wizard. `--sources-only` installs project dependencies and prepares the selected Java host files without requiring Java or PostgreSQL. It creates neither `.local` nor `secrets`. Do not combine it with `--db-mode`. Use `--dry-run --sources-only` to preview that workflow.
+
+After preparing sources, run `npm run typecheck` and make any edits. Run `npm create typeser@2.0.14 . -- --setup` **before** the first `npm run build`. The build uses `.local` for staging, and an existing `.local` makes setup skip the project.
+
+The wizard records the selected platform version, starting template and sample or clean choice in `typeser.origin` in `package.json`. A registry request keeps its original tag alongside the resolved version. The dependency itself stays pinned. A platform archive is recorded by SHA-512 without its local path. A local template is identified by SHA-512 so another checkout can recognize the same archive at a different path. After setup, preview the same directory with `--dry-run --json`. For older clones without a recorded origin, `project.data` is `unknown`. This describes the original selection and does not inspect the current rows.
+
+## Start from a configuration template
+
+`--template=<package>[@<version or tag>]` or `--template-archive <config.tgz>` copies a configuration into your schema. Class names, `code$` identities and license notices are preserved. The project shares one TypeSer installation. Choose `--clean` only if the package declares a clean initializer. A sample verification script is offered only in sample mode.
 
 ## Configuration packages
 
-Choose one or more trusted TypeSer configuration packages when creating a project. Replace the example names with published npm packages.
+Use `--with=<package>[@<version or tag>]` once per read-only reference. With a template or package, include Warehouse explicitly with `--with-demo`. With no selection, the interactive wizard asks. Each package keeps its declared schema. If the folder is `restaurant` and an installed package declares that schema, the candidate suggests `restaurant_app`, then `restaurant_app_2`. An explicit `--schema` conflict stops setup. The name `node_modules` is reserved for dependencies. For a `node-modules` folder the wizard suggests `node_modules_app`. Change the package selection if two packages claim the same application or schema.
 
-~~~sh
-npm create typeser my-app -- --with-demo --with=@example/orders@latest --with=@example/shop@1.2.3
-cd my-app
-npm run dev
-~~~
-
-In Windows PowerShell use `npm.cmd create`. Repeat `--with=` once per package, using a scoped or unscoped name and an optional npm tag or exact version. The default tag is `latest`. When you pass any `--with=` options, the wizard includes Warehouse only if you also pass `--with-demo`. With no demo or package options, the wizard asks about Warehouse as usual.
-
-The wizard installs the selected packages with your application dependencies, records the resolved versions in `package-lock.json` and writes one project registry in `typeser-apps.json`. Each configuration gets its own schema and site addresses. The application in `solutions/` stays editable. Installed configurations are read-only in the Configurator. Package code and SQL run locally during setup, so review the publisher and version before installing.
-
-For an existing project, maintain the dependencies and registry yourself. `--setup` uses the existing project files and rejects creation options. Starting the dev server never adds packages to the registry. [Package format and manual registration](https://github.com/tspoh/TypeSer/blob/main/docs/source-authoring.md#configuration-packages)
+Review publishers before running package code or SQL. For the platform, `--platform-version` accepts an exact version, `latest` or `next`. A package tag defaults to `latest`. The wizard checks exact TypeSer peers and npm ranges such as `>=2 <4`, `2.x`, `^2.0.0`, `~2.0.0` and alternatives joined with `||`. A number after a wildcard, as in `2.x.1`, or an unrecognized range stops resolution as unverifiable. Installation pins the selected versions. A repeat with the original tag resumes the recorded selection without fetching the current tag. An explicit `--platform` must point to the recorded archive with matching contents. For older projects the wizard can verify it using a matching SHA-512 entry in `package-lock.json`. If the file or its verification details are missing, omit the flag to resume the installed project. Omit creation flags to resume unchanged or choose a separate directory to change a saved option. For existing projects manage dependencies and registration explicitly. [Package format and manual registration](https://github.com/tspoh/TypeSer/blob/main/docs/source-authoring.md#configuration-packages)
 
 ## Try the unpublished packages
 
-Run `npm run pack:create` and `npm run pack:release` in the checkout. For binary mode also run `npm run pack:host`. Keep the matching `typeser-java-host-<version>.tgz` beside the local platform archive. Source mode only needs the initializer and platform archives.
+Build the platform and wizard in the same checkout with `npm run pack:release` and `npm run pack:create`. For binary mode, place the matching `typeser-java-host-2.0.4.tgz` beside the platform or build it with `npm run pack:host`. Source mode compiles the host locally.
 
-In a separate npm project, install the local initializer once. The following example assumes that this project and the TypeSer checkout are siblings.
+For the learning copy below, run `npm run pack:configuration -- restaurant` in a TypeSer checkout with Restaurant 0.0.3 registered. Check that the archive declares `typeserTemplate` and requires exactly `typeser` 2.0.14. In a separate empty npm project next to the TypeSer checkout, use these paths for the default release directory.
 
 ~~~sh
-npm install --no-save ../TypeSer/.local/npm-release/create-typeser-2.0.1.tgz
-npm create typeser ../my-typeser-app -- --with-demo --platform ../TypeSer/.local/npm-release/typeser-2.0.1.tgz
+npm install --no-save ../TypeSer/.local/npm-release/create-typeser-2.0.14.tgz
+npm create typeser ../cafe -- --platform ../TypeSer/.local/npm-release/typeser-2.0.14.tgz --template-archive ../TypeSer/.local/npm-release/typeser-restaurant-0.0.3.tgz --sources-only --json
 ~~~
 
-Use the unversioned initializer name for the local test. From npm, `npm create typeser` (or `npm create typeser@latest`) selects the published initializer. Omit the directory to enter it at the prompt. Pass a local archive with `--platform`. Without that flag the wizard downloads the matching platform version from npm.
-
-On Windows PowerShell use `npm.cmd` to forward the arguments after `--`. Choose a configuration identifier and whether to connect the Warehouse demo, or supply `--with-demo` / `--no-demo`. The optional demo uses the copy in the platform dependency and its own PostgreSQL schema. The QR module is included with it; MCP dependencies are optional and selected separately.
+The unversioned `npm create typeser` here uses the wizard installed from the local archive. Expect `sources-ready` in the JSON output. To prepare a clean copy instead, change `../cafe` to `../shop` and add `--clean`. For isolated registry tests, see the installation matrix in the checkout’s `CONTRIBUTING.md`. [Release checks](https://github.com/tspoh/TypeSer/blob/main/CONTRIBUTING.md#prepare-the-npm-release)
 
 For QR graphics, pass `--with-qr` after `--`. For MCP dependencies (`@modelcontextprotocol/client`, `@modelcontextprotocol/core` and `@modelcontextprotocol/ext-apps`), pass `--with-mcp`. In an interactive terminal the wizard asks `Add MCP dependencies (@modelcontextprotocol)? (y/N)` separately — including after selecting `demo_typeser` — and saves the choice in the setup plan for retries. Without an interactive terminal and without `--with-mcp`, MCP defaults to off. Each optional module takes its dependency versions from the selected platform archive. When MCP is disabled, the rest of the project and Warehouse demo build and run normally, while opening a registered MCP site or calling its MCP API returns an explicit disabled error.
 

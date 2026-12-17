@@ -1,3 +1,4 @@
+import {releaseDirectory} from '../../../scripts/release-directory.mjs';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
@@ -14,7 +15,7 @@ async function check() {
     assert.equal(process.argv.length, 2, 'Only check-create-typeser.mjs accepts upgrade archives');
     const root = fileURLToPath(new URL('../../../', import.meta.url));
     const json = file => JSON.parse(readFileSync(file, 'utf8'));
-    const release = path.join(root, '.local/npm-release');
+    const release = releaseDirectory(root);
     const archive = path.join(release, 'typeser-' + json(path.join(root, 'package.json')).version + '.tgz');
     const initializer = path.join(release, 'create-typeser-' + json(path.join(root, 'packages/create-typeser/package.json')).version + '.tgz');
     const pgBin = detectedBin('postgresql');

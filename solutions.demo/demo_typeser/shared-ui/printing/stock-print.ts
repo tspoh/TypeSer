@@ -1,5 +1,5 @@
 import {openPrintPreview$} from "src/platform/spreadsheet/preview-form"
-import type {Md_template} from "src/platform/metadata/metadata"
+import type {Md_template} from "typeser"
 import type {RuntimeForm} from "src/platform/ui/form/runtime-form"
 import {referenceWindow$} from "src/platform/ui/form/reference-tools"
 import {sys_spreadsheet_document} from "src/platform/spreadsheet/document"

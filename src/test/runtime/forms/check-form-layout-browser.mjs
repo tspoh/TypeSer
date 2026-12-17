@@ -1,4 +1,5 @@
 import {checkHierarchyBrowser, checkHierarchyConfigurator} from "./check-hierarchy-browser.mjs"
+import {checkDemoLanding} from "../../demo/check-warehouse-portal-browser.mjs"
 import {checkAppearanceBrowser, checkStyleConfigurator} from "./check-appearance-browser.mjs"
 import {checkListOptionsBrowser} from "./check-list-options-browser.mjs"
 import {checkIndependentPeriodicBrowser, checkIndependentPeriodicConfigurator} from "./check-independent-periodic-browser.mjs"
@@ -226,6 +227,12 @@ async function checkBrowser() {
         if (process.argv.includes("--stock-mobile")) {
             const {checkStockMobile} = await import("../../demo/check-warehouse-portal-browser.mjs")
             await checkStockMobile({send, evaluate, until, frames, errors}, demoOrigin)
+            return
+        }
+        if (process.argv.includes("--demo-landing")) {
+            await send("Network.enable")
+            await checkDemoLanding({send,evaluate,until,viewport},demoOrigin)
+            assert.deepEqual(errors,[])
             return
         }
         if (process.argv.includes("--warehouse-sign-in")) {

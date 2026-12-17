@@ -1,3 +1,4 @@
+import {releaseDirectory} from '../../../scripts/release-directory.mjs';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {createHash, randomBytes} from 'node:crypto';
@@ -14,7 +15,7 @@ async function check() {
     const json = file => JSON.parse(readFileSync(file, 'utf8'));
     const previous = process.argv.slice(2).map(file => realpathSync(file));
     assert.ok(previous.length === 0 || previous.length === 2, 'For an upgrade pass the previous initializer and platform archives');
-    const release = path.join(root, '.local/npm-release');
+    const release = releaseDirectory(root);
     const initializer = path.join(release, 'create-typeser-' + json(path.join(root, 'packages/create-typeser/package.json')).version + '.tgz');
     const archive = path.join(release, 'typeser-' + json(path.join(root, 'package.json')).version + '.tgz');
     assert.ok(existsSync(initializer) && existsSync(archive), 'Prepare both local archives first');
@@ -47,6 +48,10 @@ async function check() {
     for (const id of ['qrcode','@modelcontextprotocol/client','@modelcontextprotocol/core','@modelcontextprotocol/ext-apps']) assert.ok(!manifest.dependencies[id] && !existsSync(path.join(app,'node_modules',id)), id)
     assert.equal(manifest.scripts.dev, 'typeser dev');
     assert.equal(manifest.scripts.build, 'typeser build sample_app.app');
+    const instructions = readFileSync(path.join(app, 'AGENTS.md'), 'utf8');
+    assert.ok(instructions.includes('solutions/sample_app/'));
+    const examples = 'node_modules/typeser/docs/application-examples.md';
+    assert.ok(instructions.includes('](' + examples + ')') && existsSync(path.join(app, examples)));
     for (const file of ['scripts', 'dba', 'app/launcher.tsx', 'vite.config.mjs', 'java/src']) {
         assert.ok(!existsSync(path.join(app, file)), file + ' should not be scaffolded');
     }
@@ -64,6 +69,7 @@ async function check() {
     writeFileSync(md, source);
     assert.match(run(client, create), /Application ready/);
     assert.equal(readFileSync(md, 'utf8'), source);
+    assert.equal(readFileSync(path.join(app, 'AGENTS.md'), 'utf8'), instructions);
     assert.match(run(client, ['create', 'typeser', '.'], '', 1), /already contains files/);
     run(app, ['run', 'typecheck']);
     run(app, ['run', 'build']);
@@ -111,9 +117,15 @@ async function check() {
         const attach = ['create', 'typeser', '../Attach app', '--', '--platform', archive, '--no-demo', '--with-qr', '--with-mcp'];
         const tools = [path.resolve(app, state.javaHome), path.resolve(app, state.pgBin)];
         const answers = ['', ...tools, 'existing', '', String(state.port), state.database, state.user, 'incorrect', ''].join('\n');
-        assert.match(run(client, attach, answers, 1), /authentication failed|password|psql/i);
+        const failedAttach = run(client, attach, answers, 1);
+        // The password prompt also appears when setup fails before it reaches PostgreSQL.
+        assert.match(failedAttach, /password authentication failed/i);
+        const extras = path.join(work, 'Attach app');
+        const pending = json(path.join(extras, '.local/create-typeser.json'));
+        assert.equal(pending.mode, 'existing');
+        assert.ok(!pending.ready);
         assert.match(run(client, attach, password + '\n'), /Application ready/);
-        const extras = path.join(work,'Attach app'), deps = json(path.join(extras,'package.json')).dependencies
+        const deps = json(path.join(extras,'package.json')).dependencies
         const versions = json(path.join(extras,'node_modules/typeser/package.json')).peerDependencies
         for (const id of Object.keys(versions)) assert.equal(deps[id],versions[id])
         run(extras,['run','build'])

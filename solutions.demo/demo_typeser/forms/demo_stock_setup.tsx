@@ -3,7 +3,7 @@ import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecField
 import type {FForm, Sys_ui_event} from "typeser/ui";
 import {Decoration} from "typeser/ui/decoration";
 import {app_site, demo_stock_pack_input, demo_stock_pack_result, demo_stock_pack_size, demo_subsystems, trigger} from "../md";
-import {sys_ui_f_button, sys_ui_f_field_label, sys_ui_f_group_command_bar} from "src/platform/ui/model/ui-items";
+import {sys_ui_f_button, sys_ui_f_field_label, sys_ui_f_group_command_bar} from "typeser/ui-items";
 import type {Ref} from "typeser/ref";
 import {formCommand$} from "typeser/commands";
 import {callCustomTrigger$} from "src/platform/runtime/custom-trigger-runtime";

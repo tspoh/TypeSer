@@ -86,10 +86,10 @@ For an update, stop the running host, install the next archive in the same appli
 
 ### Configuration packages
 
-To install several configurations when you create an application, repeat `--with=` for each npm package. Replace the example names with trusted packages. Keep `--with-demo` for Warehouse or omit it to start with just your application and the selected packages.
+To install several configurations when you create an application, repeat `--with=` for each trusted npm package. This example includes [TypeSer Restaurant](application-examples.md#follow-a-restaurant-order) and Warehouse. Omit `--with-demo` to start with just your application and the selected packages.
 
 ~~~sh
-npm create typeser my-app -- --with-demo --with=@example/orders@latest --with=example-shop@1.2.3
+npm create typeser my-app -- --with-demo --with=@typeser/restaurant@latest
 cd my-app
 npm run dev
 ~~~
@@ -109,6 +109,8 @@ The wizard installs the dependencies once and reads only the packages you select
 The checkout can generate the package registry from a registered schema. For example, keep the sources in `solutions/store` and register the `orders` schema with `sourcePath` set to `solutions/store`. The registry can live in a separate file such as `solutions/catalog/typeser-apps.json` referenced by the `include` list in `common-resources/typeser-apps.json`. A single registry can describe several configurations.
 
 Set the npm name, version, license and repository in the configuration's `package.json`. Keep `private: true` and the checkout dependency `"typeser": "file:../.."`. List the files and directories to ship in `files` using explicit relative paths without globs. Include the license file, both metadata entry points, all imported sources and each local site's directory. Keep private files outside those directories.
+
+The packer also copies `description`, `keywords` and `homepage` when supplied. Describe the workflows someone can try and link to a public example.
 
 From the checkout root, run the command with the **schema key**.
 

@@ -1,3 +1,4 @@
+import {releaseDirectory, releaseFile} from './release-directory.mjs';
 import {execFileSync} from 'node:child_process';
 import {copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, writeFile} from 'node:fs/promises';
 import path from 'node:path';
@@ -6,8 +7,7 @@ import {fileURLToPath} from 'node:url';
 async function packCreate() {
     const root = await realpath(fileURLToPath(new URL('../', import.meta.url)));
     const source = path.join(root, 'packages/create-typeser');
-    const out = path.join(root, '.local/npm-release');
-    await mkdir(out, {recursive: true});
+    const out = releaseDirectory(root);
     const stage = await mkdtemp(path.join(out, '.create-'));
     try {
         const manifest = JSON.parse(await readFile(path.join(source, 'package.json'), 'utf8'));
@@ -39,7 +39,7 @@ async function packCreate() {
             throw new Error('Unexpected initializer package identity');
         const bin = 'package/bin/create-typeser.mjs';
         if (execFileSync('tar', ['-xOf', path.join(stage, filename), bin]).includes(13)) throw new Error('Expected LF in ' + bin);
-        await rename(path.join(stage, filename), path.join(out, filename));
+        await rename(path.join(stage, filename), releaseFile(out, filename));
         console.log(path.join(out, filename));
     } finally {
         if (path.dirname(await realpath(stage)) !== await realpath(out)) throw new Error('Invalid staging directory');

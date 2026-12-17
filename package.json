@@ -1,9 +1,9 @@
 {
   "name": "typeser",
-  "version": "2.0.13",
+  "version": "2.0.14",
   "typeserHost": "2.0.4",
-  "description": "Open-source ERP platform with a transactional PostgreSQL ledger, typed TypeScript metadata and reactive multi-site applications",
-  "keywords": ["erp", "typescript", "postgresql", "ledger", "row-level-security", "inventory", "metadata"],
+  "description": "TypeSer is an open-source platform for building custom business applications and internal tools with TypeScript and PostgreSQL.",
+  "keywords": ["business-applications", "internal-tools", "typescript", "postgresql", "react", "workflow-automation", "task-management", "project-management", "crm", "erp", "ledger", "row-level-security", "inventory", "inventory-management", "warehouse", "stock-movements", "metadata"],
   "license": "Apache-2.0",
   "author": {
     "name": "Mikhail Okhin",
@@ -21,6 +21,7 @@
   "files": [
     "NOTICE",
     "docs/*.md",
+    "skills/typeser-erp/SKILL.md",
     "bin/typeser.mjs",
     "dist/configuration-authoring.mjs",
     "dist/configuration-packages.mjs",
@@ -93,6 +94,7 @@
     "precheck:create": "npm run build:package-tools && npm run build:host",
     "check:create": "node --test src/test/launcher/check-local-http.mjs && node --experimental-test-module-mocks --test src/test/launcher/check-create-macos.mjs src/test/launcher/check-create-mcp-prompt.mjs src/test/launcher/check-create-windows-postgres.mjs src/test/launcher/check-host-cleanup.mjs src/test/launcher/check-pack-release.mjs src/test/launcher/check-release-draft.mjs src/test/launcher/check-install-versions.mjs && node --test src/test/launcher/check-create-setup.mjs && npm run check:create-server && node src/test/launcher/check-create-typeser.mjs",
     "check:split-host": "node src/test/launcher/check-split-host.mjs",
+    "check:candidate": "node src/test/launcher/check-create-candidate.mjs",
     "check:create-server": "node src/test/launcher/check-create-server.mjs",
     "check:docs": "node scripts/check-public-docs.mjs",
     "check:package": "node src/test/launcher/check-package-runtime.mjs",

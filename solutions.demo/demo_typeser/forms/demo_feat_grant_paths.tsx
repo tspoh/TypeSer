@@ -2,7 +2,7 @@ import {md_form, sys_include_in_interface} from "typeser";
 import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "typeser/types";
 import type {FForm, Sys_ui_event} from "typeser/ui";
 import {app_site, demo_purchase_receipt, demo_subsystems} from "../md";
-import {sys_ui_f_group_command_bar} from "src/platform/ui/model/ui-items";
+import {sys_ui_f_group_command_bar} from "typeser/ui-items";
 import type {Ref} from "typeser/ref";
 import {sys_ui_f_dynamic_view} from "src/platform/query/dynamic-view-ui";
 import {Decoration} from "typeser/ui/decoration";

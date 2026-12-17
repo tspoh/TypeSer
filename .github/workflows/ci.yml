@@ -129,4 +129,11 @@ jobs:
       - run: npm run pack:release
       - run: npm run pack:host
       - run: npm run pack:create
+      - name: Check packaged startup examples without a database
+        if: matrix.jdk == 21
+        run: |
+          v=$(node -p "require('./package.json').version")
+          host=$(node -p "require('./package.json').typeserHost")
+          dir=.local/npm-release
+          npm run check:candidate -- --built-here "$dir/create-typeser-$v.tgz" "$dir/typeser-$v.tgz" "$dir/typeser-java-host-$host.tgz"
       - run: npm run check:split-host

@@ -1,11 +1,11 @@
-import {md_form, sys_include_in_interface} from "src/platform/metadata/metadata";
-import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "src/platform/types/types";
-import type {FForm, Sys_ui_event} from "src/platform/ui/contracts/types-ui";
+import {md_form, sys_include_in_interface} from "typeser";
+import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "typeser/types";
+import type {FForm, Sys_ui_event} from "typeser/ui";
 import {app_site, demo_subsystems, configuration} from "../md";
-import {Decoration} from "src/platform/ui/field/decoration/Decoration";
-import {app_manager} from "src/platform/runtime/app-manager";
-import type {Ref} from "src/platform/runtime/impl-ref";
-import {sys_ui_f_group_usual} from "src/platform/ui/model/ui-items";
+import {Decoration} from "typeser/ui/decoration";
+import {app_manager} from "typeser/app-manager";
+import type {Ref} from "typeser/ref";
+import {sys_ui_f_group_usual} from "typeser/ui-items";
 import {withNavigationContext$} from "src/platform/auth/requested-user";
 import styles from "../shared-ui/feature-list.module.css";
 

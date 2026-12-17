@@ -6,6 +6,18 @@ Work locally in this project. Start with [the README](README.md) and [the platfo
 
 The public checkout is the source for platform development and contributions. Application projects depend on `typeser`. The maintainer can link the checkout for daily development and build a tarball to test a release. Package the independent `create-typeser` wizard with `npm run pack:create`. Distribute the minimal empty configuration and the Warehouse demo (`demo_typeser`) with its sites, Warehouse, MCP operations and draft-fill playback. Preserve independent platform tests as standalone fixtures. [Distribution and development](docs/source-authoring.md#three-ways-to-work-with-typeser)
 
+## Writing technical pages for typeser.com
+
+Write each technical page for a business owner and their AI coding agent. The owner should be able to decide what to try and check the result without reading code.
+
+- Use a neutral editorial voice. Address the reader as “you” and name the platform or application when explaining what it does. Reserve first-person language for quoted prompts, interviews and personal accounts.
+- Describe TypeSer as an open-source platform for building custom business applications and internal tools with TypeScript and PostgreSQL. Use ERP, inventory and other specific domains in examples, topical guides and relevant keywords. Distinguish applications people can build from examples they can open today.
+- Directly below the title, invite the owner to share the page with their agent even if they have no programming experience. Explain what they can achieve together.
+- Show a short, copyable prompt tailored to the page. On the website, include the page's canonical URL in the prompt and a **Copy prompt** button that copies the visible text. Keep the prompt readable without JavaScript.
+- Start with a business question and a worked example. Explain the decision the owner needs to make, include an exception such as a correction or return, and show the expected result in terms the owner can verify.
+- Give the agent links to the relevant demo, source and platform guide. Include the commands and checks needed for the task. Distinguish example-specific rules from platform behavior and proposed work from tested results.
+- Before publishing, check the links and copied prompt. Verify that someone reading the page alone can identify the next step and tell whether it worked.
+
 ## Communication and authority
 
 Never open Question cards, input fields or choices through request_user_input, request_user_input_async or an equivalent tool. Explain a blocker and the required decision in ordinary final chat, then wait for the user's normal reply.

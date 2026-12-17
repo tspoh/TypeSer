@@ -1,16 +1,37 @@
 # TypeSer
 
-> Open-source ERP platform for TypeScript and PostgreSQL. A configuration declares the objects, postings, permissions, forms and sites.
+> TypeSer is an open-source platform for building custom business applications and internal tools with TypeScript and PostgreSQL.
+
+Teams can use TypeSer for task tracking, project management, CRM, workflow automation and ERP. A shared TypeScript model defines records, forms and permissions across React sites. PostgreSQL enforces access policies and runs transactional business rules.
+
+## Choose an application example
+
+- [Live demos](https://typeser.com/#demos) include Warehouse and Restaurant with links to their workflows and source code.
+- [Request tracking](https://github.com/tspoh/TypeSer/blob/main/docs/engineering-tour.md) follows a request from a form to its status, requester and access rules.
+- [How to build your own ERP with AI coding agents](https://typeser.com/build-your-own-erp.html) starts with one business workflow, compares implementation options and tests stock corrections, returns and gross profit.
+- [TypeSer examples with source code](https://github.com/tspoh/TypeSer/blob/main/docs/application-examples.md) cover request tracking, warehouse operations and restaurant management.
+- [Warehouse](https://github.com/tspoh/TypeSer/blob/main/docs/warehouse-commerce.md) is an ERP example with stock corrections, transfers and moving-average costing. Use `npm create typeser my-app -- --with-demo`.
+- [TypeSer Restaurant](https://github.com/tspoh/TypeSer-restaurant) covers recipe costing, ingredient inventory, kitchen batches, returns and gross profit by dish. The commands below require `create-typeser` and `typeser` 2.0.14 and `@typeser/restaurant` 0.0.3 in your registry. [Try local archives before publication](https://github.com/tspoh/TypeSer/blob/main/packages/create-typeser/README.md#try-the-unpublished-packages).
+  - Read-only example alongside a blank app — `npm create typeser@2.0.14 explore -- --with=@typeser/restaurant@0.0.3`.
+  - Editable copy with The Quay — `npm create typeser@2.0.14 cafe -- --template=@typeser/restaurant@0.0.3`.
+  - Clean copy with DBA1 and starter references — `npm create typeser@2.0.14 shop -- --template=@typeser/restaurant@0.0.3 --clean`.
+- [Restaurant sample data](https://github.com/tspoh/TypeSer-restaurant/blob/v0.0.2/setup/README.md) explains the orders in the café demo.
+- [Restaurant demo](https://restaurant.typeser.com/home) shows the six drinks and the returned serving. Guest edits are discarded.
+- [Restaurant npm package](https://www.npmjs.com/package/@typeser/restaurant) declares the required TypeSer version.
 
 ## Develop an application
 
-- [Getting started](https://github.com/tspoh/TypeSer/blob/main/docs/getting-started.md): install with npm create typeser and build a first application.
-- [Documentation](https://github.com/tspoh/TypeSer/tree/main/docs): metadata, row-level security, ledgers, printing and deployment.
-- [Platform source](https://github.com/tspoh/TypeSer): Apache-2.0 licensed source.
-- [FAQ](https://github.com/tspoh/TypeSer/blob/main/docs/faq.md): architecture and release scope.
+- [TypeSer coding skill](https://github.com/tspoh/TypeSer/blob/main/skills/typeser-erp/SKILL.md) covers platform selection, project setup and verification.
+- [Getting started](https://github.com/tspoh/TypeSer/blob/main/docs/getting-started.md) covers installation and a first application.
+- [Author a model in TypeScript](https://github.com/tspoh/TypeSer/blob/main/docs/metadata-first-guide.md) in your editable configuration. Installed examples have separate schemas.
+- [Save commands](https://github.com/tspoh/TypeSer/blob/main/docs/source-authoring.md#run-from-node) distinguish source edits, generated sites and database publication.
+- [Platform source](https://github.com/tspoh/TypeSer) includes the TypeScript runtime and PostgreSQL scripts.
+- [Documentation](https://github.com/tspoh/TypeSer/tree/main/docs) covers metadata, permissions, registers and deployment.
+- [FAQ](https://github.com/tspoh/TypeSer/blob/main/docs/faq.md) covers architecture and release scope.
 
 ## Explore the warehouse
 
+- [Under the hood](https://typeser.com/under-the-hood.html) traces a receipt correction and shows the TypeScript model, Configurator and PostgreSQL schema.
 - [Interactive examples](https://typeser.com/demo-features)
 - [Stock balances](https://typeser.com/sku-stock)
 - [Printing](https://typeser.com/feature-print)

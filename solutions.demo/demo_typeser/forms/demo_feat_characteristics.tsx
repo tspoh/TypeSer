@@ -4,7 +4,7 @@ import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecCommands, SpecField
 import type {FForm, Sys_ui_event} from "typeser/ui";
 import {sys_ui_f_dynamic_view} from "src/platform/query/dynamic-view-ui";
 import {Decoration} from "typeser/ui/decoration";
-import {sys_ui_f_button, sys_ui_f_group_command_bar} from "src/platform/ui/model/ui-items";
+import {sys_ui_f_button, sys_ui_f_group_command_bar} from "typeser/ui-items";
 import type {Ref} from "typeser/ref";
 import styles from "../shared-ui/feature-list.module.css"
 import {ObjectCharacteristicValuesDraft$} from "src/platform/runtime/characteristic-object-runtime"

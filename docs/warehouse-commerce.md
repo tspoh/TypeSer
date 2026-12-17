@@ -2,6 +2,8 @@
 
 This guide documents the trading extension of the `demo_typeser` Warehouse configuration: seven dedicated document classes placed under **Warehouse → Documents**, moving-average inventory costing, sales and gross profit, expense write-offs, counterparty settlements, financial reports, backdated-change protection, and local schema setup.
 
+For a kitchen that turns ingredients into finished dishes, compare [recipe costing and returns in TypeSer Restaurant](application-examples.md#follow-a-restaurant-order). It posts production costs separately from sales.
+
 ## Find an item
 
 In **Items (SKUs)**, search **Item name** for `oats` or `Rolled oats`. To search by number, select **SKU code** and enter `101`. In a document line, type a word from the name or the SKU code into **SKU** and select the matching item. Use **Show all** to check the catalog before creating a new item.

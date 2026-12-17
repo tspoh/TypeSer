@@ -19,7 +19,7 @@
   <meta property="og:image" content="https://typeser.com/og-typeser.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="TypeSer connects a TypeScript model, PostgreSQL, and a reactive UI.">
+  <meta property="og:image:alt" content="TypeSer · Custom business applications and internal tools with TypeScript and PostgreSQL.">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="TypeSer Philosophy · What would you keep if you rebuilt your ERP?">
   <meta name="twitter:description" content="Explore Reverse Engineer Anything with a bakery account. See how one payment can reveal a missing rule and how TypeSer keeps a balance traceable to its documents.">
@@ -37,11 +37,10 @@
     <nav class="wrap" aria-label="Main navigation">
       <a class="brand" href="./" aria-label="TypeSer home"><picture><source type="image/webp" srcset="./assets/typeser-mark.webp"><img class="mark" src="./typeser-mark.png" width="32" height="32" alt=""></picture>TypeSer</a>
       <div class="nav-links">
-        <a href="https://github.com/tspoh/TypeSer">GitHub</a> <a href="https://www.npmjs.com/package/typeser">npm</a>
-        <a href="https://github.com/tspoh/TypeSer/blob/main/docs/faq.md">FAQ</a>
-        <a href="./#example">Examples</a>
+        <a href="./#demos">Live demos</a>
+        <a href="./build-your-own-erp.html">Build your ERP</a>
         <a href="./philosophy.html" aria-current="page">Philosophy</a>
-        <a href="/home">Live demo</a>
+        <a href="https://github.com/tspoh/TypeSer">GitHub</a> <a href="https://www.npmjs.com/package/typeser">npm</a>
         <button type="button" class="theme-toggle" id="theme-toggle" hidden>
           <span id="theme-symbol" aria-hidden="true">☾</span><span id="theme-label">Dark theme</span>
         </button>
@@ -101,12 +100,12 @@
           <h2 id="why-a-platform">Why a platform when agents write code?</h2>
           <p>You choose how to apply a payment. A coding agent can draft the SQL. TypeSer gives every document a common way to update registers, keep the changes together and trace each movement back to its source.</p>
           <p>Consider a correction. Yesterday’s receipt says ten units arrived, but the warehouse counted eight. What happens if the clerk posts the corrected receipt twice?</p>
-          <p>Warehouse checks whether later sales depend on the original cost. If the correction is allowed, the SQL handler replaces the receipt’s previous movements. PostgreSQL commits the receipt, movements and balances in one transaction. The receipt contributes eight units after either posting. If a posting fails, the last committed values stand. <a href="/#receipt-posting">See the SQL for a receipt</a></p>
+          <p>Warehouse checks whether later sales depend on the original cost. If the correction is allowed, the SQL handler replaces the receipt’s previous movements. PostgreSQL commits the receipt, movements and balances in one transaction. The receipt contributes eight units after either posting. If a posting fails, the last committed values stand. <a href="./under-the-hood.html#receipt-posting">See the SQL for a receipt</a></p>
         </section>
 
         <section id="ledger" aria-labelledby="more-than-crud">
           <h2 id="more-than-crud">How do you explain a balance?</h2>
-          <p>A stock report might show 71 kg of oats in the North warehouse. The <a href="/#warehouse">stock ledger</a> shows how North got there. It received 100 kg, sold 8 kg, transferred 20 kg to South and recorded a shortage of 1 kg. Both sides of the transfer lead back to the same document.</p>
+          <p>A stock report might show 71 kg of oats in the North warehouse. The <a href="./under-the-hood.html#warehouse">stock ledger</a> shows how North got there. It received 100 kg, sold 8 kg, transferred 20 kg to South and recorded a shortage of 1 kg. Both sides of the transfer lead back to the same document.</p>
           <p>Try a correction in a local copy. Pick a receipt in an open period with no later movements for that item. Reduce one line by two units and repost. The balance should fall by two. Repost again and check that the balance stays at the corrected value. <a href="https://github.com/tspoh/TypeSer/blob/main/docs/registers-and-queries.md">Registers and queries</a></p>
         </section>
 
@@ -143,7 +142,7 @@
 
         <div class="prose-actions">
           <a class="button" href="/#rea">Try the bakery example</a>
-          <a href="/home">Open the live demo</a>
+          <a href="./#demos">Explore live demos</a>
           <a class="text-link" href="./">← Back to TypeSer home</a>
         </div>
       </div>

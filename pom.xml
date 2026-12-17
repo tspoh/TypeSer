@@ -12,7 +12,7 @@
     <artifactId>typeser</artifactId>
     <version>2.0.4</version>
     <name>TypeSer</name>
-    <description>Typed metadata application platform</description>
+    <description>TypeSer is an open-source platform for building custom business applications and internal tools with TypeScript and PostgreSQL.</description>
     <url>https://typeser.com</url>
     <licenses>
         <license>
