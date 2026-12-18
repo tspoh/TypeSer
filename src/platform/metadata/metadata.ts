@@ -446,6 +446,7 @@ export class md_subsystem extends md_object_with_empty {
 export type Md_boolean = typeof md_boolean
 export class md_boolean extends md_scalars {
     declare private readonly md_boolean_brand_$: void
+    declare static readonly mode$: sys_boolean_mode
     declare static readonly true_text$: string
     declare static readonly false_text$: string
     static readonly adjust_value$ = mdNewBoolean
@@ -454,7 +455,11 @@ export class md_boolean extends md_scalars {
         return value$ == null ? "" : value$ ? this.true_text$ || "Yes" : this.false_text$ || "No"
     }
     static spec_$ = /* @__PURE__ */ registerType(this, {
-        staticFields$: () => ({true_text$: {role: attr_scalar, type: sys_string}, false_text$: {role: attr_scalar, type: sys_string}} as const satisfies SpecStaticFields<Md_boolean>),
+        staticFields$: () => ({
+            mode$: {role: attr_memory, type: sys_boolean_mode},
+            true_text$: {role: attr_scalar, type: sys_string},
+            false_text$: {role: attr_scalar, type: sys_string},
+        } as const satisfies SpecStaticFields<Md_boolean>),
         staticFieldValues$: () => ({code$: -8, description$: "Boolean", icon$: __IS_DEV__ ? toggleSwitchOutline : undefined} as const satisfies SpecStatic<Md_boolean>),
     } as const satisfies MdModelClassSpec<Md_boolean>)
 }
@@ -500,6 +505,7 @@ export class md_string extends md_scalars {
     static readonly adjust_value$ = mdNewString
     static readonly empty_value_$: string = ""
     declare static readonly regexp$: string
+    declare static readonly mask$: string
 
 
     static spec_$ = /* @__PURE__ */ registerType(this, {
@@ -510,6 +516,7 @@ export class md_string extends md_scalars {
             mode$: {role: attr_memory, type: sys_string_mode},
             regexp$: {role: attr_scalar, type: sys_string},
             multi_line$: {role: attr_scalar, type: sys_bool, code$: 0},
+            mask$: {role: attr_scalar, type: sys_string},
         } as const satisfies SpecStaticFields<Md_string>),
     } as const satisfies MdModelClassSpec<Md_string>)
 }
@@ -724,6 +731,8 @@ export class md_persistent extends md_object_with_empty {
     declare static readonly default_list_group_fields_$?: () => readonly attr_field[]
     declare static readonly default_list_tree_level_$?: () => -1 | 0 | 1
     declare static readonly default_list_guide_$?: () => {title$: string, link$?: string}
+    /** Opt in to a detached new-record preview over the generated list. */
+    declare static readonly default_list_preview_title_$?: () => string
     /** Match word prefixes in ordinary list and reference input searches. */
     declare static readonly word_search_$?: boolean
     declare static readonly choice_empty_hint_$?: string
@@ -1638,6 +1647,22 @@ export class sys_codes_periodicity extends sys_enum {
             day$: {id$: 4, description$: "Day"}
         } as const satisfies SpecValues<Sys_codes_periodicity>),
     } as const satisfies MdModelClassSpec<Sys_codes_periodicity>)
+}
+
+export type Sys_boolean_mode = typeof sys_boolean_mode
+export class sys_boolean_mode extends sys_enum {
+    declare static readonly checkbox$: sys_boolean_mode
+    declare static readonly choice$: sys_boolean_mode
+    declare static readonly switch$: sys_boolean_mode
+
+    static spec_$ = /* @__PURE__ */ registerType(this, {
+        staticFieldValues$: () => ({code$: -132, description$: "Boolean mode"} as const satisfies SpecStatic<Sys_boolean_mode>),
+        values$: () => ({
+            checkbox$: {id$: 0, description$: "Checkbox"},
+            choice$: {id$: 1, description$: "Choice list"},
+            switch$: {id$: 2, description$: "Switch"},
+        } as const satisfies SpecValues<Sys_boolean_mode>),
+    } as const satisfies MdModelClassSpec<Sys_boolean_mode>)
 }
 
 export type Sys_number_mode = typeof sys_number_mode

@@ -807,7 +807,7 @@ BEGIN
         WHEN m.type_name='demo_stock_access' THEN permissions
         WHEN m.type_name='demo_request' THEN requests
         WHEN m.typ='md_enum' OR m.type_name='demo_request_permission' THEN false
-        WHEN m.type_name IN ('demo_feature_ticket','demo_practice_settings','demo_feat_work_entry') THEN demo_workspace_member(ctx.current_user_ref)
+        WHEN m.type_name IN ('demo_feature_ticket','demo_shipping_box','demo_practice_settings','demo_feat_work_entry') THEN demo_workspace_member(ctx.current_user_ref)
         ELSE true END THEN t.value::int ELSE t.value::int & 1 END),'{}')
         INTO allowed FROM jsonb_each_text(defaults->'types') t JOIN a_type_map m
         ON m.id='1'||a_www_type_suffix_from_code(t.key::int);
@@ -916,6 +916,11 @@ CREATE TABLE IF NOT EXISTS demo_stock_pack_object (
     object_ref uuid NOT NULL UNIQUE
 );
 REVOKE ALL ON demo_stock_pack_progress, demo_stock_pack_object FROM PUBLIC, r1_runtime;
+
+-- Only these sample references are public. The rest of the seed registry stays private.
+CREATE OR REPLACE VIEW demo_sample_shipping_boxes WITH (security_barrier = true) AS
+    SELECT object_ref FROM demo_stock_pack_object WHERE source_key LIKE 'shipping-box/%';
+GRANT SELECT ON demo_sample_shipping_boxes TO r1_runtime;
 
 -- A range has three merchandise families, four variants, five sizes and three labels.
 -- Family, variant and size each describe a real, individually editable SKU characteristic.

@@ -6,6 +6,33 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.0.16] · 2026-12-18
+
+### Core
+
+#### Added
+
+- Choose a checkbox, drop-down list or switch for Boolean fields in generated forms. Existing fields keep their checkboxes. [Boolean controls](docs/reactive-forms.md#boolean-fields-in-generated-forms)
+- Define an input mask on a string type and override it for individual fields.
+
+#### Changed
+
+- Markdown editors now use more of the available width by default.
+
+#### Fixed
+
+- Short drop-down lists no longer show a scrollbar when all options fit.
+
+### Demo solution
+
+#### Added
+
+- Try the generated list and record forms in the Shipping boxes catalog with three sample boxes.
+
+#### Changed
+
+- Updated the home page.
+
 ## [2.0.15] · 2026-12-17
 
 ### Core

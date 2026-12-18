@@ -63,7 +63,7 @@ Which **Home** did you open? The [public Warehouse](https://typeser.com/home) le
 From a new parent directory, with the [npm prerequisites](getting-started.md#npm) installed, keep the suggested schema `training` and choose **new** for a disposable local database. In Windows PowerShell use `npm.cmd` in place of `npm`.
 
 ```sh
-npm create typeser@2.0.15 training -- --with-demo
+npm create typeser@2.0.16 training -- --with-demo
 cd training
 npm run dev
 ```

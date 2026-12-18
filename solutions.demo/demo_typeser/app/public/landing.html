@@ -61,62 +61,127 @@
       <div>
         <p class="eyebrow">TypeSer · Open source · Apache 2.0</p>
         <h1 id="intro">Build business apps and internal tools with <em>TypeScript and PostgreSQL.</em></h1>
-        <p class="lead">Whether you need a team task tracker or a full ERP system, you decide what to record, who can make changes and which rules to enforce. Start from scratch or adapt an existing application with your AI coding agent.</p>
-        <p class="prototype-note">With free tools and your own computer, you can <a href="./build-your-own-erp.html#prototype">build a working prototype at no cost</a> and take it to a developer for a quote.</p>
+        <p class="lead">Custom ERP development for complex business processes.<br>
+          Rebuilding SaaS applications on an open-source stack.<br>
+          Migrating from legacy systems one department at a time.</p>
+        <div class="architecture">
+          <p><strong>React</strong> renders the interface. TypeSer generates missing forms at runtime. Each field type defines the default control and its behavior.</p>
+          <p><strong>Java</strong> provides a thin middle tier. One instance handles authentication and request routing for multiple domains, each with several sites. Custom APIs and MCP tools have typed inputs and outputs. Supported changes to the database schema require no restart. A host that reloads its routes can even add a domain without restarting Java. <a href="https://github.com/tspoh/TypeSer/blob/main/docs/faq.md#why-is-there-a-java-host">Hosting FAQ&nbsp;↗</a></p>
+          <p><strong>PostgreSQL</strong> enforces business rules, validates data and controls read and write access. Each application can use its own schema in a shared database.</p>
+        </div>
         <div class="hero-actions">
-          <a class="button" href="#demos">Explore live demos</a>
+          <a class="button" href="#demos">Explore live demos ↓</a>
           <a class="button button-secondary" href="#local-setup">Run locally</a>
           <a class="text-link" href="#rea">Rebuild this with AI ↓</a>
         </div>
         <p class="hero-note">APIs may change between releases. <a href="https://github.com/tspoh/TypeSer/blob/main/CHANGELOG.md">Changelog</a> · <a href="#project-history">Project history</a></p>
       </div>
-      <aside class="statement" id="statement" aria-labelledby="customer">
-        <div class="statement-head">
-          <div>
-            <p class="eyebrow">Warehouse demo · Jan 2025</p>
-            <h2 id="customer">Northside Bakery</h2>
-          </div>
-          <svg class="bakery" viewBox="0 0 104 84" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
-            <path d="M5 78h94M14 37v41h76V37M18 23V8h68v15"/>
-            <path d="M21 78V48h19v30m8-30h35v22H48zM25 53h11v10H25zM35 68h1M43 74H18"/>
-            <path class="bread" d="M52 69c-3-8 8-17 19-14 7 1 10 8 8 14zm8-13 3 5m4-7 3 5"/>
-            <path stroke-width="3.5" d="M37 16h30"/>
-            <path fill="var(--surface)" d="M15 23h74l7 12v2a7.33 7.33 0 0 1-14.67 0 7.33 7.33 0 0 1-14.66 0A7.34 7.34 0 0 1 52 37a7.34 7.34 0 0 1-14.67 0 7.33 7.33 0 0 1-14.66 0A7.34 7.34 0 0 1 8 37v-2z"/>
-            <path fill="currentColor" d="M15 23h12l-4 12v2a7.5 7.5 0 0 1-15 0v-2zm25 0h12v14a7.33 7.33 0 0 1-14.66 0v-2zm25 0h12l4 12v2a7.2 7.2 0 0 1-14.4 0v-2z"/>
-          </svg>
-        </div>
-        <fieldset class="payment">
-          <legend class="visually-hidden">Compare the bakery’s account before and after a $200 payment</legend>
-          <input type="radio" name="snapshot" id="before-payment" class="visually-hidden">
-          <label for="before-payment">Before payment</label>
-          <input type="radio" name="snapshot" id="after-payment" class="visually-hidden" checked>
-          <label for="after-payment">After payment</label>
+      <aside class="box-example" aria-labelledby="box-title">
+        <p class="eyebrow">Warehouse demo · Catalog</p>
+        <h2 id="box-title">Shipping box</h2>
+        <fieldset class="switch">
+          <legend class="visually-hidden">Explore the shipping box example</legend>
+          <input type="radio" name="box-view" id="show-class" class="visually-hidden" aria-controls="box-class">
+          <label for="show-class">TypeScript</label>
+          <input type="radio" name="box-view" id="show-column" class="visually-hidden" aria-controls="box-column">
+          <label for="show-column">PostgreSQL</label>
+          <input type="radio" name="box-view" id="show-control" class="visually-hidden" aria-controls="box-control" checked>
+          <label for="show-control">Runtime</label>
+          <input type="radio" name="box-view" id="show-why" class="visually-hidden" aria-controls="box-why">
+          <label for="show-why">Why?</label>
         </fieldset>
-        <table aria-label="Sales of rolled oats and payments">
-          <tbody>
-            <tr><td>Jan 7</td><th scope="row">8 kg of oats · North</th><td>$160</td></tr>
-            <tr><td>Jan 11</td><th scope="row">7 kg of oats · South</th><td>$140</td></tr>
-            <tr class="payment-row">
-              <td><span class="before">—</span><span class="after">Jan 14</span></td>
-              <th scope="row">Payment received</th>
-              <td><span class="before">$0</span><span class="after">−$200</span></td>
-            </tr>
-          </tbody>
-        </table>
-        <div class="amount-due" role="status" aria-atomic="true">
-          <span>Amount due</span>
-          <strong><span class="before">$300</span><span class="after">$100</span></strong>
+        <div class="box-views">
+          <div id="box-class">
+            <p>Open the <a href="https://github.com/tspoh/TypeSer/blob/main/solutions.demo/demo_typeser/md.tsx#L1547-L1566">catalog model</a>, a field or its type on GitHub. TypeSer generates both forms from these declarations.</p>
+            <dl>
+              <div>
+                <dt><a href="https://github.com/tspoh/TypeSer/blob/main/solutions.demo/demo_typeser/md.tsx#L1549">Fragile</a>, <a href="https://github.com/tspoh/TypeSer/blob/main/solutions.demo/demo_typeser/md.tsx#L1550">signature required</a>, <a href="https://github.com/tspoh/TypeSer/blob/main/solutions.demo/demo_typeser/md.tsx#L1551">insured</a></dt>
+                <dd><a href="https://github.com/tspoh/TypeSer/blob/main/solutions.demo/demo_typeser/md.tsx#L323-L341">3 Boolean types</a></dd>
+              </div>
+              <div>
+                <dt><a href="https://github.com/tspoh/TypeSer/blob/main/solutions.demo/demo_typeser/md.tsx#L1552">Weight</a> and <a href="https://github.com/tspoh/TypeSer/blob/main/solutions.demo/demo_typeser/md.tsx#L1553">max. weight</a></dt>
+                <dd><a href="https://github.com/tspoh/TypeSer/blob/main/solutions.demo/demo_typeser/md.tsx#L351-L355">3 decimal places</a></dd>
+              </div>
+              <div>
+                <dt><a href="https://github.com/tspoh/TypeSer/blob/main/solutions.demo/demo_typeser/md.tsx#L1554">Declared value</a></dt>
+                <dd><a href="https://github.com/tspoh/TypeSer/blob/main/solutions.demo/demo_typeser/md.tsx#L372-L376">Money in USD</a></dd>
+              </div>
+              <div>
+                <dt><a href="https://github.com/tspoh/TypeSer/blob/main/solutions.demo/demo_typeser/md.tsx#L1548">Box name</a>, <a href="https://github.com/tspoh/TypeSer/blob/main/solutions.demo/demo_typeser/md.tsx#L1555">shipping label</a></dt>
+                <dd><a href="https://github.com/tspoh/TypeSer/blob/main/src/platform/metadata/metadata.ts#L1855-L1861">Text up to 100 characters</a></dd>
+              </div>
+              <div>
+                <dt><a href="https://github.com/tspoh/TypeSer/blob/main/solutions.demo/demo_typeser/md.tsx#L1556">Local phone</a></dt>
+                <dd><a href="https://github.com/tspoh/TypeSer/blob/main/solutions.demo/demo_typeser/md.tsx#L400-L404">Input mask and regex</a></dd>
+              </div>
+              <div>
+                <dt><a href="https://github.com/tspoh/TypeSer/blob/main/solutions.demo/demo_typeser/md.tsx#L1557">Warehouse</a></dt>
+                <dd><a href="https://github.com/tspoh/TypeSer/blob/main/solutions.demo/demo_typeser/md.tsx#L1354-L1372">Typed reference</a></dd>
+              </div>
+              <div>
+                <dt><a href="https://github.com/tspoh/TypeSer/blob/main/solutions.demo/demo_typeser/md.tsx#L1558">Dimensions</a></dt>
+                <dd><a href="https://github.com/tspoh/TypeSer/blob/main/solutions.demo/demo_typeser/md.tsx#L1065-L1077">Embedded object</a></dd>
+              </div>
+              <div>
+                <dt><a href="https://github.com/tspoh/TypeSer/blob/main/solutions.demo/demo_typeser/md.tsx#L1559">Contents</a></dt>
+                <dd><a href="https://github.com/tspoh/TypeSer/blob/main/solutions.demo/demo_typeser/md.tsx#L1080-L1087">Collection of items</a></dd>
+              </div>
+              <div>
+                <dt><a href="https://github.com/tspoh/TypeSer/blob/main/solutions.demo/demo_typeser/md.tsx#L1560">Notes</a></dt>
+                <dd><a href="https://github.com/tspoh/TypeSer/blob/main/solutions.demo/demo_typeser/md.tsx#L414-L418">Markdown</a></dd>
+              </div>
+            </dl>
+          </div>
+          <div id="box-column">
+            <p>Each Boolean type has its own PostgreSQL domain. All three store true or false.</p>
+            <dl>
+              <div><dt>Fragile, signature required, insured</dt><dd>Boolean domains</dd></div>
+              <div><dt>Weight (kg)</dt><dd>Nonnegative, 3 decimals</dd></div>
+              <div><dt>Declared value</dt><dd>2 decimal places</dd></div>
+              <div><dt>Shipping label</dt><dd>Up to 100 characters</dd></div>
+              <div><dt>Local phone</dt><dd>10 digits or empty</dd></div>
+              <div><dt>Warehouse</dt><dd>Typed UUID</dd></div>
+              <div><dt>Dimensions</dt><dd>Length, width, height</dd></div>
+              <div><dt>Contents</dt><dd>Item and quantity per row</dd></div>
+              <div><dt>Notes</dt><dd>Markdown as text</dd></div>
+            </dl>
+          </div>
+          <div id="box-control">
+            <p><strong>0 lines of custom UI code.</strong> TypeSer generates both the list and the record form from the same model. Each Boolean type selects its own control.</p>
+            <dl>
+              <div><dt>Fragile</dt><dd>Checkbox</dd></div>
+              <div><dt>Signature required</dt><dd>Drop-down list</dd></div>
+              <div><dt>Insured</dt><dd>Switch</dd></div>
+              <div><dt>Weight and value</dt><dd>0.755 kg · $50.00</dd></div>
+              <div><dt>Local phone (+1)</dt><dd>(212) 555-0101</dd></div>
+              <div><dt>Warehouse</dt><dd>Reference picker</dd></div>
+              <div><dt>Dimensions</dt><dd>Embedded form</dd></div>
+              <div><dt>Contents</dt><dd>Editable table</dd></div>
+              <div><dt>Notes</dt><dd>Markdown editor</dd></div>
+            </dl>
+          </div>
+          <div id="box-why">
+            <h3>Business logic first. <span>Design later.</span></h3>
+            <p>Test business logic, read and write permissions, and validation rules before building your first custom form.</p>
+            <p><strong>Why one TypeScript file?</strong> <a href="https://github.com/tspoh/TypeSer/blob/main/solutions.demo/demo_typeser/md.tsx">md.tsx</a> holds all your configuration metadata. Your AI agent can read it once to see how boxes, items and warehouses connect.</p>
+            <p>TypeSer uses this single source of truth to create and migrate the PostgreSQL schema. Custom forms and SQL functions live in separate files and follow the same rules.</p>
+            <p><strong>Prefer to point and click?</strong> The <a href="./under-the-hood.html#configurator">visual Configurator</a> writes the file for you.</p>
+          </div>
         </div>
-        <div class="margin-note"><span>$300 sales − $164 cost</span><strong>$136 gross profit</strong></div>
+        <div class="box-actions">
+          <a class="button" href="/shipping-boxes?preview=new">Try the generated forms</a>
+          <p>Close the unsaved draft to see three sample boxes.</p>
+          <a href="https://github.com/tspoh/TypeSer/blob/main/docs/reactive-forms.md#boolean-fields-in-generated-forms">Read about this example on GitHub&nbsp;↗</a>
+        </div>
       </aside>
     </section>
     <section class="wrap demos" id="demos" aria-labelledby="demos-title">
       <h2 id="demos-title">Applications built with TypeSer</h2>
-      <p class="section-intro">Explore both live demos as a guest. Changes won’t be saved.</p>
+      <p class="section-intro">Try Warehouse and Restaurant as a guest. Your changes won’t be saved.</p>
       <div class="demo-grid">
         <article aria-labelledby="warehouse-demo-title">
           <h3 id="warehouse-demo-title">TypeSer Warehouse</h3>
-          <p>Track purchases, stock transfers and sales across two warehouses. Follow $300 in sales through costs and write-offs to $90 in net profit.</p>
+          <p>TypeSer feature showcase: Warehouse demo, where a single stock correction updates inventory in both the ERP and the warehouse portal</p>
           <a class="demo-preview" href="/home" aria-label="Open the Warehouse demo">
             <img src="./assets/warehouse-home.webp" width="1440" height="900" alt="Warehouse shows the sales, audit and write-off behind $90 in net profit.">
           </a>
@@ -128,7 +193,7 @@
         </article>
         <article aria-labelledby="restaurant-demo-title">
           <h3 id="restaurant-demo-title">TypeSer Restaurant</h3>
-          <p>Manage recipes and kitchen batches. See why six flat whites cost $2.39 in ingredients or <a href="./build-your-own-erp.html#return">trace a returned breakfast box</a>.</p>
+          <p>A pilot migration of a legacy restaurant ERP to TypeSer. (2 days implementation + 1 day for improvements).</p>
           <a class="demo-preview" href="https://restaurant.typeser.com/home" aria-label="Open the Restaurant demo">
             <img src="./assets/restaurant-home.webp" width="1440" height="900" alt="Restaurant shows the coffee, milk and water used to make six flat whites for $2.39.">
           </a>
@@ -138,8 +203,30 @@
             <a href="https://github.com/tspoh/TypeSer-restaurant" aria-label="Restaurant source code">Source code</a>
           </div>
         </article>
+        <article aria-labelledby="portfolio-title">
+          <h3 id="portfolio-title">TypeSer creator’s portfolio</h3>
+          <p>Explore Mikhail Okhin’s open-source projects and see how an AI assistant helps prepare a customer order.</p>
+          <a class="demo-preview" href="https://okhin.typeser.com/home" aria-label="Open Mikhail Okhin’s portfolio">
+            <img src="./assets/portfolio-home.webp" width="1440" height="900" loading="lazy" alt="Mikhail Okhin’s projects and an interactive list of customer orders.">
+          </a>
+          <div class="demo-actions">
+            <a class="button" href="https://okhin.typeser.com/home">View portfolio</a>
+            <a href="https://okhin.typeser.com/show-ai-preview?tour=ai&amp;play=playing">Watch the AI tour</a>
+          </div>
+        </article>
+        <article aria-labelledby="local-work-title">
+          <h3 id="local-work-title">Local Work</h3>
+          <p>An example of vibe coding with TypeSer. Find nearby workers on a map and filter by service, language and experience.</p>
+          <a class="demo-preview" href="https://local-work.net/home" aria-label="Open the Local Work home page">
+            <img src="./assets/local-work-home.webp" width="1440" height="900" loading="lazy" alt="Local Work lets people in Philadelphia search for help or offer their services.">
+          </a>
+          <div class="demo-actions">
+            <a class="button" href="https://local-work.net/home">Open Local Work</a>
+            <a href="https://local-work.net/find-workers">Find workers on the map</a>
+          </div>
+        </article>
       </div>
-      <a class="text-link" href="./build-your-own-erp.html">How to build your own ERP with AI coding agents →</a>
+      <a class="text-link" href="./build-your-own-erp.html#prototype">Build an ERP prototype with your AI coding agent →</a>
     </section>
     <section class="example" id="rea" aria-labelledby="rea-title">
       <div class="wrap">
@@ -160,24 +247,63 @@
               <p>Open <a href="/customer-balances?period=2025-01">Customer balances</a> and select <strong>By document</strong> to find both invoices and the payment. Only the invoices contribute to <a href="/sales-profit?period=2025-01">Sales and gross profit</a>.</p>
             </li>
           </ol>
-          <div>
-            <figure class="panel source prompt">
-              <figcaption>
-                <span class="file-label">Coding agent prompt</span>
-                <button type="button" id="copy-prompt" hidden>Copy prompt</button>
-              </figcaption>
-              <pre id="workflow-prompt">Read https://typeser.com/#rea and open the customer balance report in TypeSer Warehouse.
+          <aside class="statement" id="statement" aria-labelledby="customer">
+            <div class="statement-head">
+              <div>
+                <p class="eyebrow">Warehouse demo · Jan 2025</p>
+                <h3 id="customer">Northside Bakery</h3>
+              </div>
+              <svg class="bakery" viewBox="0 0 104 84" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true">
+                <path d="M5 78h94M14 37v41h76V37M18 23V8h68v15"/>
+                <path d="M21 78V48h19v30m8-30h35v22H48zM25 53h11v10H25zM35 68h1M43 74H18"/>
+                <path class="bread" d="M52 69c-3-8 8-17 19-14 7 1 10 8 8 14zm8-13 3 5m4-7 3 5"/>
+                <path stroke-width="3.5" d="M37 16h30"/>
+                <path fill="var(--surface)" d="M15 23h74l7 12v2a7.33 7.33 0 0 1-14.67 0 7.33 7.33 0 0 1-14.66 0A7.34 7.34 0 0 1 52 37a7.34 7.34 0 0 1-14.67 0 7.33 7.33 0 0 1-14.66 0A7.34 7.34 0 0 1 8 37v-2z"/>
+                <path fill="currentColor" d="M15 23h12l-4 12v2a7.5 7.5 0 0 1-15 0v-2zm25 0h12v14a7.33 7.33 0 0 1-14.66 0v-2zm25 0h12l4 12v2a7.2 7.2 0 0 1-14.4 0v-2z"/>
+              </svg>
+            </div>
+            <fieldset class="switch">
+              <legend class="visually-hidden">Compare the bakery’s account before and after a $200 payment</legend>
+              <input type="radio" name="snapshot" id="before-payment" class="visually-hidden">
+              <label for="before-payment">Before payment</label>
+              <input type="radio" name="snapshot" id="after-payment" class="visually-hidden" checked>
+              <label for="after-payment">After payment</label>
+            </fieldset>
+            <table aria-label="Sales of rolled oats and payments">
+              <tbody>
+                <tr><td>Jan 7</td><th scope="row">8 kg of oats · North</th><td>$160</td></tr>
+                <tr><td>Jan 11</td><th scope="row">7 kg of oats · South</th><td>$140</td></tr>
+                <tr class="payment-row">
+                  <td><span class="before">—</span><span class="after">Jan 14</span></td>
+                  <th scope="row">Payment received</th>
+                  <td><span class="before">$0</span><span class="after">−$200</span></td>
+                </tr>
+              </tbody>
+            </table>
+            <div class="amount-due" role="status" aria-atomic="true">
+              <span>Amount due</span>
+              <strong><span class="before">$300</span><span class="after">$100</span></strong>
+            </div>
+            <div class="margin-note"><span>$300 sales − $164 cost</span><strong>$136 gross profit</strong></div>
+          </aside>
+        </div>
+        <div class="workflow-guide">
+          <figure class="panel source prompt">
+            <figcaption>
+              <span class="file-label">Coding agent prompt</span>
+              <button type="button" id="copy-prompt" hidden>Copy prompt</button>
+            </figcaption>
+            <pre id="workflow-prompt">Read https://typeser.com/#rea and open the customer balance report in TypeSer Warehouse.
 
 Trace Northside Bakery’s two invoices ($160 and $140) and its $200 payment. The goods cost $80 and $84. Explain why the balance falls from $300 to $100 while gross profit stays at $136.
 
 Ask whether I need a balance per customer or per invoice. Then propose how to adapt this report in my own TypeSer application. Leave my data unchanged.</pre>
-            </figure>
-            <div class="prompt-actions">
-              <a href="./philosophy.html#balance">Why the same $100 can mean two things →</a>
-              <span role="status" id="copy-status"></span>
-            </div>
-            <script defer src="./workflow-prompt.js"></script>
+          </figure>
+          <div class="prompt-actions">
+            <a href="./philosophy.html#balance">Why the same $100 can mean two things →</a>
+            <span role="status" id="copy-status"></span>
           </div>
+          <script defer src="./workflow-prompt.js"></script>
         </div>
       </div>
     </section>
@@ -196,7 +322,7 @@ Ask whether I need a balance per customer or per invoice. Then propose how to ad
           </figure>
         </div>
         <script defer src="./warehouse-links-210.js"></script>
-        <p>For an order management example, <a href="https://showroom.click/">open Showroom</a>. It runs on a separate TypeSer configuration.</p>
+        <p>For an order management example, <a href="https://okhin.typeser.com/">open Showroom</a>. It runs on a separate TypeSer configuration.</p>
         <a class="text-link" href="./under-the-hood.html#site-model">How TypeSer builds three sites from one model →</a>
       </div>
     </section>
@@ -241,7 +367,7 @@ Ask whether I need a balance per customer or per invoice. Then propose how to ad
             <h3>AI tools and views</h3>
             <p>Try “Ingredients sorted by code” or see how an agent helps prepare an order.</p>
             <a href="/feature-text-view">Try Text-to-View</a>
-            <a href="https://showroom.click/show-ai-workspace?reading_pause_ms=0&amp;tour=ai&amp;play=playing">Watch the Showroom AI tour</a>
+            <a href="https://okhin.typeser.com/show-ai-workspace?reading_pause_ms=0&amp;tour=ai&amp;play=playing">Watch the Showroom AI tour</a>
           </article>
           <article id="how-changes-ship">
             <h3>Schema changes</h3>
@@ -319,7 +445,7 @@ open browser http://localhost:19601/?token=1</code></pre>
           <article>
             <h3>Restaurant · Recipe costing</h3>
             <p>What went into six flat whites? In <strong>Production</strong>, choose <strong>Flat white</strong> and open the batch to check the $2.39 ingredient cost.</p>
-            <p><a href="https://restaurant.typeser.com/home">Open restaurant production</a> · <a href="https://github.com/tspoh/TypeSer-restaurant">Restaurant source</a></p>
+            <p><a href="https://restaurant.typeser.com/home">Open restaurant production</a> · <a href="./build-your-own-erp.html#return">Trace a returned breakfast box</a> · <a href="https://github.com/tspoh/TypeSer-restaurant">Restaurant source</a></p>
           </article>
         </div>
         <p class="section-intro">Start with the <a href="https://github.com/tspoh/TypeSer/tree/main/solutions.demo/empty_template">blank template</a> or adapt an example. Keep your application in its own Git repository and install TypeSer as an npm dependency.</p>

@@ -32,8 +32,10 @@ import {ui_enum_form_item_title_location} from 'src/platform/ui/model/ui-enums';
 import {demo_sku_stock, demo_sku_cost, demo_purchase_receipt, demo_sales_invoice, demo_stock_transfer, demo_stock_write_off, demo_warehouse_audit, demo_doc_valuation_result, demo_minimum_stock, demo_stock_access, demo_warehouse, demo_counterparty, demo_field_value, demo_feat_workstream, demo_feat_ui_step} from 'solutions.demo/demo_typeser/md';
 import {demo_stock_access$form_object} from 'solutions.demo/demo_typeser/forms/demo_stock_access$form_object';
 import {effectiveChoiceFoldersAndItems$} from 'src/platform/metadata/hierarchy';
-import {md_boolean, md_number, sys_bool_null, sys_integer, sys_number_mode, ui_enum_folders_and_items} from 'src/platform/metadata/metadata';
+import {md_boolean, md_number, sys_bool_null, sys_integer, sys_number_mode, sys_string_mode, ui_enum_folders_and_items} from 'src/platform/metadata/metadata';
 import {autoCheckBoxProps$} from 'src/platform/ui/form/auto-object-field-policy';
+import {ui_enum_check_box_variant} from 'src/platform/ui/model/ui-enums';
+import {demo_shipping_box, demo_box_dimensions, demo_box_line, demo_box_phone, demo_box_signature, demo_box_weight, demo_field_markdown} from 'solutions.demo/demo_typeser/md';
 import {sys_ui_default_list, sys_ui_memory_object_properties, sys_ui_collection_view} from 'src/platform/ui/form/system-forms';
 import {sys_ui_list_options} from 'src/platform/query/list-options';
 import {q_comparison, q_filter, q_settings_item_view_mode} from 'src/platform/query/query-metadata';
@@ -144,6 +146,52 @@ export async function run$(confMode$: boolean) {
             Reflect.construct(root$.type, [root$.props]).render();
             return editor$;
         };
+        for (const [list_class$, route_search_$, preview$, overrides$] of [
+            [demo_shipping_box, "?preview=new", true], [demo_shipping_box, "", false],
+            [demo_shipping_box, "?new=1", false], [demo_warehouse, "?preview=new", false],
+            [demo_shipping_box, "?preview=new", false, {choice_mode$: true}],
+            [demo_shipping_box, "?preview=new", false, {open_row_$: true, row_url_$: "selected"}],
+        ] as const) {
+            const list$ = renderEditor$(sys_ui_default_list, {list_class$, route_search_$, ...overrides$});
+            expect$((typeof list$.items$.DynamicList$.before_initial_load$ === "function") === preview$,
+                "Only a shipping box preview opens a detached draft over the generated list");
+            list$.close$();
+        }
+        const box$ = demo_shipping_box.create_new_$();
+        const generated$ = renderEditor$(sys_ui_memory_object_properties, {main$: box$, embedded_object_$: true});
+        const fields$ = generated$.items$;
+        expect$(!demo_shipping_box.main_object_form$ && !demo_shipping_box.main_list_form$ && !demo_shipping_box.main_choice_form$,
+            "The shipping box has no authored list, choice or object form");
+        expect$(fields$.Property_fragile$?.metadata_$ === sys_ui_f_field_check_box &&
+            fields$.Property_fragile$.check_box_variant$ === ui_enum_check_box_variant.check_box$ &&
+            fields$.Property_signature_required$?.metadata_$ === sys_ui_f_field_input &&
+            demo_box_signature.false_text$ === "No signature needed" && demo_box_signature.true_text$ === "Collect a signature" &&
+            fields$.Property_insured$?.metadata_$ === sys_ui_f_field_check_box &&
+            fields$.Property_insured$.check_box_variant$ === ui_enum_check_box_variant.switch$,
+            "Three declared Boolean types select a checkbox, signature options and switch in the generated editor");
+        const phone$ = new RegExp(demo_box_phone.regexp$);
+        expect$(fields$.Property_phone$?.metadata_$ === sys_ui_f_field_input &&
+            demo_shipping_box.fields_$.phone$.value_type$ === demo_box_phone && demo_box_phone.mask$ === "(999) 999-9999" &&
+            phone$.test("") && phone$.test("2125550101") &&
+            !["212555010", "21255501012", "212555010A"].some(value$ => phone$.test(value$)),
+            "An optional shipping phone accepts exactly ten digits when supplied");
+        expect$(fields$.Property_notes$?.metadata_$ === sys_ui_f_field_input &&
+            demo_shipping_box.fields_$.notes$.value_type$ === demo_field_markdown &&
+            demo_field_markdown.mode$ === sys_string_mode.markdown$,
+            "Shipping notes use the Markdown editor from the declared type");
+        expect$(demo_shipping_box.fields_$.weight$.value_type$ === demo_box_weight &&
+            demo_shipping_box.fields_$.max_weight$.value_type$ === demo_box_weight &&
+            demo_box_weight.precision$ === 3 && demo_box_weight.adjust_value$(0.755) === 0.755,
+            "Shipping weights preserve grams");
+        expect$(fields$.Property_dimensions$?.metadata_$ === sys_ui_f_field_input &&
+            demo_shipping_box.fields_$.dimensions$.value_type$ === demo_box_dimensions &&
+            demo_shipping_box.fields_$.contents$.value_type$ === demo_box_line &&
+            fields$.Column_contents$_sku$ && fields$.Column_contents$_quantity$,
+            "The generated shipping box editor includes embedded dimensions and the contents table");
+        const actions$ = generated$.get_form_extension_commands_$();
+        expect$(actions$?.accept_object$?.title$ === "OK" && actions$.cancel_object$ && !actions$.save_object$,
+            "The landing preview accepts or cancels a draft without a persistent Save command");
+        generated$.close$();
         for (const [owner$, flags$] of [[demo_warehouse, ["public$"]], [demo_counterparty, ["is_supplier$", "is_customer$", "public$"]]] as const) {
             const editor$ = renderEditor$(sys_ui_memory_object_properties, {main$: owner$.create_new_$()});
             expect$(flags$.every(key$ => editor$.items$["Property_" + key$]?.metadata_$ === sys_ui_f_field_check_box) &&

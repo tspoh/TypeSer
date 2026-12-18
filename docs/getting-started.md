@@ -18,7 +18,7 @@ cd my-app
 npm run dev
 ~~~
 
-For an editable Restaurant project, use `npm create typeser@2.0.15 cafe -- --platform-version=2.0.14 --template=@typeser/restaurant@0.0.3` once your registry serves these versions. Restaurant 0.0.3 requires the explicit 2.0.14 platform pin. This creates a learning copy with The Quay. To start with DBA1 and starter references, change `cafe` to `shop` and add `--clean`. [Use local archives before publication](https://github.com/tspoh/TypeSer/blob/main/packages/create-typeser/README.md#try-the-unpublished-packages). The receiving tutorial continues with `my-app` and Warehouse.
+For an editable Restaurant project, use `npm create typeser@2.0.16 cafe -- --platform-version=2.0.14 --template=@typeser/restaurant@0.0.3` once your registry serves these versions. Restaurant 0.0.3 requires the explicit 2.0.14 platform pin. This creates a learning copy with The Quay. To start with DBA1 and starter references, change `cafe` to `shop` and add `--clean`. [Use local archives before publication](https://github.com/tspoh/TypeSer/blob/main/packages/create-typeser/README.md#try-the-unpublished-packages). The receiving tutorial continues with `my-app` and Warehouse.
 
 The initializer can reuse an installed JDK (21–26) and PostgreSQL (18 or later). On Windows x64 and Linux x64 or arm64, choose `install` to download project-local copies under `.local/toolchains/`. On macOS, you can install missing tools with Homebrew. [Why Java?](faq.md#why-is-there-a-java-host)
 

@@ -119,6 +119,22 @@ export class sys_ui_default_list extends md_form {
         const {Select$, Create$, Refresh$} = createMaterializedItems_$(sys_ui_f_button)
         form$.set_main_item_$(DynamicList$)
         const floating$ = choice_mode$ || form$.parameters$.view_mode$ === ui_enum_form_view_mode.floating$
+        if (persistent$ && !floating$ && list_class$.default_list_preview_title_$ &&
+            !form$.parameters$.new_row_$ && !form$.parameters$.open_row_$ && form$.parameters$.row_url_$ === undefined &&
+            new URLSearchParams(form$.parameters$.route_search_$).get("preview") === "new") {
+            const title$ = list_class$.default_list_preview_title_$()
+            DynamicList$.before_initial_load$ = () => {
+                // A remount or a link to an existing row must not reopen the draft.
+                DynamicList$.before_initial_load$ = undefined
+                const url$ = new URL(window.location.href)
+                url$.searchParams.delete("preview")
+                window.history.replaceState(window.history.state, "", url$)
+                void sys_ui_memory_object_properties.open_$({
+                    owner$: form$, main$: list_class$.create_new_$(), embedded_object_$: true, title$,
+                    view_mode$: ui_enum_form_view_mode.floating$, window_opening_mode$: ui_enum_form_window_open_lock_mode.lock_owner$,
+                })
+            }
+        }
         if (choice_mode$) {
             const updateSelect$ = () => { Select$.enabled$ = DynamicList$.reference_row_selectable_$() }
             form$.use$(DynamicList$.path$.current_row$)(updateSelect$)

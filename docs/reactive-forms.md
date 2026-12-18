@@ -41,7 +41,7 @@ Right-click selected text or press Shift+F10 to open the formatting toolbar besi
 
 Choose **All actions → Edit Markdown source** to edit the same draft as plain Markdown. **All actions → Visual editor** returns to formatted editing. Both modes use the field’s usual commit and validation behavior.
 
-A Markdown input with automatic height reserves ten form rows for the toolbar and text. Set `height$` to choose another size. In both modes the text scrolls inside the field and the formatting toolbar stays in view.
+By default, a Markdown editor uses the available width up to 76 form units and reserves ten rows for the toolbar and text. Use `width$` and `height$` to set the size explicitly. In both modes the text scrolls inside the field and the formatting toolbar stays in view.
 
 Click or tap **Continue writing…** below a final code block, table or other formatted block to start a plain paragraph. At the end of the code, ↓ moves to that line. Enter continues the code on a new line. Pressing Enter three times at the end of the block moves the caret into a plain paragraph and removes the two temporary code newlines.
 
@@ -193,7 +193,26 @@ Call `missingRequiredFields$(object$, object$.metadata_$)` from [the runtime hel
 
 ## Boolean fields in generated forms
 
-Declare a flag with `type: sys_bool`, as in the Warehouse catalog's `public$` field. Generated object forms, row editors and collection columns use a checkbox for `md_boolean` and its subtypes. A `sys_bool_null` field adds an indeterminate state for `null`. A numeric type with `mode$: sys_number_mode.checkbox$` uses 0, 1 and 2 for unchecked, checked and indeterminate. Mixed unions keep their type selector even when the current value is Boolean.
+[Open a new shipping box](https://typeser.com/shipping-boxes?preview=new) in the Warehouse demo. TypeSer generates both the list and the record form from the [catalog model](../solutions.demo/demo_typeser/md.tsx). The new box opens as a temporary draft over the list. Close it to discard your changes and browse the three sample boxes. Open **Breakfast hamper** to see a box with two items.
+
+The catalog opts into `?preview=new` by supplying `default_list_preview_title_$`. The generated list opens a detached draft with **OK** and **Cancel**. The ordinary **Create** command still requires permission to create records.
+
+| Field | Default control | What to try |
+| --- | --- | --- |
+| Fragile | Checkbox | Check it and clear it. |
+| Signature required | Drop-down list | Change **No signature needed** to **Collect a signature**. |
+| Insured | Switch | Turn it on and off. |
+| Weight (kg) | Decimal input | Enter `0.755` for 755 grams. The declared value in USD uses two decimal places. |
+| +1 · Local contact phone | Masked input | Type `2125550101`. The form displays `(212) 555-0101`. |
+| Notes | Markdown editor | Add a heading and a list of delivery instructions. |
+
+Open **Dimensions (cm)** and enter the length, width and height. Accept the embedded object, then open **Contents** and add an item and quantity. The dimensions belong to this box. Each row in the table has its own item reference and quantity.
+
+A single-line string type can set `mask$` to `"(999) 999-9999"`. Each `9` accepts one digit. A nonempty field mask takes precedence over the type’s mask. The editor accepts digits or a number formatted with that mask and passes only the digits to `regexp$`. In this example, the phone number can be empty. Both the form and PostgreSQL require ten digits when a number is supplied.
+
+For a two-state flag, `sys_bool` and other `md_boolean` types use a checkbox by default. A Boolean subtype can set `mode$` to `sys_boolean_mode.choice$` for a list with the type’s `false_text$` and `true_text$` labels, or `sys_boolean_mode.switch$` for a switch in generated editors. The control changes how you edit the value. All three types use PostgreSQL domains over `boolean`.
+
+A `sys_bool_null` field adds an indeterminate state for `null`. A numeric type with `mode$: sys_number_mode.checkbox$` uses 0, 1 and 2 for unchecked, checked and indeterminate. Mixed unions keep their type selector even when the current value is Boolean.
 
 In a custom form, use `sys_ui_f_field_check_box` for a checkbox and set `three_state$` for nullable values. You can still select `sys_ui_f_field_input` or `sys_ui_f_field_radio` explicitly. [Warehouse access form](../solutions.demo/demo_typeser/forms/demo_stock_access$form_object.tsx)
 

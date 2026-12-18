@@ -1,4 +1,4 @@
-import type {Md_root} from "src/platform/metadata/metadata"
+import {type Md_root, type Md_string, sys_string_mode} from "src/platform/metadata/metadata"
 import {ui_enum_child_form_items_group} from "src/platform/ui/model/ui-enums"
 import {type TypeWidthTrace$, typeDefaultWidth$} from "src/platform/runtime/type-width-policy"
 import {type FormWidthBasis$, resolveFormWidth$} from "src/platform/ui/form/form-width-units"
@@ -34,27 +34,39 @@ export type FormFieldAxisStyle$ = {
 
 export type FormFieldParentAxis$ = "horizontal" | "vertical"
 
+export function isMarkdownInput$(type$: Md_string | undefined, settings$: {
+    readonly password_mode$?: boolean | null
+    readonly list_choice_mode$?: boolean | null
+    readonly extended_edit$?: boolean | null
+}) {
+    return !!type$ && !settings$.password_mode$ && !settings$.list_choice_mode$ &&
+        (settings$.extended_edit$ ?? type$.mode$ === sys_string_mode.markdown$)
+}
+
 export function formFieldWidthPolicy$(type$: Md_root | undefined, settings$: {
     readonly width$?: number
     readonly horizontal_stretch$?: boolean | null
     readonly auto_max_width$?: boolean | null
     readonly max_width$?: number
-}): FormFieldWidthPolicy$ {
+}, markdownEditor$ = false): FormFieldWidthPolicy$ {
     const stableType$ = type$ && Number.isInteger(type$.code$) && type$.code$ !== 0 ? type$ : undefined
     const trace$ = stableType$ ? typeDefaultWidth$(stableType$, {role$: "field_input", boolean_mode$: "text"}) : null
     const authoredWidth$ = settings$.width$ ?? 0
     const maxWidth$ = settings$.max_width$ ?? 0
     if (!Number.isFinite(authoredWidth$) || authoredWidth$ < 0) throw new Error("Field Width must be a finite non-negative number")
     if (!Number.isFinite(maxWidth$) || maxWidth$ < 0) throw new Error("Field MaxWidth must be a finite non-negative number")
-    const stretch$ = settings$.horizontal_stretch$ ?? trace$?.stretch$ === "horizontal"
     const explicit$ = authoredWidth$ > 0
+    const autoMarkdown$ = markdownEditor$ && !explicit$
+    const stretch$ = settings$.horizontal_stretch$ ?? (autoMarkdown$ || trace$?.stretch$ === "horizontal")
     const authoredMode$ = !explicit$ ? "auto" : stretch$ ? "stretch_weight" : "explicit"
-    const unconstrainedPreferred$ = authoredMode$ === "explicit" ? authoredWidth$ : trace$?.logical_width$ ?? 15
-    // Auto text boxes use a six-unit minimum and a forty-unit maximum by default.
+    // Give the formatting toolbar and prose room to share the same responsive editor.
+    const automaticMax$ = autoMarkdown$ ? 76 : 40
+    const unconstrainedPreferred$ = authoredMode$ === "explicit" ? authoredWidth$
+        : autoMarkdown$ ? automaticMax$ : trace$?.logical_width$ ?? 15
     // An explicit maximum is active only when automatic maximum is disabled. A fixed explicit Width
     // ignores both maxima; a stretched explicit Width is a layout weight, not a pixel/logical clamp.
     const maxLogical$ = authoredMode$ === "explicit" ? null
-        : settings$.auto_max_width$ === false ? maxWidth$ || null : 40
+        : settings$.auto_max_width$ === false ? maxWidth$ || null : automaticMax$
     const preferred$ = maxLogical$ == null ? unconstrainedPreferred$ : Math.min(unconstrainedPreferred$, maxLogical$)
     const minimum$ = Math.min(6, preferred$)
     if (maxLogical$ != null && maxLogical$ < minimum$) throw new Error("Field MaxWidth cannot be smaller than the effective minimum")

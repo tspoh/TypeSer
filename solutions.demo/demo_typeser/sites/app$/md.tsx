@@ -10,7 +10,7 @@ import {warehousePrint$} from "../../shared-ui/printing/warehouse-print";
 
 
 /*<<MD*/
-import {attr_memory, attr_ref, attr_ref_list, attr_ref_union, attr_ref_union_list, attr_scalar, attr_scalar_ref_union, attr_standard, attr_table, md_accumulation_register, md_blob, md_boolean, md_catalog, md_characteristic_type_plan, md_command, md_document, md_enum, md_independent_info_register, md_info_register, md_memory_object, md_memory_union, md_metadata, md_number, md_ref_union, md_scalar_ref_union, md_settings, md_string, md_style, md_subsystem, md_template, md_temporal, md_trigger, md_turnover_register, sys_any_scalar_ref_union, sys_attribute_use, sys_bool, sys_codes_series, sys_command_group, sys_command_parameter_usage_mode, sys_data_time, sys_field_indexing, sys_include_in_interface, sys_info_register_field_kind, sys_info_register_periodicity, sys_integer, sys_mime_type, sys_number_mode, sys_string, sys_string100, sys_string_mode, sys_temporal_kind, sys_timestamp, sys_trigger_type, ui_enum_folders_and_items} from "src/platform/metadata/metadata";
+import {attr_memory, attr_ref, attr_ref_list, attr_ref_union, attr_ref_union_list, attr_scalar, attr_scalar_ref_union, attr_standard, attr_table, md_accumulation_register, md_blob, md_boolean, md_catalog, md_characteristic_type_plan, md_command, md_document, md_enum, md_independent_info_register, md_info_register, md_memory_object, md_memory_union, md_metadata, md_number, md_ref_union, md_scalar_ref_union, md_settings, md_string, md_style, md_subsystem, md_template, md_temporal, md_trigger, md_turnover_register, sys_any_scalar_ref_union, sys_attribute_use, sys_bool, sys_boolean_mode, sys_codes_series, sys_command_group, sys_command_parameter_usage_mode, sys_data_time, sys_field_indexing, sys_include_in_interface, sys_info_register_field_kind, sys_info_register_periodicity, sys_integer, sys_mime_type, sys_number_mode, sys_string, sys_string100, sys_string_mode, sys_temporal_kind, sys_timestamp, sys_trigger_type, ui_enum_folders_and_items} from "src/platform/metadata/metadata";
 import type {CommandHandler$} from "src/platform/metadata/metadata";
 import type {Ref} from "src/platform/runtime/impl-ref";
 import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "src/platform/types/types";
@@ -28,12 +28,18 @@ export class configuration extends md_metadata {
             demo_subsystems,
             low_stock,
             sku_stock_template,
+            demo_box_fragile,
+            demo_box_signature,
+            demo_box_insurance,
+            demo_box_measure,
+            demo_box_weight,
             demo_stock_quantity,
             demo_money,
             demo_price,
             demo_percent,
             demo_feat_decimal,
             demo_feat_ui_hours,
+            demo_box_phone,
             demo_field_notes,
             demo_field_markdown,
             demo_field_short_text,
@@ -83,6 +89,8 @@ export class configuration extends md_metadata {
             demo_feat_ledger_result,
             demo_feat_ui_step,
             demo_feat_workstream,
+            demo_box_dimensions,
+            demo_box_line,
             demo_feat_release,
             demo_feat_ui_inspection,
             demo_feat_ui_review,
@@ -100,6 +108,7 @@ export class configuration extends md_metadata {
             demo_feature_ticket,
             app_user,
             demo_request,
+            demo_shipping_box,
             demo_attachment,
             demo_purchase_receipt,
             demo_sales_invoice,
@@ -168,6 +177,41 @@ export class sku_stock_template extends md_template {
     static source$(): unknown {return JSON.parse(sku_stockTemplateSource)}
 }
 
+export type Demo_box_fragile = typeof demo_box_fragile
+export class demo_box_fragile extends md_boolean {
+    static spec_$: any = {
+        staticFieldValues$: () => ({true_text$: "Yes", false_text$: "No", code$: 3576, description$: "Fragile"} as const satisfies SpecStaticValues<Demo_box_fragile>),
+    } as const satisfies MdModelClassSpec<Demo_box_fragile>
+}
+
+export type Demo_box_signature = typeof demo_box_signature
+export class demo_box_signature extends md_boolean {
+    static spec_$: any = {
+        staticFieldValues$: () => ({mode$: sys_boolean_mode.choice$, true_text$: "Collect a signature", false_text$: "No signature needed", code$: 3577, description$: "Signature required"} as const satisfies SpecStaticValues<Demo_box_signature>),
+    } as const satisfies MdModelClassSpec<Demo_box_signature>
+}
+
+export type Demo_box_insurance = typeof demo_box_insurance
+export class demo_box_insurance extends md_boolean {
+    static spec_$: any = {
+        staticFieldValues$: () => ({mode$: sys_boolean_mode.switch$, true_text$: "Yes", false_text$: "No", code$: 3578, description$: "Insured"} as const satisfies SpecStaticValues<Demo_box_insurance>),
+    } as const satisfies MdModelClassSpec<Demo_box_insurance>
+}
+
+export type Demo_box_measure = typeof demo_box_measure
+export class demo_box_measure extends md_number {
+    static spec_$: any = {
+        staticFieldValues$: () => ({digit_count$: 8, precision$: 2, mode$: sys_number_mode.unsigned$, code$: 3579, description$: "Package measurement"} as const satisfies SpecStaticValues<Demo_box_measure>),
+    } as const satisfies MdModelClassSpec<Demo_box_measure>
+}
+
+export type Demo_box_weight = typeof demo_box_weight
+export class demo_box_weight extends md_number {
+    static spec_$: any = {
+        staticFieldValues$: () => ({digit_count$: 9, precision$: 3, mode$: sys_number_mode.unsigned$, code$: 3583, description$: "Weight in kilograms"} as const satisfies SpecStaticValues<Demo_box_weight>),
+    } as const satisfies MdModelClassSpec<Demo_box_weight>
+}
+
 export type Demo_stock_quantity = typeof demo_stock_quantity
 export class demo_stock_quantity extends md_number {
     static spec_$: any = {
@@ -208,6 +252,13 @@ export class demo_feat_ui_hours extends md_number {
     static spec_$: any = {
         staticFieldValues$: () => ({digit_count$: 6, precision$: 2, mode$: sys_number_mode.unsigned$, code$: 2200, description$: "Hours and rates"} as const satisfies SpecStaticValues<Demo_feat_ui_hours>),
     } as const satisfies MdModelClassSpec<Demo_feat_ui_hours>
+}
+
+export type Demo_box_phone = typeof demo_box_phone
+export class demo_box_phone extends md_string {
+    static spec_$: any = {
+        staticFieldValues$: () => ({length$: 16, regexp$: "^$|^[0-9]{10}$", mask$: "(999) 999-9999", code$: 3584, description$: "Local phone number"} as const satisfies SpecStaticValues<Demo_box_phone>),
+    } as const satisfies MdModelClassSpec<Demo_box_phone>
 }
 
 export type Demo_field_notes = typeof demo_field_notes
@@ -760,6 +811,31 @@ export class demo_feat_workstream extends md_memory_object {
     } as const satisfies MdModelClassSpec<Demo_feat_workstream>
 }
 
+export type Demo_box_dimensions = typeof demo_box_dimensions
+export class demo_box_dimensions extends md_memory_object {
+    declare length$: number
+    declare width$: number
+    declare height$: number
+    static spec_$: any = {
+        staticFieldValues$: () => ({code$: 3580, description$: "Dimensions (cm)"} as const satisfies SpecStaticValues<Demo_box_dimensions>),
+        instanceFields$: () => ({length$: {role: attr_scalar, type: demo_box_measure, code$: 1, description$: "Length (cm)"}, width$: {role: attr_scalar, type: demo_box_measure, code$: 2, description$: "Width (cm)"}, height$: {role: attr_scalar, type: demo_box_measure, code$: 3, description$: "Height (cm)"}} as const satisfies SpecFields<Demo_box_dimensions>),
+        static$: () => ({to_string$: value$ => {
+            const size$ = value$ as demo_box_dimensions
+            return [size$.length$, size$.width$, size$.height$].join(" × ")
+        }} as const satisfies SpecStatic<Demo_box_dimensions>)
+    } as const satisfies MdModelClassSpec<Demo_box_dimensions>
+}
+
+export type Demo_box_line = typeof demo_box_line
+export class demo_box_line extends md_memory_object {
+    declare sku$: Ref<demo_sku>
+    declare quantity$: number
+    static spec_$: any = {
+        staticFieldValues$: () => ({code$: 3581, description$: "Box item"} as const satisfies SpecStaticValues<Demo_box_line>),
+        instanceFields$: () => ({sku$: {role: attr_ref, type: demo_sku, code$: 1, description$: "Item (SKU)"}, quantity$: {role: attr_scalar, type: demo_stock_quantity, code$: 2, description$: "Quantity"}} as const satisfies SpecFields<Demo_box_line>),
+    } as const satisfies MdModelClassSpec<Demo_box_line>
+}
+
 export type Demo_feat_release = typeof demo_feat_release
 export class demo_feat_release extends md_memory_object {
     declare name$: string
@@ -1008,6 +1084,28 @@ export class demo_request extends md_catalog {
         instanceFields$: () => ({description$: {role: attr_standard, type: sys_string100, description$: "Title", included_in_representation$: true}, state$: {role: attr_ref, type: demo_request_state, code$: 1, description$: "Status", default_value$: sys_any_scalar_ref_union.adjust_value$(demo_request_state.new$.ref$)}, requested_by$: {role: attr_ref, type: app_user, code$: 2, description$: "Requested by"}} as const satisfies SpecFields<Demo_request>),
         static$: () => ({default_list_guide_$: () => ({title$: "Your personal request journal shows requests for your account. Creating requests requires write access."})} as const satisfies SpecStatic<Demo_request>)
     } as const satisfies MdModelClassSpec<Demo_request>
+}
+
+export type Demo_shipping_box = typeof demo_shipping_box
+export class demo_shipping_box extends md_catalog {
+    declare description$: string
+    declare fragile$: boolean
+    declare signature_required$: boolean
+    declare insured$: boolean
+    declare weight$: number
+    declare max_weight$: number
+    declare declared_value$: number
+    declare label$: string
+    declare phone$: string
+    declare warehouse$: Ref<demo_warehouse>
+    declare dimensions$: demo_box_dimensions
+    declare contents$: attr_table_wrapper<demo_box_line>
+    declare notes$: string
+    static spec_$: any = {
+        staticFieldValues$: () => ({object_presentation$: "Shipping box", list_presentation$: "Shipping boxes", include_in_interface$: sys_include_in_interface.yes$, sub_system$: demo_subsystems.forms$, route_path$: "shipping-boxes", navigation_text$: "Generated forms, Boolean controls, dimensions and box contents", code$: 3582, description$: "Shipping boxes"} as const satisfies SpecStaticValues<Demo_shipping_box>),
+        instanceFields$: () => ({description$: {role: attr_standard, type: sys_string100, included_in_representation$: true, description$: "Box name"}, fragile$: {role: attr_scalar, type: demo_box_fragile, code$: 1, description$: "Fragile"}, signature_required$: {role: attr_scalar, type: demo_box_signature, code$: 2, description$: "Signature required"}, insured$: {role: attr_scalar, type: demo_box_insurance, code$: 3, description$: "Insured"}, weight$: {role: attr_scalar, type: demo_box_weight, code$: 4, description$: "Weight (kg)"}, max_weight$: {role: attr_scalar, type: demo_box_weight, code$: 5, description$: "Max. weight (kg)"}, declared_value$: {role: attr_scalar, type: demo_price, code$: 6, description$: "Declared value (USD)"}, label$: {role: attr_scalar, type: sys_string100, code$: 7, description$: "Shipping label"}, phone$: {role: attr_scalar, type: demo_box_phone, code$: 11, description$: "+1 · Local contact phone"}, warehouse$: {role: attr_ref, type: demo_warehouse, code$: 8, description$: "Warehouse"}, dimensions$: {role: attr_memory, type: demo_box_dimensions, code$: 9, description$: "Dimensions (cm)"}, contents$: {role: attr_table, type: demo_box_line, code$: 10, description$: "Contents"}, notes$: {role: attr_scalar, type: demo_field_markdown, code$: 12, description$: "Notes"}} as const satisfies SpecFields<Demo_shipping_box>),
+        static$: () => ({default_list_preview_title_$: () => "New shipping box · Changes won’t be saved"} as const satisfies SpecStatic<Demo_shipping_box>)
+    } as const satisfies MdModelClassSpec<Demo_shipping_box>
 }
 
 export type Demo_attachment = typeof demo_attachment
