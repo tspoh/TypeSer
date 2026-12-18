@@ -1,6 +1,6 @@
 {
   "name": "typeser",
-  "version": "2.0.15",
+  "version": "2.0.16",
   "typeserHost": "2.0.4",
   "description": "TypeSer is an open-source platform for building custom business applications and internal tools with TypeScript and PostgreSQL.",
   "keywords": ["business-applications", "internal-tools", "typescript", "postgresql", "react", "workflow-automation", "task-management", "project-management", "crm", "erp", "ledger", "row-level-security", "inventory", "inventory-management", "warehouse", "stock-movements", "metadata"],
@@ -117,7 +117,7 @@
     "check-source-layout": "node scripts/typeser.mjs tool check-source-layout"
   },
   "dependencies": {
-    "@babel/parser": "8.1.8",
+    "@babel/parser": "8.1.9",
     "@fontsource/roboto": "5.3.1",
     "@iconify-icons/bi": "^2.0.1",
     "@iconify-icons/mdi": "^2.0.0",

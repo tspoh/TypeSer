@@ -1,7 +1,7 @@
 import {ui_enum_form_item_spacing as spacing} from "src/platform/ui/model/ui-enums"
 import {app_user} from "../../../solutions.demo/empty_template/md"
 import {sys_multi_line_text, sys_string100} from "src/platform/metadata/metadata"
-import {formFieldAxisStyle$} from "src/platform/ui/form/form-field-width"
+import {formFieldAxisStyle$, formFieldWidthPolicy$} from "src/platform/ui/form/form-field-width"
 import {groupAxis$, groupContentStyle$, groupItemStyle$, layoutStretch$, resolveFormItemLayout$} from "src/platform/ui/group/group-usual/group-layout"
 import {sys_ui_f_field_input, sys_ui_f_group_page, sys_ui_f_group_pages, sys_ui_f_group_usual, sys_ui_f_table_view} from "src/platform/ui/model/ui-items"
 import {sys_ui_pages_mode as mode, ui_enum_child_form_items_group as grouping, ui_enum_item_horizontal_location as x,
@@ -23,6 +23,18 @@ export function checkGroupLayout$() {
     const nested$ = {...group$, child_items_$: [pages$]}
     check$(layoutStretch$(nested$, "horizontal") && layoutStretch$(nested$, "vertical"), "Auto follows a table through nested groups and pages on both axes")
     check$(!layoutStretch$(text$, "horizontal") && !layoutStretch$(text$, "vertical"), "Bounded single-line strings retain their fixed type policy")
+    const markdown$ = {...text$, extended_edit$: true}
+    const auto$ = formFieldWidthPolicy$(sys_multi_line_text, {}, true)
+    check$(auto$.stretch$ && auto$.preferred_logical_width$ === 76 && auto$.max_logical_width$ === 76 &&
+        layoutStretch$(markdown$, "horizontal"), "Auto Markdown editors grow across the group up to 76 units")
+    check$(formFieldWidthPolicy$(sys_multi_line_text, {}).preferred_logical_width$ === 15 &&
+        !layoutStretch$({...markdown$, password_mode$: true}, "horizontal") &&
+        !layoutStretch$({...markdown$, list_choice_mode$: true}, "horizontal"), "Ordinary text, passwords and lists keep their widths")
+    const fixedMarkdown$ = formFieldWidthPolicy$(sys_multi_line_text, {width$: 24}, true)
+    check$(!fixedMarkdown$.stretch$ && fixedMarkdown$.preferred_logical_width$ === 24 &&
+        !layoutStretch$({...markdown$, width$: 24}, "horizontal"), "An explicit Markdown width stays fixed")
+    const capped$ = formFieldWidthPolicy$(sys_multi_line_text, {auto_max_width$: false, max_width$: 52}, true)
+    check$(capped$.preferred_logical_width$ === 52 && capped$.max_logical_width$ === 52, "An explicit maximum caps the Markdown editor")
     const reference$ = {...text$, attributes$: {data_path$: {value_type$: app_user}}}
     check$(layoutStretch$({...group$, child_items_$: [reference$]}, "horizontal"), "Auto follows a reference field's horizontal type policy")
     check$(layoutStretch$({...group$, child_items_$: [{...text$, horizontal_stretch$: true}]}, "horizontal"), "Auto follows explicit field stretch")

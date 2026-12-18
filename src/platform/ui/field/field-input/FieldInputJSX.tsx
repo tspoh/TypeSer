@@ -70,12 +70,11 @@ import {
     md_temporal,
     sys_enum,
     sys_ui_characteristic_value_draft,
-    sys_number_mode,
-    sys_string_mode
+    sys_number_mode
 } from "src/platform/metadata/metadata";
 import type {Sys_ui_choice_data, Sys_ui_choice_data_get_parameters} from "src/platform/ui/contracts/types-ui-events";
 import {ui_enum_choice_button_representation as choicePlacement, ui_enum_folders_and_items, ui_enum_form_item_title_location, ui_enum_incomplete_choice_mode, ui_enum_form_view_mode, ui_enum_form_window_open_lock_mode} from "src/platform/ui/model/ui-enums";
-import {formFieldAxisStyle$, formFieldWidthPolicy$, resolveFormFieldWidth$} from "src/platform/ui/form/form-field-width";
+import {formFieldAxisStyle$, formFieldWidthPolicy$, isMarkdownInput$, resolveFormFieldWidth$} from "src/platform/ui/form/form-field-width";
 import {effectiveFormScalePercent$} from "src/platform/ui/form/form-width-units";
 import {effectiveFormItemFontContext$, formItemFontStyle$, tenWFontMetrics$} from "src/platform/ui/field/form-label/FormLabelJSX";
 
@@ -383,12 +382,6 @@ export function FieldInputJSX(
             if (dialog$.open) dialog$.close()
         }
     }, [mobilePanelOpen$])
-    const widthPolicy$ = useMemo(() => !item$.class_name$ ? formFieldWidthPolicy$(dataPathValueType$, {
-        width$: item$.width$,
-        horizontal_stretch$: item$.horizontal_stretch$,
-        auto_max_width$: item$.auto_max_width$,
-        max_width$: item$.max_width$,
-    }) : undefined, [item$.class_name$, dataPathValueType$, item$.width$, item$.horizontal_stretch$, item$.auto_max_width$, item$.max_width$])
     const useCustomFontMetrics$ = !item$.class_name$ && fontStyle$ !== undefined
     useLayoutEffect(() => {
         if (!useCustomFontMetrics$) {
@@ -482,11 +475,17 @@ export function FieldInputJSX(
     const stringType$ = choiceType$ && isSubtype$(choiceType$, md_string)
         ? choiceType$ as typeof md_string
         : undefined
-    const markdown$ = !password$ && !!stringType$ && !choiceInput$ && (item$.extended_edit$ ?? stringType$.mode$ === sys_string_mode.markdown$)
+    const markdown$ = !choiceInput$ && isMarkdownInput$(stringType$, item$)
     const markdownEditor$ = markdown$ && !mobilePanelOpen$
+    const widthPolicy$ = useMemo(() => !item$.class_name$ ? formFieldWidthPolicy$(dataPathValueType$, {
+        width$: item$.width$,
+        horizontal_stretch$: item$.horizontal_stretch$,
+        auto_max_width$: item$.auto_max_width$,
+        max_width$: item$.max_width$,
+    }, markdownEditor$) : undefined, [markdownEditor$, item$.class_name$, dataPathValueType$, item$.width$, item$.horizontal_stretch$, item$.auto_max_width$, item$.max_width$])
     const multiLine$ = markdown$ || !password$ && !!stringType$ && (item$.multi_line$ ?? stringType$.multi_line$ ?? false)
     const stringMaxLength$ = stringType$ ? Math.abs(Number(stringType$.length$) || 0) : 0
-    const mask$ = !password$ && item$.mask$ || ""
+    const mask$ = password$ ? "" : item$.mask$ || stringType$?.mask$ || ""
     if (mask$ && (!stringType$ || multiLine$ || listChoiceMode$ || choiceInput$)) throw new Error("Input masks require a single-line scalar string field.")
     if (mask$ && stringMaxLength$ && stringMaskSlots$(mask$) > stringMaxLength$) throw new Error("Input mask exceeds the string type length.")
     if (mask$) stringMaskSlots$(mask$)
@@ -525,8 +524,8 @@ export function FieldInputJSX(
         ? explicitChoiceRows$
         : booleanType$
         ? [
-            {key$: "boolean-false", value$: false, presentation$: booleanType$.false_text$},
-            {key$: "boolean-true", value$: true, presentation$: booleanType$.true_text$},
+            {key$: "boolean-false", value$: false, presentation$: booleanType$.format_value_$(false)},
+            {key$: "boolean-true", value$: true, presentation$: booleanType$.format_value_$(true)},
         ]
         : registeredChoiceSource$
             ? Array.from(registeredValues$).filter(value$ => matchesChoiceParameters$(value$, choiceType$!, choiceSnapshot$.parameters$)).map((value$, index$) => ({key$: `instance-${index$}`, value$, presentation$: String(value$)}))
@@ -1732,7 +1731,7 @@ export function FieldInputJSX(
         const dropListRight$ = dropListButton$?.getBoundingClientRect().right ??
             input$.parentElement?.getBoundingClientRect().right ??
             inputRect$.right
-        const rowHeight$ = 29 * effectiveFormScalePercent$(formScale$) / 100
+        const rowHeight$ = 30 * effectiveFormScalePercent$(formScale$) / 100
         const rowsLimit$ = listChoiceMode$ ? visibleRows$.length : item$.choice_list_height$ > 0 ? item$.choice_list_height$ : 10
         const showAll$ = listChoiceButton$ && !typeListOpen$ && !validationOpen$
         const showCreate$ = referenceField$ && !typeListOpen$ && !validationOpen$ && createChoiceAllowed$()
@@ -1755,7 +1754,9 @@ export function FieldInputJSX(
         const spaceBelow$ = Math.max(0, viewportBottom$ - Math.max(inputRect$.bottom, viewport$.top$) - 4)
         const spaceAbove$ = Math.max(0, Math.min(inputRect$.top, viewportBottom$) - viewport$.top$ - 4)
         const openBelow$ = spaceBelow$ >= Math.min(desiredHeight$, rowHeight$ * 3) || spaceBelow$ >= spaceAbove$
-        const maxHeight$ = Math.max(0, Math.min(desiredHeight$, openBelow$ ? spaceBelow$ : spaceAbove$, viewport$.height$ - 8))
+        // Let short lists fit their content. Scaled row estimates can differ from the rendered line height and padding.
+        const maxHeight$ = Math.max(0, Math.min(openBelow$ ? spaceBelow$ : spaceAbove$, viewport$.height$ - 8,
+            visibleRows$.length > rowsLimit$ ? desiredHeight$ : Infinity))
         const messageWidth$ = validationOpen$ || suggestionError$ || emptyHint$ || showUndo$ && showAll$ ? 10 * rowHeight$ : 0
         const width$ = Math.min(Math.max(inputRect$.width, dropListRight$ - inputRect$.left, messageWidth$, item$.drop_list_width$ > 0 ? (item$.drop_list_width$ * 10 + 34) * effectiveFormScalePercent$(formScale$) / 100 : 0), Math.max(0, viewport$.width$ - 8))
         const style$: CSSProperties = {

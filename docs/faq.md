@@ -6,7 +6,7 @@ TypeSer is an open-source platform for building custom business applications and
 
 ## Why is there a Java host?
 
-**Sharing one Java host can lower hosting and maintenance costs.** In production, [TypeSer](https://typeser.com/), [TypeSer Restaurant](https://restaurant.typeser.com/home), [Showroom](https://showroom.click/) and [Local Work](https://local-work.net/) all run on the same Java instance. We avoid the memory overhead of a separate JVM for each site and have one long-running Java service to patch and monitor.
+**Sharing one Java host can lower hosting and maintenance costs.** In production, [TypeSer](https://typeser.com/), [TypeSer Restaurant](https://restaurant.typeser.com/home), [Showroom](https://okhin.typeser.com/) and [Local Work](https://local-work.net/) all run on the same Java instance. We avoid the memory overhead of a separate JVM for each site and have one long-running Java service to patch and monitor.
 
 ```mermaid
 flowchart LR
@@ -18,7 +18,7 @@ flowchart LR
         auth["auth.typeser.com"]
         mcp["mcp.typeser.com"]
         cafe["restaurant.typeser.com"]
-        showroomSite["showroom.click"]
+        showroomSite["okhin.typeser.com"]
         localWorkSite["local-work.net"]
     end
     host(["Java host (prod)<br/>Serves JS bundles,<br/>HTML and CSS"])
@@ -48,6 +48,8 @@ flowchart LR
 The Java process running under `prod` serves visitors. During deployment we start a second process from the same JAR under `local_prod` and stop it when publishing finishes. **Both processes connect to the same production PostgreSQL database.**
 
 The public host can keep running when you add a field to a receipt. [Save to PG](source-authoring.md#run-from-node) updates the schema and handles supported table restructuring in PostgreSQL. A site can be temporarily unavailable until you [publish its matching browser files](deployment.md).
+
+**Can you add a domain without restarting Java?** Yes, if the running host reloads its routes on an existing port. The process that accepts a site publication reloads its own routes after the transaction commits. Publishing through `local_prod` does not refresh the routes of a separate `prod` process. New local ports require a restart.
 
 **Where do you need Node.js, npm and Vite?** On your development machine or CI runner, npm installs dependencies and runs project scripts. During local development, Vite serves the browser code and reloads your changes. TypeSer’s Node.js CLI uses Vite to compile the configuration. When you [publish a site](operations.md#development-ports-origins-and-site-projections), the CLI runs a fresh Vite build for the target environment and uploads the files. Your CI/CD workflow can build and deploy on a separate machine after a push or merge to your release branch.
 

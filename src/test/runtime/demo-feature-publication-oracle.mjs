@@ -68,20 +68,46 @@ export function checkWarehousePublication(payload) {
         assert.ok(types.has(commerceType), 'missing commerce type ' + commerceType);
     }
     assert.deepEqual(types.get('demo_settlement_recorder').reference_type_ids, [receipt.id, sale.id, payment.id]);
+    const box = types.get('demo_shipping_box');
+    const boxRead = payload.rls_policies.find(item => item.file_name === 'demo_shipping_box$read-rls_select_permissive.sql');
+    assert.ok(boxRead?.sql.includes('demo_workspace_member()') && boxRead.sql.includes('demo_visible_warehouse_nodes()'));
+    assert.ok(boxRead.sql.includes('SELECT object_ref FROM demo_sample_shipping_boxes'));
+    const boxSeed = payload.configuration_saved.find(item => item.file_name === 'demo_stock_initialize-on_configuration_saved.sql').sql;
+    for (const key of ['tea', 'breakfast', 'oats']) assert.ok(boxSeed.includes("'shipping-box/" + key + "'"));
+    assert.ok(boxSeed.includes('CALL a_call_save_obj(ctx, result, box)') && boxSeed.includes('VALUES (sample.bookmark, box.ref$)'));
+    for (const [field, name] of [['fragile$', 'demo_box_fragile'], ['signature_required$', 'demo_box_signature'], ['insured$', 'demo_box_insurance']]) {
+        const flag = types.get(name);
+        assert.equal(flag.new_base, 'bool', name);
+        assert.equal(box.attributes.find(item => item.new_name === field).new_type, flag.id, field);
+    }
+    assert.equal(types.get('demo_box_weight').new_base, 'numeric(9,3)');
+    assert.deepEqual(types.get('demo_box_weight').new_checks, ['check (VALUE >= 0)']);
+    assert.equal(types.get('demo_price').new_base, 'numeric(15,2)');
+    assert.deepEqual(types.get('demo_box_phone').new_checks, ["check (VALUE ~ '^$|^[0-9]{10}$')"]);
+    for (const [field, role, name] of [
+        ['weight$', 'a', 'demo_box_weight'], ['max_weight$', 'a', 'demo_box_weight'], ['declared_value$', 'a', 'demo_price'],
+        ['phone$', 'a', 'demo_box_phone'], ['notes$', 'a', 'demo_field_markdown'],
+        ['dimensions$', 'e', 'demo_box_dimensions'], ['contents$', 't', 'demo_box_line'],
+    ]) {
+        const attribute = box.attributes.find(item => item.new_name === field);
+        assert.equal(attribute.typ, role, field);
+        assert.equal(attribute.new_type, types.get(name).id, field);
+    }
     const cost = types.get('demo_sku_cost');
     assert.deepEqual(cost.attributes.map(field => [field.new_name, field.id]), [
         ['is_debit$', -11], ['active$', -19], ['rn$', -12], ['period$', -13], ['recorder$', -14],
         ['cost$', 3], ['warehouse$', 1], ['sku$', 2], ['line_no$', 4],
     ], 'Warehouse cost display order preserves the published field IDs');
     const labels = readJsonDispatch(payload.trigger_dispatch_sql, 'owner_id,field_id').data;
+    assert.equal(labels[box.id][5].title, 'Max. weight (kg)');
     assert.deepEqual(labels[cost.id][-11], {title: 'Inbound', type: 'Boolean'});
     for (const rlsTable of ['demo_purchase_receipt', 'demo_sales_invoice', 'demo_stock_transfer', 'demo_stock_write_off', 'demo_warehouse_audit', 'demo_minimum_stock', 'demo_counterparty', 'demo_expense_category', 'demo_payment', 'demo_sku_cost', 'demo_settlement', 'demo_sales', 'demo_expenses']) {
         assert.ok(payload.rls_policies.some(p => p.file_name === rlsTable + '$read-rls_select_permissive.sql'), 'missing RLS read policy for ' + rlsTable);
     }
     const fingerprint = createHash('sha256').update(JSON.stringify(beforeSafeNumbersAndUuid(payload)).replaceAll('\\r\\n','\\n')).digest('hex');
     const snapshots = {
-        demo_typeser: 'eae91d93285421acceeb959283dde8cdeec1e6895b34541265a2e254c71b3aa8',
-        tasks: '913c18035863325f2b9d335ead0bbd479ce6951eb85f8e04ca300c3fb2a28c54',
+        demo_typeser: '862e641b329edc94a4cb261cb128a92a6a453df3ca8b3d4a487354d0106c46cc',
+        tasks: 'ad3835bff8003d44a41edea98887b510a553f5c8e76e17e4cb47d6986c217d33',
     };
     assert.equal(fingerprint, snapshots[payload.schema_name], 'Warehouse publication, including SQL, metadata, policies and hook order');
     return {schema:payload.schema_name, policies:payload.rls_policies.length, sha256:fingerprint};

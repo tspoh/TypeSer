@@ -5,6 +5,7 @@ import {tmpdir} from "node:os"
 import path from "node:path"
 import {test} from "node:test"
 import {runInNewContext} from "node:vm"
+import {parse} from "@babel/parser"
 import {build} from "vite"
 import {staticFrontPage} from "../../tooling/package-sources.mjs"
 
@@ -76,7 +77,7 @@ test("The website, agent overview and npm describe the same platform and retain 
     assert.match(overview, /ERP/)
 })
 
-test("The first section after the hero offers both applications from every Live demos link", async () => {
+test("Every Live demos link leads to Warehouse, Restaurant, the creator’s portfolio and Local Work", async () => {
     const landing = await demoFile("app/public/landing.html")
     for (const name of ["landing.html", "philosophy.html", "build-your-own-erp.html", "under-the-hood.html"]) {
         const page = await demoFile("app/public/" + name)
@@ -86,25 +87,156 @@ test("The first section after the hero offers both applications from every Live 
         assert.doesNotMatch(menu, />(?:Examples|Live demo|FAQ)<\/a>/)
         assert.match(page, /<footer>[^]*?href="https:\/\/github.com\/tspoh\/TypeSer\/blob\/main\/docs\/faq.md">FAQ<\/a>/)
     }
-    assert.ok(landing.includes('href="#demos">Explore live demos</a>'))
+    assert.ok(landing.includes('href="#demos">Explore live demos ↓</a>'))
     const demos = /<section class="hero wrap"[^]*?<\/section>\s*<section [^>]*id="demos"[^>]*>([^]*?)<\/section>/.exec(landing)[1]
     const cards = [...demos.matchAll(/<article\b[^>]*>([^]*?)<\/article>/g)].map(match => match[1])
-    assert.equal(cards.length, 2)
-    for (const [name, demo, source] of [
-        ["Warehouse", "/home", "https://github.com/tspoh/TypeSer/tree/main/solutions.demo/demo_typeser"],
-        ["Restaurant", "https://restaurant.typeser.com/home", "https://github.com/tspoh/TypeSer-restaurant"],
-    ]) {
-        const card = cards.find(text => text.includes("TypeSer " + name))
-        assert.ok(card.includes(`class="button" href="${demo}"`))
-        assert.ok(card.includes(`href="${source}"`))
-        const asset = /<img src="\.\/(assets\/[^"]+\.webp)"/.exec(card)[1]
+    const examples = [
+        ["TypeSer Warehouse", "/home", "warehouse-home", "https://github.com/tspoh/TypeSer/tree/main/solutions.demo/demo_typeser"],
+        ["TypeSer Restaurant", "https://restaurant.typeser.com/home", "restaurant-home", "https://github.com/tspoh/TypeSer-restaurant"],
+        ["TypeSer creator’s portfolio", "https://okhin.typeser.com/home", "portfolio-home", "https://okhin.typeser.com/show-ai-preview?tour=ai&amp;play=playing"],
+        ["Local Work", "https://local-work.net/home", "local-work-home", "https://local-work.net/find-workers"],
+    ]
+    assert.equal(cards.length, examples.length)
+    for (const [index, [title, url, image, related]] of examples.entries()) {
+        const card = cards[index]
+        assert.ok(card.includes(`>${title}</h3>`), title)
+        assert.ok(card.includes(`class="demo-preview" href="${url}"`), title)
+        assert.ok(card.includes(`class="button" href="${url}"`), title)
+        assert.ok(card.includes(`href="${related}"`), title)
+        const asset = `assets/${image}.webp`
+        assert.ok(card.includes(`<img src="./${asset}"`), title)
         const bytes = await readFile(new URL("../../../solutions.demo/demo_typeser/app/public/" + asset, import.meta.url))
-        assert.equal(bytes.toString("ascii", 8, 12), "WEBP")
+        assert.equal(bytes.toString("ascii", 8, 12), "WEBP", asset)
     }
+    assert.match(cards[3], /vibe coding with TypeSer/i)
     const share = /<section [^>]*id="open-source-configurations"[^>]*>([^]*?)<\/section>/.exec(landing)[1]
     assert.doesNotMatch(share, /href="(?:\.\/|\/)?#/)
     assert.ok(share.includes('href="https://typeser.com/customer-balances?period=2025-01&amp;tab=1"'))
     assert.ok(share.includes('href="https://restaurant.typeser.com/home"'))
+})
+
+test("The landing page opens the generated shipping box draft from every view", async () => {
+    const page = await demoFile("app/public/landing.html")
+    const card = /<aside class="box-example"[^>]*>([^]*?)<\/aside>/.exec(page)[1]
+    assert.doesNotMatch(card, /<(?:img|pre|code)\b/)
+    assert.deepEqual([...card.matchAll(/<label for="show-\w+">([^<]+)<\/label>/g)].map(m => m[1]),
+        ["TypeScript", "PostgreSQL", "Runtime", "Why?"])
+    assert.match(card, /aria-controls="box-why"/)
+    assert.match(card, /id="box-why"[^]*?read and write permissions[^]*?validation rules[^]*?first custom form/)
+    assert.match(card, /Signature required<\/dt><dd>Drop-down list<\/dd>/)
+    const runtime = card.split('id="box-control">')[1].split('id="box-why">')[0]
+    assert.ok(runtime.includes("0.755 kg · $50.00"))
+    assert.ok(runtime.includes("(212) 555-0101"))
+    assert.ok(runtime.includes("Markdown editor"))
+    assert.match(card, /aria-controls="box-control" checked/)
+    assert.match(card, /class="box-actions"[^]*?href="\/shipping-boxes\?preview=new"/)
+    assert.ok(card.includes("TypeSer generates both the list and the record form"))
+    assert.ok(card.includes("docs/reactive-forms.md#boolean-fields-in-generated-forms"))
+    assert.match(card, /0 lines of custom UI code\./)
+    assert.doesNotMatch(page, /One Java service to maintain/)
+    const java = /<p><strong>Java<\/strong>(.*?)<\/p>/.exec(page)[1]
+    assert.match(java, /database schema require no restart/)
+    assert.match(java, /reloads its routes.*domain without restarting Java/)
+    assert.ok(java.includes("docs/faq.md#why-is-there-a-java-host"))
+})
+
+test("Shipping box contacts use reserved, non-working numbers", async () => {
+    // NANPA reserves 555-0100 through 555-0199. https://www.nanpa.com/numbering/555-line-numbers
+    const sql = await demoFile("triggers/demo_stock_initialize-on_configuration_saved.sql")
+    const examples = sql.split("DO $shipping_boxes$")[1].split(") AS s(")[0]
+    const phones = [...examples.matchAll(/'(\d{10})'/g)].map(m => m[1])
+    assert.equal(phones.length, 3)
+    for (const phone of phones) assert.match(phone, /^[2-9]\d{2}55501\d{2}$/)
+    const page = await demoFile("app/public/landing.html")
+    const phone = /<dt>Local phone \(\+1\)<\/dt><dd>([^<]+)<\/dd>/.exec(page)[1]
+    assert.match(phone, /^\([2-9]\d{2}\) 555-01\d{2}$/)
+    assert.equal(phone.replace(/\D/g, ""), phones[0], "The landing page shows the Tea sampler contact")
+})
+
+test("Shipping box GitHub links point to the current TypeScript declarations", async t => {
+    const model = "solutions.demo/demo_typeser/md.tsx"
+    const platform = "src/platform/metadata/metadata.ts"
+    const classes = new Map()
+    for (const file of [model, platform]) {
+        const text = await readFile(new URL("../../../" + file, import.meta.url), "utf8")
+        const {program} = parse(text, {sourceType: "module", plugins: file === model ? ["typescript", "jsx"] : ["typescript"]})
+        for (const {declaration} of program.body) {
+            if (declaration?.type === "ClassDeclaration") classes.set(declaration.id.name, {file, declaration})
+        }
+    }
+    const sourceRoot = "https://github.com/tspoh/TypeSer/blob/main/"
+    function github(file, start, end = start) {
+        return sourceRoot + file + "#L" + start + (end === start ? "" : "-L" + end)
+    }
+    function classLink(first, last = first) {
+        const start = classes.get(first), end = classes.get(last)
+        assert.ok(start && end && start.file === end.file, "Missing type declaration for " + first + " / " + last)
+        return github(start.file, start.declaration.loc.start.line, end.declaration.loc.end.line)
+    }
+    // The individual declare lines are link targets. The compact spec binds each field to its actual type.
+    const members = classes.get("demo_shipping_box").declaration.body.body
+    const fields = new Map(members.filter(m => m.declare && !m.static).map(m => [m.key.name, m.loc.start.line]))
+    function properties(node) {
+        while (node.type === "TSSatisfiesExpression" || node.type === "TSAsExpression") node = node.expression
+        return node.properties
+    }
+    const spec = properties(members.find(m => m.key.name === "spec_$").value)
+    const bindings = properties(spec.find(p => p.key.name === "instanceFields$").value.body)
+    const types = new Map(bindings.map(p => [p.key.name, properties(p.value).find(v => v.key.name === "type").value.name]))
+    const rows = [
+        ["3 Boolean types", {fragile$: "Fragile", signature_required$: "signature required", insured$: "insured"}],
+        ["3 decimal places", {weight$: "Weight", max_weight$: "max. weight"}],
+        ["Money in USD", {declared_value$: "Declared value"}],
+        ["Text up to 100 characters", {description$: "Box name", label$: "shipping label"}],
+        ["Input mask and regex", {phone$: "Local phone"}],
+        ["Typed reference", {warehouse$: "Warehouse"}],
+        ["Embedded object", {dimensions$: "Dimensions"}],
+        ["Collection of items", {contents$: "Contents"}],
+        ["Markdown", {notes$: "Notes"}],
+    ]
+    const keys = rows.flatMap(([, fields]) => Object.keys(fields)).sort()
+    assert.deepEqual([...fields.keys()].sort(), keys, "Every declared field needs a source link")
+    assert.deepEqual([...types.keys()].sort(), keys, "Every metadata field needs a type link")
+
+    const page = staticMarkup(await demoFile("app/public/landing.html"))
+    const tab = page.split('id="box-class">')[1].split('id="box-column">')[0]
+    const anchors = html => [...html.matchAll(/<a\b[^>]*\bhref="([^"]+)"[^>]*>([^]*?)<\/a>/g)].map(m => [plainText(m[2]), m[1]])
+    await t.test("Why links to the full model and the visual Configurator", async () => {
+        const why = page.split('id="box-why">')[1].split("</div>")[0]
+        assert.deepEqual(anchors(why), [
+            ["md.tsx", sourceRoot + model],
+            ["visual Configurator", "./under-the-hood.html#configurator"],
+        ])
+        assert.match(await demoFile("app/public/under-the-hood.html"), /<section [^>]*id="configurator"/)
+    })
+    await t.test("demo_shipping_box", () => {
+        assert.deepEqual(anchors(tab.split("<dl>")[0]), [["catalog model", classLink("demo_shipping_box")]])
+    })
+    const actual = [...tab.matchAll(/<dt>([^]*?)<\/dt>\s*<dd>([^]*?)<\/dd>/g)]
+    assert.equal(actual.length, rows.length)
+    for (const [index, [typeLabel, captions]] of rows.entries()) {
+        const [, left, right] = actual[index]
+        const links = anchors(left)
+        const names = Object.keys(captions)
+        assert.equal(links.length, names.length, typeLabel)
+        for (const [i, name] of names.entries()) {
+            await t.test("demo_shipping_box." + name, () => {
+                assert.deepEqual(links[i], [captions[name], github(model, fields.get(name))])
+            })
+        }
+        const targets = [...new Set(names.map(name => types.get(name)))]
+        await t.test(targets.join(", "), () => {
+            // The three consecutive Boolean classes share one link starting at the first class.
+            assert.equal(targets.length, names.includes("fragile$") ? 3 : 1)
+            const href = classLink(targets[0], targets.at(-1))
+            assert.deepEqual(anchors(right), [[typeLabel, href]])
+            if (targets.length > 1) {
+                const declared = [...classes.values()].filter(c => c.file === model).map(c => c.declaration.id.name)
+                const start = declared.indexOf(targets[0])
+                assert.deepEqual(declared.slice(start, start + targets.length), targets)
+            }
+        })
+    }
 })
 
 test("The platform cards lead to separate walkthroughs and interactive examples", async () => {

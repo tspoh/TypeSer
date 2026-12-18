@@ -17,7 +17,9 @@ async function command(cwd, args, {env, input = '', expected = 0, program = proc
     let out = '', err = '';
     child.stdout.setEncoding('utf8').on('data', chunk => { out += chunk; });
     child.stderr.setEncoding('utf8').on('data', chunk => { err += chunk; });
-    child.stdin.end(input);
+    // Fast commands such as git check-ignore can exit before a zero-byte write.
+    if (input.length) child.stdin.end(input);
+    else child.stdin.end();
     const [status] = await once(child, 'close');
     if (control) assert.ok(!(out + err).includes(control), 'Leaked private test input');
     if (status !== expected) {

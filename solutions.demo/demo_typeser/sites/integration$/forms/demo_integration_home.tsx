@@ -55,7 +55,7 @@ function FormJSX(form: FForm<Form>) {
         <Setup$ title$="Connect an MCP client with OAuth ↗"
             link$="https://github.com/tspoh/TypeSer/blob/main/docs/integrations.md#connect-an-mcp-client" target$="_blank" rel$="noopener"/>
         <WorkspaceTour$ title$="Play the AI Workspace tour on Showroom ↗"
-            link$={"https://showroom.click/show-ai-workspace?reading_pause_ms=0&tour=ai&play=playing"} target$="_blank" rel$="noopener"/>
+            link$={"https://okhin.typeser.com/show-ai-workspace?reading_pause_ms=0&tour=ai&play=playing"} target$="_blank" rel$="noopener"/>
         <TourPreview$ title$="Watch saved prompts filter, group and highlight orders in another TypeSer application."/>
     </Form$>;
 }

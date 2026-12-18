@@ -123,7 +123,7 @@ function FormJSX(form$: FForm<Form>) {
         })}
         <Instructions$ title$="Try a preset or a supported phrase such as “Ingredients sorted by code”. This demo recognizes a fixed set of phrases. Settings combine until you reset the view."/>
         <WorkspaceTour$ title$="Play the AI Workspace tour on Showroom ↗"
-            link$={"https://showroom.click/show-ai-workspace?reading_pause_ms=0&tour=ai&play=playing"} target$="_blank" rel$="noopener"/>
+            link$={"https://okhin.typeser.com/show-ai-workspace?reading_pause_ms=0&tour=ai&play=playing"} target$="_blank" rel$="noopener"/>
         <Prompt$ data_path$={path_$.prompt$} title$="List instruction" width$={42} horizontal_stretch$/>
         <Actions$ auto_fill$={false}>
             <Apply$ command$={formCommand$("Apply instruction", apply$)}/>

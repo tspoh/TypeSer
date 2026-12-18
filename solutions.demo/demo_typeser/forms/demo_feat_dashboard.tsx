@@ -148,7 +148,7 @@ function WindowsPage$(form$: FForm<Form>) {
     const {OrdinalColumn$, LabelColumn$} = createMaterializedItems_$(sys_ui_f_field)
     return <><WindowsGuide$ title$="Scroll through 10,000 SQL-generated rows. Sort by Number. Choose Ticket as the search column, enter Practice ticket 9998, then clear the search to restore the list." class_name$={styles.exercise}/>
         <ShowroomOrders$ title$="Explore demo orders in Showroom ↗"
-            link$="https://showroom.click/show-ai-workspace?reading_pause_ms=0&tour=ai&play=paused" target$="_blank" rel$="noopener"/>
+            link$="https://okhin.typeser.com/show-ai-workspace?reading_pause_ms=0&tour=ai&play=paused" target$="_blank" rel$="noopener"/>
         <WindowsGrid$ data_path$={form$.path_$.windows_rows$} automatic_object_commands$={false} class_name$={styles.records} read_only$ row_actions_show_type$={ui_enum_row_actions_show_type.dont_show$}><WindowsCommands$ auto_fill$={false} command_source$={WindowsGrid$}><RefreshWindows$ standard_command_key$={keyNames$.refresh$} command_source$={WindowsGrid$}/></WindowsCommands$>
             <OrdinalColumn$ data_path$={WindowsGrid$.rowPath_$.ordinal$} title$="Number"/>
             <LabelColumn$ data_path$={WindowsGrid$.rowPath_$.label$} title$="Ticket"/>

@@ -53,7 +53,7 @@ npm run dev
 
 Open the URLs printed by `npm run dev`. [Build your first application](docs/getting-started.md#npm) · [Set up a cloned workspace](docs/getting-started.md#set-up-a-cloned-workspace)
 
-For [TypeSer Restaurant](https://github.com/tspoh/TypeSer-restaurant), `@typeser/restaurant` 0.0.3 requires `typeser` 2.0.14. Pin the platform when using `create-typeser` 2.0.15. Once your registry serves these versions, use `npm create typeser@2.0.15 explore -- --platform-version=2.0.14 --with=@typeser/restaurant@0.0.3` for a read-only example alongside your own app. To edit Restaurant, choose a [learning copy or a clean project](packages/create-typeser/README.md#choose-a-starting-point). [Try local archives before publication](packages/create-typeser/README.md#try-the-unpublished-packages).
+For [TypeSer Restaurant](https://github.com/tspoh/TypeSer-restaurant), `@typeser/restaurant` 0.0.3 requires `typeser` 2.0.14. Pin the platform when using `create-typeser` 2.0.16. Once your registry serves these versions, use `npm create typeser@2.0.16 explore -- --platform-version=2.0.14 --with=@typeser/restaurant@0.0.3` for a read-only example alongside your own app. To edit Restaurant, choose a [learning copy or a clean project](packages/create-typeser/README.md#choose-a-starting-point). [Try local archives before publication](packages/create-typeser/README.md#try-the-unpublished-packages).
 
 ## Try the demo
 
@@ -77,7 +77,7 @@ WHERE predefined_name$ = 'oats$';
 
 Compare Rolled oats with Black tea to see how the kind determines the available characteristics. The **Platform features** section has interactive examples with links to their source. [See the same SKU in the Configurator and in PostgreSQL](https://typeser.com/#example).
 
-Showroom manages orders using its own TypeSer configuration. [Explore orders in Showroom](https://showroom.click/).
+Showroom manages orders using its own TypeSer configuration. [Explore orders in Showroom](https://okhin.typeser.com/).
 
 ## Publish a model change
 

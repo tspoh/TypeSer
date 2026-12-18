@@ -205,6 +205,79 @@ BEGIN
 END;
 $minimum_sample$;
 
+-- Shipping box examples belong to the catalog only. They do not post stock movements.
+DO $shipping_boxes$
+DECLARE
+    ctx a_ctx;
+    result a_result;
+    sample record;
+    saved_ref uuid;
+    box demo_shipping_box;
+    size demo_box_dimensions;
+    item demo_box_line;
+    north uuid := predefined_value_$('demo_warehouse.north$');
+    south uuid := predefined_value_$('demo_warehouse.south$');
+    oats uuid := predefined_value_$('demo_sku.oats$');
+    tea uuid := predefined_value_$('demo_sku.tea$');
+BEGIN
+    SELECT id INTO STRICT ctx.current_user_ref FROM a_auth_user WHERE dba AND email = '1@localhost';
+    ctx.real_user_ref := ctx.current_user_ref;
+    ctx.site := predefined_value_$('app_site.app$');
+    ctx.is_debug := true;
+    CALL a_set_user_context(ctx);
+    result.failed := false;
+
+    FOR sample IN SELECT * FROM (VALUES
+        ('shipping-box/tea',       'Tea sampler',       north, 'NTH-101', true,  false, false, 0.755,  2, 50, 24, 16, 10, 0, 2,
+         '2125550101', '**Fragile.** Keep the tea tins upright.'),
+        ('shipping-box/breakfast', 'Breakfast hamper',  south, 'STH-102', true,  true,  true,  3.250,  5, 95, 36, 24, 18, 2, 3,
+         '2125550102', E'**Delivery instructions**\n\n- Call before delivery.\n- Collect a signature at reception.'),
+        ('shipping-box/oats',      'Bakery oat supply', north, 'NTH-103', false, true,  false, 8.400, 10, 80, 45, 30, 25, 8, 0,
+         '2125550103', 'Use the *bakery entrance* on the east side.')
+    ) AS s(bookmark, name, warehouse, label, fragile, signature, insured, weight, capacity, amount, length, width, height, kg_oats, boxes_tea, phone, notes)
+    LOOP
+        SELECT object_ref INTO saved_ref FROM demo_stock_pack_object WHERE source_key = sample.bookmark;
+        IF FOUND THEN
+            -- Only enrich unedited samples created before the phone and notes fields existed.
+            SELECT * INTO box FROM demo_shipping_box
+            WHERE ref$ = saved_ref AND version$ = 0 AND label$ = sample.label AND phone$ = '' AND notes$ = '';
+            IF NOT FOUND THEN CONTINUE; END IF;
+        ELSE
+            box := NULL;
+            box.description$ := sample.name;
+            box.warehouse$ := sample.warehouse;
+            box.label$ := sample.label;
+            box.fragile$ := sample.fragile;
+            box.signature_required$ := sample.signature;
+            box.insured$ := sample.insured;
+            box.max_weight$ := sample.capacity;
+            box.declared_value$ := sample.amount;
+            size.length$ := sample.length;
+            size.width$ := sample.width;
+            size.height$ := sample.height;
+            box.dimensions$ := size;
+            box.contents$ := ARRAY[]::demo_box_line[];
+            IF sample.kg_oats > 0 THEN
+                item.sku$ := oats; item.quantity$ := sample.kg_oats;
+                box.contents$ := array_append(box.contents$, item);
+            END IF;
+            IF sample.boxes_tea > 0 THEN
+                item.sku$ := tea; item.quantity$ := sample.boxes_tea;
+                box.contents$ := array_append(box.contents$, item);
+            END IF;
+        END IF;
+        box.weight$ := sample.weight;
+        box.phone$ := sample.phone;
+        box.notes$ := sample.notes;
+        CALL a_call_save_obj(ctx, result, box);
+        IF result.failed THEN RAISE EXCEPTION 'Shipping box %: %', sample.bookmark, result.msg; END IF;
+        IF saved_ref IS NULL THEN
+            INSERT INTO demo_stock_pack_object(source_key, object_ref) VALUES (sample.bookmark, box.ref$);
+        END IF;
+    END LOOP;
+END;
+$shipping_boxes$;
+
 -- Fixed read-only perspectives (February 2025, outside the January 2025 control period).
 DO $warehouse_examples$
 DECLARE

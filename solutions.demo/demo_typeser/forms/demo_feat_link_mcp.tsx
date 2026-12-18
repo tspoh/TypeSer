@@ -47,7 +47,7 @@ function FormJSX(form$: FForm<Form>) {
             contract$: "A delivery key belongs to the acting user. Reusing the key with the same title returns the original request.",
         })}
         <OrderTour$ title$="Play the AI Order tour on Showroom ↗"
-            link$={"https://showroom.click/show-ai-order-intro?reading_pause_ms=0&tour=ai&play=playing"} target$="_blank" rel$="noopener"/>
+            link$={"https://okhin.typeser.com/show-ai-order-intro?reading_pause_ms=0&tour=ai&play=playing"} target$="_blank" rel$="noopener"/>
         <ShowcasePages$>
             <McpTab$ title$="MCP">{McpPage$(form$)}</McpTab$>
             <DeliveryTab$ title$="Retry a delivery">{DeliveryPage$(form$)}</DeliveryTab$>

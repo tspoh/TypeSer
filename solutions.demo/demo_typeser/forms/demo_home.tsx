@@ -80,6 +80,7 @@ function HomeHero$({form$, report$, ready$, failed$, retry$, pending$}: {
         <div className={styles.header}>
             <div className={styles.titleBlock}>
                 <h1>Warehouse &amp; trading</h1>
+                <strong>TypeSer feature showcase</strong>
                 <p className={styles.subtitle}>January 2025 · Two warehouses · USD</p>
             </div>
             <a href="/" target="_blank" rel="noopener">About TypeSer</a>
@@ -232,7 +233,7 @@ function FormJSX(form: FForm<Form>) {
                 <Local$ markdown$ title$={[
                     "## Try editing locally",
                     "The public demo is read-only. To post sales and payments from this walkthrough, use TypeSer 2.0.10 or later. The 2.0.9 demo covers stock only. Check [Initial setup](/warehouse-setup) for the data loaded here.",
-                    "[Restaurant demo](https://restaurant.typeser.com/) · [Showroom](https://showroom.click/)",
+                    "[Restaurant demo](https://restaurant.typeser.com/) · [Showroom](https://okhin.typeser.com/)",
                 ].join("\n\n")}/>
                 <LocalSetup$ class_name$={styles.localSetup} title$="Run the demo locally ↗" link$="/#local-setup" target$="_blank" rel$="noopener"/>
             </LocalSection$>

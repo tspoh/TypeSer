@@ -74,7 +74,13 @@ export function WarehouseDashboard({context,warehouse,result,sku,filter,loading,
             <button type="button" onClick={()=>theme(!dark)}>{dark?"Light theme":"Dark theme"}</button></div></header>
         <nav className={styles.tabs} aria-label="Warehouse sections">{(["Overview & Stock","Documents","Movements","Warehouses"] as const).map(s=>
             <button type="button" key={s} aria-current={section===s?"page":undefined} onClick={()=>tab(s)}>{s}</button>)}</nav>
-        <div className={styles.body}><div className={styles.heading}><h1>{section}</h1><span className={styles.scope}>{privateAccess?"Public + Private (RLS)":"Public only"}</span></div>
+        <div className={styles.body}><div className={styles.heading}>
+            <div>
+                <h1>{section}</h1>
+                <strong>TypeSer feature showcase</strong>
+            </div>
+            <span className={styles.scope}>{privateAccess?"Public + Private (RLS)":"Public only"}</span>
+        </div>
         {error && <p role="alert">{error} <button type="button" onClick={retry}>Retry</button></p>}{loading && <p role="status">Loading warehouse data…</p>}
         {cards}
         {section==="Warehouses" ? <WarehousePerspectives context={context}/> : active && !loading && <section className={styles.panel}>

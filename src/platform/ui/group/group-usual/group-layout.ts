@@ -1,8 +1,8 @@
 import {useLayoutEffect, useRef, type CSSProperties, type RefObject} from "react"
 import {keyNames$} from "src/platform/core/key-names"
-import {md_string, sys_string_mode, type Md_root, type Md_string} from "src/platform/metadata/metadata"
+import {md_string, type Md_root, type Md_string} from "src/platform/metadata/metadata"
 import {getAttributeByPath} from "src/platform/ui/form/form-data-path"
-import {formFieldParentAxis$, formFieldWidthPolicy$} from "src/platform/ui/form/form-field-width"
+import {formFieldParentAxis$, formFieldWidthPolicy$, isMarkdownInput$} from "src/platform/ui/form/form-field-width"
 import {resolveFormHeight$, type FormHeightRole$} from "src/platform/ui/form/form-height-units"
 import {effectiveFormScalePercent$, formGeometryWidthCssPixels$} from "src/platform/ui/form/form-width-units"
 import {type sys_ui_f_item, sys_ui_f_field_label, sys_ui_f_field_input, sys_ui_f_group_command_bar, sys_ui_f_group_page, sys_ui_f_group_pages, sys_ui_f_group_usual, sys_ui_f_tree} from "src/platform/ui/model/ui-items"
@@ -19,6 +19,7 @@ type LayoutItem$ = {
     auto_max_width$?: boolean | null, auto_max_height$?: boolean | null, max_width$?: number, max_height$?: number,
     height_control_variant$?: heightMode, font$?: {size$?: number, scale$?: number},
     child_items_width$?: childWidth,
+    password_mode$?: boolean | null, list_choice_mode$?: boolean | null, extended_edit$?: boolean | null,
     behavior$?: behavior, collapsed$?: boolean | null,
     group$?: grouping, pages_mode$?: sys_ui_pages_mode, multi_line$?: boolean | null, height_in_table_rows$?: number,
     horizontal_align$?: horizontal, horizontal_align_in_group$?: horizontal,
@@ -59,9 +60,10 @@ export function layoutStretch$(item$: LayoutItem$, axis$: LayoutAxis$): boolean 
         const attribute$ = path$?.length && path$[0] !== keyNames$.row$
             ? getAttributeByPath(item$.form$, path$) : item$.attributes$?.data_path$
         const type$: Md_root | undefined = attribute$?.value_type$
-        if (axis$ === "horizontal") return formFieldWidthPolicy$(type$, item$).stretch$
         const string$ = type$ && (type$ === md_string || type$.prototype instanceof md_string) ? type$ as Md_string : undefined
-        return item$.multi_line$ ?? (string$?.multi_line$ === true || string$?.mode$ === sys_string_mode.markdown$)
+        const markdown$ = isMarkdownInput$(string$, item$)
+        if (axis$ === "horizontal") return formFieldWidthPolicy$(type$, item$, markdown$).stretch$
+        return markdown$ || (item$.multi_line$ ?? string$?.multi_line$ === true)
     }
     if (kind$(item$, sys_ui_f_field_label) && axis$ === "horizontal") {
         return formFieldWidthPolicy$(item$.attributes$?.data_path$?.value_type$, item$).stretch$
