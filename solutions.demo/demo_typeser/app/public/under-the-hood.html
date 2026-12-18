@@ -8,7 +8,7 @@
   <meta name="theme-color" content="#f6f8fc">
   <title>Under the hood · TypeSer Warehouse</title>
   <script src="./typeser-theme.js"></script>
-  <link rel="stylesheet" href="./typeser-v2-rea.css">
+  <link rel="stylesheet" href="./typeser-v2.static.css">
   <meta name="description" content="Trace a stock correction through TypeSer Warehouse, follow a field from TypeScript to PostgreSQL and explore how one model supplies three sites.">
   <link rel="canonical" href="https://typeser.com/under-the-hood.html">
   <meta property="og:type" content="article">
@@ -62,8 +62,8 @@
       <div class="pair">
         <div>
           <h2 class="try-receipt">How does a receipt change stock?</h2>
-          <p class="section-intro">A clerk enters ten cartons, then counts eight. In a writable test application, start at zero in an open period with no later sales. Post the receipt, correct the same receipt and post it twice. The balance should go from <strong>10 to 8 and stay at 8</strong>.</p>
-          <p><a href="#warehouse">Stock ledger</a> · <a href="#example">Field types</a> · <a href="#how-changes-ship">Schema changes</a> · <a href="#configurator">Configurator</a> · <a href="#site-model">Sites</a> · <a href="#capabilities">12 interactive examples</a></p>
+          <p class="section-intro">A clerk enters ten cartons, then counts eight. What if someone posts the corrected receipt again? <a href="#receipt-posting">Check the balance and run the test</a> with your agent, then see why a later sale can prevent a price change.</p>
+          <p><a href="#warehouse">Stock ledger</a> · <a href="#example">Field types</a> · <a href="#how-changes-ship">Schema changes</a> · <a href="#configurator">Configurator</a> · <a href="#site-model">Sites</a> · <a href="#why-java">Why Java?</a> · <a href="#capabilities">12 interactive examples</a></p>
         </div>
         <div>
           <figure class="panel source prompt">
@@ -110,8 +110,35 @@
       <h3>How much stock did South have on January 10?</h3>
       <p>South held <a href="/inventory-valuation?as_of=2025-01-10&amp;warehouse=south&amp;sku=oats">30 kg of rolled oats worth $360</a>. A 7 kg sale and a 3 kg write-off left <a href="/inventory-valuation?as_of=2025-01-31&amp;warehouse=south&amp;sku=oats">20 kg worth $240 at month-end</a>.</p>
       <p>With monthly balances enabled, TypeSer can work backward from the February 1 opening balance using just those two transactions.</p>
-      <h3 id="receipt-posting">What happens when you repost a corrected receipt?</h3>
-      <p>Warehouse checks the stock and payment history first. A later sale that depends on the original cost can block a correction. If the checks pass, the handler replaces the receipt’s quantities, costs and supplier debt in one transaction. Cancelling the posting passes empty sets to the same calls.</p>
+      <h3 id="receipt-posting">How to correct a warehouse receipt without counting stock twice</h3>
+      <p>Start with an empty shelf in an open period. Post ten cartons at $2 each. Correct the same receipt to eight, then post it again unchanged. <strong>Stock goes 10 → 8 → 8.</strong> You owe the supplier $16. Creating a second receipt would record a second delivery.</p>
+      <div class="walkthrough">
+        <div>
+          <p><strong>What if you sell two cartons?</strong> At $3 each, the sale brings in $6 of revenue and costs $4. The six cartons left are worth $12. You still owe the supplier $16.</p>
+          <p>Now try changing the original purchase price to $3. Warehouse rejects the edit because the posted sale depends on the earlier cost. A user who can see that invoice gets its number in the message. The saved receipt still says $2 per carton.</p>
+        </div>
+        <table class="stock-ledger">
+          <caption>One receipt and a later sale · USD</caption>
+          <thead><tr><th scope="col">Action</th><th scope="col">Units</th><th scope="col">Stock value</th><th scope="col">Owed to supplier</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Receive 10</th><td>10</td><td>$20</td><td>$20</td></tr>
+            <tr><th scope="row">Correct to 8</th><td>8</td><td>$16</td><td>$16</td></tr>
+            <tr><th scope="row">Post again</th><td>8</td><td>$16</td><td>$16</td></tr>
+            <tr><th scope="row">Sell 2</th><td>6</td><td>$12</td><td>$16</td></tr>
+            <tr><th scope="row">Price change refused</th><td>6</td><td>$12</td><td>$16</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <h3>How can you check the result?</h3>
+      <div class="sites-note">
+        <p><strong>Public guest.</strong> <a href="/sku-stock?warehouse=north&amp;sku=oats">Open report</a> for a separate, read-only example. At North warehouse, Rolled oats went through a receipt, a sale, a transfer and an audit. The balance is <strong>100 − 8 − 20 − 1 = 71 kg</strong> against an 80 kg minimum. Matching portal totals alone cannot tell you what another user may see.</p>
+        <p><strong>Local Warehouse.</strong> With document editing and Finance access, use <strong>Warehouse → Documents → Purchase receipts</strong> and choose <strong>Post</strong> for each change. Keep the same document number. Use a fresh item, an open date and a later <strong>Sales invoice</strong>. Leave the closed January examples alone. <a href="https://github.com/tspoh/TypeSer/blob/main/docs/warehouse-commerce.md#correct-one-purchase-receipt">Follow the steps and check the reports</a>.</p>
+        <p><strong>Source checkout.</strong> Find the <a href="https://github.com/tspoh/TypeSer/blob/main/src/test/demo/check-warehouse-commerce.sql#L328-L495">receipt correction SQL test</a> in <code>src/test/demo/check-warehouse-commerce.sql</code>. Use a checkout containing <code>$receipt_correction$</code>. The 2.0.14 tag predates it and an npm installation may omit the tests.</p>
+        <p>Use Node.js 24 or later and PostgreSQL 18. From the checkout root run <code>npm ci</code> once. As an ordinary user, run <code>node src/test/postgres/run-demo-postgres-suite.mjs</code>. The suite starts and removes its own local database cluster. <a href="https://github.com/tspoh/TypeSer/blob/main/docs/warehouse-commerce.md#fresh-disposable-test-database">Check the prerequisites and full output</a>.</p>
+        <p>Expect a zero exit code and <code>PASS receipt correction: 10 -&gt; 8 -&gt; 8, sold 2, dependent price change rejected, balances unchanged</code>. The test reads the stock report and checks the saved documents and register entries before and after the refusal.</p>
+      </div>
+      <h3>Which rules would you keep?</h3>
+      <p>TypeSer lets a document replace its own register entries in one PostgreSQL transaction. Warehouse checks stock and payment history first. When the checks pass, its handler replaces the quantities, costs and supplier debt. Cancelling the posting passes empty sets to the same calls.</p>
       <div class="sql-example">
         <pre><code>CALL a_call_save_register_set(ctx, result, doc.ref$::uuid, stock_moves, 'replace');
 IF result.failed THEN RETURN; END IF;
@@ -120,6 +147,7 @@ IF result.failed THEN RETURN; END IF;
 CALL a_call_save_register_set(ctx, result, doc.ref$::uuid, sett_moves, 'replace');</code></pre>
       </div>
       <p>See the <a href="https://github.com/tspoh/TypeSer/blob/main/solutions.demo/demo_typeser/triggers/demo_purchase_receipt%24post-on_write.sql">Warehouse receipt handler</a> for this correction policy and the <a href="https://github.com/tspoh/TypeSer/blob/main/docs/registers-and-queries.md">platform guide</a> for register operations.</p>
+      <p class="section-intro">Your team decides when to block an edit and when to require an adjustment. Consider TypeSer for custom workflows with shared permissions across several interfaces. Try a ready-made ERP first for standard purchasing. A simple list may suffice for one editor. <a href="./build-your-own-erp.html#options">Compare the options</a>.</p>
     </section>
     <section class="example" id="example" aria-labelledby="example-title">
       <div class="wrap">
@@ -246,6 +274,55 @@ CALL a_call_save_register_set(ctx, result, doc.ref$::uuid, sett_moves, 'replace'
             </tbody>
           </table>
         </div>
+    </section>
+    <section class="wrap setup" id="why-java" aria-labelledby="java-title">
+      <p class="eyebrow">Hosting and maintenance</p>
+      <h2 id="java-title">Why is there a Java host?</h2>
+      <p class="section-intro"><strong>Sharing one Java host can lower the cost of running several applications.</strong> In production, <a href="https://typeser.com/">TypeSer</a>, <a href="https://restaurant.typeser.com/home">Restaurant</a>, <a href="https://showroom.click/">Showroom</a> and <a href="https://local-work.net/">Local Work</a> all run on the same Java instance. We avoid the memory overhead of a separate JVM for each site and have one long-running Java service to patch and monitor.</p>
+      <figure class="host-map" aria-label="Seven production origins share one Java process and one PostgreSQL database">
+        <div>
+          <h3>Production sites</h3>
+          <ul class="host-origins">
+            <li>typeser.com</li>
+            <li>warehouse.typeser.com</li>
+            <li>auth.typeser.com</li>
+            <li>mcp.typeser.com</li>
+            <li>restaurant.typeser.com</li>
+            <li>showroom.click</li>
+            <li>local-work.net</li>
+          </ul>
+        </div>
+        <div class="host-process">
+          <h3>Java host (<code>prod</code>)</h3>
+          <p>Serves each site’s JavaScript bundles, HTML, CSS and images. The browser runs the JavaScript.</p>
+          <p>Authenticates sessions and sends requests to PostgreSQL.</p>
+        </div>
+        <div>
+          <h3>One PostgreSQL database</h3>
+          <p>Business rules and data live in separate application schemas.</p>
+          <ul>
+            <li>Warehouse</li>
+            <li>Restaurant</li>
+            <li>Showroom</li>
+            <li>Local Work</li>
+          </ul>
+        </div>
+      </figure>
+      <div class="walkthrough">
+        <div>
+          <h3>What changes when you ship an update?</h3>
+          <p>For TypeSer 2.0.14, we updated Warehouse and Restaurant and published five sites <strong>without rebuilding the JAR or restarting Java</strong>. Showroom and Local Work kept their existing versions.</p>
+          <p>The Java process running under <code>prod</code> serves visitors. During deployment we start a second process from the same JAR under <code>local_prod</code> and stop it when publishing finishes. <strong>Both processes connect to the same production PostgreSQL database.</strong></p>
+          <p>When you add a field to a receipt, <a href="#how-changes-ship">Save to PG</a> handles supported table changes in PostgreSQL. The Java process can keep running. The affected site may be unavailable until you publish the matching browser files.</p>
+        </div>
+        <div>
+          <h3>Where do you need Node.js, npm and Vite?</h3>
+          <p>On your workstation or CI runner, npm installs dependencies and runs scripts. Vite serves local edits. When you publish, the Node.js CLI runs a fresh Vite build and uploads the files.</p>
+          <p><strong>Production serves those files without Node.js, npm or Vite.</strong> You write forms in TypeScript and business rules in SQL. The initializer installs a prebuilt Java host.</p>
+          <p>Your CI/CD workflow can build and deploy on a separate machine after a push or merge to your release branch.</p>
+          <a class="text-link" href="https://github.com/tspoh/TypeSer/blob/main/docs/deployment.md">Deployment guide →</a>
+        </div>
+      </div>
     </section>
     <section class="example" id="capabilities" aria-labelledby="capabilities-title">
       <div class="wrap">

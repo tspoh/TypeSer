@@ -71,6 +71,96 @@ async function checkDatabase(app, registry, own, schema, npm, kind, options, isF
     return published;
 }
 
+function projectSnapshot(app) {
+    const files = {};
+    function visit(relative) {
+        for (const item of readdirSync(path.join(app, relative), {withFileTypes: true})) {
+            const name = path.posix.join(relative, item.name);
+            if (['node_modules', '.local', 'secrets'].includes(name)) continue;
+            if (item.isDirectory()) visit(name);
+            else files[name] = archiveHash(path.join(app, name));
+        }
+    }
+    visit('');
+    const manifest = '.local/typeser-dist-files.json';
+    if (existsSync(path.join(app, manifest))) files[manifest] = archiveHash(path.join(app, manifest));
+    return files;
+}
+
+async function checkInstalledModel(app, schema) {
+    const cli = path.join(app, 'node_modules/typeser/bin/typeser.mjs');
+    const args = ['check-model', 'dev', schema];
+    const file = path.join(app, 'solutions', schema, 'md.tsx');
+    const original = readFileSync(file, 'utf8');
+    assert.match(original, /code\$: 102/);
+    const probe = 'import {writeFileSync} from "node:fs";\nwriteFileSync("executed", "unexpected");\n';
+    const verify = async (status, expected) => {
+        const before = projectSnapshot(app);
+        const run = async json => {
+            const invoke = async () => {
+                const reply = await command(app, [cli, ...args, ...(json ? ['--json'] : [])], {expected});
+                assert.equal(reply.err, '');
+                return reply.out;
+            };
+            const out = await invoke();
+            assert.equal(await invoke(), out);
+            return out;
+        };
+        const result = JSON.parse(await run(true));
+        assert.equal(result.format, 1);
+        assert.equal(result.status, status);
+        assert.ok((await run(false)).includes(status));
+        assert.deepEqual(projectSnapshot(app), before);
+        for (const name of ['executed', '.local', 'dist', 'secrets']) assert.ok(!existsSync(path.join(app, name)));
+        return result;
+    };
+    await verify('ok', 0);
+    const checkDamage = async (changed, typescriptExit, check) => {
+        assert.notEqual(changed, original);
+        try {
+            writeFileSync(file, changed);
+            const issue = (await verify('invalid', 1)).diagnostics[0];
+            assert.equal(issue.file, 'solutions/' + schema + '/md.tsx');
+            assert.ok(issue.message && issue.next);
+            check(issue);
+            const types = await command(app, [process.env.npm_execpath, 'run', 'typecheck'], {expected: typescriptExit});
+            if (typescriptExit) assert.match(types.out + types.err, /TS2307.*order\.fields/);
+        } finally {
+            writeFileSync(file, original);
+        }
+        await verify('ok', 0);
+    };
+    await checkDamage(original.replace('spec_$:', 'spce_$:'), 0, issue => {
+        assert.equal(issue.code, 'INVALID_DECLARATION');
+        assert.equal(issue.entity, 'configuration');
+        assert.equal(issue.line, original.split(/\r?\n/).findIndex(line => line.includes('class configuration ')) + 1);
+        assert.match(issue.message, /static spec_\$/);
+    });
+    const missing = original + '\nimport {Order} from "./order.fields";';
+    // The template's TypeScript 7.1.2 exits with 2 for TS2307 under --noEmit.
+    await checkDamage(missing, 2, issue => {
+        assert.equal(issue.code, 'MISSING_SOURCE');
+        assert.equal(issue.line, missing.split('\n').length);
+        assert.equal(issue.target, 'solutions/' + schema + '/order.fields');
+    });
+    try {
+        writeFileSync(file, original.replace('code$: 102', 'code$: 101') + probe);
+        const conflict = (await verify('invalid', 1)).diagnostics[0];
+        assert.equal(conflict.code, 'DUPLICATE_CODE');
+        assert.equal(conflict.entity, 'app_site');
+        assert.equal(conflict.related.entity, 'configuration');
+        assert.equal(conflict.value, 101);
+        assert.equal(JSON.parse((await command(app, [cli, 'save-to-pg', 'dev', schema, '--dry-run'])).out).schema, schema);
+        writeFileSync(file, original.replace('code$: 102', 'code$: 0') + probe);
+        assert.equal((await verify('needs_completion', 1)).diagnostics[0].code, 'DRAFT_CODE');
+        writeFileSync(file, original + 'import "./missing";\n');
+        assert.equal((await verify('invalid', 1)).diagnostics[0].code, 'MISSING_SOURCE');
+    } finally {
+        writeFileSync(file, original);
+    }
+    await verify('ok', 0);
+}
+
 async function matrix(work, set, options, report, save) {
     const {config, second, example, external, platformFile, initializer, platformPkg, host, previous} = set;
     const npm = process.env.npm_execpath;
@@ -262,7 +352,21 @@ async function matrix(work, set, options, report, save) {
             }
         }
         const edit = path.join(app, own.sourcePath);
+        const instructions = readFileSync(path.join(app, 'AGENTS.md'), 'utf8');
+        assert.ok(instructions.includes('node_modules/typeser/skills/typeser-erp/SKILL.md'));
+        assert.ok(instructions.includes('check-model dev ' + schema + ' --json') && instructions.includes('needs_completion'));
+        if (sources) assert.match(instructions, /build.+before setup/);
+        if (kind === 'blank-setup') await checkInstalledModel(app, schema);
+        if (!external && (setup || packages.length || demo)) {
+            for (const [name, definition] of Object.entries(apps.schemas)) {
+                const checked = JSON.parse(await run('exec', '--offline', '--', 'typeser', 'check-model', 'dev', name, '--json'));
+                assert.equal(checked.status, 'ok');
+                assert.equal(checked.sourcePath, definition.sourcePath);
+                assert.equal(checked.readOnly, name !== schema);
+            }
+        }
         if (template) {
+            if (template.info.hasLicense) assert.ok(instructions.includes(own.sourcePath + '/LICENSE'));
             entry.comparedForms = compareCopy(edit, template, kind === 'clean');
             assert.ok(!manifest.dependencies[template.record.name] && !lock['node_modules/' + template.record.name]);
             if (kind === 'clean') assert.ok(!manifest.scripts.verify);
@@ -296,11 +400,40 @@ async function matrix(work, set, options, report, save) {
             const conflict = await json(app, args, 1);
             assert.match(conflict.error.reason, /--setup/);
             assert.equal(readFileSync(form, 'utf8'), text);
+            const buildFirst = kind === 'blank-setup' || dir === 'archive';
+            let before;
+            if (buildFirst) {
+                writeFileSync(path.join(app, 'user.txt'), 'user edit');
+                await run('run', 'build');
+                await run('run', 'build');
+                assert.deepEqual(readdirSync(path.join(app, '.local')), ['typeser-dist-files.json']);
+                assert.ok(!existsSync(path.join(app, 'secrets')));
+                writeFileSync(path.join(app, 'dist/foreign.txt'), 'keep');
+                before = projectSnapshot(app);
+                const missing = await json(app, ['--setup'], 1);
+                assert.equal(missing.error.kind, 'SETUP_REQUIRED');
+                assert.match(missing.error.fix, /npm create typeser \. -- --setup/);
+                const automatic = await create(app, ['--setup', '--non-interactive'], {expected: 1});
+                assert.match(automatic.err, /npm create typeser \. -- --setup/);
+                assert.deepEqual(projectSnapshot(app), before);
+                assert.deepEqual(readdirSync(path.join(app, '.local')), ['typeser-dist-files.json']);
+                assert.ok(!existsSync(path.join(app, 'secrets')));
+            }
             if (database) {
                 const output = await create(app, ['--setup'], {control, input: ['', '', 'new', '', '', control, ''].join('\n')});
                 assert.match(output.out, /First Save to PG committed/);
+                assert.doesNotMatch(output.out, /Installing project dependencies/);
+                if (buildFirst) {
+                    assert.deepEqual(projectSnapshot(app), before);
+                    assert.equal(output.out.match(/First Save to PG committed/g)?.length, 1);
+                    entry.preservedAfterBuild = Object.keys(before).length;
+                }
                 assert.ok(!JSON.stringify(read('.local/create-typeser.json')).includes(control));
+                const localHashes = () => ['.local/create-typeser.json', 'secrets/dev-secrets.json'].map(file => archiveHash(path.join(app, file)));
+                const completed = localHashes();
                 assert.match((await create(app, ['--setup'])).out, /Setup skipped/);
+                assert.equal((await json(app, ['--setup'])).status, 'skipped');
+                assert.deepEqual(localHashes(), completed);
                 const state = read('.local/create-typeser.json');
                 assert.ok(state.attached && state.ready);
                 assert.equal(state.packages.platform.version, origin.platform.version);
@@ -316,10 +449,10 @@ async function matrix(work, set, options, report, save) {
                 if (swap || tagRegistry) await checkPlatformRepeats(app, flags, preview, entry, source, tagRegistry);
                 else assert.equal((await json(app, [...platformArgs, ...flags])).status, 'ready');
                 const changed = template ? (kind === 'clean' ? flags.filter(flag => flag !== '--clean') : [...flags, '--clean'])
-                    : ['--with=' + packages[0].record.name + '@9.0.0'];
+                    : packages.length ? ['--with=' + packages[0].record.name + '@9.0.0'] : ['--schema=other'];
                 const mismatch = await json(app, changed, 1);
                 assert.equal(mismatch.error.step, 'resume');
-                assert.match(mismatch.error.reason, template ? /--clean/ : /--with/);
+                assert.match(mismatch.error.reason, template ? /--clean/ : packages.length ? /--with/ : /--schema/);
                 assert.deepEqual(read('.local/create-typeser.json'), state);
                 entry.restored = {data: after.project.data, platform: after.packages.platform,
                     template: after.packages.template, with: after.packages.with};
@@ -329,9 +462,10 @@ async function matrix(work, set, options, report, save) {
         }
         await run('run', 'build');
         assert.ok(existsSync(path.join(app, 'dist/index.html')));
+        if (kind === 'blank-setup' || dir === 'archive') assert.equal(readFileSync(path.join(app, 'dist/foreign.txt'), 'utf8'), 'keep');
         if (database) {
             entry.published = await checkDatabase(app, apps, own, schema, npm, kind, options, template === example);
-            if (entry.platformRepeat) assert.ok(Object.values(entry.published).every(version => version === 1), 'Repeat republished a schema');
+            if (entry.platformRepeat || setup) assert.ok(Object.values(entry.published).every(version => version === 1), 'Repeat republished a schema');
             if (kind === 'clean') entry.catalog = template === example || options['clean-check'] ? 'passed' : 'SKIPPED (no --clean-check)';
         }
         assert.equal(readFileSync(form, 'utf8'), text);
@@ -351,6 +485,7 @@ async function matrix(work, set, options, report, save) {
         assert.deepEqual(JSON.parse(direct.out), invalid);
         if (!external) {
             await checkSourcePaths();
+            await scenario('Blank after build', 'probe', ['--no-demo'], {setup: true, kind: 'blank-setup'});
             if (database) {
                 for (const tag of ['latest', 'next']) {
                     const tags = {latest: platformPkg.manifest.version, next: platformPkg.manifest.version};

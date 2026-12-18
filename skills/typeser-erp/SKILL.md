@@ -24,7 +24,7 @@ These are examples of application rules. A blank project needs its own model, po
 
 Use the [initializer](https://github.com/tspoh/TypeSer/tree/main/packages/create-typeser) only when a new TypeSer project is wanted. For an existing application, inspect its registry and scripts first. For advice alone, keep the answer at the planning stage.
 
-Use Node.js 24+, JDK 21–26 and PostgreSQL 18+ for TypeSer 2.0.14. The interactive wizard offers local provisioning. Database modes `new` and `server` initialize a database and publish the initial configuration. Confirm the setup is within the authorized scope before running it. Keep credentials in the local wizard.
+Use Node.js 24+, JDK 21–26 and PostgreSQL 18+ for TypeSer 2.0.14 and 2.0.15. The interactive wizard offers local provisioning. Database modes `new` and `server` initialize a database and publish the initial configuration. Confirm the setup is within the authorized scope before running it. Keep credentials in the local wizard.
 
 Choose one command in the parent directory. On Windows PowerShell use `npm.cmd` for creation.
 
@@ -34,11 +34,11 @@ Choose one command in the parent directory. On Windows PowerShell use `npm.cmd` 
 | Editable app plus Warehouse | `npm create typeser my-app -- --with-demo` |
 | Editable app plus a read-only configuration | Add `--with=<package>@<version>` after `--` with a compatible TypeSer peer. |
 
-For Restaurant, check that the registry serves `create-typeser` and `typeser` 2.0.14 and `@typeser/restaurant` 0.0.3. Otherwise [use matching local archives](https://github.com/tspoh/TypeSer/blob/main/packages/create-typeser/README.md#try-the-unpublished-packages). The 2.0.13 wizard lacks `--template`.
+For `@typeser/restaurant` 0.0.3, select `typeser` 2.0.14 explicitly with `create-typeser` 2.0.15. Check that the registry serves these versions. Otherwise [use matching local archives](https://github.com/tspoh/TypeSer/blob/main/packages/create-typeser/README.md#try-the-unpublished-packages). The installed platform determines which CLI commands are available.
 
-- Read-only reference alongside a blank app — `npm create typeser@2.0.14 explore -- --with=@typeser/restaurant@0.0.3`.
-- Editable sample with The Quay — `npm create typeser@2.0.14 cafe -- --template=@typeser/restaurant@0.0.3`. After setup, run `npm run verify -- --stage dataset,server` in `cafe`.
-- Editable clean copy — `npm create typeser@2.0.14 shop -- --template=@typeser/restaurant@0.0.3 --clean`. Confirm DBA1 access and starter references without sample accounts.
+- Read-only reference alongside a blank app — `npm create typeser@2.0.15 explore -- --platform-version=2.0.14 --with=@typeser/restaurant@0.0.3`.
+- Editable sample with The Quay — `npm create typeser@2.0.15 cafe -- --platform-version=2.0.14 --template=@typeser/restaurant@0.0.3`. After setup, run `npm run verify -- --stage dataset,server` in `cafe`.
+- Editable clean copy — `npm create typeser@2.0.15 shop -- --platform-version=2.0.14 --template=@typeser/restaurant@0.0.3 --clean`. Confirm DBA1 access and starter references without sample accounts.
 
 Enter the new directory, run `npm run dev` and use the printed URLs. Each installed example has its own schema. Check the actual initializer help and package metadata before proposing a preview or sources-only setup.
 
@@ -46,6 +46,7 @@ Enter the new directory, run `npm run dev` and use the printed URLs. Each instal
 
 - Resolve the editable schema in `typeser-apps.json` and check `package.json`. Use the installed version's `node_modules/typeser/docs/metadata-first-guide.md` and `node_modules/typeser/docs/source-authoring.md`. If present, `node_modules/typeser/docs/application-examples.md` maps tasks to source code in both projects.
 - Edit `solutions/<schema>/md.tsx`, `md-forms.tsx`, `forms/` and `triggers/` as appropriate. Leave dependencies and generated `sites/` untouched. Preserve positive metadata codes. Use draft `code$: 0` for a new type, nonstandard field or trigger.
-- Check `npm run typecheck`. For metadata changes, with the dev host running, use `npm run save:ts` for draft allocation and canonical sources, then `npm run save:sites` to regenerate projections. Type-check again. Review the generated changes.
-- Before an authorized database publication, check the target with `npm run save:pg -- --dry-run`. Only `npm run save:pg` publishes the saved model in this sequence. Stop on errors and inspect the publication outcome before any retry.
+- Run `npm run typecheck`. If `npm exec -- typeser --help` lists `check-model`, run `npm exec -- typeser check-model dev <schema> --json` with the registered schema. This offline check covers identities and managed imports. On older platforms use type checking and manual review. Resolve `invalid` or `failed` before proceeding.
+- For `needs_completion`, review the drafts or imports and complete editable sources with `npm run save:ts` on the running authoring host. Run `npm run save:sites` for changed site projections. After the necessary saves, repeat the available model check and `npm run typecheck`, then review the diff.
+- `npm run save:pg -- --dry-run` only shows the target. Run `npm run save:pg` only with publication approval. Check the publication outcome and review and recheck synchronized sources. Stop on errors and never retry publication automatically.
 - Distinguish a proposal, an installed dependency, and a working application. Report the result of the agreed workflow and its exception, or state which parts remain untested.

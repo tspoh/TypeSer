@@ -21,7 +21,7 @@ function physical(root: string, relative: string, optionalDirectory = false): st
     return cursor;
 }
 
-export function readConfigurationPackage(root: string, sourcePath: string) {
+export function readConfigurationPackageRegistry(root: string, sourcePath: string) {
     const name = sourcePath.slice('node_modules/'.length);
     if (sourcePath !== 'node_modules/' + name || !/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(name))
         throw new Error('Expected the root of an installed configuration package: ' + sourcePath);
@@ -38,7 +38,12 @@ export function readConfigurationPackage(root: string, sourcePath: string) {
     const definition = registry.schemas[schema];
     if (schemas.length !== 1 || !definition.targets.dev || definition.sourcePath !== '.' || definition.declareStorage)
         throw new Error(name + ' must declare one dev configuration at "." without a separate storage root');
-    return {schema, registry, md: file('md.tsx'), forms: file('md-forms.tsx')};
+    return {schema, registry};
+}
+
+export function readConfigurationPackage(root: string, sourcePath: string) {
+    const identity = readConfigurationPackageRegistry(root, sourcePath);
+    return {...identity, md: physical(root, sourcePath + '/md.tsx'), forms: physical(root, sourcePath + '/md-forms.tsx')};
 }
 
 export async function addConfigurationPackages(root: string, input: AppRegistry, names: string[], nextPort: () => Promise<number>) {

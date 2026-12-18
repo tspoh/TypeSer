@@ -135,10 +135,15 @@ async function main(args) {
         return;
     }
     const usage = 'typeser dev\ntypeser build [application-key]\ntypeser host <registered-spring-profile> [--dry-run]\n' +
+        'typeser check-model <environment> <schema> [--json]\n' +
         'typeser save-to-ts|save-sites <environment> <schema> [--dry-run]\n' +
         'typeser save-to-pg <environment> <schema> [--dry-run] [--first-publication-only]';
     if (!args.length || (args.length === 1 && args[0] === '--help')) {
         console.log(usage);
+        return;
+    }
+    if (args[0] === 'check-model' || (args[0].startsWith('-') && args.includes('check-model'))) {
+        await runChild(process.execPath, [path.join(platform, 'dist/check-model.mjs'), ...args], process.cwd());
         return;
     }
     if (args[0] === 'dev' || args[0] === 'build') {

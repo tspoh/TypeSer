@@ -6,30 +6,30 @@ Start a custom business application or internal tool with [TypeSer](https://gith
 
 Use a fresh directory for each example. Edit the model in `solutions/<schema>/md.tsx`, forms in `forms/` and handlers in `triggers/` under that schema. Leave generated `sites/` and installed files under `node_modules/` untouched. The table assumes the suggested schema and **new** for interactive database setup. **New** initializes PostgreSQL and runs the first Save to PG for each schema. [Other database modes](#local-setup)
 
-**Versions.** These commands select `create-typeser` 2.0.14, which installs `typeser` 2.0.14 by default. Restaurant 0.0.3 requires that exact platform version. Use the commands once your registry serves those versions. Until then, [try the local archives](#try-the-unpublished-packages). The 2.0.13 wizard supports `--with` but lacks `--template`, and Restaurant 0.0.2 has no clean initializer.
+**Versions.** `create-typeser` 2.0.15 installs `typeser` 2.0.15 by default. Restaurant 0.0.3 requires `typeser` 2.0.14. Its three examples pin the platform with `--platform-version=2.0.14` and use the same 2.0.15 wizard. Use these commands once your registry serves those versions. Until then, [try the local archives](#try-the-unpublished-packages).
 
 | Start | Command | Editable schema / installed references | Initial data and accounts | Database and next check |
 | --- | --- | --- | --- | --- |
-| Blank | `npm create typeser@2.0.14 orders -- --no-demo` | `orders` only | DBA1, no examples | New. Run `npm run dev` and open the blank app. |
-| Warehouse | `npm create typeser@2.0.14 training -- --with-demo` | `training` plus read-only `demo_typeser` | Warehouse sample and demo users, QR enabled | New for both. Open the Warehouse site printed by `npm run dev`. |
-| Installed package | `npm create typeser@2.0.14 explore -- --with=@typeser/restaurant@0.0.3` | Editable `explore` plus read-only `restaurant` in `node_modules` | Blank app and a separate Restaurant with The Quay and preview accounts | New for both. Check the two source paths in `typeser-apps.json`. |
-| Editable template | `npm create typeser@2.0.14 cafe -- --template=@typeser/restaurant@0.0.3` | `solutions/cafe/` with the MIT license | The Quay and preview accounts | New. Run `npm run verify -- --stage dataset,server` in this learning copy. |
-| Clean template | `npm create typeser@2.0.14 shop -- --template=@typeser/restaurant@0.0.3 --clean` | `solutions/shop/` with the MIT license | DBA1 and starter references, no The Quay or preview accounts | New. Sign in as DBA1 and add your first catalog entry. |
-| Preview | `npm create typeser@2.0.14 preview -- --schema=orders_app --dry-run --json` | Proposed `orders_app`, no files written | None | No database. Review the paths, tools and provisional ports. |
-| Sources only | `npm create typeser@2.0.14 draft -- --no-demo --sources-only --json` | `draft`, npm dependencies installed | No rows or accounts created | Deferred. Run `npm run typecheck`, then use setup inside the project. |
-| Local setup | `npm create typeser@2.0.14 . -- --setup` | Existing files and registered dependencies | Uses the project's initializers for a new database | Interactive. Review the [existing .local rule](#set-up-a-cloned-application), then run `npm run dev`. |
-| Automated setup | `npm create typeser@2.0.14 depot -- --with-demo --db-mode=new --non-interactive --json` | `depot` plus read-only Warehouse | Warehouse sample and demo users | New using installed tools. Check for `ready` and run `npm run dev`. |
+| Blank | `npm create typeser@2.0.15 orders -- --no-demo` | `orders` only | DBA1, no examples | New. Run `npm run dev` and open the blank app. |
+| Warehouse | `npm create typeser@2.0.15 training -- --with-demo` | `training` plus read-only `demo_typeser` | Warehouse sample and demo users, QR enabled | New for both. Open the Warehouse site printed by `npm run dev`. |
+| Installed package | `npm create typeser@2.0.15 explore -- --platform-version=2.0.14 --with=@typeser/restaurant@0.0.3` | Editable `explore` plus read-only `restaurant` in `node_modules` | Blank app and a separate Restaurant with The Quay and preview accounts | New for both. Check the two source paths in `typeser-apps.json`. |
+| Editable template | `npm create typeser@2.0.15 cafe -- --platform-version=2.0.14 --template=@typeser/restaurant@0.0.3` | `solutions/cafe/` with the MIT license | The Quay and preview accounts | New. Run `npm run verify -- --stage dataset,server` in this learning copy. |
+| Clean template | `npm create typeser@2.0.15 shop -- --platform-version=2.0.14 --template=@typeser/restaurant@0.0.3 --clean` | `solutions/shop/` with the MIT license | DBA1 and starter references, no The Quay or preview accounts | New. Sign in as DBA1 and add your first catalog entry. |
+| Preview | `npm create typeser@2.0.15 preview -- --schema=orders_app --dry-run --json` | Proposed `orders_app`, no files written | None | No database. Review the paths, tools and provisional ports. |
+| Sources only | `npm create typeser@2.0.15 draft -- --no-demo --sources-only --json` | `draft`, npm dependencies installed | No rows or accounts created | Deferred. Run `npm run typecheck`, then use setup inside the project. |
+| Local setup | `npm create typeser@2.0.15 . -- --setup` | Existing files and registered dependencies | Uses the project's initializers for a new database | Interactive. Review the [existing .local rule](#set-up-a-cloned-application), then run `npm run dev`. |
+| Automated setup | `npm create typeser@2.0.15 depot -- --with-demo --db-mode=new --non-interactive --json` | `depot` plus read-only Warehouse | Warehouse sample and demo users | New using installed tools. Check for `ready` and run `npm run dev`. |
 
 ## Preview and automation
 
 For an agent, start with this request.
 
-> Run `npm create typeser@2.0.14 preview -- --schema=orders_app --dry-run --json` with a registry that serves 2.0.14. Report the editable folder, exact versions, intended database actions and any missing tools. Stop after preview.
+> Run `npm create typeser@2.0.15 preview -- --schema=orders_app --dry-run --json` with a registry that serves 2.0.15. Report the editable folder, exact versions, intended database actions and any missing tools. Stop after preview.
 
 In Windows PowerShell use `npm.cmd` to forward arguments after `--`. Use the executable directly or npm's silent mode to parse stdout.
 
 ~~~powershell
-npm.cmd --silent create typeser@2.0.14 preview -- --schema=orders_app --dry-run --json
+npm.cmd --silent create typeser@2.0.15 preview -- --schema=orders_app --dry-run --json
 ~~~
 
 `--dry-run` resolves versions and checks package archives and provisional ports. It can contact npm and use its cache. It removes its temporary archives and creates no project, dependencies, toolchains, database or publication. A new invocation resolves tags again and checks ports again. A plan cannot prove that a project will build or start. In an existing application `npm run save:pg -- --dry-run` shows only the publication target.
@@ -38,7 +38,7 @@ npm.cmd --silent create typeser@2.0.14 preview -- --schema=orders_app --dry-run 
 
 Automatic creation needs a directory. Defaults are a blank app without Warehouse, binary Java host, sample mode for a template and MCP off. Preview shows an undecided database mode as `choose`. For a full run, pass `--db-mode=new` with JDK 21–26 and PostgreSQL 18+ already installed. The wizard generates the local password and uses the normal ignored secrets file. Choose **server** or **existing** in the interactive wizard. `--sources-only` installs project dependencies and prepares the selected Java host files without requiring Java or PostgreSQL. It creates neither `.local` nor `secrets`. Do not combine it with `--db-mode`. Use `--dry-run --sources-only` to preview that workflow.
 
-After preparing sources, run `npm run typecheck` and make any edits. Run `npm create typeser@2.0.14 . -- --setup` **before** the first `npm run build`. The build uses `.local` for staging, and an existing `.local` makes setup skip the project.
+After preparing sources, run `npm run typecheck` and make any edits. You can run `npm run build` before setup. Before `npm run dev`, choose tools and database access interactively with `npm create typeser@2.0.15 . -- --setup`. Use a wizard whose `--help` mentions the build manifest. The original 2.0.14 wizard skipped any existing `.local`. The updated wizard recognizes a 2.0.14 build without reinstalling the platform.
 
 The wizard records the selected platform version, starting template and sample or clean choice in `typeser.origin` in `package.json`. A registry request keeps its original tag alongside the resolved version. The dependency itself stays pinned. A platform archive is recorded by SHA-512 without its local path. A local template is identified by SHA-512 so another checkout can recognize the same archive at a different path. After setup, preview the same directory with `--dry-run --json`. For older clones without a recorded origin, `project.data` is `unknown`. This describes the original selection and does not inspect the current rows.
 
@@ -56,10 +56,10 @@ Review publishers before running package code or SQL. For the platform, `--platf
 
 Build the platform and wizard in the same checkout with `npm run pack:release` and `npm run pack:create`. For binary mode, place the matching `typeser-java-host-2.0.4.tgz` beside the platform or build it with `npm run pack:host`. Source mode compiles the host locally.
 
-For the learning copy below, run `npm run pack:configuration -- restaurant` in a TypeSer checkout with Restaurant 0.0.3 registered. Check that the archive declares `typeserTemplate` and requires exactly `typeser` 2.0.14. In a separate empty npm project next to the TypeSer checkout, use these paths for the default release directory.
+For the Restaurant 0.0.3 learning copy, use the new wizard with the published 2.0.14 platform. Run `npm pack typeser@2.0.14 @typeser/restaurant@0.0.3 @typeser/java-host@2.0.4 --pack-destination .local/npm-release` in the checkout with an empty output directory or one containing only your new wizard and platform archives. In a separate empty npm project next to the TypeSer checkout, run the following commands.
 
 ~~~sh
-npm install --no-save ../TypeSer/.local/npm-release/create-typeser-2.0.14.tgz
+npm install --no-save ../TypeSer/.local/npm-release/create-typeser-2.0.15.tgz
 npm create typeser ../cafe -- --platform ../TypeSer/.local/npm-release/typeser-2.0.14.tgz --template-archive ../TypeSer/.local/npm-release/typeser-restaurant-0.0.3.tgz --sources-only --json
 ~~~
 
@@ -125,7 +125,9 @@ npm run dev
 On Windows PowerShell use `npm.cmd create typeser . -- --setup` to forward `--setup` past `--`. The command works both before and after `npm install`.
 
 - **Project files:** `--setup` keeps `typeser-apps.json`, `package.json`, `solutions/`, `tsconfig.json`, `java/` and `.gitignore` unchanged. When dependencies are not installed yet, `npm install` may create or update `package-lock.json`.
-- **Existing `.local` skips setup:** if `.local` already exists as a directory — including an empty directory, an existing cluster, a completed plan, or files left by an interrupted `--setup` run — `--setup` prints `Setup skipped because .local already exists.` and exits with code `0` without reading plans or secrets, prompting, running npm or touching the database.
+- **After a build.** Interactive setup can start when `.local` is absent or contains only a regular `typeser-dist-files.json` with a valid version 2 manifest for a registered application. Keep this file for subsequent builds.
+- **Protected state.** For other existing directories, including an empty directory, a cluster, a setup plan or a build in progress, interactive setup skips with code 0 before reading plans or secrets, prompting or running npm. A skip preserves data. Inspect the directory if setup was interrupted. A file, link or junction in place of `.local` is a path error.
+- **Automation.** With `--setup --json` or `--setup --non-interactive`, only a completed local plan returns `skipped` and code 0. This does not check server availability. Otherwise the exit code is 1. For `status: "failed"`, use `error.kind` to distinguish `SETUP_REQUIRED` (run interactive setup), `SETUP_PROTECTED` (inspect unknown or incomplete state) and `SETUP_BUSY` (check for an active or interrupted operation). The wizard never selects a database automatically for `--setup`.
 - Setup reads the database name and development configurator schemas from `typeser-apps.json`. It reuses a valid `secrets/dev-secrets.json` without overwriting it or asking for connection details. Its PostgreSQL URL must point to a loopback host and the registered database. With saved secrets, choose `existing` or choose `new` to initialize a cluster on an available port at `127.0.0.1`. The `server` mode provisions its own login and requires a clone without saved dev secrets.
 - In `new` and `server` modes, setup runs a source-preserving first **Save to PG** for each registered `dev` configurator schema. The project's `typeser` dependency must support `save-to-pg --first-publication-only`. In `existing` mode, setup checks the prepared database. Run `npm run save:pg` explicitly when you want to publish or synchronize Dynamic View fields with the form sources.
 - **Custom Java modules:** if `package.json` declares `typeser.javaModules.dev` JARs that are absent after cloning, install dependencies and build those JARs first (for example `mvn package` in `java/` with JDK 21–26) before running `--setup`.

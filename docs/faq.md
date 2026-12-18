@@ -6,7 +6,54 @@ TypeSer is an open-source platform for building custom business applications and
 
 ## Why is there a Java host?
 
-The Java host serves browser bundles, authenticates sessions, verifies OAuth requests and transports calls to PostgreSQL. An application can add a JVM extension. The Warehouse demo posts stock and calculates balances in SQL. The initializer installs the prebuilt JAR from `@typeser/java-host` at the version specified by `typeser`, which supplies the TypeScript and SQL sources. [How the platform and host are packaged](source-authoring.md#install-the-platform-and-its-matching-java-host)
+**Sharing one Java host can lower hosting and maintenance costs.** In production, [TypeSer](https://typeser.com/), [TypeSer Restaurant](https://restaurant.typeser.com/home), [Showroom](https://showroom.click/) and [Local Work](https://local-work.net/) all run on the same Java instance. We avoid the memory overhead of a separate JVM for each site and have one long-running Java service to patch and monitor.
+
+```mermaid
+flowchart LR
+    accTitle: How one Java host serves visitors across four applications
+    accDescr: One Java process serves JavaScript bundles, HTML and CSS for all seven sites shown and connects to four application schemas in one PostgreSQL database.
+    subgraph sites["Production origins (examples)"]
+        workspace["typeser.com"]
+        portal["warehouse.typeser.com"]
+        auth["auth.typeser.com"]
+        mcp["mcp.typeser.com"]
+        cafe["restaurant.typeser.com"]
+        showroomSite["showroom.click"]
+        localWorkSite["local-work.net"]
+    end
+    host(["Java host (prod)<br/>Serves JS bundles,<br/>HTML and CSS"])
+    subgraph db["One PostgreSQL database"]
+        warehouse["Warehouse schema"]
+        restaurant["Restaurant schema"]
+        showroom["Showroom schema"]
+        localWork["Local Work schema"]
+    end
+    workspace <--> host
+    portal <--> host
+    auth <--> host
+    mcp <--> host
+    cafe <--> host
+    showroomSite <--> host
+    localWorkSite <--> host
+    host --> warehouse
+    host --> restaurant
+    host --> showroom
+    host --> localWork
+```
+
+**The same Java process serves each site's JavaScript bundles, HTML, CSS and images.** It selects the published files for the requested origin. The browser runs the JavaScript. The host also authenticates sessions, verifies OAuth requests and passes calls to PostgreSQL, where business rules such as Warehouse stock calculations run.
+
+**What changes when you update an application?** For TypeSer 2.0.14, we updated the Warehouse and Restaurant configurations and published five sites, including the [Warehouse workspace](https://typeser.com/home) and [Warehouse Portal](https://warehouse.typeser.com/home). We did this without rebuilding the JAR or restarting Java. The versions at showroom.click and local-work.net stayed unchanged.
+
+The Java process running under `prod` serves visitors. During deployment we start a second process from the same JAR under `local_prod` and stop it when publishing finishes. **Both processes connect to the same production PostgreSQL database.**
+
+The public host can keep running when you add a field to a receipt. [Save to PG](source-authoring.md#run-from-node) updates the schema and handles supported table restructuring in PostgreSQL. A site can be temporarily unavailable until you [publish its matching browser files](deployment.md).
+
+**Where do you need Node.js, npm and Vite?** On your development machine or CI runner, npm installs dependencies and runs project scripts. During local development, Vite serves the browser code and reloads your changes. TypeSer’s Node.js CLI uses Vite to compile the configuration. When you [publish a site](operations.md#development-ports-origins-and-site-projections), the CLI runs a fresh Vite build for the target environment and uploads the files. Your CI/CD workflow can build and deploy on a separate machine after a push or merge to your release branch.
+
+The production server needs Java and access to PostgreSQL. **It serves the published sites without Node.js, npm or Vite.**
+
+You write forms in TypeScript and business rules in SQL. The initializer installs the [prebuilt JAR](source-authoring.md#install-the-platform-and-its-matching-java-host) from `@typeser/java-host` at the version specified by `typeser`. You can add a [JVM extension](source-authoring.md#add-a-java-module-to-an-application) if needed.
 
 ## Why do field names end in a dollar sign?
 

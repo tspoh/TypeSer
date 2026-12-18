@@ -9,7 +9,7 @@ import path from 'node:path';
 import {parseArgs} from 'node:util';
 import {allocateAuxiliaryPort, assertMatchingExistingPlan, attachedProjectPlan, configurationPackages, configurationTemplate, inspectTemplateArchive,
     registryPlatform, registryTemplate, assertAvailable, freePort, inspectArchive, inspectExistingProject, inspectExistingSecrets,
-    inspectLocalEntry, physicalPath, platformVersion, prepareExistingProject, publishSchema, readJson, scaffold, writeJson} from '../lib/project.mjs';
+    setupState, physicalPath, platformVersion, prepareExistingProject, publishSchema, readJson, scaffold, writeJson} from '../lib/project.mjs';
 import {describeProject, planProject} from '../lib/plan.mjs';
 import {chooseArtifact} from '../lib/install-versions.mjs';
 import {questions} from '../lib/questions.mjs';
@@ -135,7 +135,7 @@ async function newProject(ui, root, archive, options, result) {
     }
 }
 
-async function setupExistingProject(ui, root, project, existingSecrets, {onStep, onLocalCreated}) {
+async function setupExistingProject(ui, root, project, existingSecrets, {initial, onStep, onLocalCreated}) {
     console.log('Configuring local environment for "' + project.name + '" (database: ' + project.database + ', schemas: ' + project.schemas.join(', ') + ').');
     const lockReserved = new Set([...project.reservedPorts, ...(existingSecrets ? [existingSecrets.port] : [])]);
     const lockPort = await allocateAuxiliaryPort(project.authoringPort + 7, lockReserved);
@@ -194,7 +194,7 @@ async function setupExistingProject(ui, root, project, existingSecrets, {onStep,
         }));
     }
     ui.close();
-    const prepared = prepareExistingProject(root, project, plan, password, {reuseSecrets, onStep, onLocalCreated});
+    const prepared = prepareExistingProject(root, project, plan, password, {initial, reuseSecrets, onStep, onLocalCreated});
     return {skipped: prepared.skipped, setupPassword: adminPassword, plan};
 }
 
@@ -348,10 +348,34 @@ function help() {
         '  --json implies --non-interactive. A new automated setup requires a directory and --db-mode=new or --sources-only.',
         '  --sources-only installs npm dependencies and prepares editable files without JDK, PostgreSQL or local setup state.',
         'npm create typeser [directory] -- --setup',
-        '  Configure an existing project interactively (default: current directory). An existing .local directory skips setup with exit code 0.',
+        '  Choose tools and database access interactively before npm run dev. You may run npm run build first.',
+        '  Setup accepts a missing .local or only a verified build manifest. Other directories are preserved and skipped.',
+        '  With --json or --non-interactive only a completed plan skips with exit code 0. Otherwise inspect the error (exit 1).',
         '  Setup preserves project files. npm install may create or update package-lock.json.',
         '  On Windows PowerShell use npm.cmd to preserve arguments after --.',
     ].join('\n');
+}
+
+function skipSetup(result) {
+    result.status = 'skipped';
+    console.log('Setup skipped because .local already exists.');
+}
+
+function automaticSetup(state, result) {
+    if (state.kind === 'ready') {
+        result.status = 'skipped';
+        result.reason = 'A completed local setup plan already exists. Server availability was not checked.';
+        console.log(result.reason);
+        return;
+    }
+    const inspect = 'Inspect .local and confirm the previous operation has finished before making changes.';
+    const [kind, reason, fix] = state.kind === 'busy'
+        ? ['SETUP_BUSY', 'A local setup or build is in progress or was interrupted.', inspect]
+        : state.kind === 'protected'
+            ? ['SETUP_PROTECTED', 'The existing .local directory has unknown contents or an incomplete setup plan.', inspect]
+            : ['SETUP_REQUIRED', 'Local setup requires interactive selection of tools and database access.',
+                'From the application root run npm create typeser . -- --setup (PowerShell: npm.cmd create typeser . -- --setup).'];
+    throw Object.assign(new Error(reason), {kind, fix});
 }
 
 async function main(args, result) {
@@ -376,12 +400,9 @@ async function main(args, result) {
         root = physicalPath(positionals[0] || (setupMode ? '.' : await ui.ask('Application directory', 'my-typeser-app')));
         result.project = {directory: root};
         if (setupMode) {
-            if (inspectLocalEntry(root) === 'directory') {
-                result.status = 'skipped';
-                console.log('Setup skipped because .local already exists.');
-                return;
-            }
-            if (automatic) throw new Error('Run --setup interactively to select tools and database access.');
+            const initial = setupState(root, {automatic});
+            if (automatic) return automaticSetup(initial, result);
+            if (!['absent', 'build'].includes(initial.kind)) return skipSetup(result);
             const project = inspectExistingProject(root, {strict: true});
             const existingSecrets = inspectExistingSecrets(root, project.database);
             if (project.gitignoreWarnings.length) {
@@ -389,13 +410,11 @@ async function main(args, result) {
             }
             ui ??= questions();
             const prepared = await setupExistingProject(ui, root, project, existingSecrets, {
+                initial,
                 onStep: step => { currentStep = step; },
                 onLocalCreated: () => { createdLocal = true; },
             });
-            if (prepared.skipped) {
-                console.log('Setup skipped because .local already exists.');
-                return;
-            }
+            if (prepared.skipped) return skipSetup(result);
             setupPassword = prepared.setupPassword;
             attachedPlan = prepared.plan;
         } else {
@@ -512,7 +531,7 @@ function failure(step, error) {
         /(?:password|token)\s*[:=]|:\/\/\S+@/i.test(reason))
         reason = 'Could not complete ' + step + '.';
     if (error.code === 'ERR_PARSE_ARGS_UNKNOWN_OPTION') reason = 'Unknown option ' + (reason.match(/--?[a-z0-9-]+/i)?.[0] ?? '');
-    return {code: 'CREATE_' + step.toUpperCase(), step, reason, fix: hints[step]};
+    return {code: 'CREATE_' + step.toUpperCase(), step, reason, fix: error.fix ?? hints[step], kind: error.kind};
 }
 
 // Isolate inherited stdout (npm, initdb, Java and older platform launchers) from the single JSON reply.
@@ -538,7 +557,7 @@ async function run(args) {
         result.error = failure(result.step, error);
         const action = result.actions.find(item => item.action === result.step);
         if (action) action.state = 'failed';
-        if (!json) console.error(error.message);
+        if (!json) console.error(error.fix ? error.message + ' ' + error.fix : error.message);
         process.exitCode = 1;
     }
     delete result.step;

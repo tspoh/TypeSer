@@ -18,7 +18,7 @@ cd my-app
 npm run dev
 ~~~
 
-For an editable Restaurant project, use `npm create typeser@2.0.14 cafe -- --template=@typeser/restaurant@0.0.3` once your registry serves both packages and `typeser` 2.0.14. This creates a learning copy with The Quay. To start with DBA1 and starter references, change `cafe` to `shop` and add `--clean`. [Use local archives before publication](https://github.com/tspoh/TypeSer/blob/main/packages/create-typeser/README.md#try-the-unpublished-packages). The receiving tutorial continues with `my-app` and Warehouse.
+For an editable Restaurant project, use `npm create typeser@2.0.15 cafe -- --platform-version=2.0.14 --template=@typeser/restaurant@0.0.3` once your registry serves these versions. Restaurant 0.0.3 requires the explicit 2.0.14 platform pin. This creates a learning copy with The Quay. To start with DBA1 and starter references, change `cafe` to `shop` and add `--clean`. [Use local archives before publication](https://github.com/tspoh/TypeSer/blob/main/packages/create-typeser/README.md#try-the-unpublished-packages). The receiving tutorial continues with `my-app` and Warehouse.
 
 The initializer can reuse an installed JDK (21–26) and PostgreSQL (18 or later). On Windows x64 and Linux x64 or arm64, choose `install` to download project-local copies under `.local/toolchains/`. On macOS, you can install missing tools with Homebrew. [Why Java?](faq.md#why-is-there-a-java-host)
 
@@ -39,7 +39,9 @@ On Windows PowerShell use `npm.cmd create typeser . -- --setup` so `--setup` is 
 
 Setup reads the database name and development configurator schemas from `typeser-apps.json`. It reuses a valid `secrets/dev-secrets.json` for that database on a loopback host. Choose `existing` to check a prepared database. The `new` and `server` modes run the first **Save to PG** for each registered dev configurator schema and preserve the form sources, including Dynamic View fields.
 
-If the `.local` directory already exists, even if it is empty or setup was interrupted, the wizard prints `Setup skipped because .local already exists.` and exits with code `0` before prompting, running npm or connecting to PostgreSQL. [Initializer reference](https://github.com/tspoh/TypeSer/tree/main/packages/create-typeser#set-up-a-cloned-application)
+After `--sources-only` or `npm install`, you can run `npm run typecheck` and `npm run build` before setup. Use a wizard whose `--help` mentions the build manifest. It accepts a missing `.local` or a directory containing only a verified `typeser-dist-files.json` for this project, including builds from 2.0.14. Keep the manifest and run interactive setup before `npm run dev`.
+
+For other existing `.local` directories interactive setup skips with code 0 to preserve the contents. Inspect any unfinished setup. With `--json` or `--non-interactive`, a completed plan returns `skipped` without a connectivity check. Missing, unknown or busy state returns code 1 with the next step. [Initializer reference](https://github.com/tspoh/TypeSer/tree/main/packages/create-typeser#set-up-a-cloned-application)
 
 ## Add suppliers and receipts
 

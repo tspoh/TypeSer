@@ -154,16 +154,25 @@ Demo data, custom write triggers, registers and custom forms are **not** require
 
 ## Verify from a consumer project
 
-Start the full local development stack in one terminal with `npm run dev` (or `npm exec -- typeser dev`). This starts the managed database (if configured), the Java host, and the Vite dev servers for every registered `dev` entry point, and prints each site's browser URL. If you instead run `npm exec -- typeser host dev` in a manual setup, it starts only the Java host: the save CLI commands below work against Java, and for browser verification in step 4 you must also start the application's Vite dev server separately on its registered `entryPointId` port.
-
-In a second terminal from your project root, run the verification sequence:
+Start in the project root with the registered schema from `typeser-apps.json` in place of `my_schema`. These checks work with installed dependencies alone. On older versions, check `npm exec -- typeser --help` and omit `check-model` if unavailable.
 
 ```sh
 npm run typecheck
+npm exec -- typeser check-model dev my_schema --json
+```
+
+For `invalid`, fix the source. For `failed`, resolve the reported problem before continuing. A draft such as `supplier.code$: 0` or a pending managed import returns `needs_completion` and exit code 1. Review the files and complete the editable sources with `save:ts`. [Scope of the check](source-authoring.md#run-from-node)
+
+After local setup, start `npm run dev` in another terminal. It starts the managed database if configured, the Java host and Vite servers, and prints the site URLs. In a manual setup, `npm exec -- typeser host dev` starts only Java. Start the application's Vite server separately on the registered entry point for browser verification.
+
+Run the required source saves, then check the generated changes and target before requesting publication approval.
+
+```sh
 npm run save:ts
 npm run save:sites
-npm run save:pg
+npm exec -- typeser check-model dev my_schema --json
 npm run typecheck
+npm run save:pg -- --dry-run
 ```
 
 If your `package.json` does not define the `save:*` helper scripts, run the installed CLI directly with your registered schema name in place of `my_schema`:
@@ -171,14 +180,16 @@ If your `package.json` does not define the `save:*` helper scripts, run the inst
 ```sh
 npm exec -- typeser save-to-ts dev my_schema
 npm exec -- typeser save-sites dev my_schema
-npm exec -- typeser save-to-pg dev my_schema
+npm exec -- typeser check-model dev my_schema --json
+npm run typecheck
+npm exec -- typeser save-to-pg dev my_schema --dry-run
 ```
 
-Confirm each milestone:
+The dry run only shows the target. Review the diff and require passing checks. With explicit approval, run `npm run save:pg` or `npm exec -- typeser save-to-pg dev my_schema` once.
 
 1. **Draft code allocation:** `save-to-ts` replaces every draft `code$: 0` with stable positive codes and regenerates managed SQL headers under `triggers/`.
 2. **Site projection:** Inspect the generated `sites/app$/md.tsx` and confirm the second `npm run typecheck` succeeds with no missing-type errors.
-3. **Database publication:** `save-to-pg` reports `publication_outcome: committed`.
+3. **Database publication:** Confirm `publication_outcome: committed`. Review any synchronized Dynamic View sources and repeat the model and type checks if files changed. Stop on errors and determine the outcome before considering another publication.
 4. **Live navigation and standard lists:** Open the application URL printed by `npm run dev` / `npm exec -- typeser dev` (such as `http://localhost:<port>/?token=1`, or the matching Java dev proxy port when running `typeser host dev` together with a separate Vite dev server), confirm **Directory → Suppliers** appears in navigation, and open the empty standard list without console or database errors.
 
 Next steps: [Source blocks and publication](source-authoring.md) · [Model and types](architecture.md) · [SQL triggers and row-level security](sql-triggers-and-rls.md)

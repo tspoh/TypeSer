@@ -91,6 +91,22 @@ Operators with catalog edit rights for selected warehouses can edit private coun
 
 The **Profit and loss** report reads the summary, expense categories and source documents in one database snapshot. The January walkthrough on **Home** also reads its figures and document links together. A posting that commits while either view is loading appears on the next refresh.
 
+## Correct one purchase receipt
+
+Use your own [local Warehouse](demo.md) with document editing rights and **Finance** visibility. Choose a warehouse and an SKU with no movement history, a supplier and a customer with zero balances, and dates in an open period. Use fresh records if necessary. Leave the January walkthrough unchanged. Its North audit closed the earlier dates.
+
+1. **Post the receipt.** In **Warehouse → Documents → Purchase receipts**, choose **Create**. Set the date, **Supplier** and **Warehouse**. Under **Lines**, choose **Add row**, select the SKU and enter **Quantity** 10 and **Price (USD)** 2. Choose **Post** and note the **Document number**. Open **Warehouse → SKU stock**. The report opens on North by default. Set **Warehouse** to the one on your receipt and find your SKU. Its **Stock** should be 10.
+2. **Correct the quantity.** Reopen that receipt by number. Change **Quantity** to 8, keep the price at 2 and check that **Amount (USD)** is 16. Choose **Post**. Check the same SKU and warehouse in **SKU stock** for 8 units. The next two reports default to January 2025, so check their dates before reading the amounts.
+   - In **Warehouse → Inventory valuation**, choose **Jump to → Current** or set **As of** to a date that includes the receipt. Select the same **Warehouse** and **SKU**. The row should show **Quantity** 8 and **Inventory value** \$16.
+   - In **Finance → Supplier balances**, choose **Jump to → All time** or a **Period** that includes the receipt. Select the **Supplier** from the receipt. On **Summary**, the supplier’s **Closing balance** should be \$16.
+3. **Post again.** Choose **Post** on the same receipt without changing it. Refresh the reports and check the filters again. Your SKU should still have 8 units worth \$16 at that warehouse. The supplier’s closing balance should still be \$16.
+4. **Sell two units.** In **Warehouse → Documents → Sales invoices**, create a later invoice for the same warehouse and SKU. Select the **Customer** and post two units at \$3 each.
+   - In **Finance → Sales and gross profit**, choose **Jump to → All time** or a **Period** that includes the sale. Select the invoice’s **Warehouse**, **SKU** and **Customer**. On **Summary**, check that row for \$6 **Revenue** and \$4 **COGS** (cost of goods sold).
+   - Recheck **SKU stock** for 6 units. In **Inventory valuation**, use **Current** or a date that includes the sale. The remaining stock should be worth \$12. In **Supplier balances**, the supplier’s **Closing balance** should still be \$16.
+5. **Try to change the purchase price.** On the original receipt, keep eight units and try posting a price of \$3. Look for the [history check](#backdated-edits-and-history-protection-strategy) naming the later invoice. Choose **Reread** to discard the attempted edit. The receipt should still show \$2 per unit. Check that the invoice and all four reports still show the results from step 4.
+
+Compare [the posting handler](../solutions.demo/demo_typeser/triggers/demo_purchase_receipt$post-on_write.sql) with [the same sequence in SQL](../src/test/demo/check-warehouse-commerce.sql#L328-L495). Reposting replaces one document’s entries. Creating a second receipt records another delivery.
+
 ## Local schema recreation and fresh test database
 
 ### Recreating the local development schema
@@ -104,8 +120,16 @@ node scripts/typeser.mjs save-to-pg dev demo_typeser
 
 ### Fresh disposable test database
 
-For isolated end-to-end PostgreSQL verification without touching a development database, run the disposable PostgreSQL 18 suite (covering all 7 document classes, the 9 control operations, moving-average rounding, backdated history protection, RLS isolation, pack resumability, and parallel concurrency locks):
+Use a platform source checkout containing the [`$receipt_correction$` block](../src/test/demo/check-warehouse-commerce.sql#L328-L495). The 2.0.14 tag predates this test, and an installed npm package may omit `src/test`. From the checkout root, use Node.js 24 or later and run `npm ci` once. Install PostgreSQL 18 with `initdb`, `pg_ctl` and `psql`. Set `TYPESER_PG_BIN` to their directory if necessary. Run as an ordinary user.
 
 ```sh
 node src/test/postgres/run-demo-postgres-suite.mjs
 ```
+
+The suite starts a temporary cluster on loopback, prepares its own database and removes the cluster afterwards. You can leave your development database stopped. Look for this line in the commerce results and a zero exit code for the whole suite.
+
+```text
+PASS receipt correction: 10 -> 8 -> 8, sold 2, dependent price change rejected, balances unchanged
+```
+
+The test reads the stock report and active entries after each save. It checks the original receipt number and reference, one active entry per affected register, and the saved documents and entries before and after the refused edit. The suite also covers all seven document classes, the nine control operations, rounding, access rules, resumable loading and concurrent postings.

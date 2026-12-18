@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {spawn, spawnSync} from 'node:child_process';
 import {createHash, randomBytes} from 'node:crypto';
 import {
-    existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync,
+    existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync,
     realpathSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync,
 } from 'node:fs';
 import {createServer as createHttpServer} from 'node:http';
@@ -13,7 +13,7 @@ import path from 'node:path';
 import {test} from 'node:test';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {detectedBin} from '../../../packages/create-typeser/lib/tools.mjs';
-import {inspectExistingProject, portBase, prepareExistingProject} from '../../../packages/create-typeser/lib/project.mjs';
+import {inspectExistingProject, portBase, prepareExistingProject, setupState} from '../../../packages/create-typeser/lib/project.mjs';
 import {settings, startDatabase, stopDatabase} from '../../tooling/application/database.mjs';
 import {withDev} from './create-dev-session.mjs';
 
@@ -115,7 +115,7 @@ function makeMinimalClonedProject(dir, {
         applications: {
             [`${schema}.dba`]: {name: `${name} Configurator`, schema, requestMode: 'dba', targets: {dev: {entryPointId: entryBase}}},
             [`${schema}.auth`]: {name: `${name} Auth`, schema, requestMode: 'auth', targets: {dev: {entryPointId: entryBase + 10}}},
-            [`${schema}.app`]: {name, schema, requestMode: 'app', targets: {dev: {entryPointId: entryBase + 20}}},
+            [`${schema}.app`]: {name, schema, requestMode: 'dev', targets: {dev: {entryPointId: entryBase + 20}}},
         },
     };
     writeFileSync(path.join(dir, 'typeser-apps.json'), JSON.stringify(registry, null, 2) + '\n');
@@ -352,15 +352,158 @@ test('CLI flags, --help, mandatory --setup, non-project rejections, and database
     assert.throws(() => settings(cloneBadJson), SyntaxError);
 });
 
-test('--setup skips with exit 0 when .local already exists in any state, and rejects file/link .local', t => {
+function built(dir, application = 'cloned_app.app', changes = {}) {
+    mkdirSync(path.join(dir, '.local'));
+    const file = path.join(dir, '.local/typeser-dist-files.json');
+    writeFileSync(file, JSON.stringify({version: 2, application, files: ['index.html'], directories: [], ...changes}));
+    return file;
+}
+
+function automaticSetup(dir, kind, npm, secretsToCheck = []) {
+    const before = hashTree(dir);
+    const local = path.join(dir, '.local');
+    const present = existsSync(local);
+    for (const flag of ['--json', '--non-interactive']) {
+        const res = runWizard(['.', '--setup', flag], {cwd: dir, expected: kind === 'ready' ? 0 : 1,
+            env: {npm_execpath: npm}, secretsToCheck});
+        if (flag === '--json') {
+            assert.equal(res.stderr, '');
+            const result = JSON.parse(res.stdout);
+            assert.equal(result.format, 1);
+            if (kind === 'ready') {
+                assert.equal(result.status, 'skipped');
+                assert.match(result.reason, /completed local setup plan/);
+                assert.match(result.reason, /Server availability was not checked/);
+            } else {
+                assert.equal(result.status, 'failed');
+                assert.ok(result.error.step && result.error.reason);
+                if (kind === 'path') assert.match(result.error.reason, /physical directory/);
+                else {
+                    assert.equal(result.error.kind, kind);
+                    assert.match(result.error.fix, kind === 'SETUP_REQUIRED' ? /npm create typeser \. -- --setup/ : /Inspect \.local/);
+                }
+            }
+        } else {
+            assert.doesNotMatch(res.output, /Database mode|Java home|PostgreSQL bin|\?\s*$/im);
+            if (kind === 'ready') assert.match(res.output, /completed local setup plan.*Server availability was not checked/);
+            else if (kind === 'path') assert.match(res.output, /physical directory/);
+            else if (kind === 'SETUP_REQUIRED') assert.match(res.output, /npm\.cmd create typeser \. -- --setup/);
+            else assert.match(res.output, /Inspect \.local/);
+        }
+        assert.equal(existsSync(local), present);
+        assert.deepEqual(hashTree(dir), before);
+    }
+}
+
+test('--setup recognizes only an owned build, rechecks the dialog snapshot and preserves incomplete state', async t => {
+    const sandbox = mkdtempSync(path.join(realpathSync.native(tmpdir()), 'typeser-build-setup-'));
+    t.after(() => rmSync(sandbox, {recursive: true, force: true}));
+    const marker = path.join(sandbox, 'npm.log');
+    const npm = makeFakeNpmScript(sandbox, {markerFile: marker, fail: true});
+    const fixture = name => {
+        const dir = path.join(sandbox, name);
+        makeMinimalClonedProject(dir);
+        return dir;
+    };
+    const dir = fixture('built');
+    automaticSetup(dir, 'SETUP_REQUIRED', npm);
+    const file = built(dir);
+    automaticSetup(dir, 'SETUP_REQUIRED', npm);
+    assert.throws(() => settings(dir), /npm\.cmd create typeser \. -- --setup/);
+    const before = hashTree(dir);
+    const tools = [path.dirname(detectedBin('java')), detectedBin('postgresql')];
+    const cancelled = runWizard(['--setup'], {cwd: dir, input: [...tools, ''].join('\n'), expected: 1, env: {npm_execpath: npm}});
+    assert.match(cancelled.output, /Database mode/);
+    assert.match(cancelled.output, /Setup cancelled/);
+    assert.deepEqual(hashTree(dir), before);
+    const initial = setupState(dir);
+    const project = inspectExistingProject(dir);
+    const changed = () => {
+        const snapshot = hashTree(dir);
+        assert.ok(prepareExistingProject(dir, project, {}, '', {initial}).skipped);
+        assert.deepEqual(hashTree(dir), snapshot);
+    };
+    writeFileSync(file, readFileSync(file, 'utf8') + '\n');
+    changed();
+    writeFileSync(path.join(dir, '.local/other'), 'keep');
+    changed();
+    const control = randomBytes(12).toString('hex');
+    const cases = [
+        dir,
+        ...[{version: 1}, {version: 3}, {application: 'unknown'}, {application: 'cloned_app.dba'},
+            {files: ['../escape']}, {directories: ['a//b']}, {shared: ['/absolute']}, {shared: null},
+            {files: ['C:\\a']}, {directories: {}}, {other: true}].map((change, index) => {
+            const root = fixture('manifest-' + index);
+            built(root, undefined, change);
+            return root;
+        }),
+    ];
+    const corrupt = fixture('corrupt');
+    writeFileSync(built(corrupt), '{' + control);
+    cases.push(corrupt);
+    const folder = fixture('folder');
+    mkdirSync(path.join(folder, '.local/typeser-dist-files.json'), {recursive: true});
+    cases.push(folder);
+    const external = path.join(sandbox, 'outside.json');
+    const complete = {format: 1, ready: true, mode: 'existing', schema: 'cloned_app', javaHome: 'tools/java', control};
+    writeFileSync(external, JSON.stringify(complete));
+    for (const name of ['create-typeser.json', 'typeser-dist-files.json']) {
+        const linked = fixture(name);
+        mkdirSync(path.join(linked, '.local'));
+        const link = path.join(linked, '.local', name);
+        if (process.platform === 'win32') linkSync(external, link);
+        else symlinkSync(external, link, 'file');
+        cases.push(linked);
+    }
+    for (const root of cases) {
+        automaticSetup(root, 'SETUP_PROTECTED', npm, [control]);
+        const snapshot = hashTree(root);
+        assert.match(runWizard(['--setup'], {cwd: root, env: {npm_execpath: npm}, secretsToCheck: [control]}).output, /Setup skipped/);
+        assert.deepEqual(hashTree(root), snapshot);
+        assert.throws(() => settings(root), /Inspect \.local/);
+    }
+    assert.deepEqual(readJson(external), complete);
+    for (const name of ['typeser-dist-publish.lock', 'typeser-setup.lock', 'vite-backup-123', 'vite-build-456', 'create-typeser.json.next']) {
+        const busy = fixture(name);
+        built(busy);
+        mkdirSync(path.join(busy, '.local', name));
+        automaticSetup(busy, 'SETUP_BUSY', npm);
+        writeFileSync(path.join(busy, '.local/create-typeser.json'), JSON.stringify(complete));
+        automaticSetup(busy, 'SETUP_BUSY', npm, [control]);
+        const snapshot = hashTree(busy);
+        assert.match(runWizard(['--setup'], {cwd: busy, env: {npm_execpath: npm}, secretsToCheck: [control]}).output, /Setup skipped/);
+        assert.deepEqual(hashTree(busy), snapshot);
+        assert.ok(existsSync(path.join(busy, '.local', name)));
+    }
+    assert.ok(!existsSync(marker));
+    const failed = fixture('failed');
+    const manifest = built(failed);
+    const original = readFileSync(manifest);
+    const res = runWizard(['--setup'], {cwd: failed, env: {npm_execpath: npm}, expected: 1, secretsToCheck: [control],
+        input: [...tools, 'new', String(await allocateFreePort()), 'typeser_owner', control, ''].join('\n')});
+    assert.match(res.output, /Setup failed during installing project dependencies/);
+    automaticSetup(failed, 'SETUP_BUSY', npm);
+    assert.match(runWizard(['--setup'], {cwd: failed, env: {npm_execpath: npm}}).output, /Setup skipped/);
+    assert.equal(readFileSync(marker, 'utf8').trim().split(/\r?\n/).length, 1);
+    assert.ok(original.equals(readFileSync(manifest)));
+});
+
+test('--setup protects existing local data interactively and distinguishes automatic results', t => {
     const sandbox = mkdtempSync(path.join(realpathSync.native(tmpdir()), 'typeser-setup-skip-'));
     t.after(() => rmSync(sandbox, {recursive: true, force: true}));
 
     const npmMarker = path.join(sandbox, 'npm-marker.txt');
     const fakeNpm = makeFakeNpmScript(sandbox, {markerFile: npmMarker});
 
+    const control = randomBytes(12).toString('hex');
+    const existing = {format: 1, ready: true, mode: 'existing', schema: 'cloned_app', javaHome: 'tools/java', control};
+    const fresh = {...existing, mode: 'new', pgBin: './tools/postgres/bin'};
     const cases = [
         {label: 'empty .local', prepare: dir => mkdirSync(path.join(dir, '.local'))},
+        {label: 'unknown file', prepare: dir => {
+            mkdirSync(path.join(dir, '.local'));
+            writeFileSync(path.join(dir, '.local/foreign'), control);
+        }},
         {label: '.local/pgdata without plan', prepare: dir => {
             mkdirSync(path.join(dir, '.local/pgdata'), {recursive: true});
             writeFileSync(path.join(dir, '.local/pgdata/PG_VERSION'), '18\n');
@@ -373,15 +516,33 @@ test('--setup skips with exit 0 when .local already exists in any state, and rej
             mkdirSync(path.join(dir, '.local'));
             writeFileSync(path.join(dir, '.local/create-typeser.json'), JSON.stringify({format: 1, attached: true, ready: false}));
         }},
-        {label: 'plan ready: true', prepare: dir => {
-            mkdirSync(path.join(dir, '.local'));
-            writeFileSync(path.join(dir, '.local/create-typeser.json'), JSON.stringify({format: 1, attached: true, ready: true}));
-        }},
     ];
+    const addPlan = (label, plan, manifest, ready = false) => cases.push({label, ready, prepare: dir => {
+        if (manifest) built(dir);
+        else mkdirSync(path.join(dir, '.local'));
+        writeFileSync(path.join(dir, '.local/create-typeser.json'), JSON.stringify(plan));
+    }});
+    for (const manifest of [false, true]) for (const attached of [undefined, true]) {
+        const context = ' manifest=' + manifest + ' attached=' + Boolean(attached);
+        addPlan('incomplete' + context, {format: 1, ready: true, attached}, manifest);
+        for (const plan of [existing, fresh]) addPlan(plan.mode + context, {...plan, attached}, manifest, true);
+    }
+    // Start from a complete plan so no unrelated missing property can mask the defect.
+    for (const [key, values] of Object.entries({
+        format: [undefined, 2, '1'], ready: [undefined, false, 'true'],
+        mode: [undefined, 'unknown', 'server'],
+        schema: [undefined, null, 7, '', '  '], javaHome: [undefined, null, 7, '', ' \t'],
+        pgBin: [undefined, null, 7, '', '  '],
+    })) {
+        for (const value of values) addPlan('invalid ' + key + ' ' + String(value),
+            {...(key === 'pgBin' ? fresh : existing), [key]: value}, true);
+    }
 
     for (const [index, entry] of cases.entries()) {
         const dir = path.join(sandbox, `case-${index}`);
         makeMinimalClonedProject(dir, {withLockfile: true});
+        mkdirSync(path.join(dir, 'dist'));
+        writeFileSync(path.join(dir, 'dist/index.html'), 'keep');
         mkdirSync(path.join(dir, 'secrets'));
         writeFileSync(path.join(dir, 'secrets/dev-secrets.json'), JSON.stringify({
             TYPESER_DATABASE_URL: 'jdbc:postgresql://127.0.0.1:5432/cloned_app',
@@ -391,12 +552,14 @@ test('--setup skips with exit 0 when .local already exists in any state, and rej
         }));
         entry.prepare(dir);
         const before = hashTree(dir);
+        const secretsToCheck = ['secret-password', 'secret-token', control];
+        automaticSetup(dir, entry.ready ? 'ready' : 'SETUP_PROTECTED', fakeNpm, secretsToCheck);
         for (const args of [['.', '--setup'], ['--setup']]) {
-            const res = runWizard(args, {cwd: dir, env: {npm_execpath: fakeNpm}});
+            const res = runWizard(args, {cwd: dir, env: {npm_execpath: fakeNpm}, secretsToCheck});
             assert.equal(res.output.trim(), 'Setup skipped because .local already exists.', entry.label);
+            assert.deepEqual(hashTree(dir), before, 'no files may change on interactive skip: ' + entry.label);
         }
         assert.ok(!existsSync(npmMarker), 'npm must not be called when skipping: ' + entry.label);
-        assert.deepEqual(hashTree(dir), before, 'no files (including lockfile/secrets) may change when skipping: ' + entry.label);
     }
 
     // .local as a regular file -> path error
@@ -412,6 +575,15 @@ test('--setup skips with exit 0 when .local already exists in any state, and rej
     mkdirSync(linkTarget);
     symlinkSync(linkTarget, path.join(linkLocal, '.local'), process.platform === 'win32' ? 'junction' : 'dir');
     assert.match(runWizard(['.', '--setup'], {cwd: linkLocal, expected: 1}).output, /Expected \.local to be a physical directory/);
+    for (const cwd of [fileLocal, linkLocal]) {
+        automaticSetup(cwd, 'path', fakeNpm);
+        const result = JSON.parse(runWizard(['--setup', '--json'], {cwd, expected: 1}).stdout);
+        assert.equal(result.status, 'failed');
+        assert.match(result.error.reason, /physical directory/);
+    }
+    assert.ok(!existsSync(npmMarker));
+    assert.equal(realpathSync(path.join(linkLocal, '.local')), linkTarget);
+    assert.deepEqual(readdirSync(linkTarget), []);
 });
 
 test('secrets validation, missing javaModules before .local, failure keeping .local, and concurrent --setup lock', async t => {
@@ -453,6 +625,10 @@ test('secrets validation, missing javaModules before .local, failure keeping .lo
         const res = runWizard(['.', '--setup'], {cwd: dir, expected: 1});
         assert.match(res.output, item.pattern, item.name);
         assert.ok(!existsSync(path.join(dir, '.local')), '.local must not be created on secret validation failure: ' + item.name);
+        built(dir);
+        const before = hashTree(dir);
+        assert.match(runWizard(['--setup'], {cwd: dir, expected: 1}).output, item.pattern);
+        assert.deepEqual(hashTree(dir), before);
     }
 
     // 2. Selecting mode "server" or mode "new" with localhost when secrets/dev-secrets.json exists fails BEFORE creating .local
@@ -482,6 +658,14 @@ test('secrets validation, missing javaModules before .local, failure keeping .lo
     });
     assert.match(newOnLocalhost.output, /requires host 127\.0\.0\.1/);
     assert.ok(!existsSync(path.join(existingSecretDir, '.local')));
+    built(existingSecretDir);
+    const secretBefore = hashTree(existingSecretDir);
+    for (const mode of ['new', 'server']) {
+        const refused = runWizard(['--setup'], {cwd: existingSecretDir, expected: 1,
+            input: [path.dirname(javaBin), pgBin, mode, ''].join('\n'), secretsToCheck: ['valid-password', 'valid-token']});
+        assert.match(refused.output, mode === 'new' ? /requires host 127\.0\.0\.1/ : /cannot reuse/);
+        assert.deepEqual(hashTree(existingSecretDir), secretBefore);
+    }
 
     // 3. Missing javaModules.dev JAR fails BEFORE creating .local
     const missingJarDir = path.join(sandbox, 'missing-jar');
@@ -513,13 +697,7 @@ test('secrets validation, missing javaModules before .local, failure keeping .lo
     assert.equal(skipAfterFail.stdout.trim(), 'Setup skipped because .local already exists.');
 
     // 5. Concurrent --setup calls on the same clone: only the process creating .local invokes npm; the other skips with exit 0
-    const raceDir = path.join(sandbox, 'race-clone');
-    makeMinimalClonedProject(raceDir);
-    const raceMarker = path.join(sandbox, 'race-npm.log');
-    const raceNpm = makeFakeNpmScript(sandbox, {markerFile: raceMarker, delayMs: 400, failStartHost: true});
-    const racePort1 = await allocateFreePort();
-    const racePort2 = await allocateFreePort();
-    const spawnSetup = port => new Promise((resolve, reject) => {
+    const spawnSetup = (raceDir, raceNpm, port) => new Promise((resolve, reject) => {
         const child = spawn(process.execPath, [wizardBin, '.', '--setup'], {
             cwd: raceDir,
             windowsHide: true,
@@ -533,13 +711,24 @@ test('secrets validation, missing javaModules before .local, failure keeping .lo
         child.on('close', code => resolve({code, stdout, stderr}));
         child.stdin.end([path.dirname(javaBin), pgBin, 'new', String(port), 'typeser_owner', 'race-pass-123', ''].join('\n'));
     });
-    const [r1, r2] = await Promise.all([spawnSetup(racePort1), spawnSetup(racePort2)]);
-    const skippedRuns = [r1, r2].filter(r => r.code === 0 && r.stdout.includes('Setup skipped because .local already exists.'));
-    const winnerRuns = [r1, r2].filter(r => r.code !== 0);
-    assert.equal(skippedRuns.length, 1, `Expected exactly one concurrent runner to skip:\nr1=${JSON.stringify(r1)}\nr2=${JSON.stringify(r2)}`);
-    assert.equal(winnerRuns.length, 1);
-    const npmCalls = readFileSync(raceMarker, 'utf8').trim().split(/\r?\n/).filter(Boolean);
-    assert.equal(npmCalls.length, 1, 'Only the process that created .local may invoke npm install');
+    for (const afterBuild of [false, true]) {
+        const raceDir = path.join(sandbox, 'race-' + afterBuild);
+        makeMinimalClonedProject(raceDir);
+        if (afterBuild) built(raceDir);
+        const raceMarker = path.join(sandbox, 'npm-' + afterBuild + '.log');
+        const raceNpm = makeFakeNpmScript(sandbox, {markerFile: raceMarker, delayMs: 400, failStartHost: true});
+        const ports = [await allocateFreePort(), await allocateFreePort()];
+        const runs = await Promise.all(ports.map(port => spawnSetup(raceDir, raceNpm, port)));
+        assert.equal(runs.filter(r => r.code === 0 && r.stdout.includes('Setup skipped because .local already exists.')).length, 1);
+        assert.equal(runs.filter(r => r.code !== 0).length, 1);
+        const plan = readJson(path.join(raceDir, '.local/create-typeser.json'));
+        assert.ok(ports.includes(plan.port) && !plan.ready);
+        const prior = hashTree(raceDir);
+        assert.match(runWizard(['--setup'], {cwd: raceDir, env: {npm_execpath: raceNpm}}).output, /Setup skipped/);
+        automaticSetup(raceDir, 'SETUP_PROTECTED', raceNpm);
+        assert.deepEqual(hashTree(raceDir), prior);
+        assert.equal(readFileSync(raceMarker, 'utf8').trim().split(/\r?\n/).length, 1, 'Only the setup owner may invoke npm');
+    }
 });
 
 test('E2E: clone --setup (new before/after npm install, reusing secrets in existing/new, server conflict & success, javaModules)', async t => {
@@ -771,6 +960,18 @@ test('E2E: clone --setup (new before/after npm install, reusing secrets in exist
         assert.equal(createHash('sha256').update(readFileSync(preSecretFile)).digest('hex'), secretHashBefore);
         assert.equal(statSync(preSecretFile).mtimeMs, secretMtimeBefore);
         assert.equal(readJson(path.join(cloneBExisting, '.local/create-typeser.json')).ready, true);
+        const builtExisting = path.join(work, 'existing-after-build');
+        cloneTracked(builtExisting);
+        built(builtExisting, 'origin_app.app');
+        mkdirSync(path.join(builtExisting, 'secrets'));
+        const reused = path.join(builtExisting, 'secrets/dev-secrets.json');
+        writeFileSync(reused, readFileSync(preSecretFile));
+        const attached = await setup(builtExisting, {
+            input: [path.dirname(javaBin), pgBin, 'existing', ''].join('\n'), secretsToCheck: [cloneAPw, customToken],
+        });
+        assert.match(attached, /Reusing secrets\/dev-secrets\.json/);
+        assert.doesNotMatch(attached, /First Save to PG committed/);
+        assert.equal(createHash('sha256').update(readFileSync(reused)).digest('hex'), secretHashBefore);
         // Verify cloneA's DB pg version was not mutated by existing attach
         const healthAfter = await (await fetch(`http://localhost:${reg.environments.dev.authoringPort}/api/health-status`)).json();
         assert.deepEqual(healthAfter.apps, health.apps);
@@ -810,19 +1011,23 @@ test('E2E: clone --setup (new before/after npm install, reusing secrets in exist
     // Before --setup, npm run dev gives clear --setup hint instead of raw ENOENT
     const devBeforeSetup = runCmd(process.execPath, [npm, 'run', 'dev'], {cwd: cloneC, expected: 1});
     assert.match(devBeforeSetup, /npm create typeser \. -- --setup/);
+    runNpm(['run', 'build'], {cwd: cloneC});
+    assert.match(runNpm(['run', 'dev'], {cwd: cloneC, expected: 1}), /npm\.cmd create typeser \. -- --setup/);
     const cloneCBefore = trackedHashes(cloneC, {includeLockfile: true});
     const cloneCPw = randomBytes(16).toString('hex');
-    const cloneCOut = await setup(cloneC, {
+    const cloneCOut = (await Promise.all([1, 2].map(() => setup(cloneC, {
         input: [path.dirname(javaBin), pgBin, 'new', '', '', cloneCPw, ''].join('\n'),
         secretsToCheck: [cloneCPw],
-    });
+    })))).join('\n');
+    assert.equal(cloneCOut.match(/First Save to PG committed for origin_app\./g)?.length, 1);
+    assert.equal(cloneCOut.match(/Setup skipped because \.local already exists\./g)?.length, 1);
     assert.match(cloneCOut, /First Save to PG committed for origin_app\./);
     assert.doesNotMatch(cloneCOut, /Installing project dependencies/);
     assert.deepEqual(trackedHashes(cloneC, {includeLockfile: true}), cloneCBefore);
     await verifyDev(cloneC, async () => {
         const reg = readJson(path.join(cloneC, 'typeser-apps.json'));
         const health = await (await fetch(`http://localhost:${reg.environments.dev.authoringPort}/api/health-status`)).json();
-        assert.ok(Number(health.apps[reg.applications['origin_app.dba'].targets.dev.entryPointId].pg) > 0);
+        assert.equal(Number(health.apps[reg.applications['origin_app.dba'].targets.dev.entryPointId].pg), 1);
     });
     t.diagnostic('new started npm run dev with dependencies already installed and preserved the lockfile');
 
@@ -864,6 +1069,17 @@ test('E2E: clone --setup (new before/after npm install, reusing secrets in exist
     assert.equal(cloneDPlan.port, cloneDPort);
     assert.equal(cloneDPlan.user, 'custom_owner');
     assert.equal(cloneDPlan.ready, true);
+    const builtNew = path.join(work, 'new-after-build');
+    cloneTracked(builtNew, {includeDemo: false});
+    built(builtNew, 'origin_app.app');
+    mkdirSync(path.join(builtNew, 'secrets'));
+    const saved = path.join(builtNew, 'secrets/dev-secrets.json');
+    writeFileSync(saved, readFileSync(cloneDSecretFile));
+    const reusedNew = await setup(builtNew, {
+        input: [path.dirname(javaBin), pgBin, 'new', ''].join('\n'), secretsToCheck: [cloneDPw, cloneDToken],
+    });
+    assert.match(reusedNew, /First Save to PG committed for origin_app\./);
+    assert.equal(createHash('sha256').update(readFileSync(saved)).digest('hex'), dHashBefore);
     t.diagnostic('new reused the existing loopback credentials without rewriting secrets and refreshed a stale lockfile');
 
     // 6. Clone E & F: server mode conflict (safe refusal) and server mode success against a disposable PostgreSQL server
@@ -898,6 +1114,14 @@ test('E2E: clone --setup (new before/after npm install, reusing secrets in exist
     // Repeat --setup in the same directory skips
     const conflictSkip = await setup(cloneConflict);
     assert.match(conflictSkip, /Setup skipped because \.local already exists\./);
+    const builtConflict = path.join(work, 'conflict-after-build');
+    cloneTracked(builtConflict, {includeDemo: false});
+    built(builtConflict, 'origin_app.app');
+    assert.match(await setup(builtConflict, {
+        input: [path.dirname(javaBin), pgBin, 'server', '127.0.0.1', String(srvPort), 'local_admin', srvAdmin, ''].join('\n'),
+        expected: 1, secretsToCheck: [srvAdmin],
+    }), /Database "cloned_dev" already exists/);
+    assert.match(await setup(builtConflict), /Setup skipped/);
 
     // 6b. Clean server provisioning + javaModules JAR guard before .local and recovery after building JAR
     runSql('DROP DATABASE ' + database);

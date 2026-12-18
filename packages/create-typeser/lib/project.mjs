@@ -846,6 +846,57 @@ export function inspectLocalEntry(root) {
     return 'directory';
 }
 
+// The initializer also runs against older projects and before npm install. Read data only,
+// never import a project's build tools to decide whether it is safe to start setup.
+function buildManifest(root) {
+    const file = physicalFileInRoot(root, '.local/typeser-dist-files.json', 'dist manifest');
+    const registry = physicalFileInRoot(root, 'typeser-apps.json', 'application registry');
+    if (!file || !registry || lstatSync(file).nlink !== 1) return;
+    const bytes = readFileSync(file);
+    const manifest = JSON.parse(bytes.toString('utf8'));
+    if (manifest?.version !== 2 || typeof manifest.application !== 'string' ||
+        Object.keys(manifest).some(key => !['version', 'application', 'files', 'directories', 'shared'].includes(key))) return;
+    const windowsName = /[. ]$|[<>"|?*\x00-\x1f]|^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i;
+    const paths = value => Array.isArray(value) && value.every(rel => typeof rel === 'string' && !/[\\:\0]/.test(rel) &&
+        rel.split('/').every(part => part && part !== '.' && part !== '..' && (process.platform !== 'win32' || !windowsName.test(part))));
+    if (!paths(manifest.files) || !paths(manifest.directories) || ('shared' in manifest && !paths(manifest.shared))) return;
+    const apps = readJson(registry);
+    if (apps?.version !== 1 || !isPlainObject(apps.applications) || !Object.hasOwn(apps.applications, manifest.application)) return;
+    const app = apps.applications[manifest.application];
+    if (!isPlainObject(app?.targets?.dev) || !isPlainObject(apps.schemas?.[app.schema]?.targets?.dev) ||
+        !['dev', 'corp', 'www'].includes(app.requestMode)) return;
+    return createHash('sha256').update(bytes).digest('hex');
+}
+
+export function setupState(root, {automatic = false, ownsLock = false} = {}) {
+    if (inspectLocalEntry(root) === 'absent') return {kind: 'absent'};
+    const entries = readdirSync(path.join(root, '.local')).filter(name => !ownsLock || name !== 'typeser-dist-publish.lock');
+    if (entries.some(name => /^(?:typeser-(?:dist-publish|setup)\.lock$|vite-(?:build|backup)-|create-typeser\.json\.next$)/.test(name)))
+        return {kind: 'busy'};
+    if (ownsLock && !entries.length) return {kind: 'absent'};
+    try {
+        if (entries.length === 1 && entries[0] === 'typeser-dist-files.json') {
+            const digest = buildManifest(root);
+            if (digest) return {kind: 'build', digest};
+        }
+        if (automatic && entries.includes('create-typeser.json')) {
+            const file = physicalFileInRoot(root, '.local/create-typeser.json', 'local setup plan');
+            if (file && lstatSync(file).nlink === 1) {
+                const plan = readJson(file);
+                // Check the saved plan's structure only. Relative tool paths need not exist on this machine.
+                const nonempty = value => typeof value === 'string' && value.trim().length > 0;
+                if (plan?.format === 1 && plan.ready === true && ['existing', 'new'].includes(plan.mode) &&
+                    nonempty(plan.schema) && nonempty(plan.javaHome) && (plan.mode !== 'new' || nonempty(plan.pgBin)))
+                    return {kind: 'ready'};
+            }
+        }
+    } catch {
+        // A missing, linked or unreadable file cannot establish ownership or readiness.
+        return {kind: 'protected'};
+    }
+    return {kind: 'protected'};
+}
+
 function physicalFileInRoot(root, relative, label) {
     const target = path.resolve(root, relative);
     const rel = path.relative(root, target);
@@ -1102,17 +1153,39 @@ export function inspectExistingSecrets(root, expectedDatabase) {
     return {file: secretFile, host, port, database, user};
 }
 
-export function prepareExistingProject(root, project, plan, password, {reuseSecrets = false, onStep, onLocalCreated} = {}) {
+export function prepareExistingProject(root, project, plan, password, {reuseSecrets = false, onStep, onLocalCreated, initial = setupState(root)} = {}) {
     const localDir = path.join(root, '.local');
-    try {
-        mkdirSync(localDir, {mode: 0o700});
-    } catch (error) {
-        if (error?.code === 'EEXIST') {
-            if (inspectLocalEntry(root) === 'directory') return {skipped: true};
+    if (!['absent', 'build'].includes(initial.kind) || !isDeepStrictEqual(initial, setupState(root))) return {skipped: true};
+    if (initial.kind === 'absent') {
+        try { mkdirSync(localDir, {mode: 0o700}); }
+        catch (error) {
+            if (error.code === 'EEXIST' && inspectLocalEntry(root) === 'directory') return {skipped: true};
+            throw error;
         }
+    }
+    // Use the publisher's atomic lock, including with 2.0.14. Only its owner may
+    // remove it. Recheck the manifest and all other entries after the dialog.
+    const lock = path.join(localDir, 'typeser-dist-publish.lock');
+    try { mkdirSync(lock); }
+    catch (error) {
+        if (error.code === 'EEXIST') return {skipped: true};
         throw error;
     }
-    onLocalCreated?.();
+    try {
+        if (!isDeepStrictEqual(initial, setupState(root, {ownsLock: true}))) return {skipped: true};
+        const marker = path.join(localDir, 'typeser-setup.lock');
+        mkdirSync(marker);
+        onLocalCreated?.();
+        // A failed installation must not look like a pristine build on the next run.
+        installExistingProject(root, project, plan, password, reuseSecrets, onStep);
+        rmdirSync(marker);
+        return {skipped: false};
+    } finally {
+        rmdirSync(lock);
+    }
+}
+
+function installExistingProject(root, project, plan, password, reuseSecrets, onStep) {
     const hasTypeser = existsSync(path.join(root, 'node_modules/typeser/bin/typeser.mjs'));
     const needsBinaryHost = project.javaHost === 'binary' && typeof project.manifest.dependencies?.['@typeser/java-host'] === 'string';
     const hasBinaryHost = !needsBinaryHost || hasInstalledJavaHost(root);
@@ -1145,10 +1218,8 @@ export function prepareExistingProject(root, project, plan, password, {reuseSecr
         }, {flag: 'wx'});
     }
     onStep?.('writing .local/create-typeser.json');
-    const state = path.join(localDir, 'create-typeser.json');
-    writeJson(state + '.next', plan);
-    renameSync(state + '.next', state);
-    return {skipped: false};
+    const state = path.join(root, '.local/create-typeser.json');
+    writeJson(state, plan, {flag: 'wx'});
 }
 
 export function assertAvailable(root) {
@@ -1301,9 +1372,14 @@ export async function scaffold(root, archive, {plan, template, configurations, m
             'Read the [TypeSer guide](node_modules/typeser/docs/README.md) for the installed platform version.',
             'Edit this application in `solutions/' + plan.schema + '/`. Check `typeser-apps.json` for the registered sites.',
             'Edit the model in `md.tsx`, forms in `forms/` and SQL handlers in `triggers/`. Leave generated `sites/` and installed packages untouched.',
-            'Use `npm run typecheck` and the configuration save scripts in `package.json` (`save:ts`, `save:sites`, `save:pg`). Check the target with `npm run save:pg -- --dry-run` before publishing to PostgreSQL.',
+            'Run `npm run typecheck`. If `npm exec -- typeser --help` lists `check-model`, run `npm exec -- typeser check-model dev ' + plan.schema + ' --json` to check identities and managed imports offline. On older platforms continue with typecheck and source review.',
+            'Fix invalid declarations first. For `needs_completion`, complete the sources with `npm run save:ts` on the running authoring host. Run `npm run save:sites` when site sources need updating.',
+            'After source saves, repeat the available model check and `npm run typecheck`, then review the changes. `npm run save:pg -- --dry-run` only shows the target. Run `npm run save:pg` only with publication approval. Check the outcome and review any synchronized sources before further work.',
         ];
-        if (plan.sourcesOnly) instructions.push('', 'Sources were prepared without a database. Run `npm run typecheck` and `npm create typeser . -- --setup` before the first build. An existing `.local` skips setup. After setup run `npm run dev`.');
+        if (existsSync(path.join(platform, 'skills/typeser-erp/SKILL.md'))) {
+            instructions.push('See the installed [TypeSer agent skill](node_modules/typeser/skills/typeser-erp/SKILL.md).');
+        }
+        if (plan.sourcesOnly) instructions.push('', 'Sources were prepared without a database. You can run `npm run build` before setup. Before `npm run dev`, run `npm create typeser . -- --setup` interactively and choose database access. Use `npm.cmd` in PowerShell. Setup accepts a missing `.local` or a verified build manifest alone. A skip preserves existing state. Inspect it before proceeding.');
         if (plan.withDemo || configurations.length) instructions.push('Warehouse and configuration packages under `node_modules/` are read-only. Check the source paths before changing a form.');
         if (template) {
             instructions.push('', 'This editable configuration was copied from `' + template.name + '@' + template.version + '`' +

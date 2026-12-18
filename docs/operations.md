@@ -47,6 +47,12 @@ Keep two operational boundaries in mind while developing:
 - **SQL metadata publication vs frontend build and publication:** `Save to PG` publishes database types, tables, triggers and RLS policies (advancing `pg`). In a consumer project, `npm run build` (`typeser build <application-key>`) only compiles local static browser assets into `dist` and does not upload a bundle or change server `js` / `jsPg` versions (the installed `typeser` CLI has no `publish` command). Site bundle publication runs from the platform checkout with `node scripts/typeser.mjs publish <environment> <application>`, which executes a fresh Vite build for the target environment (`TYPESER_PUBLISH=1`), uploads that build's output and advances `js` and `jsPg`. See [Git revisions for a site publication](#git-revisions-for-a-site-publication). Neither database publication nor frontend publication replaces the other.
 - **Clean shutdown and hot Vite restart (including Windows):** In a consumer project running `npm run dev` (`typeser dev`), press `r` + Enter to restart all Vite dev sites, or `r <site>` + Enter (matching the application key, name, or site suffix) to restart one Vite site without restarting the Java host or PostgreSQL. Stop the session with `q` + Enter (or `Ctrl+C`) so the launcher stops the Vite servers, Java host and project-managed PostgreSQL cluster cleanly and frees all ports.
 
+### Styles for static pages
+
+For a `www` or `corp` site with `public/landing.html`, put a shared stylesheet next to it using a name such as `site.static.css`. Link to it with `<link rel="stylesheet" href="./site.static.css">` in each top-level static HTML page. Development uses that path directly. During a build, TypeSer appends a content hash to the output filename (for example, `site-4be506becd13.css`) and updates the links in the built pages. Visitors with an earlier stylesheet in their browser cache get the new file on the next page load.
+
+Use this convention for stylesheets linked directly from these pages. Other public files keep their names. Give long-lived images and scripts new URLs when their contents change.
+
 ## Add a configuration
 
 In a consumer project use the configuration directory created by the initializer. Change the files there and keep them in your application repository. To connect the packaged Warehouse sites without copying them, choose **Include the TypeSer demo (demo_typeser)?** during setup. For source layout and site registration see [First application](getting-started.md) and [Source authoring](source-authoring.md).

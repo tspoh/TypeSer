@@ -1,6 +1,6 @@
 {
   "name": "typeser",
-  "version": "2.0.14",
+  "version": "2.0.15",
   "typeserHost": "2.0.4",
   "description": "TypeSer is an open-source platform for building custom business applications and internal tools with TypeScript and PostgreSQL.",
   "keywords": ["business-applications", "internal-tools", "typescript", "postgresql", "react", "workflow-automation", "task-management", "project-management", "crm", "erp", "ledger", "row-level-security", "inventory", "inventory-management", "warehouse", "stock-movements", "metadata"],
@@ -24,6 +24,7 @@
     "skills/typeser-erp/SKILL.md",
     "bin/typeser.mjs",
     "dist/configuration-authoring.mjs",
+    "dist/check-model.mjs",
     "dist/configuration-packages.mjs",
     "dist/vite-class-source.mjs",
     "src/maven/parent.xml",

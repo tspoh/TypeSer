@@ -2,6 +2,7 @@ import {existsSync, readFileSync, readdirSync, realpathSync, statSync} from 'nod
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
+import {parse} from '@babel/parser';
 import {checkExampleTags, checkStartCommands} from './check-start-commands.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -85,6 +86,47 @@ for (const file of files) {
         }
     }
 }
+function checkCaptionExercise() {
+    const guide = 'docs/demo.md';
+    const exercise = readFileSync(path.join(root, guide), 'utf8').split(/^## Edit a form caption\s*$/m)[1]
+        ?.split(/^## /m)[0].replace(/\s+/g, ' ') ?? '';
+    const blank = 'solutions.demo/empty_template/forms/empty_home.tsx';
+    const warehouse = 'solutions.demo/demo_typeser/forms/demo_home.tsx';
+    const problem = (file, detail) => errors.push(guide + ' (Edit a form caption) → ' + file + ': ' + detail);
+    if (!exercise.includes('../' + blank) || !exercise.includes('solutions/training/forms/empty_home.tsx') ||
+        !exercise.includes('FormJSX') || !/<Content\$\s+title\$\s*=\s*["']training["']\s*\/>/.test(exercise) ||
+        !exercise.includes('npm run save:sites')) problem(blank, 'Point to the training Home and its Content$ caption.');
+    if (!exercise.includes('../' + warehouse) || !exercise.includes('HomeHero$') ||
+        !/<h1>\s*Warehouse &amp; trading\s*<\/h1>/.test(exercise) ||
+        !exercise.includes('node scripts/typeser.mjs save-sites dev demo_typeser') ||
+        /Welcome\$|Explore the TypeSer warehouse/i.test(exercise)) problem(warehouse, 'Use the visible HomeHero$ heading.');
+
+    // Inspect returned JSX, so a comment, a hidden label or a different component cannot satisfy the exercise.
+    function component(file, name) {
+        const ast = parse(readFileSync(path.join(root, file), 'utf8'), {sourceType: 'module', plugins: ['typescript', 'jsx']});
+        return ast.program.body.find(node => node.type === 'FunctionDeclaration' && node.id?.name === name)?.body.body ?? [];
+    }
+    function renders(body, tag, matches = () => true) {
+        function visit(node) {
+            if (node?.type !== 'JSXElement') return false;
+            const opening = node.openingElement;
+            if (opening.attributes.some(a => a.name?.name === 'visible$' && a.value?.expression?.value === false)) return false;
+            return (opening.name.name === tag && matches(node)) || node.children.some(visit);
+        }
+        return body.some(node => node.type === 'ReturnStatement' && visit(node.argument));
+    }
+    if (!renders(component(blank, 'FormJSX'), 'Content$', node => node.openingElement.attributes.some(a =>
+        a.name?.name === 'title$' && a.value?.value === 'Blank application')))
+        problem(blank, 'Expected FormJSX to render Content$ with the blank application title.');
+    const home = component(warehouse, 'FormJSX');
+    const hero = home.flatMap(node => node.declarations ?? []).find(d => d.init?.callee?.name === 'createItems_$' &&
+        d.init.arguments[0]?.name === 'HomeHero$')?.id.properties?.[0]?.value?.name;
+    if (!hero || !renders(home, hero) || !renders(component(warehouse, 'HomeHero$'), 'h1', node =>
+        node.children.length === 1 && node.children[0].value?.replace(/\s+/g, ' ').trim() === 'Warehouse & trading'))
+        problem(warehouse, 'Expected FormJSX to render HomeHero$ with the Warehouse & trading H1.');
+}
+
+checkCaptionExercise();
 const {values} = parseArgs({options: {'restaurant-tags': {type: 'string'}}});
 const guide = readFileSync(path.join(root, 'packages/create-typeser/README.md'), 'utf8');
 console.log('Verified ' + checkStartCommands(guide) + ' startup examples using the initializer argument parser.');

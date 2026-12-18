@@ -56,13 +56,39 @@ In **Warehouse → Catalogs → Item properties**, define a property and its typ
 
 ## Edit a form caption
 
-For source edits, use the local development configurator and Vite site. [IDE and frontend setup](operations.md#run-java-from-an-ide)
+Which **Home** did you open? The [public Warehouse](https://typeser.com/home) lets guests explore the example and its reports. To change a caption, choose one of the local projects below.
 
-1. In the canonical demo Home, find `<Welcome$ markdown$ title$="# Explore the TypeSer warehouse"/>` in `FormJSX` and change the caption to `# My first TypeSer change`. The leading `#` makes this the page heading. [Open the source](../solutions.demo/demo_typeser/forms/demo_home.tsx)
-2. Reload the demo configurator, open **Metadata** and choose **Save Sites** from the clean tree. The generated app Home now contains the new caption. [Generated Home](../solutions.demo/demo_typeser/sites/app$/forms/demo_home.tsx)
-3. Reload the running dev application's Home to see **My first TypeSer change**. To undo the exercise, restore the canonical caption and regenerate the site.
+### Your own application installed with npm
 
-This changes presentation only. Model changes follow the separate **Save to TS → Save Sites → Save to PG** workflow. [Source blocks and publication](source-authoring.md)
+From a new parent directory, with the [npm prerequisites](getting-started.md#npm) installed, keep the suggested schema `training` and choose **new** for a disposable local database. In Windows PowerShell use `npm.cmd` in place of `npm`.
+
+```sh
+npm create typeser@2.0.15 training -- --with-demo
+cd training
+npm run dev
+```
+
+1. Keep the terminal running. Open the URL labelled **training**. For Warehouse, use **Demo app** and open **Home** at `/home`. Its sources come from the installed `typeser` dependency. You can edit local Warehouse documents if your account has write access.
+2. Open `solutions/training/forms/empty_home.tsx`. In `FormJSX`, change `<Content$ title$="training"/>` to `<Content$ title$="My first TypeSer change"/>`. The [blank template](../solutions.demo/empty_template/forms/empty_home.tsx) says `Blank application`, which the wizard replaces with the project name.
+3. From a second terminal in `training`, run `npm run save:sites` and `npm run typecheck`. The blank app imports the form directly, so Vite may already show the new caption. Save Sites also generates the site copy. Reload **training → Home** and look for **My first TypeSer change**.
+4. Restore `title$="training"` on `Content$`, repeat both commands and reload Home. The caption should be **training** again.
+
+### Warehouse in a platform checkout
+
+Use an isolated checkout with its [own initialized development database and Java host](operations.md#start-the-java-host-from-a-checkout). Complete the first-time database setup before this exercise. From the checkout root, start the dev host with `java -jar dist/typeser-host.jar --spring.profiles.active=dev` if it is stopped. In another terminal run `npm run start-demo` and open `/home` on the printed **dev / Demo app** address.
+
+1. In [`solutions.demo/demo_typeser/forms/demo_home.tsx`](../solutions.demo/demo_typeser/forms/demo_home.tsx), find `<h1>Warehouse &amp; trading</h1>` inside `HomeHero$`. This is the visible **Warehouse & trading** heading. Replace that element with `<h1>My first TypeSer change</h1>`.
+2. In a separate terminal at the root of that checkout, confirm that the dev target is your disposable Warehouse. Run the following commands and reload Home. Check for **My first TypeSer change**.
+
+```sh
+node scripts/typeser.mjs save-sites dev demo_typeser --dry-run
+node scripts/typeser.mjs save-sites dev demo_typeser
+npm run typecheck
+```
+
+3. Restore `<h1>Warehouse &amp; trading</h1>`, repeat the commands and reload Home. The original heading should reappear.
+
+In both projects, edit only the canonical form. Leave `node_modules/` and generated `sites/` files untouched. The initial setup prepares the database. A caption change needs no further **Save to PG**. [Workflow for model changes](source-authoring.md#run-from-node)
 
 ## Requests and the integration site
 

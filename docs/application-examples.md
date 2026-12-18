@@ -11,9 +11,13 @@
 
 ## Follow a stock correction
 
-In a writable Warehouse demo, start with an item with zero stock in an open period. Receive 10 units, correct the same receipt to 8, then post it again without changing it. Expect **10 → 8 → 8**. The [receipt handler](../solutions.demo/demo_typeser/triggers/demo_purchase_receipt$post-on_write.sql) replaces the movements for the document. [Registers and queries](registers-and-queries.md) explains how each movement points back to its recorder.
+A clerk records 10 cartons at \$2 each, then counts 8. Correct the same receipt and post it again without changes. Starting from zero, expect **10 → 8 → 8**. Stock is worth \$16 and the supplier is owed \$16. The [receipt handler](../solutions.demo/demo_typeser/triggers/demo_purchase_receipt$post-on_write.sql) replaces the entries belonging to that document. Two separately created receipts have different identities. [Registers and queries](registers-and-queries.md) explains how each movement points back to its recorder.
 
-Try the correction before any dependent sales. Warehouse can [reject a backdated change](warehouse-commerce.md#backdated-edits-and-history-protection-strategy) to protect later costs. Decide how your application should handle that case.
+Sell two cartons at \$3 each. Warehouse now [rejects a change to the original purchase price](warehouse-commerce.md#backdated-edits-and-history-protection-strategy) because the sale depends on that cost. Six cartons worth \$12 remain. Your team decides whether its own workflow should block the edit or require a separate adjustment.
+
+[Try it in a writable copy](warehouse-commerce.md#correct-one-purchase-receipt) · [Inspect the SQL test](../src/test/demo/check-warehouse-commerce.sql#L328-L495) · [Run it on disposable PostgreSQL](warehouse-commerce.md#fresh-disposable-test-database)
+
+For a separate read-only example, [open the North report](https://typeser.com/sku-stock?warehouse=north&sku=oats). Rolled oats started at zero. A receipt, sale, transfer and audit give **100 − 8 − 20 − 1 = 71 kg** against an 80 kg minimum. Matching totals in the workspace and portal tell you what this visitor sees. Check other users’ permissions separately.
 
 ## Follow a restaurant order
 
@@ -42,13 +46,13 @@ Choose one command with Node.js 24 or later. In Windows PowerShell use `npm.cmd`
 
 After either command, run `cd my-app` and `npm run dev`. Each configuration has its own schema. Edit your own sources in `solutions/<schema>/` or [register a writable copy](source-authoring.md#keep-a-configuration-portable).
 
-For Restaurant, use the following commands once your registry serves `create-typeser` and `typeser` 2.0.14 and `@typeser/restaurant` 0.0.3. [Try local archives before publication](https://github.com/tspoh/TypeSer/blob/main/packages/create-typeser/README.md#try-the-unpublished-packages).
+Restaurant 0.0.3 requires `typeser` 2.0.14. The following commands select that platform with `create-typeser` 2.0.15. [Try local archives before publication](https://github.com/tspoh/TypeSer/blob/main/packages/create-typeser/README.md#try-the-unpublished-packages).
 
 | Restaurant project | Command |
 | --- | --- |
-| Blank app with a read-only Restaurant example | `npm create typeser@2.0.14 explore -- --with=@typeser/restaurant@0.0.3` |
-| Editable learning copy with The Quay | `npm create typeser@2.0.14 cafe -- --template=@typeser/restaurant@0.0.3` |
-| Editable clean copy with starter references | `npm create typeser@2.0.14 shop -- --template=@typeser/restaurant@0.0.3 --clean` |
+| Blank app with a read-only Restaurant example | `npm create typeser@2.0.15 explore -- --platform-version=2.0.14 --with=@typeser/restaurant@0.0.3` |
+| Editable learning copy with The Quay | `npm create typeser@2.0.15 cafe -- --platform-version=2.0.14 --template=@typeser/restaurant@0.0.3` |
+| Editable clean copy with starter references | `npm create typeser@2.0.15 shop -- --platform-version=2.0.14 --template=@typeser/restaurant@0.0.3 --clean` |
 
 Enter the selected directory and run `npm run dev`. After setup, check the learning copy with `npm run verify -- --stage dataset,server`. In the clean copy, sign in as DBA1. The Quay and its preview accounts are absent.
 

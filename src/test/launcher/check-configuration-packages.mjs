@@ -21,6 +21,8 @@ test('the startup table checks versions, directories and flags without executing
     assert.equal(checkStartCommands(text), 9);
     assert.throws(() => checkStartCommands(text.replace('--schema=orders_app', '--schmea=orders_app')), /Unknown option/);
     assert.throws(() => checkStartCommands(text.replace(/typeser@[\d.]+ cafe/, 'typeser@2.0.13 cafe')), /initializer version/);
+    assert.throws(() => checkStartCommands(text.replace('explore -- --platform-version=2.0.14 ', 'explore -- ')), /Wrong project or options/);
+    assert.throws(() => checkStartCommands(text.replace('cafe -- --platform-version=2.0.14', 'cafe -- --platform-version=2.0.15')), /Wrong project or options/);
     assert.throws(() => checkStartCommands(text.replace(/typeser@[\d.]+ shop/, 'typeser shop')), /initializer version/);
     assert.throws(() => checkStartCommands(text.replace(/--template=@typeser\/restaurant@[\d.]+/, '--template=@typeser/restaurant@0.0.2')), /Wrong project or options/);
     assert.throws(() => checkStartCommands(text.replace(' explore --', ' cafe --')), /Wrong project or options/);

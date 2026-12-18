@@ -1,5 +1,6 @@
 import * as authoring$ from "../../platform/configurator/source-authoring.ts"
 import {checkSourceAuthoring$} from "../runtime/source-authoring-checks.ts"
+import {checkModel} from "./check-model.mjs"
 import assert from "node:assert/strict"
 import fs from "node:fs"
 import os from "node:os"
@@ -414,6 +415,7 @@ async function checkPublicTreeWrappers$() {
 }
 
 console.log(`PASS: ${checkSourceAuthoring$(authoring$).length} metadata source authoring checks`)
+checkModel()
 checkSiteImports$()
 await checkDynamicViewSave$()
 await checkViteAssets$()

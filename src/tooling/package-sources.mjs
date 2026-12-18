@@ -1,6 +1,7 @@
 import {fileURLToPath} from 'node:url';
 import {createRequire} from 'node:module';
-import {existsSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {existsSync, readdirSync, readFileSync, renameSync, writeFileSync} from 'node:fs';
 import {readFile} from 'node:fs/promises';
 import {parse} from '@babel/parser';
 import path from 'node:path';
@@ -307,14 +308,48 @@ export function optionalMcp({projectRoot, mcpEnabled, mcpSite = false, profile} 
     };
 }
 
+// Vite copies public/ verbatim. A top-level *.static.css opts in to a content
+// URL shared by the static pages. Only touch copies in the build directory.
+function versionPageStyles(dir, bundle) {
+    const copied = new Set(readdirSync(dir, {withFileTypes: true})
+        .filter(entry => entry.isFile() && !Object.hasOwn(bundle, entry.name)).map(entry => entry.name));
+    const styles = new Map();
+    const pages = new Map();
+    for (const file of copied) {
+        if (!file.endsWith('.html')) continue;
+        const html = readFileSync(path.join(dir, file), 'utf8');
+        const updated = html.replace(/(<link\b[^>]*?\shref\s*=\s*["'](?:\.\/|\/)?)([\w.-]+\.static\.css)(?=["'?#])/gi,
+            (_, prefix, name) => {
+                if (!copied.has(name)) throw new Error(file + ': missing public stylesheet ' + name);
+                if (!styles.has(name)) {
+                    const bytes = readFileSync(path.join(dir, name));
+                    const hash = createHash('sha256').update(bytes).digest('hex').slice(0, 12);
+                    const target = name.slice(0, -'.static.css'.length) + '-' + hash + '.css';
+                    if (existsSync(path.join(dir, target))) throw new Error('Duplicate public asset ' + target);
+                    styles.set(name, target);
+                }
+                return prefix + styles.get(name);
+            });
+        if (updated !== html) pages.set(file, updated);
+    }
+    for (const [name, target] of styles) renameSync(path.join(dir, name), path.join(dir, target));
+    for (const [file, html] of pages) writeFileSync(path.join(dir, file), html);
+}
+
 /** A site may place its static front page at / and keep the application at /home. */
 export function staticFrontPage(requestMode) {
+    const frontPage = ['corp', 'www'].includes(requestMode);
     return {
         name: 'typeser-static-front-page',
-        apply: 'serve',
+        writeBundle: {
+            order: 'pre', sequential: true,
+            handler({dir}, bundle) {
+                if (frontPage && dir && existsSync(path.join(dir, 'landing.html'))) versionPageStyles(dir, bundle);
+            },
+        },
         configureServer(server) {
             const dir = server.config.publicDir;
-            if (!dir || !['corp', 'www'].includes(requestMode)) return;
+            if (!dir || !frontPage) return;
             server.middlewares.use((req, _res, next) => {
                 if ((req.method === 'GET' || req.method === 'HEAD') && req.url === '/' &&
                     existsSync(path.join(dir, 'landing.html'))) req.url = '/landing.html';

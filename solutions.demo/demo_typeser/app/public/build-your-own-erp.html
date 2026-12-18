@@ -8,7 +8,7 @@
   <meta name="theme-color" content="#f6f8fc">
   <title>How to Build Your Own ERP with AI Coding Agents · TypeSer</title>
   <script src="./typeser-theme.js"></script>
-  <link rel="stylesheet" href="./typeser-v2-rea.css">
+  <link rel="stylesheet" href="./typeser-v2.static.css">
   <meta name="description" content="Decide whether to build a custom ERP, give your AI coding agent a first task and check the results with real examples from TypeSer Restaurant and Warehouse.">
   <link rel="canonical" href="https://typeser.com/build-your-own-erp.html">
   <meta property="og:type" content="article">
@@ -163,6 +163,7 @@ Pick one workflow. Compare improving my current tools, adapting an existing ERP,
           </ul>
           <p>In TypeSer, a document records an event. Posting it writes the changes to stock, cost or other balances into <a href="https://github.com/tspoh/TypeSer/blob/main/docs/registers-and-queries.md">registers</a>. The <a href="https://github.com/tspoh/TypeSer/blob/main/solutions.demo/demo_typeser/triggers/demo_purchase_receipt%24post-on_write.sql">Warehouse receipt handler</a> replaces the entries belonging to that receipt in a single database transaction. That’s why posting twice can leave the balance at eight.</p>
           <p>Now suppose the café has already sold drinks made with that milk. Warehouse can <a href="https://github.com/tspoh/TypeSer/blob/main/docs/warehouse-commerce.md#backdated-edits-and-history-protection-strategy">block a correction that would affect later costs</a>. Your business might require a separate adjustment instead. TypeSer supplies the document and register mechanisms. Your team decides the correction policy.</p>
+          <p><a href="./under-the-hood.html#receipt-posting">Follow the same receipt through the PostgreSQL test</a> to see what changes when you sell two cartons instead of cancelling the receipt.</p>
         </section>
 
         <section aria-labelledby="examples">

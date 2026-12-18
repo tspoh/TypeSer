@@ -1,6 +1,6 @@
 {
   "name": "create-typeser",
-  "version": "2.0.14",
+  "version": "2.0.15",
   "description": "Create a custom business application or internal tool with TypeSer, TypeScript and PostgreSQL. Set up the Java host and a local database.",
   "keywords": ["create", "typeser", "business-applications", "internal-tools", "workflow-automation", "erp", "typescript", "postgresql"],
   "license": "Apache-2.0",
