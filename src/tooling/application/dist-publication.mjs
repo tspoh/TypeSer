@@ -85,6 +85,28 @@ function readManifest(file) {
     return manifest;
 }
 
+// Keep the setup hint as conservative as the standalone initializer. Version 1
+// is still supported by the publisher, but cannot authorize initial setup.
+export function onlyBuildManifest(root) {
+    const local = path.join(root, '.local');
+    const entries = readdirSync(local);
+    if (entries.length !== 1 || entries[0] !== 'typeser-dist-files.json') return false;
+    try {
+        const file = path.join(local, entries[0]);
+        const registry = path.join(root, 'typeser-apps.json');
+        if (!lstatSync(registry).isFile() || lstatSync(file).nlink !== 1) return false;
+        const manifest = readManifest(file);
+        if (manifest?.version !== 2 || typeof manifest.application !== 'string' || manifest.shared === null ||
+            Object.keys(manifest).some(key => !['version', 'application', 'files', 'directories', 'shared'].includes(key))) return false;
+        const apps = JSON.parse(readFileSync(registry, 'utf8'));
+        const app = apps.applications[manifest.application];
+        return apps.version === 1 && Object.hasOwn(apps.applications, manifest.application) && !!app?.targets?.dev &&
+            !!apps.schemas?.[app.schema]?.targets?.dev && ['dev', 'corp', 'www'].includes(app.requestMode);
+    } catch {
+        return false;
+    }
+}
+
 function ancestors(rel) {
     const result = [];
     for (let parent = path.posix.dirname(rel); parent !== '.'; parent = path.posix.dirname(parent)) result.push(parent);

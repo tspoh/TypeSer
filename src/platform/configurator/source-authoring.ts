@@ -326,8 +326,9 @@ function properties$(node$: Node$): Map<string, Node$> {
     }
     return result$
 }
-function classes$(source$: string): Node$[] {
-    return ast$(source$).program.body.flatMap((node$: Node$) => {
+function classes$(source$: string | Node$[]): Node$[] {
+    const statements$: Node$[] = typeof source$ === "string" ? ast$(source$).program.body : source$
+    return statements$.flatMap((node$: Node$) => {
         const declaration$ = node$.type === "ExportNamedDeclaration" ? node$.declaration : node$
         return declaration$?.type === "ClassDeclaration" ? [declaration$ as Node$] : []
     })
@@ -963,43 +964,184 @@ export function dynamicViewFieldsSource$(source$: string, fields$: readonly {fie
     return apply$(source$, edits$)
 }
 
-export function planIdentityCodes$<T>(entries$: readonly {key$: T, name$: string, code$: number, reserved$?: number}[], floor$: number, limit$: number, blocked$ = new Set<number>()) {
-    const used$ = new Map<number, string>(), assignments$ = new Map<T, number>()
+type IdentityEntry$<T> = {key$: T, name$: string, code$: number, reserved$?: number, file$?: string, line$?: number}
+type SourcePosition$ = {file: string, line: number, entity: string}
+
+type IdentityLocation$ = Pick<IdentityEntry$<unknown>, "name$" | "file$" | "line$">
+
+function identityError$(message$: string, code: string, entry$: IdentityLocation$, value?: number, related$?: IdentityLocation$) {
+    const position$ = (item$: IdentityLocation$) => ({entity: item$.name$, file: item$.file$, line: item$.line$})
+    return Object.assign(new Error(message$), {diagnostic$: {code, ...position$(entry$), value,
+        related: related$ && position$(related$)}})
+}
+
+export function planIdentityCodes$<T>(entries$: readonly IdentityEntry$<T>[], floor$: number, limit$: number, blocked$ = new Set<number>()) {
+    const used$ = new Map<number, IdentityEntry$<T>>(), assignments$ = new Map<T, number>()
     let maximum$ = floor$
     for (const entry$ of entries$) {
         const code$ = entry$.code$ || entry$.reserved$ || 0
         if (!Number.isInteger(code$) || (code$ < 0 && entry$.reserved$ !== code$) || Math.abs(code$) > limit$ || entry$.reserved$ !== undefined && code$ !== entry$.reserved$ ||
-            floor$ === 100 && code$ === 1 && entry$.reserved$ !== 1) throw new Error(`${entry$.name$}: invalid code$ ${code$}`)
+            floor$ === 100 && code$ === 1 && entry$.reserved$ !== 1)
+            throw identityError$(`${entry$.name$}: invalid code$ ${code$}`, "INVALID_CODE", entry$, code$)
         if (!code$) continue
-        if (used$.has(code$)) throw new Error(`${entry$.name$} and ${used$.get(code$)} duplicate code$ ${code$}`)
-        used$.set(code$, entry$.name$); maximum$ = Math.max(maximum$, code$)
+        const previous$ = used$.get(code$)
+        if (previous$) throw identityError$(`${entry$.name$} and ${previous$.name$} duplicate code$ ${code$}`, "DUPLICATE_CODE", entry$, code$, previous$)
+        used$.set(code$, entry$); maximum$ = Math.max(maximum$, code$)
         if (!entry$.code$) assignments$.set(entry$.key$, code$)
     }
     for (const entry$ of entries$) {
         if (entry$.code$ || assignments$.has(entry$.key$)) continue
         do maximum$++; while (used$.has(maximum$) || blocked$.has(maximum$))
-        if (maximum$ > limit$) throw new Error("Metadata identity range exhausted")
-        assignments$.set(entry$.key$, maximum$); used$.set(maximum$, entry$.name$)
+        if (maximum$ > limit$) throw identityError$("Metadata identity range exhausted", "IDENTITY_RANGE_EXHAUSTED", entry$)
+        assignments$.set(entry$.key$, maximum$); used$.set(maximum$, entry$)
     }
     return assignments$
 }
 
+// Only follow literal lists in the forms registry and children$ hooks. Leave computed
+// registrations to materialization, without evaluating any application code.
+function registrationItems$(value$: Node$): Node$[] {
+    let list$ = unwrap$(value$)
+    if (list$.type === "ArrowFunctionExpression" || list$.type === "FunctionExpression") {
+        list$ = list$.body
+        if (list$.type === "BlockStatement") {
+            const returns$ = list$.body.filter((item$: Node$) => item$.type === "ReturnStatement")
+            if (returns$.length !== 1 || !returns$[0].argument) return []
+            list$ = returns$[0].argument
+        }
+        list$ = unwrap$(list$)
+    }
+    return list$.type === "ArrayExpression" ? list$.elements.filter(Boolean).map(unwrap$) : []
+}
+
+type ModelReference$ = {name$: string, module$?: string}
+type ModelIndex$ = {
+    imports$: ReadonlyMap<string, ReadonlyMap<string, string>>
+    exports$: Map<string, ReturnType<typeof modelExports$>>
+}
+
+function modelReference$(node$: Node$, bindings$: ReadonlyMap<string, ImportBinding$>): ModelReference$ | undefined {
+    if (node$.type === "Identifier") {
+        const binding$ = bindings$.get(node$.name)
+        if (!binding$?.type && !binding$?.namespace) return {module$: binding$?.module, name$: binding$?.imported ?? node$.name}
+    } else if (node$.type === "MemberExpression" && !node$.computed && node$.object.type === "Identifier") {
+        const binding$ = bindings$.get(node$.object.name)
+        if (binding$?.namespace && !binding$.type) return {module$: binding$.module, name$: node$.property.name}
+    }
+}
+
+function modelExports$(statements$: Node$[], bindings$: ReadonlyMap<string, ImportBinding$>) {
+    const named$ = new Map<string, ModelReference$>(), stars$: string[] = []
+    for (const statement$ of statements$) {
+        if (statement$.exportKind === "type") continue
+        if (statement$.type === "ExportAllDeclaration") stars$.push(statement$.source.value)
+        if (statement$.type !== "ExportNamedDeclaration") continue
+        const declaration$ = statement$.declaration
+        // Explicit value exports shadow a star even when they are not classes.
+        if (declaration$?.type === "ClassDeclaration" || declaration$?.type === "FunctionDeclaration") {
+            const name$ = declaration$.id.name
+            named$.set(name$, {name$})
+        } else if (declaration$?.type === "VariableDeclaration") {
+            for (const item$ of declaration$.declarations) if (item$.id.type === "Identifier")
+                named$.set(item$.id.name, {name$: item$.id.name})
+        }
+        for (const item$ of statement$.specifiers) {
+            if (item$.type !== "ExportSpecifier" || item$.exportKind === "type") continue
+            const ref$ = statement$.source
+                ? {module$: statement$.source.value, name$: item$.local.name ?? item$.local.value}
+                : modelReference$(item$.local, bindings$)
+            if (ref$) named$.set(item$.exported.name ?? item$.exported.value, ref$)
+        }
+    }
+    return {named$, stars$, classes$: new Set<string>(classes$(statements$).map(node$ => node$.id.name))}
+}
+
+// Follow only the local edges already checked by the source walker. A named export
+// takes precedence over stars. Multiple paths must agree on the same declaration.
+function registeredClass$(start$: {file$: string, ref$: ModelReference$}, {imports$, exports$}: ModelIndex$) {
+    const pending$ = [start$], seen$ = new Map<string, Set<string>>()
+    let found$: {file$: string, name$: string} | undefined
+    for (const {file$, ref$} of pending$) {
+        const {name$, module$} = ref$
+        if (!module$) {
+            if (found$ && (found$.file$ !== file$ || found$.name$ !== name$)) return
+            found$ = {file$, name$}
+            continue
+        }
+        const target$ = imports$.get(file$)?.get(module$)
+        if (!target$) continue
+        const names$ = seen$.get(target$) ?? new Set<string>()
+        if (names$.has(name$)) continue
+        names$.add(name$)
+        seen$.set(target$, names$)
+        const moduleExports$ = exports$.get(target$)
+        if (!moduleExports$) continue
+        const next$ = moduleExports$.named$.get(name$)
+        if (next$) pending$.push({file$: target$, ref$: next$})
+        else if (name$ !== "default") for (const source$ of moduleExports$.stars$)
+            pending$.push({file$: target$, ref$: {module$: source$, name$}})
+    }
+    if (found$ && exports$.get(found$.file$)?.classes$.has(found$.name$)) return found$
+}
+
 /** Plan literal code$ edits over the complete current configuration source set, never stale runtime metadata. */
-export function completeSourceIdentities$(sources$: ReadonlyMap<string, string>) {
+export function completeSourceIdentities$(sources$: ReadonlyMap<string, string>, observe$?: {
+    draft$: (position$: SourcePosition$) => void, declaration$: (position$: SourcePosition$) => void
+    model$?: ModelIndex$ & {forms$: string}
+    checkDeclarations$?: boolean
+}) {
     const records$: {file$: string, name$: string, base$: string, spec$: Map<string, Node$>, code$: Node$, codeValue$: number, sourceOnly$: boolean}[] = []
     const edits$ = new Map<string, Edit$[]>()
     const aliases$ = new Map<string, Map<string, string>>()
+    const model$ = observe$?.model$
+    const checkDeclarations$ = !!model$ && observe$?.checkDeclarations$ !== false
+    const registrations$: {file$: string, ref$: ModelReference$}[] = []
+    const required$ = new Map<string, Set<string>>()
+    const requireClass$ = (file$: string, name$: string) => {
+        const names$ = required$.get(file$) ?? new Set<string>()
+        names$.add(name$)
+        required$.set(file$, names$)
+    }
+    const incomplete$: {file$: string, class$: Node$, field$?: Node$}[] = []
     for (const [file$, source$] of sources$) {
-        const importNodes$ = imports$(source$)
+        const statements$: Node$[] = ast$(source$).program.body
+        const importNodes$ = statements$.filter(node$ => node$.type === "ImportDeclaration")
         const imported$ = new Map<string, string>()
+        const bindings$ = new Map<string, ImportBinding$>()
         for (const declaration$ of importNodes$) for (const item$ of declaration$.specifiers) {
             const alias$ = binding$(declaration$, item$)
             imported$.set(alias$.local, alias$.imported)
+            if (!alias$.type || !bindings$.has(alias$.local)) bindings$.set(alias$.local, alias$)
         }
         aliases$.set(file$, imported$)
-        for (const class$ of classes$(source$)) {
-            const declaration$ = class$.body.body.find((node$: Node$) => key$(node$) === "spec_$")
+        if (model$) model$.exports$.set(file$, modelExports$(statements$, bindings$))
+        const register$ = (value$: Node$) => {
+            for (const item$ of registrationItems$(value$)) {
+                const ref$ = modelReference$(item$, bindings$)
+                if (ref$) registrations$.push({file$, ref$})
+            }
+        }
+        if (checkDeclarations$ && file$ === model$.forms$) for (const statement$ of statements$) {
+            const node$ = statement$.type === "ExportNamedDeclaration" ? statement$.declaration : statement$
+            if (node$?.type === "VariableDeclaration") for (const item$ of node$.declarations)
+                if (item$.id.name === "forms" && item$.init) register$(item$.init)
+        }
+        for (const class$ of classes$(statements$)) {
+            const base$ = imported$.get(class$.superClass?.name) ?? class$.superClass?.name
+            const declaration$ = class$.body.body.find((node$: Node$) => key$(node$) === "spec_$" &&
+                (!checkDeclarations$ || !node$.computed || node$.key.type === "StringLiteral"))
+            if (checkDeclarations$ && (!declaration$ || !declaration$.static || declaration$.type !== "ClassProperty")) {
+                const parent$ = class$.superClass && modelReference$(class$.superClass, bindings$)
+                if (parent$?.name$ === "md_metadata" && parent$.module$ && moduleKey$(parent$.module$, file$) === "typeser")
+                    requireClass$(file$, class$.id.name)
+                incomplete$.push({file$, class$, field$: declaration$})
+                continue
+            }
             if (!declaration$) continue
+            observe$?.declaration$({file: file$, line: declaration$.loc.start.line, entity: class$.id.name})
+            const invalid$ = (message$: string, node$ = declaration$) => identityError$(message$, "INVALID_DECLARATION",
+                {file$, line$: node$.loc.start.line, name$: class$.id.name})
+            if (!declaration$.value) throw invalid$(`${file$}: ${class$.id.name} requires a literal spec_$`)
             let specNode$ = unwrap$(declaration$.value)
             const sourceOnly$ = specNode$.type === "CallExpression" && importNodes$.some(node$ =>
                 packageImport$(node$.source.value) === "typeser" && node$.specifiers.some((item$: Node$) => {
@@ -1009,42 +1151,63 @@ export function completeSourceIdentities$(sources$: ReadonlyMap<string, string>)
             if (sourceOnly$) {
                 if (specNode$.arguments.length !== 2 || specNode$.arguments[0].type !== "ThisExpression" ||
                     unwrap$(specNode$.arguments[1]).type !== "ObjectExpression") {
-                    throw new Error(`${file$}: ${class$.id.name} requires registerType(this, literal spec)`)
+                    throw invalid$(`${file$}: ${class$.id.name} requires registerType(this, literal spec)`)
                 }
                 specNode$ = specNode$.arguments[1]
             }
+            if (checkDeclarations$ && unwrap$(specNode$).type !== "ObjectExpression")
+                throw invalid$(class$.id.name + " requires a literal spec_$")
             const spec$ = properties$(specNode$), static$ = spec$.get("staticFieldValues$")
+            const children$ = spec$.get("children$")
+            if (checkDeclarations$ && children$) register$(children$.value)
             // Runtime wrappers (for example Decoration) inherit their platform
             // identity. A retained registerType spec without an own code$ is not
             // a configuration draft and must never enter the identity planner.
             if (sourceOnly$ && (!static$ || !properties$(static$.value).has("code$"))) continue
-            if (!static$) throw new Error(`${file$}: ${class$.id.name} has no staticFieldValues$`)
+            if (!static$) throw invalid$(`${file$}: ${class$.id.name} has no staticFieldValues$`)
             const expression$ = properties$(static$.value).get("code$")?.value
             const code$ = expression$ && unwrap$(expression$)
-            const base$ = imported$.get(class$.superClass?.name) ?? class$.superClass?.name
             const sharedScalar$ = sourceOnly$ && base$ === "md_scalars" && class$.body.body.some((item$: Node$) =>
                 item$.static && key$(item$) === "shared_domain_$" && item$.value?.type === "BooleanLiteral" && item$.value.value === true)
             const negative$ = sharedScalar$ && code$?.type === "UnaryExpression" && code$.operator === "-" && code$.argument.type === "NumericLiteral"
-            if (!code$ || (!negative$ && code$.type !== "NumericLiteral")) throw new Error(`${file$}: ${class$.id.name}.code$ must be a literal (0 for a draft)`)
+            if (!code$ || (!negative$ && code$.type !== "NumericLiteral")) throw invalid$(`${file$}: ${class$.id.name}.code$ must be a literal (0 for a draft)`, code$ ?? static$)
             const codeValue$ = negative$ ? -code$.argument.value : code$.value
-            if (sourceOnly$ && !codeValue$) throw new Error(`${file$}: ${class$.id.name} requires an explicit source-only identity`)
+            if (sourceOnly$ && !codeValue$) throw invalid$(`${file$}: ${class$.id.name} requires an explicit source-only identity`, code$)
             records$.push({file$, name$: class$.id.name, base$, spec$, code$, codeValue$, sourceOnly$})
         }
     }
-    const assign$ = <T extends Node$>(file$: string, entries$: {key$: T, name$: string, code$: number, reserved$?: number}[], floor$: number, limit$: number) => {
-        for (const [node$, code$] of planIdentityCodes$(entries$, floor$, limit$)) {
+    // Registration may follow the declaration, even in another module or a cycle.
+    if (checkDeclarations$ && incomplete$.length) for (const entry$ of registrations$) {
+        const target$ = registeredClass$(entry$, model$)
+        if (target$) requireClass$(target$.file$, target$.name$)
+    }
+    for (const {file$, class$, field$} of incomplete$) {
+        const entity = class$.id.name
+        if (!required$.get(file$)?.has(entity)) continue
+        const line = (field$ ?? class$).loc.start.line
+        const message = entity + (field$ && !field$.static ? ".spec_$ is not static." : " is missing its own static spec_$ field.")
+        throw Object.assign(new Error(message), {diagnostic$: {code: "INVALID_DECLARATION", file: file$, line, entity, message,
+            next: "Declare static spec_$ on this class with its own literal metadata object. Preserve existing IDs."}})
+    }
+    type SourceEntry$ = IdentityEntry$<Node$> & {file$: string}
+    const assign$ = (entries$: SourceEntry$[], floor$: number, limit$: number) => {
+        const assignments$ = planIdentityCodes$(entries$.map(entry$ => ({...entry$, line$: entry$.key$.loc.start.line})), floor$, limit$)
+        for (const {file$, key$: node$, name$} of entries$) {
+            const code$ = assignments$.get(node$)
+            if (code$ === undefined) continue
+            observe$?.draft$({file: file$, line: node$.loc.start.line, entity: name$})
             const list$ = edits$.get(file$) ?? []; edits$.set(file$, list$)
             list$.push({start: node$.start, end: node$.end, text: String(code$)})
         }
+        return assignments$
     }
-    const classPlan$ = planIdentityCodes$(records$.map(record$ => ({key$: record$, name$: record$.name$, code$: record$.codeValue$,
+    const classPlan$ = assign$(records$.map(record$ => ({key$: record$.code$, file$: record$.file$, name$: record$.name$, code$: record$.codeValue$,
         reserved$: record$.codeValue$ < 0 ? record$.codeValue$ : record$.name$ === "app_user" && record$.base$ === "md_catalog" ? 1 : undefined})), 100, 0xFEFF)
-    for (const [record$, code$] of classPlan$) {
-        const list$ = edits$.get(record$.file$) ?? []; edits$.set(record$.file$, list$)
-        list$.push({start: record$.code$.start, end: record$.code$.end, text: String(code$)})
-    }
     const sourceName$ = (file$: string, local$: string) => aliases$.get(file$)?.get(local$) ?? local$
     type SourceClass$ = typeof records$[number]
+    const inspect$ = (record$: SourceClass$) => observe$?.declaration$({
+        file: record$.file$, line: record$.code$.loc.start.line, entity: record$.name$
+    })
     const byName$ = new Map(records$.map(record$ => [record$.name$, record$]))
     const ancestry$ = (record$: SourceClass$): SourceClass$[] => {
         const chain$: SourceClass$[] = []
@@ -1063,6 +1226,7 @@ export function completeSourceIdentities$(sources$: ReadonlyMap<string, string>)
     }
     // Compare the effective fields, including inherited declarations and import aliases.
     for (const record$ of records$) {
+        inspect$(record$)
         const chain$ = ancestry$(record$)
         if (!chain$.some(owner$ => owner$.base$ === "md_document")) continue
         const period$ = property$(chain$, "staticFieldValues$", "codes_periodicity$")
@@ -1089,12 +1253,13 @@ export function completeSourceIdentities$(sources$: ReadonlyMap<string, string>)
         ["md_persistent", "md_catalog", "md_document", "md_enum", "md_characteristic_type_plan"].includes(owner$.base$))
     const predefined$ = new Map<string, string>()
     for (const record$ of records$) {
+        inspect$(record$)
         const part$ = record$.spec$.get("values$")
         if (record$.base$ === "md_settings" && part$ && properties$(part$.value).size !== 1) {
             throw new Error(`${record$.name$}: Settings requires exactly one value`)
         }
         if (!part$ || !persistent$(record$)) continue
-        const type$ = record$.codeValue$ || classPlan$.get(record$)!
+        const type$ = record$.codeValue$ || classPlan$.get(record$.code$)!
         for (const [name$, value$] of properties$(part$.value)) {
             const ref$ = properties$(value$.value).get("ref$")?.value
             if (!ref$) throw new Error(`${record$.name$}.${name$}: missing predefined ref$`)
@@ -1113,8 +1278,9 @@ export function completeSourceIdentities$(sources$: ReadonlyMap<string, string>)
             predefined$.set(id$, record$.name$ + "." + name$)
         }
     }
-    const operationCodes$: {key$: Node$, file$: string, name$: string, code$: number}[] = []
+    const operationCodes$: SourceEntry$[] = []
     for (const record$ of records$) {
+        inspect$(record$)
         if (record$.sourceOnly$) continue
         for (const group$ of ["instanceFields$", ...(["md_trigger", "md_api_operation", "md_document_numerator"].includes(record$.base$) ? ["values$"] : [])]) {
             const part$ = record$.spec$.get(group$); if (!part$) continue
@@ -1127,23 +1293,26 @@ export function completeSourceIdentities$(sources$: ReadonlyMap<string, string>)
                     } else if (sourceName$(record$.file$, properties$(value$).get("role")?.value.name) === "attr_standard") return []
                 }
                 const code$ = properties$(value$).get("code$")?.value
-                if (!code$ || unwrap$(code$).type !== "NumericLiteral") throw new Error(`${record$.name$}.${name$}.code$ must be a literal`)
-                return [{key$: unwrap$(code$), name$: `${record$.name$}.${name$}`, code$: unwrap$(code$).value as number}]
+                const name = `${record$.name$}.${name$}`
+                if (!code$ || unwrap$(code$).type !== "NumericLiteral") throw identityError$(`${name}.code$ must be a literal`, "INVALID_DECLARATION",
+                    {name$: name, file$: record$.file$, line$: (code$ ?? property$).loc.start.line})
+                return [{key$: unwrap$(code$), file$: record$.file$, name$: name, code$: unwrap$(code$).value as number}]
             })
-            if (group$ === "values$") operationCodes$.push(...entries$.map(entry$ => ({...entry$, file$: record$.file$})))
-            else assign$(record$.file$, entries$, 0, 0x7FFFFFFF)
+            if (group$ === "values$") operationCodes$.push(...entries$)
+            else assign$(entries$, 0, 0x7FFFFFFF)
         }
     }
-    for (const [node$, code$] of planIdentityCodes$(operationCodes$, 0, 0x7FFFFFFF)) {
-        const file$ = operationCodes$.find(entry$ => entry$.key$ === node$)!.file$
-        const list$ = edits$.get(file$) ?? []; edits$.set(file$, list$)
-        list$.push({start: node$.start, end: node$.end, text: String(code$)})
-    }
+    assign$(operationCodes$, 0, 0x7FFFFFFF)
     return new Map([...sources$].map(([file$, source$]) => [file$, apply$(source$, edits$.get(file$) ?? [])]))
 }
 
 export function sourceModulePaths$(source$: string) { return imports$(source$).map(node$ => node$.source.value as string) }
-export function normalizeAuthoringImports$(source$: string, file$: string, sources$: ReadonlyMap<string, string>) {
+export function sourceModuleReferences$(source$: string): {module: string, line: number}[] {
+    return ast$(source$).program.body.flatMap((node$: Node$) =>
+        ["ImportDeclaration", "ExportNamedDeclaration", "ExportAllDeclaration"].includes(node$.type) && node$.source
+            ? [{module: node$.source.value, line: node$.source.loc.start.line}] : [])
+}
+export function normalizeAuthoringImports$(source$: string, file$: string, sources$: ReadonlyMap<string, string>, model$?: ModelIndex$) {
     const block$ = sourceMdBlockContents$(source$)[0]
     const form$ = /^(.*\/)?forms\/[^/]+\.tsx?$/.exec(file$.replaceAll("\\", "/"))
     if (block$ === undefined) {
@@ -1157,19 +1326,31 @@ export function normalizeAuthoringImports$(source$: string, file$: string, sourc
         }
         return source$
     }
-    const required$: string[] = form$ ? [] : imports$(block$).map(node$ => text$(block$, node$))
+    const managed$ = form$ ? [] : imports$(block$)
+    const required$ = managed$.map(node$ => text$(block$, node$))
     const own$ = new Set(classes$(source$).map(node$ => node$.id.name))
     const names$ = sourceReferences$(source$)
     const catalog$ = new Map<string, string>()
-    for (const [module$, text$] of sources$) for (const class$ of classes$(text$)) catalog$.set(class$.id.name, module$)
+    for (const [module$, text$] of sources$) {
+        const classNames$ = model$?.exports$.get(module$)?.classes$ ?? classes$(text$).map(node$ => node$.id.name)
+        for (const name$ of classNames$) catalog$.set(name$, module$)
+    }
+    // A verified import is already in the managed block. A name-only catalog
+    // lookup must not add a second import from the implementation or a namesake.
+    const resolved$ = new Set<string>()
+    if (model$) for (const node$ of managed$) for (const item$ of node$.specifiers) {
+        const b$ = binding$(node$, item$)
+        if (b$.type || b$.namespace || !model$.imports$.get(file$)?.has(b$.module)) continue
+        if (registeredClass$({file$, ref$: {module$: b$.module, name$: b$.imported}}, model$)) resolved$.add(b$.local)
+    }
     for (const [name$, module$] of catalog$) {
-        if (module$ !== file$ && names$.has(name$) && !own$.has(name$)) required$.push(`import {${name$}} from "${relativeImportPath$(file$, module$.replace(/\.tsx?$/, ""))}";`)
+        if (module$ !== file$ && names$.has(name$) && !own$.has(name$) && !resolved$.has(name$)) required$.push(`import {${name$}} from "${relativeImportPath$(file$, module$.replace(/\.tsx?$/, ""))}";`)
     }
     if (form$) return normalizeFormImports$(source$, required$.join("\n"), file$)
     for (const node$ of imports$(source$)) {
         for (const item$ of node$.specifiers) {
             const b$ = binding$(node$, item$), module$ = catalog$.get(b$.imported)
-            if (module$) {
+            if (module$ && !resolved$.has(b$.local)) {
                 required$.push(`import ${b$.type ? "type " : ""}{${importSpecifierText$(b$)}} from "${relativeImportPath$(file$, module$.replace(/\.tsx?$/, ""))}";`)
             }
         }

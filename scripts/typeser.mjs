@@ -4,6 +4,7 @@ import {existsSync} from 'node:fs';
 import * as path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {AppCatalog} from '../src/tooling/app-catalog.ts';
+import {runCheckModel} from '../src/tooling/check-model.mjs';
 import {readLocalDevSettingsSnapshot} from '../src/tooling/local-settings.ts';
 import {LauncherPaths} from '../src/tooling/launcher-paths.ts';
 import {configurationPublicationTargets} from '../src/tooling/app-publication-targets.ts';
@@ -91,6 +92,10 @@ export async function run(jobs, parallel = false, restart = false, restartDelayM
 async function main() {
     const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
     const args = process.argv.slice(2);
+    if (args[0] === 'check-model' || (args[0]?.startsWith('-') && args.includes('check-model'))) {
+        runCheckModel(root, args);
+        return;
+    }
     const dryRun = args.includes('--dry-run');
     if (dryRun) args.splice(args.indexOf('--dry-run'), 1);
     const configurationSaves = ['save-to-ts', 'save-sites', 'save-to-pg'];
@@ -145,8 +150,9 @@ async function main() {
         }
         return;
     }
-    if (!action) {
+    if (!action || (action === '--help' && args.length === 1)) {
         console.log('typeser [--solution <name>] check | inspect | start | build | publish');
+        console.log('typeser [--solution <name>] check-model <environment> <registered schema> [--json]');
         console.log('typeser [--solution <name>] save-to-ts|save-sites|save-to-pg <environment> <registered schema> [--dry-run]');
         console.log('typeser inspect <env> [app] | start <env> --all | start|build|publish <env> <app|--group name> | publish <env> --configuration <schema> | java-refresh <env> | recreate <env> <schema> | tool <name>');
         return;

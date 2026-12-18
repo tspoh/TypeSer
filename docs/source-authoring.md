@@ -192,6 +192,34 @@ When projecting a site into `sites/<site>/md.tsx`, every configuration-owned dep
 
 ## Run from Node
 
+### Check the saved model offline
+
+From the project root, look up the environment and schema in `typeser-apps.json`. Check `npm exec -- typeser --help` on older installations. If `check-model` is absent, use type checking and manual source review until you can upgrade.
+
+```sh
+npm run typecheck
+npm exec -- typeser check-model dev my_schema --json
+```
+
+In a platform checkout use `node scripts/typeser.mjs check-model dev empty_template --json`. You can put `--solution <name>` before the command. Omit `--json` for text. The command reads canonical TypeScript sources reachable from `md.tsx` and `md-forms.tsx` and plans identity and managed import changes in memory. It writes nothing, executes no application code and requires no server. It does not check SQL, database permissions, runtime behavior, site projections or general TypeScript types.
+
+The JSON result has `format: 1`, the target, `status`, check scope and diagnostics with a code and next action. Only `ok` exits with 0. Every other status exits with 1.
+
+| Status | Next step |
+| --- | --- |
+| `ok` | Continue with the checks and saves your change requires. |
+| `needs_completion` | Review each draft `code$: 0` or managed import change. Complete editable sources with `save:ts` on the authoring host. |
+| `invalid` | Fix the declaration or missing source. For `DUPLICATE_CODE`, compare both locations and preserve published IDs. |
+| `failed` | Analysis could not finish. Check arguments, the registry and physical source paths. |
+
+For an import such as `./form-index`, the model checker and metadata completion tool look for `form-index.ts`, `form-index.tsx`, `form-index/index.ts` and `form-index/index.tsx` in that order. If both files exist and you need the TSX file, import `./form-index.tsx` explicitly.
+
+If you see `AMBIGUOUS_SOURCE`, the import matches both an asset and a TypeScript module. For example, if `badge.svg` and `badge.svg.ts` share a folder, use `./badge.svg?url` for the image URL or `./badge.svg.ts` for the module. Run the check again before assigning metadata codes.
+
+Installed configurations are read-only. Make corrections in the package's source project and update the dependency.
+
+### Save with a running authoring host
+
 Every save CLI invocation bundles canonical `md.tsx` and `md-forms.tsx` in memory, opens a fresh local DBA session as `1@localhost` through the registered DBA origin, runs the requested operation with the same Java access and source-write rules as the Configurator, and closes the session — without a browser or Vite dev server.
 
 Use the command form that matches your workspace:
@@ -203,16 +231,19 @@ Use the command form that matches your workspace:
 ```sh
 npm run save:ts
 npm run save:sites
-npm run save:pg
+npm exec -- typeser check-model dev my_schema --json
+npm run typecheck
+npm run save:pg -- --dry-run
 ```
 
 Or explicitly with an environment and registered schema (for example `dev` and `my_schema`):
 
 ```sh
-npm exec -- typeser save-to-pg dev my_schema --dry-run
 npm exec -- typeser save-to-ts dev my_schema
 npm exec -- typeser save-sites dev my_schema
-npm exec -- typeser save-to-pg dev my_schema
+npm exec -- typeser check-model dev my_schema --json
+npm run typecheck
+npm exec -- typeser save-to-pg dev my_schema --dry-run
 ```
 
 **Platform checkout (working inside the TypeSer source repository):**
@@ -220,11 +251,14 @@ npm exec -- typeser save-to-pg dev my_schema
 Install dependencies with `npm ci` and start the local authoring Java host against its prepared PostgreSQL database, then run from the checkout root: [Run the Java host from an IDE](operations.md#run-java-from-an-ide)
 
 ```sh
-node scripts/typeser.mjs save-to-pg dev demo_typeser --dry-run
 node scripts/typeser.mjs save-to-ts dev demo_typeser
 node scripts/typeser.mjs save-sites dev demo_typeser
-node scripts/typeser.mjs save-to-pg dev demo_typeser
+node scripts/typeser.mjs check-model dev demo_typeser --json
+npm run typecheck
+node scripts/typeser.mjs save-to-pg dev demo_typeser --dry-run
 ```
+
+Review the diff, passing checks and dry-run target. With explicit approval, publish once using `npm run save:pg`, `npm exec -- typeser save-to-pg dev my_schema` or `node scripts/typeser.mjs save-to-pg dev demo_typeser` for the corresponding example. Check the reported outcome and any synchronized TypeScript changes. Repeat model and type checks on changed sources. Never repeat a publication automatically.
 
 Run the operations your change requires and check each exit status. Every invocation reads fresh source files from disk. Save any unsaved editor work before switching to the CLI. A draft that exists in an open Configurator must first be saved from that Configurator. In a platform checkout, after direct TypeScript edits with new draft codes, you can also run `node scripts/typeser.mjs tool complete-metadata-source <source-directory>/md.tsx --write` and repeat with `--check` before loading the model (in a consumer project, run `save-to-ts` to allocate draft `code$: 0` values).
 

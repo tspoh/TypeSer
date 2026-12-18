@@ -27,5 +27,6 @@ async function buildTool(source, name) {
 }
 
 await buildTool('configuration-authoring.mjs', 'configuration-authoring');
+await buildTool('check-model.mjs', 'check-model');
 await buildTool('configuration-packages.ts', 'configuration-packages');
 await buildTool('vite-dev-class-source.ts', 'vite-class-source');

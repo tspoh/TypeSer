@@ -11,9 +11,9 @@ export function checkStartCommands(text) {
     const examples = new Map([
         ['Blank', ['orders', {'no-demo': true}]],
         ['Warehouse', ['training', {'with-demo': true}]],
-        ['Installed package', ['explore', {with: {[restaurant.name]: restaurant.version}}]],
-        ['Editable template', ['cafe', {template: restaurant}]],
-        ['Clean template', ['shop', {template: restaurant, clean: true}]],
+        ['Installed package', ['explore', {'platform-version': '2.0.14', with: {[restaurant.name]: restaurant.version}}]],
+        ['Editable template', ['cafe', {'platform-version': '2.0.14', template: restaurant}]],
+        ['Clean template', ['shop', {'platform-version': '2.0.14', template: restaurant, clean: true}]],
         ['Preview', ['preview', {schema: 'orders_app', 'dry-run': true, json: true}]],
         ['Sources only', ['draft', {'no-demo': true, 'sources-only': true, json: true}]],
         ['Local setup', ['.', {setup: true}]],

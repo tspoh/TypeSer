@@ -6,6 +6,36 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.0.15] · 2026-12-17
+
+### Core
+
+#### Added
+
+- Run `typeser check-model dev <schema> --json` to check metadata identities and managed imports locally before starting Java or PostgreSQL. [Source checks](docs/source-authoring.md#run-from-node)
+
+#### Changed
+
+- Automated `--setup` now exits with code 1 when local setup needs input or inspection. A completed plan still returns `skipped`. [Set up a cloned application](packages/create-typeser/README.md#set-up-a-cloned-application)
+- New projects use TypeScript 7.1.2. The platform continues to use `@typeser/java-host@2.0.4`. [Release checks](docs/release-acceptance.md)
+
+#### Fixed
+
+- Metadata completion counts forms such as `invoice.pdf.tsx` when assigning `code$` values and preserves valid imports through re-exports. When an import omits the extension, both the checker and completion tool prefer `.ts` over `.tsx`. [Module lookup and ambiguous imports](docs/source-authoring.md#run-from-node)
+- After `--sources-only`, you can build before interactive `--setup` when the only local state is a recognized build manifest, including one created by TypeSer 2.0.14.
+- The [Restaurant 0.0.3 examples](packages/create-typeser/README.md#choose-a-starting-point) use `--platform-version=2.0.14` with the new wizard to match the template’s required platform.
+
+### Demo solution
+
+#### Added
+
+- Follow a receipt correction through stock, cost and supplier balances, then reproduce the result with the [Warehouse PostgreSQL suite](docs/warehouse-commerce.md#fresh-disposable-test-database).
+
+#### Fixed
+
+- The [first form edit](docs/demo.md#edit-a-form-caption) now points to the visible Home caption in your npm project or a Warehouse checkout.
+- The site build gives the shared stylesheet a new URL when its contents change. Returning visitors can load updated page layouts without clearing their browser cache.
+
 ## [2.0.14] · 2026-12-17
 
 ### Core

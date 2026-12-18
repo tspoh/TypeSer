@@ -310,10 +310,9 @@ function resolveRestartTargets(siteEntries, query) {
 export async function developApplication(project) {
     const root = realpathSync.native(project);
     const plan = settings(root);
-    if (!plan.ready) {
-        throw new Error(plan.attached
-            ? 'Local setup in .local/create-typeser.json did not finish. Inspect .local before running the development application (--setup skips setup when .local already exists).'
-            : 'Finish npm create typeser for this directory before running the development application.');
+    if (plan?.ready !== true || (plan.format !== undefined && plan.format !== 1) ||
+        !['existing', 'new'].includes(plan.mode) || !plan.schema || !plan.javaHome || (plan.mode === 'new' && !plan.pgBin)) {
+        throw new Error('Local setup is incomplete or unsupported. Inspect .local/create-typeser.json before running the development application.');
     }
     const registry = registryFor(root);
     const platformRoot = realpathSync.native(fileURLToPath(new URL('../../../', import.meta.url)));

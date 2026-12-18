@@ -325,6 +325,175 @@ BEGIN
     ASSERT oats_portal = 71, format('Portal stock mismatch: %s', oats_portal);
 END $control$;
 
+-- Correct one purchase receipt without counting stock twice. Run in the disposable suite only.
+SAVEPOINT before_receipt_correction;
+
+DO $receipt_correction$
+DECLARE
+    ctx a_ctx := pg_temp.admin_ctx();
+    res a_result;
+    wh demo_warehouse;
+    item demo_sku;
+    supplier demo_counterparty;
+    customer demo_counterparty;
+    payable uuid := pg_temp.predef('demo_debt_kind', 'payable$');
+    receivable uuid := pg_temp.predef('demo_debt_kind', 'receivable$');
+    receipt demo_purchase_receipt;
+    purchase_line demo_purchase_receipt_line;
+    invoice demo_sales_invoice;
+    sale_line demo_sales_invoice_line;
+    receipt_id uuid;
+    receipt_no text;
+    saved_receipt demo_purchase_receipt;
+    saved_sale demo_sales_invoice;
+    stock_in demo_sku_stock; stock_out demo_sku_stock;
+    cost_in demo_sku_cost; cost_out demo_sku_cost;
+    owed demo_settlement; due demo_settlement;
+    sale demo_sales;
+    report_in demo_stock_balance_input;
+    report_out demo_stock_balance_result;
+    report_qty numeric;
+    step int;
+    expected_qty numeric; expected_cost numeric; expected_payable numeric;
+    snapshot jsonb; after_sale jsonb;
+BEGIN
+    IF NOT current_setting('plpgsql.check_asserts')::boolean THEN
+        RAISE EXCEPTION 'Receipt correction requires plpgsql.check_asserts';
+    END IF;
+    wh.code$ := 'COR'; wh.description$ := 'Correction warehouse';
+    wh.parent$ := pg_temp.predef('demo_warehouse', 'operations$');
+    wh.public$ := true; wh.is_group$ := false; wh.is_deleted$ := false;
+    res.failed := false; res.msg := '{}'; CALL a_call_save_obj(ctx, res, wh);
+    ASSERT NOT res.failed, format('Create warehouse: %s', res.msg);
+
+    item.code$ := 9031; item.description$ := 'Test carton';
+    item.parent$ := pg_temp.predef('demo_sku', 'pantry$');
+    item.kind$ := pg_temp.predef('demo_sku_kind', 'good$'); item.uom$ := pg_temp.predef('demo_uom', 'piece$');
+    item.purchase_price$ := 2; item.sales_price$ := 3; item.is_group$ := false; item.is_deleted$ := false;
+    res.failed := false; res.msg := '{}'; CALL a_call_save_obj(ctx, res, item);
+    ASSERT NOT res.failed, format('Create SKU: %s', res.msg);
+
+    supplier.description$ := 'Carton supplier'; supplier.is_supplier$ := true; supplier.is_customer$ := false;
+    supplier.public$ := true; supplier.is_deleted$ := false;
+    res.failed := false; res.msg := '{}'; CALL a_call_save_obj(ctx, res, supplier);
+    ASSERT NOT res.failed, format('Create supplier: %s', res.msg);
+    customer.description$ := 'Carton buyer'; customer.is_supplier$ := false; customer.is_customer$ := true;
+    customer.public$ := true; customer.is_deleted$ := false;
+    res.failed := false; res.msg := '{}'; CALL a_call_save_obj(ctx, res, customer);
+    ASSERT NOT res.failed AND customer.ref$ <> supplier.ref$, format('Create customer: %s', res.msg);
+
+    ASSERT NOT EXISTS (SELECT FROM demo_sku_stock WHERE sku$ = item.ref$ OR warehouse$ = wh.ref$)
+       AND NOT EXISTS (SELECT FROM demo_sku_cost WHERE sku$ = item.ref$ OR warehouse$ = wh.ref$)
+       AND NOT EXISTS (SELECT FROM demo_sales WHERE sku$ = item.ref$ OR warehouse$ = wh.ref$)
+       AND NOT EXISTS (SELECT FROM demo_settlement WHERE counterparty$ IN (supplier.ref$, customer.ref$)),
+       'Receipt correction requires clean opening balances';
+
+    report_in.warehouse$ := wh.ref$;
+    -- Independent expectations: step, units on hand, inventory value (USD), payable (USD).
+    FOR step, expected_qty, expected_cost, expected_payable IN VALUES
+        (0,  0,  0,  0),
+        (1, 10, 20, 20),
+        (2,  8, 16, 16),
+        (3,  8, 16, 16),
+        (4,  6, 12, 16),
+        (5,  6, 12, 16)
+    LOOP
+        res.failed := false; res.msg := '{}';
+        IF step = 1 THEN
+            receipt.date$ := timestamp '2025-08-01 09:00';
+            receipt.warehouse$ := wh.ref$; receipt.supplier$ := supplier.ref$;
+            receipt.posted$ := true; receipt.is_deleted$ := false;
+            purchase_line.sku$ := item.ref$; purchase_line.quantity$ := 10; purchase_line.price$ := 2;
+            receipt.lines$ := ARRAY[purchase_line];
+            CALL a_call_save_obj(ctx, res, receipt);
+            receipt_id := receipt.ref$; receipt_no := receipt.code$;
+            ASSERT receipt_id IS NOT NULL AND btrim(receipt_no) <> '', format('T1 receipt identity: %s', res.msg);
+        ELSIF step = 2 THEN
+            purchase_line.quantity$ := 8;
+            receipt.lines$ := ARRAY[purchase_line];
+            CALL a_call_save_obj(ctx, res, receipt);
+        ELSIF step = 3 THEN
+            CALL a_call_save_obj(ctx, res, receipt); -- Unchanged, including reference and number.
+        ELSIF step = 4 THEN
+            invoice.date$ := timestamp '2025-08-02 09:00';
+            invoice.warehouse$ := wh.ref$; invoice.customer$ := customer.ref$;
+            invoice.posted$ := true; invoice.is_deleted$ := false;
+            sale_line.sku$ := item.ref$; sale_line.quantity$ := 2; sale_line.price$ := 3;
+            invoice.lines$ := ARRAY[sale_line];
+            CALL a_call_save_obj(ctx, res, invoice);
+        ELSIF step = 5 THEN
+            purchase_line.price$ := 3;
+            receipt.lines$ := ARRAY[purchase_line];
+            CALL a_call_save_obj(ctx, res, receipt);
+            ASSERT res.failed AND strpos(array_to_string(res.msg, ' '),
+                format('Cannot modify %s because later posted document Sales invoice %s (%s) depends on',
+                    receipt_no, saved_sale.code$, to_char(saved_sale.date$, 'YYYY-MM-DD HH24:MI'))) > 0,
+                format('T5 expected refusal naming dependent sale %s: %s', saved_sale.code$, res.msg);
+        END IF;
+        ASSERT step = 5 OR NOT res.failed, format('Receipt correction T%s save: %s', step, res.msg);
+
+        res.failed := false; res.msg := '{}';
+        CALL event_demo_stock_balance(ctx, report_in, res, report_out);
+        ASSERT NOT res.failed, format('Receipt correction T%s report: %s', step, res.msg);
+        SELECT quantity$ INTO STRICT report_qty FROM unnest(report_out.rows$) WHERE sku$ = item.ref$ AND NOT folder_row$;
+        ASSERT report_qty = expected_qty AND pg_temp.stock_qty(wh.ref$, item.ref$) = expected_qty
+           AND pg_temp.stock_cost(wh.ref$, item.ref$) = expected_cost
+           AND pg_temp.debt_bal(supplier.ref$, payable) = expected_payable
+           AND pg_temp.debt_bal(customer.ref$, receivable) = CASE WHEN step < 4 THEN 0 ELSE 6 END,
+           format('Receipt correction T%s: expected qty %s, got report %s, movements %s, cost %s, payable %s', step,
+               expected_qty, report_qty, pg_temp.stock_qty(wh.ref$, item.ref$),
+               pg_temp.stock_cost(wh.ref$, item.ref$), pg_temp.debt_bal(supplier.ref$, payable));
+        CONTINUE WHEN step = 0;
+
+        -- STRICT rejects both missing and duplicate active rows for this recorder.
+        SELECT * INTO STRICT saved_receipt FROM demo_purchase_receipt WHERE ref$ = receipt_id;
+        SELECT * INTO STRICT stock_in FROM demo_sku_stock WHERE recorder$::uuid = receipt_id AND active$;
+        SELECT * INTO STRICT cost_in FROM demo_sku_cost WHERE recorder$::uuid = receipt_id AND active$;
+        SELECT * INTO STRICT owed FROM demo_settlement WHERE recorder$::uuid = receipt_id AND active$;
+        ASSERT saved_receipt.posted$ AND saved_receipt.code$ = receipt_no AND saved_receipt.warehouse$ = wh.ref$
+           AND saved_receipt.supplier$ = supplier.ref$ AND cardinality(saved_receipt.lines$) = 1
+           AND (saved_receipt.lines$[1]).sku$ = item.ref$ AND (saved_receipt.lines$[1]).price$ = 2
+           AND (saved_receipt.lines$[1]).quantity$ = expected_payable / 2
+           AND (saved_receipt.lines$[1]).amount$ = expected_payable AND saved_receipt.total_amount$ = expected_payable
+           AND stock_in.is_debit$ AND stock_in.warehouse$ = wh.ref$ AND stock_in.sku$ = item.ref$
+           AND stock_in.quantity$ = (saved_receipt.lines$[1]).quantity$
+           AND cost_in.is_debit$ AND cost_in.warehouse$ = wh.ref$ AND cost_in.sku$ = item.ref$ AND cost_in.cost$ = expected_payable
+           AND owed.is_debit$ AND owed.counterparty$ = supplier.ref$ AND owed.debt_kind$ = payable AND owed.amount$ = expected_payable,
+           format('Receipt correction T%s: saved receipt or active movements changed', step);
+        IF step < 4 THEN
+            ASSERT receipt.ref$ = receipt_id AND receipt.code$ = receipt_no, format('T%s changed receipt identity', step);
+            CONTINUE;
+        END IF;
+
+        SELECT * INTO STRICT saved_sale FROM demo_sales_invoice WHERE ref$ = invoice.ref$;
+        SELECT * INTO STRICT stock_out FROM demo_sku_stock WHERE recorder$::uuid = invoice.ref$ AND active$;
+        SELECT * INTO STRICT cost_out FROM demo_sku_cost WHERE recorder$::uuid = invoice.ref$ AND active$;
+        SELECT * INTO STRICT due FROM demo_settlement WHERE recorder$::uuid = invoice.ref$ AND active$;
+        SELECT * INTO STRICT sale FROM demo_sales WHERE recorder$ = invoice.ref$ AND active$;
+        ASSERT saved_sale.posted$ AND saved_sale.code$ = invoice.code$ AND btrim(saved_sale.code$) <> ''
+           AND saved_sale.date$ > saved_receipt.date$ AND saved_sale.customer$ = customer.ref$ AND saved_sale.warehouse$ = wh.ref$
+           AND cardinality(saved_sale.lines$) = 1 AND (saved_sale.lines$[1]).sku$ = item.ref$
+           AND (saved_sale.lines$[1]).quantity$ = 2 AND (saved_sale.lines$[1]).price$ = 3
+           AND (saved_sale.lines$[1]).amount$ = 6 AND saved_sale.total_amount$ = 6
+           AND NOT stock_out.is_debit$ AND stock_out.quantity$ = 2 AND stock_out.sku$ = item.ref$ AND stock_out.warehouse$ = wh.ref$
+           AND NOT cost_out.is_debit$ AND cost_out.cost$ = 4 AND cost_out.sku$ = item.ref$ AND cost_out.warehouse$ = wh.ref$
+           AND due.is_debit$ AND due.amount$ = 6 AND due.debt_kind$ = receivable AND due.counterparty$ = customer.ref$
+           AND sale.customer$ = customer.ref$ AND sale.warehouse$ = wh.ref$ AND sale.sku$ = item.ref$
+           AND sale.quantity$ = 2 AND sale.revenue$ = 6 AND sale.cost$ = 4,
+           format('Receipt correction T%s: saved invoice or active movements changed', step);
+        snapshot := jsonb_build_array(saved_receipt, saved_sale, stock_in, stock_out, cost_in, cost_out, owed, due, sale, report_qty);
+        IF step = 4 THEN
+            after_sale := snapshot;
+        ELSE
+            ASSERT snapshot = after_sale, 'T5 refusal must preserve both documents and all active movements';
+        END IF;
+    END LOOP;
+END $receipt_correction$;
+
+ROLLBACK TO SAVEPOINT before_receipt_correction;
+RELEASE SAVEPOINT before_receipt_correction;
+\echo PASS receipt correction: 10 -> 8 -> 8, sold 2, dependent price change rejected, balances unchanged
+
 -- =============================================================================
 -- 2. MULTI-LINE SAME SKU, TRANSFER RECALCULATION, AUDIT 4 CASES, DUAL-ROLE CP,
 --    ROUNDING (SECTION 6.1), REVISION, IDEMPOTENCY, CANCELLATION, HISTORY, ATOMICITY

@@ -123,6 +123,12 @@ async function main() {
     assert.notEqual(version, firstVersion);
     assert.equal((await load(path.join(app,'package-lock.json'))).packages['node_modules/typeser'].version, version);
     assert.equal(await readFile(md,'utf8'), custom);
+    assert.match(cli(['--help']), /check-model/);
+    const model = JSON.parse(cli(['check-model', 'dev', 'cli_fixture', '--json']));
+    assert.equal(model.status, 'ok');
+    assert.equal(model.sourcePath, '.');
+    assert.equal(model.readOnly, false);
+    assert.equal(await readFile(md, 'utf8'), custom);
     probe();
     assert.equal(await readFile(path.join(moduleRoot, 'pom.xml'), 'utf8'), applicationPom);
     assert.equal(await readFile(path.join(platform, 'src/maven/application-pom.xml'), 'utf8'), applicationPom);

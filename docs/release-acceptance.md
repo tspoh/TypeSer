@@ -1,5 +1,15 @@
 # Release acceptance
 
+## TypeSer 2.0.15 candidate checks
+
+Local tests used Windows x64, Node.js 26.15.0, npm 11.21.3, OpenJDK 26.0.1 and PostgreSQL 18.6. The [installation matrix](https://github.com/tspoh/TypeSer/blob/main/CONTRIBUTING.md#test-the-installation-matrix) passed 13 scenarios with a disposable database and eight without one. After an interrupted first publication, the wizard resumed the remaining work. Both schemas finished at version 1.
+
+The [upgrade check](https://github.com/tspoh/TypeSer/blob/main/CONTRIBUTING.md#prepare-the-npm-release) created a project with 2.0.14 and changed a record before installing 2.0.15. After restarting and running Save to PG, the same record ID still had the edited value. The project kept its source files and Java host 2.0.4. Clean installation also passed with MCP enabled and disabled.
+
+In a project prepared with `--sources-only`, [check-model](source-authoring.md#run-from-node) caught a misspelled metadata declaration that passed TypeScript checking. Both checks caught a missing module. Building before interactive setup preserved the existing output. The [Warehouse PostgreSQL suite](warehouse-commerce.md#fresh-disposable-test-database) passed 16 SQL suites and two concurrency suites.
+
+The [Restaurant 0.0.3 examples](https://github.com/tspoh/TypeSer/blob/main/packages/create-typeser/README.md#choose-a-starting-point) used the 2.0.15 wizard with the required 2.0.14 platform. All three passed source preparation and type checking. These local checks did not cover the Restaurant database, manual browser testing, Linux or macOS.
+
 ## TypeSer 2.0.10 candidate checks
 
 Local checks on Windows x64 covered TypeScript, 5,065 assertions across 21 runtime fixtures, and all five setup tests for cloned workspaces. The demo site generator passed 16 cases across three sites and three browser graphs.

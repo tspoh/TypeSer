@@ -4,7 +4,7 @@
 
 Build a team task tracker, a CRM, a project management tool or a complete ERP. Define your records, workflows and permissions. Start from scratch or adapt an existing application with an AI coding agent.
 
-TypeSer generates a PostgreSQL schema and types for each React site from one TypeScript model. [Trace a request](docs/engineering-tour.md) from a form to its access policy. In the Warehouse ERP demo, [follow a stock correction](docs/application-examples.md#follow-a-stock-correction) across the warehouse workspace and portal. See how [TypeSer Restaurant](https://github.com/tspoh/TypeSer-restaurant) calculates recipe costs, tracks ingredients and reports gross profit by dish.
+TypeSer generates a PostgreSQL schema and types for each React site from one TypeScript model. [Trace a request](docs/engineering-tour.md) from a form to its access policy. Building an inventory system? [Correct a Warehouse receipt without counting stock twice](docs/application-examples.md#follow-a-stock-correction) and verify the balances in PostgreSQL. See how [TypeSer Restaurant](https://github.com/tspoh/TypeSer-restaurant) calculates recipe costs, tracks ingredients and reports gross profit by dish.
 
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE) [![npm](https://img.shields.io/npm/v/typeser?label=npm)](https://www.npmjs.com/package/typeser) [![CI](https://github.com/tspoh/TypeSer/actions/workflows/ci.yml/badge.svg)](https://github.com/tspoh/TypeSer/actions/workflows/ci.yml)
 
@@ -53,7 +53,7 @@ npm run dev
 
 Open the URLs printed by `npm run dev`. [Build your first application](docs/getting-started.md#npm) · [Set up a cloned workspace](docs/getting-started.md#set-up-a-cloned-workspace)
 
-For [TypeSer Restaurant](https://github.com/tspoh/TypeSer-restaurant), pair `create-typeser` and `typeser` 2.0.14 with `@typeser/restaurant` 0.0.3. Once your registry serves these versions, use `npm create typeser@2.0.14 explore -- --with=@typeser/restaurant@0.0.3` for a read-only example alongside your own app. To edit Restaurant, choose a [learning copy or a clean project](packages/create-typeser/README.md#choose-a-starting-point). [Try local archives before publication](packages/create-typeser/README.md#try-the-unpublished-packages).
+For [TypeSer Restaurant](https://github.com/tspoh/TypeSer-restaurant), `@typeser/restaurant` 0.0.3 requires `typeser` 2.0.14. Pin the platform when using `create-typeser` 2.0.15. Once your registry serves these versions, use `npm create typeser@2.0.15 explore -- --platform-version=2.0.14 --with=@typeser/restaurant@0.0.3` for a read-only example alongside your own app. To edit Restaurant, choose a [learning copy or a clean project](packages/create-typeser/README.md#choose-a-starting-point). [Try local archives before publication](packages/create-typeser/README.md#try-the-unpublished-packages).
 
 ## Try the demo
 

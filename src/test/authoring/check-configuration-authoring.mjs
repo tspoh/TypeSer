@@ -202,6 +202,8 @@ async function main() {
     const paths = new LauncherPaths(process.cwd());
     const directory = await mkdtemp(path.join(paths.mkdir('.local/verification'), 'configuration-authoring-'));
     const manifest = path.join(directory, 'registry.json');
+    const hiddenDirectory = await mkdtemp(path.join(directory, '.private-'));
+    const hidden = path.join(hiddenDirectory, 'registry.json');
     const wrapperMd = path.join(directory, 'md.tsx'), wrapperForms = path.join(directory, 'md-forms.tsx');
     const fixture = JSON.parse(await readFile(paths.file('common-resources/typeser-demo-apps.json'), 'utf8'));
     const app = fixture.applications['empty_template.dba'];
@@ -228,6 +230,17 @@ async function main() {
     const calls = () => server.calls.map(record => record.route);
     try {
         await writeFile(manifest, JSON.stringify(registry), {flag: 'wx'});
+        const check = await run('check-model', '--json');
+        assert.equal(check.status, 'ok');
+        assert.equal(check.schema, schema);
+        assert.equal(check.sourcePath, fixture.schemas.empty_template.sourcePath);
+        await writeFile(hidden, JSON.stringify(registry), {flag: 'wx'});
+        await assert.rejects(promisify(execFile)(process.execPath, ['scripts/typeser.mjs', 'check-model', 'test', schema, '--json'],
+            {cwd: paths.root, windowsHide: true, env: {...env, TYPESER_APPS_FILE: hidden}}), error => {
+            const result = JSON.parse(error.stdout);
+            return error.code === 1 && result.status === 'failed' && result.diagnostics[0].code === 'TARGET';
+        });
+        assert.deepEqual(calls(), []);
         assert.equal((await run('save-to-pg', '--dry-run')).origin, `http://localhost:${server.port}`);
         assert.deepEqual(calls(), []);
         const ts = await run('save-to-ts');
@@ -440,7 +453,8 @@ export class catalog_without_description extends md_catalog {
         console.log('PASS: all three public CLI saves, both templates, registry binding, DBA session, controlled file completion, stalled 503 cancellation, proxy bypass and publication outcomes');
     } finally {
         await server.close();
-        for (const file of [manifest, wrapperMd, wrapperForms]) await rm(file, {force: true});
+        for (const file of [manifest, hidden, wrapperMd, wrapperForms]) await rm(file, {force: true});
+        await rmdir(hiddenDirectory);
         await rmdir(directory);
     }
 }

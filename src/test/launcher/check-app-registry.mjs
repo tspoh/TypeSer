@@ -53,6 +53,10 @@ function checkAllSites(root, paths, catalog) {
     paths.mkdir('src');
     copyFileSync(path.join(root, 'scripts/typeser.mjs'), paths.file('scripts/typeser.mjs'));
     cpSync(path.join(root, 'src/tooling'), paths.file('src/tooling'), {recursive: true});
+    // The CLI imports the model checker, which shares the configurator's source parser.
+    const parser = 'src/platform/configurator/source-authoring.ts';
+    paths.mkdir('src/platform/configurator');
+    copyFileSync(path.join(root, parser), paths.file(parser));
     const env = {...process.env};
     delete env.TYPESER_APPS_FILE;
     const start = (...args) => spawnSync(process.execPath, ['scripts/typeser.mjs', ...args], {cwd: paths.root, encoding: 'utf8', env});

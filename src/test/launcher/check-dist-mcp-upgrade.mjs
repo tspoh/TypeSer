@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {execFileSync, spawnSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
 import {chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
@@ -166,7 +167,11 @@ try {
                 assert.equal(existsSync(path.join(liveDist, name)), false, 'Obsolete public asset remains in dist/' + name);
                 assert.ok(!files.includes(name), 'Obsolete public asset remains in the manifest: ' + name);
             }
-            for (const name of ['typeser-v2-rea.css', 'warehouse-links-210.js', 'workflow-prompt.js']) {
+            const css = readFileSync(path.join(platform, 'solutions.demo/demo_typeser/app/public/typeser-v2.static.css'));
+            const stylesheet = 'typeser-v2-' + createHash('sha256').update(css).digest('hex').slice(0, 12) + '.css';
+            assert.ok(readFileSync(path.join(liveDist, 'landing.html'), 'utf8').includes('href="./' + stylesheet + '"'));
+            assert.deepEqual(readFileSync(path.join(liveDist, stylesheet)), css);
+            for (const name of [stylesheet, 'warehouse-links-210.js', 'workflow-prompt.js']) {
                 assert.ok(files.includes(name) && existsSync(path.join(liveDist, name)), 'Missing replacement public asset: ' + name);
             }
         }

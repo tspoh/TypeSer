@@ -62,8 +62,13 @@ async function checkSite(site, port, initialBudget, totalBudget) {
         assert.equal(text.includes("__REACT_DEVTOOLS_GLOBAL_HOOK__"), group === "vendor",
             site + " must load React from vendor: " + chunks[0])
     }
-    let initialGzip = 0, initialBrotli = 0, launcherGzip = 0, initialJs = ""
-    const names = (await readdir(directory)).filter(name => /-[\w-]{8,}\.(m?js|css)$/.test(name))
+    let initialGzip = 0, initialBrotli = 0, launcherGzip = 0, staticGzip = 0, initialJs = ""
+    // Vite identifies eager and lazy application chunks. The overall budget also
+    // covers scripts and styles copied from public/, with or without a filename hash.
+    const scriptOrStyle = name => /\.(m?js|css)$/.test(name)
+    const application = new Set(Object.values(manifest)
+        .flatMap(({file, css = [], assets = []}) => [file, ...css, ...assets]).filter(scriptOrStyle))
+    const names = [...application]
     const draftValidation = "The upper bound must be at least the lower bound."
     const totalsPanel = "Monthly openings"
     const size = {js: {raw: 0, gzip: 0, brotli: 0}, css: {raw: 0, gzip: 0, brotli: 0}}
@@ -74,7 +79,9 @@ async function checkSite(site, port, initialBudget, totalBudget) {
         assert.ok(css, site + " missing stylesheet for " + group)
         assert.equal(initial.has(css), group === "form-runtime" || group === "pre-auth", site + " stylesheet loading for " + group)
     }
-    for (const name of names) {
+    for (const name of names) assert.ok(second.has(name), site + " missing manifest output " + name)
+    for (const name of second.keys()) {
+        if (!scriptOrStyle(name)) continue
         const bytes = await readFile(path.join(directory, name))
         const text = bytes.toString("utf8")
         const isCss = name.endsWith(".css")
@@ -82,6 +89,7 @@ async function checkSite(site, port, initialBudget, totalBudget) {
         entry.raw += bytes.length
         const gz = gzipSync(bytes, {level: 9}).length
         entry.gzip += gz
+        if (!application.has(name)) staticGzip += gz
         if (publicLauncher.has(name)) launcherGzip += gz
         const br = brotliCompressSync(bytes, {params: {[constants.BROTLI_PARAM_QUALITY]: 11}}).length
         entry.brotli += br
@@ -114,7 +122,8 @@ async function checkSite(site, port, initialBudget, totalBudget) {
         }
     }
     const totalGzip = size.js.gzip + size.css.gzip
-    console.log(site, JSON.stringify({launcherGzip, initialGzip, initialBrotli, totalGzip, totalBrotli:size.js.brotli+size.css.brotli, lazyGzip:totalGzip-initialGzip}))
+    console.log(site, JSON.stringify({launcherGzip, initialGzip, initialBrotli, totalGzip, totalBrotli:size.js.brotli+size.css.brotli,
+        lazyGzip:totalGzip-initialGzip-staticGzip, staticGzip}))
     assert.ok(initialJs.includes("image/jpeg") && initialJs.includes("Comparison Type") && initialJs.includes("Question Dialog Mode") && initialJs.includes("Geographical schema field"), site+" startup contracts")
     assert.ok(!initialJs.includes(draftValidation), site+" startup includes the list settings editor model")
     assert.ok(!initialJs.includes(totalsPanel), site+" startup includes the register totals panel")
@@ -199,8 +208,8 @@ async function checkBundles() {
     await checkPropertyChunks()
     const overBudget = [
         ...await checkSite("empty_template.app", 15220, 312_000, 336_000),
-        // Warehouse also ships its document print templates and examples.
-        ...await checkSite("demo_typeser.app", 15320, 406_000, 445_000),
+        // Warehouse also ships its print examples and the public site's scripts and stylesheet.
+        ...await checkSite("demo_typeser.app", 15320, 406_000, 455_000),
     ]
     assert.equal(overBudget.length, 0, overBudget.join("\n"))
 }

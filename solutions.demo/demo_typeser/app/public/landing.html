@@ -8,7 +8,7 @@
   <meta name="theme-color" content="#f6f8fc">
   <title>TypeSer · Custom business applications and internal tools</title>
   <script src="./typeser-theme.js"></script>
-  <link rel="stylesheet" href="./typeser-v2-rea.css">
+  <link rel="stylesheet" href="./typeser-v2.static.css">
   <style media="screen">
     .masthead { position: sticky; top: 0; z-index: 1; background: var(--paper); }
     .skip { position: fixed; z-index: 2; }
@@ -212,8 +212,8 @@ Ask whether I need a balance per customer or per invoice. Then propose how to ad
           </article>
           <article id="receipt-posting">
             <h3>Document corrections</h3>
-            <p>A clerk changes ten cartons to eight and posts the receipt twice. What keeps the balance at eight?</p>
-            <a href="./under-the-hood.html#receipt-posting">Follow a correction</a>
+            <p>A clerk corrects ten cartons to eight. Why does stock stay at eight after a second click on Post?</p>
+            <a href="./under-the-hood.html#receipt-posting">Check the receipt and its PostgreSQL test</a>
           </article>
           <article id="example">
             <h3>Item characteristics</h3>
@@ -265,7 +265,7 @@ Ask whether I need a balance per customer or per invoice. Then propose how to ad
         <p class="section-intro">Use the steps below for Warehouse or follow the <a href="https://github.com/tspoh/TypeSer-restaurant#run-locally">Restaurant setup guide</a>.</p>
         <div class="section-intro">
           <h3 id="npm-setup">npm without Docker</h3>
-          <p>Use Node.js 24 or later. In Windows PowerShell, use <code>npm.cmd</code> for the first command.</p>
+          <p>Use Node.js 24 or later. In Windows PowerShell, use <code>npm.cmd</code> for the first command. <a href="./under-the-hood.html#why-java">Why does production use a Java host?</a></p>
           <pre><code>npm create typeser my-app -- --with-demo
 cd my-app
 npm run dev</code></pre>

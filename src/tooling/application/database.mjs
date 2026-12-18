@@ -2,30 +2,33 @@ import {execFileSync, spawnSync} from 'node:child_process';
 import {existsSync, lstatSync, readFileSync, realpathSync} from 'node:fs';
 import path from 'node:path';
 import {startWindowsPostgres, stopWindowsPostgres} from './windows-postgres.mjs';
+import {onlyBuildManifest} from './dist-publication.mjs';
 
 export function settings(root) {
+    const local = path.join(root, '.local');
+    const localInfo = lstatSync(local, {throwIfNoEntry: false});
+    if (localInfo && (!localInfo.isDirectory() || realpathSync(local) !== local))
+        throw new Error('Expected a physical .local directory. Inspect the local setup path.');
     const planPath = path.join(root, '.local/create-typeser.json');
-    let raw;
-    try {
-        raw = readFileSync(planPath, 'utf8');
-    } catch (error) {
-        if (error?.code === 'ENOENT') {
-            const localInfo = lstatSync(path.join(root, '.local'), {throwIfNoEntry: false});
-            if (!localInfo) {
-                throw new Error(
-                    'Local development setup is missing (.local/create-typeser.json). ' +
-                    'Run "npm create typeser . -- --setup" (in Windows PowerShell use "npm.cmd create typeser . -- --setup") ' +
-                    'to configure JDK, PostgreSQL and database settings.'
-                );
-            }
+    const file = lstatSync(planPath, {throwIfNoEntry: false});
+    if (!file) {
+        if (!localInfo || onlyBuildManifest(root)) {
             throw new Error(
-                'Missing local setup plan: .local/create-typeser.json was not found inside the existing .local directory ' +
-                '(--setup skips setup when .local already exists).'
+                'Local development setup is missing (.local/create-typeser.json). ' +
+                'Run "npm create typeser . -- --setup" (in Windows PowerShell use "npm.cmd create typeser . -- --setup") ' +
+                'to configure JDK, PostgreSQL and database settings.'
             );
         }
+        throw new Error('Missing .local/create-typeser.json. Inspect .local for unknown files or an unfinished operation. ' +
+            'The wizard skips setup when .local already exists with unrecognized contents.');
+    }
+    if (!file.isFile() || file.nlink !== 1) throw new Error('Inspect .local/create-typeser.json. Expected a physical setup plan.');
+    try {
+        return JSON.parse(readFileSync(planPath, 'utf8'));
+    } catch (error) {
+        if (error instanceof SyntaxError) throw new SyntaxError('Invalid setup plan. Inspect .local/create-typeser.json.');
         throw error;
     }
-    return JSON.parse(raw);
 }
 
 export function pgProgram(root, plan, name) {
