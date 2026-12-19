@@ -11,11 +11,17 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 #### Changed
 
 - The [README](README.md) now links directly to the generated forms and four live applications.
+- The [documentation](docs/README.md#install-the-typeser-skill-for-your-coding-agent) and home page now include an installation command for the optional `typeser-erp` skill.
+
+#### Fixed
+
+- The Markdown editor’s **Table**, **Link** and **All actions** menus now open next to their buttons in floating forms. The form no longer clips the menus.
 
 ### Demo solution
 
 #### Changed
 
+- New [Warehouse packs](docs/demo.md#warehouse-trading-inventory-and-finance) show sizes and variants near the start of each SKU name. The large pack uses 15 sizes per variant and keeps its 3,600 items. Previously loaded items keep their names and sizes.
 - Updated the home page and the [Philosophy guide](docs/philosophy.md).
 
 ## [2.0.16] · 2026-12-18

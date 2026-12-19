@@ -54,6 +54,7 @@ function run() {
         if (!button || button.disabled) throw new Error("Missing enabled command " + name)
         flushSync(() => button.dispatchEvent(new PointerEvent("pointerdown", {pointerType: "mouse", bubbles: true})))
         flushSync(() => button.click())
+        return button
     }
     try {
         flushSync(() => render())
@@ -168,15 +169,31 @@ function run() {
         value = '+ __Untouched__\n\n| Task | Status |\n| --- | :---: |\n| A \\| B | [**Ready**](/review "Review status") |'
         flushSync(() => render())
         const frame = editor!.parentElement!
+        // Floating forms center their content with a transform and clip overflow.
+        frame.style.cssText = "margin-inline: 2rem; transform: translateY(1rem); overflow: hidden"
         const table = () => editor.getElementsByTagName("table")[0]
         const menu = () => Array.from(frame.getElementsByTagName("div")).filter(d => d.getAttribute("role") === "menu").at(-1)!
-        const open = (name: string) => action(frame.firstElementChild!, name)
+        function open(name: string) {
+            const button = action(frame.firstElementChild!, name).getBoundingClientRect()
+            const popup = menu().getBoundingClientRect()
+            expect((Math.abs(popup.top - button.bottom) < 1 || Math.abs(popup.bottom - button.top) < 1) &&
+                (Math.abs(popup.left - button.left) < 1 || Math.abs(popup.right - button.right) < 1),
+                name + " must open against its button in a translated form")
+            expect(menu().contains(document.elementFromPoint(popup.left + popup.width / 2, popup.bottom - 4)),
+                name + " must remain reachable outside the form")
+        }
         function pick(node: Node) {
             select(node, 0, 0)
             flushSync(() => document.dispatchEvent(new Event("selectionchange")))
         }
         pick(table().rows[1].cells[0].firstChild!)
-        open("Open all actions"); action(menu(), "Table"); action(menu(), "Insert column right")
+        open("Open all actions")
+        const item = action(menu(), "Table").getBoundingClientRect()
+        const submenu = menu().getBoundingClientRect()
+        expect(submenu.top < item.bottom && submenu.bottom > item.top &&
+            menu().contains(document.elementFromPoint(submenu.left + submenu.width / 2, submenu.top + 8)),
+            "The nested Table menu must open beside its row and accept clicks outside the form")
+        action(menu(), "Insert column right")
         expect(table().rows[0].cells.length === 3 && value.includes("A \\| B") && value.startsWith("+ __Untouched__"),
             "Table commands must preserve escaped pipes and other blocks' original source")
         open("Table"); action(menu(), "Insert row below")

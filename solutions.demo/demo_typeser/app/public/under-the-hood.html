@@ -74,7 +74,7 @@
             <pre id="workflow-prompt">Read https://typeser.com/under-the-hood.html and trace the Warehouse receipt from the form to the stock report. Explain why correcting 10 to 8 and posting again leaves 8. Show the relevant code and propose a test without changing my data.</pre>
           </figure>
           <div class="prompt-actions"><span role="status" id="copy-status"></span></div>
-          <script defer src="./workflow-prompt.js"></script>
+          <script defer src="./workflow-copy-v2.js"></script>
         </div>
       </div>
     </section>
@@ -391,6 +391,11 @@ CALL a_call_save_register_set(ctx, result, doc.ref$::uuid, sett_moves, 'replace'
           </article>
         </div>
         <a href="/demo-features">Browse all interactive examples in Warehouse →</a>
+        <aside id="coming-soon" aria-labelledby="coming-soon-title">
+          <h3 id="coming-soon-title">Coming soon</h3>
+          <p><strong>Data exchange plans</strong> for two-way synchronization across TypeSer and legacy applications. To migrate one department at a time, first add support for TypeSer’s exchange protocol to your legacy system.</p>
+          <p><strong>Double-entry accounting</strong> with a chart of accounts and journal entries.</p>
+        </aside>
       </div>
     </section>
     <section class="warehouse" aria-labelledby="verify-title">

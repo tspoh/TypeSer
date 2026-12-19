@@ -201,7 +201,7 @@ DECLARE
     variant_ref uuid;
     size_ref uuid;
     key text;
-    sku_number integer;
+    sample record;
     sku_ref uuid;
     base_purchase numeric;
 BEGIN
@@ -237,33 +237,30 @@ BEGIN
         folder.parent$ := section_ref;
         folder.description$ := range.families[family];
         item.parent$ := demo_stock_pack_save(ctx, format('family/%s/%s', selection, family), folder);
-        FOR variant IN 1..(CASE WHEN is_large THEN 4 ELSE 1 END) LOOP
-            FOR size IN 1..(CASE WHEN is_large THEN 5 ELSE 1 END) LOOP
-                FOR brand IN 1..(CASE WHEN is_large THEN 3 ELSE 1 END) LOOP
-                    -- The first sixty ordinals are identical in both packs.
-                    sku_number := family + 3 * (selection - 1) + 60 * (variant - 1 + 4 * (size - 1 + 5 * (brand - 1)));
-                    key := 'sku/' || sku_number;
-                    IF EXISTS (SELECT FROM demo_stock_pack_object WHERE source_key = key) THEN CONTINUE; END IF;
-                    base_purchase := round((4 + (selection * 3 + family * 2 + variant + size * 2 + brand) % 45)::numeric + ((sku_number % 4) * 0.25), 2);
-                    item.description$ := format('%s %s · %s · %s %s', range.brands[brand], range.families[family],
-                        range.variants[variant], range.sizes[size], range.unit);
-                    item.purchase_price$ := base_purchase;
-                    item.sales_price$ := round(base_purchase * 1.45, 2);
-                    sku_ref := demo_stock_pack_save(ctx, key, item);
-                    INSERT INTO demo_sku_value (sku$, property$, value$.s)
-                        VALUES (sku_ref, family_ref, range.family_values[family]), (sku_ref, variant_ref, range.variants[variant]);
-                    INSERT INTO demo_sku_value (sku$, property$, value$.n) VALUES (sku_ref, size_ref, range.sizes[size]);
-                    IF selection = 1 THEN
-                        INSERT INTO demo_sku_value (sku$, property$, value$.n) VALUES
-                            (sku_ref, predefined_value_$('demo_sku_property.shelf_life$'), (ARRAY[180,180,365,270])[variant]);
-                    ELSIF selection = 2 THEN
-                        INSERT INTO demo_sku_value (sku$, property$, value$.s) VALUES
-                            (sku_ref, predefined_value_$('demo_sku_property.origin$'), (ARRAY['France','United Kingdom','Germany'])[brand]);
-                        INSERT INTO demo_sku_value (sku$, property$, value$.b) VALUES
-                            (sku_ref, predefined_value_$('demo_sku_property.organic$'), brand = 2);
-                    END IF;
-                END LOOP;
-            END LOOP;
+        FOR sample IN
+            SELECT * FROM demo_stock_pack_skus(selection, is_large)
+            WHERE family_no = family ORDER BY variant_no, size_no, series_no
+        LOOP
+            key := 'sku/' || sample.sku_number;
+            IF EXISTS (SELECT FROM demo_stock_pack_object WHERE source_key = key) THEN CONTINUE; END IF;
+            base_purchase := round((4 + (selection * 3 + family * 2 + sample.variant_no + sample.size_no * 2
+                + sample.series_no) % 45)::numeric + ((sample.sku_number % 4) * 0.25), 2);
+            item.description$ := sample.item_name;
+            item.purchase_price$ := base_purchase;
+            item.sales_price$ := round(base_purchase * 1.45, 2);
+            sku_ref := demo_stock_pack_save(ctx, key, item);
+            INSERT INTO demo_sku_value (sku$, property$, value$.s)
+                VALUES (sku_ref, family_ref, range.family_values[family]), (sku_ref, variant_ref, range.variants[sample.variant_no]);
+            INSERT INTO demo_sku_value (sku$, property$, value$.n) VALUES (sku_ref, size_ref, sample.measure);
+            IF selection = 1 THEN
+                INSERT INTO demo_sku_value (sku$, property$, value$.n) VALUES
+                    (sku_ref, predefined_value_$('demo_sku_property.shelf_life$'), (ARRAY[180,180,365,270])[sample.variant_no]);
+            ELSIF selection = 2 THEN
+                INSERT INTO demo_sku_value (sku$, property$, value$.s) VALUES
+                    (sku_ref, predefined_value_$('demo_sku_property.origin$'), (ARRAY['France','United Kingdom','Germany'])[sample.series_no]);
+                INSERT INTO demo_sku_value (sku$, property$, value$.b) VALUES
+                    (sku_ref, predefined_value_$('demo_sku_property.organic$'), sample.series_no = 2);
+            END IF;
         END LOOP;
     END LOOP;
 END;

@@ -21,7 +21,7 @@ Teams can use TypeSer for task tracking, project management, CRM, workflow autom
 
 ## Develop an application
 
-- [TypeSer coding skill](https://github.com/tspoh/TypeSer/blob/main/skills/typeser-erp/SKILL.md) covers platform selection, project setup and verification.
+- [TypeSer coding skill](https://github.com/tspoh/TypeSer/blob/main/skills/typeser-erp/SKILL.md) covers platform selection, project setup and verification. To install it, run `npx skills add tspoh/TypeSer --skill typeser-erp` in the project directory.
 - [Getting started](https://github.com/tspoh/TypeSer/blob/main/docs/getting-started.md) covers installation and a first application.
 - [Author a model in TypeScript](https://github.com/tspoh/TypeSer/blob/main/docs/metadata-first-guide.md) in your editable configuration. Installed examples have separate schemas.
 - [Save commands](https://github.com/tspoh/TypeSer/blob/main/docs/source-authoring.md#run-from-node) distinguish source edits, generated sites and database publication.

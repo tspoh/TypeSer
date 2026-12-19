@@ -222,11 +222,13 @@ BEGIN
         JOIN demo_sku_kind_property a ON a.owner$ = s.kind$ LEFT JOIN demo_sku_value v ON v.sku$ = s.ref$ AND v.property$ = a.property$
         WHERE o.source_key LIKE 'sku/%' AND v.sku$ IS NULL) THEN RAISE EXCEPTION 'Missing applicable property'; END IF;
     IF NOT EXISTS (SELECT FROM demo_sku s JOIN demo_sku_value v ON v.sku$ = s.ref$ JOIN demo_sku_property p ON p.ref$ = v.property$
-        WHERE s.description$ LIKE '%USB-C charging cable%100 cm' AND p.description$ = 'Cable length (cm)' AND (v.value$).n = 100)
+        WHERE s.description$ = 'USB-C 100cm nylon' AND p.description$ = 'Cable length (cm)' AND (v.value$).n = 100)
        OR NOT EXISTS (SELECT FROM demo_sku s JOIN demo_sku_value v ON v.sku$ = s.ref$ JOIN demo_sku_property p ON p.ref$ = v.property$
-        WHERE s.description$ LIKE '%Colombian coffee beans%Medium%250 g' AND p.description$ = 'Roast level' AND (v.value$).s = 'Medium')
+        WHERE s.description$ = 'Coffee CO 250g med' AND p.description$ = 'Roast level' AND (v.value$).s = 'Medium')
        OR NOT EXISTS (SELECT FROM demo_sku s JOIN demo_sku_value v ON v.sku$ = s.ref$ JOIN demo_sku_property p ON p.ref$ = v.property$
-        WHERE s.description$ LIKE '%Shipping carton%3 kg load' AND p.description$ = 'Rated payload (kg)' AND (v.value$).n = 3)
+        WHERE s.description$ = 'Shipping 3kg S box' AND p.description$ = 'Rated payload (kg)' AND (v.value$).n = 3)
+       OR NOT EXISTS (SELECT FROM demo_sku s JOIN demo_sku_value v ON v.sku$ = s.ref$ JOIN demo_sku_property p ON p.ref$ = v.property$
+        WHERE s.description$ = 'M4×60 pan screw' AND p.description$ = 'Screw length (mm)' AND (v.value$).n = 60)
        THEN RAISE EXCEPTION 'Typed characteristics disagree with SKU labels'; END IF;
     IF (SELECT array_agg(quantity ORDER BY code) FROM (
         SELECT w.code$ AS code, sum(CASE WHEN m.is_debit$ THEN m.quantity$ ELSE -m.quantity$ END) AS quantity

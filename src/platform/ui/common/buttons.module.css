@@ -10,6 +10,13 @@
     box-shadow: 0 1rem 1rem light-dark(rgb(36 50 71 / 14%), rgb(0 0 0 / 35%));
 }
 
+.dropdownMenu[popover] {
+    inset: auto;
+    margin: 0;
+    padding: 0;
+    color: inherit;
+}
+
 .dropdownMenu > button {
     position: relative;
     display: grid;

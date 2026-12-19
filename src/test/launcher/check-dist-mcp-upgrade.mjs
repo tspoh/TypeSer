@@ -171,7 +171,7 @@ try {
             const stylesheet = 'typeser-v2-' + createHash('sha256').update(css).digest('hex').slice(0, 12) + '.css';
             assert.ok(readFileSync(path.join(liveDist, 'landing.html'), 'utf8').includes('href="./' + stylesheet + '"'));
             assert.deepEqual(readFileSync(path.join(liveDist, stylesheet)), css);
-            for (const name of [stylesheet, 'warehouse-links-210.js', 'workflow-prompt.js']) {
+            for (const name of [stylesheet, 'warehouse-links-210.js', 'workflow-copy-v2.js']) {
                 assert.ok(files.includes(name) && existsSync(path.join(liveDist, name)), 'Missing replacement public asset: ' + name);
             }
         }
