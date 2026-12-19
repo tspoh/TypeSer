@@ -1,14 +1,39 @@
-# TypeSer
+<a id="typeser"></a>**[TypeSer](https://typeser.com/)** · Open source · [![License: Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE) [![npm](https://img.shields.io/npm/v/typeser?label=npm)](https://www.npmjs.com/package/typeser) [![CI](https://github.com/tspoh/TypeSer/actions/workflows/ci.yml/badge.svg)](https://github.com/tspoh/TypeSer/actions/workflows/ci.yml)
 
-**TypeSer is an open-source platform for building custom business applications and internal tools with TypeScript and PostgreSQL.**
+# Build business apps and internal tools with TypeScript and PostgreSQL.
 
-Build a team task tracker, a CRM, a project management tool or a complete ERP. Define your records, workflows and permissions. Start from scratch or adapt an existing application with an AI coding agent.
+Build a custom ERP around your business processes.<br>
+Rebuild SaaS applications on an open-source stack you control.<br>
+Migrate from legacy systems one department at a time.
 
-TypeSer generates a PostgreSQL schema and types for each React site from one TypeScript model. [Trace a request](docs/engineering-tour.md) from a form to its access policy. Building an inventory system? [Correct a Warehouse receipt without counting stock twice](docs/application-examples.md#follow-a-stock-correction) and verify the balances in PostgreSQL. See how [TypeSer Restaurant](https://github.com/tspoh/TypeSer-restaurant) calculates recipe costs, tracks ingredients and reports gross profit by dish.
+**[Explore live demos](#applications-built-with-typeser)** · **[Run locally](#quick-start)** · **[Rebuild this with AI](https://typeser.com/#rea)**
 
-[![License: Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE) [![npm](https://img.shields.io/npm/v/typeser?label=npm)](https://www.npmjs.com/package/typeser) [![CI](https://github.com/tspoh/TypeSer/actions/workflows/ci.yml/badge.svg)](https://github.com/tspoh/TypeSer/actions/workflows/ci.yml)
+## Business logic first. Custom UI later.
 
-[Website](https://typeser.com/) · [Live demo](https://typeser.com/home) · [Architecture](docs/architecture.md) · [Quick start](#quick-start) · [FAQ](docs/faq.md) · [Philosophy](docs/philosophy.md)
+**From a single TypeScript model**, TypeSer creates and migrates the PostgreSQL schema and generates React list views and record forms at runtime. Each field type defines its default control and behavior.
+
+**The same model defines your custom APIs and MCP tools**, including each operation’s input and output types.
+
+You can build and test your business logic, validation rules and access permissions before writing a single line of UI code.
+
+Multiple web applications can share the same data. **PostgreSQL** enforces business rules, validates data and controls read and write access.
+
+Production requires PostgreSQL and Java. **Java** serves as a thin middle tier and the web server for the React UI. One instance handles authentication and request routing for multiple domains, each with several sites. No Java coding is required. [Hosting FAQ ↗](docs/faq.md#why-is-there-a-java-host)
+
+> **[Try the generated forms](https://typeser.com/shipping-boxes?preview=new)** · **0 lines of custom UI code.**
+>
+> Compare the **Fragile** checkbox, **Signature required** drop-down list and **Insured** switch. All three are [Boolean fields](docs/reactive-forms.md#boolean-fields-in-generated-forms). Close the unsaved draft to see the three sample boxes. TypeSer generates both the list and the record form from the [same model](solutions.demo/demo_typeser/md.tsx).
+
+[Architecture](docs/architecture.md) · [Trace a request](docs/engineering-tour.md) · [Philosophy](docs/philosophy.md) · [FAQ](docs/faq.md)
+
+## Applications built with TypeSer
+
+| Application | What you can try |
+| --- | --- |
+| [TypeSer Warehouse](https://typeser.com/home) | Explore the TypeSer feature showcase. See how [a single stock correction](docs/application-examples.md#follow-a-stock-correction) updates inventory in both the ERP and the [warehouse portal](https://warehouse.typeser.com/home). |
+| [TypeSer Restaurant](https://restaurant.typeser.com/home) | Explore a pilot migration of a legacy restaurant ERP to TypeSer (2 days implementation + 1 day for improvements). Check [gross profit per dish](https://restaurant.typeser.com/sales-profit). |
+| [TypeSer creator’s portfolio](https://okhin.typeser.com/home) | Explore Mikhail Okhin’s open-source projects and [watch an AI assistant prepare a customer order](https://okhin.typeser.com/show-ai-preview?tour=ai&play=playing). |
+| [Local Work](https://local-work.net/home) | An example of vibe coding with TypeSer. [Find nearby workers on a map](https://local-work.net/find-workers) and filter by service, language and experience. |
 
 ## Quick start
 
@@ -76,8 +101,6 @@ WHERE predefined_name$ = 'oats$';
 ```
 
 Compare Rolled oats with Black tea to see how the kind determines the available characteristics. The **Platform features** section has interactive examples with links to their source. [See the same SKU in the Configurator and in PostgreSQL](https://typeser.com/#example).
-
-Showroom manages orders using its own TypeSer configuration. [Explore orders in Showroom](https://okhin.typeser.com/).
 
 ## Publish a model change
 
