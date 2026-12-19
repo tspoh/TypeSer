@@ -6,6 +6,12 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Core
+
+#### Changed
+
+- The [README](README.md) now links directly to the generated forms and four live applications.
+
 ### Demo solution
 
 #### Changed
