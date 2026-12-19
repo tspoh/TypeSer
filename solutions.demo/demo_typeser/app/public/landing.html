@@ -61,13 +61,16 @@
       <div>
         <p class="eyebrow">TypeSer · Open source · Apache 2.0</p>
         <h1 id="intro">Build business apps and internal tools with <em>TypeScript and PostgreSQL.</em></h1>
-        <p class="lead">Custom ERP development for complex business processes.<br>
-          Rebuilding SaaS applications on an open-source stack.<br>
-          Migrating from legacy systems one department at a time.</p>
+        <p class="lead">Build a custom ERP around your business processes.<br>
+          Rebuild SaaS applications on an open-source stack you control.<br>
+          Migrate from legacy systems one department at a time.</p>
         <div class="architecture">
-          <p><strong>React</strong> renders the interface. TypeSer generates missing forms at runtime. Each field type defines the default control and its behavior.</p>
-          <p><strong>Java</strong> provides a thin middle tier. One instance handles authentication and request routing for multiple domains, each with several sites. Custom APIs and MCP tools have typed inputs and outputs. Supported changes to the database schema require no restart. A host that reloads its routes can even add a domain without restarting Java. <a href="https://github.com/tspoh/TypeSer/blob/main/docs/faq.md#why-is-there-a-java-host">Hosting FAQ&nbsp;↗</a></p>
-          <p><strong>PostgreSQL</strong> enforces business rules, validates data and controls read and write access. Each application can use its own schema in a shared database.</p>
+          <h2>Business logic first. Custom UI later.</h2>
+          <p><strong>From a single TypeScript model</strong>, TypeSer creates and migrates the PostgreSQL schema and generates React list views and record forms at runtime. Each field type defines its default control and behavior.</p>
+          <p><strong>The same model defines your custom APIs and MCP tools</strong>, including each operation’s input and output types.</p>
+          <p>You can build and test your business logic, validation rules and access permissions before writing a single line of UI code.</p>
+          <p>Multiple web applications can share the same data. <strong>PostgreSQL</strong> enforces business rules, validates data and controls read and write access.</p>
+          <p>Production requires PostgreSQL and Java. <strong>Java</strong> serves as a thin middle tier and the web server for the React UI. One instance handles authentication and request routing for multiple domains, each with several sites. No Java coding is required. <a href="https://github.com/tspoh/TypeSer/blob/main/docs/faq.md#why-is-there-a-java-host">Hosting FAQ&nbsp;↗</a></p>
         </div>
         <div class="hero-actions">
           <a class="button" href="#demos">Explore live demos ↓</a>
@@ -165,7 +168,7 @@
             <p>Test business logic, read and write permissions, and validation rules before building your first custom form.</p>
             <p><strong>Why one TypeScript file?</strong> <a href="https://github.com/tspoh/TypeSer/blob/main/solutions.demo/demo_typeser/md.tsx">md.tsx</a> holds all your configuration metadata. Your AI agent can read it once to see how boxes, items and warehouses connect.</p>
             <p>TypeSer uses this single source of truth to create and migrate the PostgreSQL schema. Custom forms and SQL functions live in separate files and follow the same rules.</p>
-            <p><strong>Prefer to point and click?</strong> The <a href="./under-the-hood.html#configurator">visual Configurator</a> writes the file for you.</p>
+            <p><strong>Prefer to point and click?</strong> The <a href="./under-the-hood.html#configurator">visual Configurator</a> writes the file for you. <small>(It will soon be an optional package you can skip if you trust your AI agent to edit the model.)</small></p>
           </div>
         </div>
         <div class="box-actions">

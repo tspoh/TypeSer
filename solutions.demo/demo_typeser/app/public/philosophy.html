@@ -10,11 +10,11 @@
   <script src="./typeser-theme.js"></script>
   <link rel="stylesheet" href="./typeser-v2.static.css">
 
-  <meta name="description" content="Explore Reverse Engineer Anything with a bakery account. See how one payment can reveal a missing rule and how TypeSer keeps a balance traceable to its documents.">
+  <meta name="description" content="Test business rules before designing forms. See how one TypeScript model connects PostgreSQL, React, custom APIs and MCP tools as you rebuild a workflow.">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="TypeSer">
   <meta property="og:title" content="TypeSer Philosophy · What would you keep if you rebuilt your ERP?">
-  <meta property="og:description" content="Explore Reverse Engineer Anything with a bakery account. See how one payment can reveal a missing rule and how TypeSer keeps a balance traceable to its documents.">
+  <meta property="og:description" content="Test business rules before designing forms. See how one TypeScript model connects PostgreSQL, React, custom APIs and MCP tools as you rebuild a workflow.">
   <meta property="og:url" content="https://typeser.com/philosophy.html">
   <meta property="og:image" content="https://typeser.com/og-typeser.png">
   <meta property="og:image:width" content="1200">
@@ -22,14 +22,14 @@
   <meta property="og:image:alt" content="TypeSer · Custom business applications and internal tools with TypeScript and PostgreSQL.">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="TypeSer Philosophy · What would you keep if you rebuilt your ERP?">
-  <meta name="twitter:description" content="Explore Reverse Engineer Anything with a bakery account. See how one payment can reveal a missing rule and how TypeSer keeps a balance traceable to its documents.">
+  <meta name="twitter:description" content="Test business rules before designing forms. See how one TypeScript model connects PostgreSQL, React, custom APIs and MCP tools as you rebuild a workflow.">
   <meta name="twitter:image" content="https://typeser.com/og-typeser.png">
   <link rel="canonical" href="https://typeser.com/philosophy.html">
   <link rel="icon" href="/favicon.ico" sizes="any">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="manifest" href="/site.webmanifest">
-  <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebPage","@id":"https://typeser.com/philosophy.html#webpage","url":"https://typeser.com/philosophy.html","name":"TypeSer Philosophy · What would you keep if you rebuilt your ERP?","description":"Explore Reverse Engineer Anything with a bakery account. See how one payment can reveal a missing rule and how TypeSer keeps a balance traceable to its documents.","isPartOf":{"@id":"https://typeser.com/#website"},"author":{"@type":"Person","name":"Mikhail Okhin","url":"https://www.linkedin.com/in/mikhail-okhin-109129148/"},"image":"https://typeser.com/og-typeser.png"}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebPage","@id":"https://typeser.com/philosophy.html#webpage","url":"https://typeser.com/philosophy.html","name":"TypeSer Philosophy · What would you keep if you rebuilt your ERP?","description":"Test business rules before designing forms. See how one TypeScript model connects PostgreSQL, React, custom APIs and MCP tools as you rebuild a workflow.","isPartOf":{"@id":"https://typeser.com/#website"},"author":{"@type":"Person","name":"Mikhail Okhin","url":"https://www.linkedin.com/in/mikhail-okhin-109129148/"},"image":"https://typeser.com/og-typeser.png"}</script>
 </head>
 <body>
   <a class="skip" href="#content">Skip to content</a>
@@ -52,16 +52,20 @@
       <header>
         <p class="eyebrow">TypeSer Philosophy</p>
         <h1>What would you keep if you <em>rebuilt your ERP?</em></h1>
-        <p class="lead">Imagine a customer calls to ask why they still owe $100. A clerk exports two reports and matches rows in a spreadsheet. If you could start over, how would you help the clerk answer that call?</p>
+        <p class="lead"><a href="#agent-prompt">Share this page with your AI coding agent.</a> Even if you’ve never written code, you can use one customer call to decide what your ERP should do and how to test it.</p>
+        <p class="lead">A customer calls to ask why they still owe $100. A clerk exports two reports and matches rows in a spreadsheet. If you could start over, how would you help the clerk answer that call?</p>
       </header>
       <nav class="contents" aria-label="In this article">
         <strong>In this article</strong>
         <a href="#rea">Reverse Engineer Anything</a>
+        <a href="#business-logic-first">Business logic first. Custom UI later.</a>
         <a href="#balance">The $100 question</a>
+        <a href="#migration">Migrating in stages</a>
         <a href="#why-a-platform">Why a platform?</a>
         <a href="#ledger">Tracing a balance</a>
-        <a href="#postgres">Shared business rules</a>
+        <a href="#postgres">Forms, APIs and MCP tools</a>
         <a href="#primitives">Changing live data</a>
+        <a href="#hosting">What runs in production?</a>
         <a href="#ax">Verifying a change</a>
         <a href="#platform-cost">Trade-offs</a>
         <a href="#open-source">Code and data ownership</a>
@@ -73,9 +77,17 @@
           <p>For the clerk, a small change would help. Make the invoices and payments available directly from the balance. Give a coding agent a sample statement and ask it to list the business rules it can infer. Then ask which decisions the example leaves open.</p>
         </section>
 
+        <section aria-labelledby="business-logic-first">
+          <h2 id="business-logic-first">Business logic first. Custom UI later.</h2>
+          <p>A clerk notices that someone recorded a $200 payment as $20. <strong>Who can correct it?</strong> Suppose only supervisors can edit payments. With $300 in invoices, the clerk should see $280 due and be unable to change the payment. Once a supervisor corrects it, both should see $100 due.</p>
+          <p>With TypeSer you can test the calculation, validation rules and access permissions before writing custom UI code. Define your records and field types in <a href="https://github.com/tspoh/TypeSer/blob/main/solutions.demo/demo_typeser/md.tsx">one TypeScript model</a>. TypeSer uses that model to create and migrate the PostgreSQL schema. When you open a list or a record without a custom form, TypeSer generates the form in React at runtime.</p>
+          <p>To try a generated form, <a href="/shipping-boxes?preview=new">open a new shipping box</a> in Warehouse. Compare the <strong>Fragile</strong> checkbox, the <strong>Signature required</strong> drop-down list and the <strong>Insured</strong> switch. All three store true or false. Each <a href="https://github.com/tspoh/TypeSer/blob/main/docs/reactive-forms.md#boolean-fields-in-generated-forms">field type</a> determines which control appears and how it behaves. Close the unsaved draft to see three sample boxes. Both the list and the record form are generated.</p>
+          <p>Once the rules work, watch the clerk take a call. If they keep switching between the balance and the invoices, put both on one screen. You can keep the generated forms for everything else.</p>
+        </section>
+
         <section aria-labelledby="balance">
           <h2 id="balance">The $100 question</h2>
-          <p><a href="/#statement">Northside Bakery</a> bought oats twice, for $160 and $140, then paid $200. Everyone agrees on the $100 balance. Now the caller asks, <strong>“Which invoice is still open?”</strong></p>
+          <p>The <a href="/#statement">customer statement</a> shows two invoices for $160 and $140. After a $200 payment, everyone agrees that $100 is still due. Now the caller asks, <strong>“Which invoice is still open?”</strong></p>
           <table class="type-map comparison comparison-card">
             <caption>Two ways to record the same $200 payment</caption>
             <thead><tr><th scope="col">Warehouse demo</th><th scope="col">Possible alternative</th></tr></thead>
@@ -93,26 +105,33 @@
             </tr></tbody>
           </table>
           <p>Ask the clerk which answer customers need. If they need the second, add a way to record how much of each payment goes to each invoice. A test that checks only the $100 total would pass either way.</p>
-          <p>In Warehouse, posting a <code>demo_sales_invoice</code> records revenue and cost in <code>demo_sales</code> and increases the customer’s debt in <code>demo_settlement</code>. Posting a customer payment (<code>demo_payment</code>) reduces that debt. Gross profit stays at $136 because the two sales and their costs stay the same. <a href="/#rea">Try the prompt and check both reports</a></p>
+          <p>Compare <a href="/customer-balances?period=2025-01&amp;tab=1">the three transactions</a> with <a href="/sales-profit?period=2025-01">the sales report</a> in Warehouse. The payment brings the debt down from $300 to $100. Gross profit stays at $136 because the sales and their costs haven’t changed.</p>
+        </section>
+
+        <section aria-labelledby="migration">
+          <h2 id="migration">What would you move first?</h2>
+          <p>Whether you’re rebuilding a SaaS workflow on an open-source stack or replacing a legacy ERP, start with one department and one decision. For the accounts team, that might be whether to send a payment reminder.</p>
+          <p>Keep recording payments in the current system. Give the team a month of sample invoices and payments in TypeSer with the original document numbers. Include a partial payment and a correction. Would the team send reminders to the same customers for the same amounts?</p>
+          <p>If the totals match but the reminders differ, check how each system allocates payments. Once the team can explain each difference, agree on a date to switch payment entry to the new system. Keep the old records available for reference. <a href="./build-your-own-erp.html#pilot">Plan a pilot</a></p>
         </section>
 
         <section aria-labelledby="why-a-platform">
           <h2 id="why-a-platform">Why a platform when agents write code?</h2>
-          <p>You choose how to apply a payment. A coding agent can draft the SQL. TypeSer gives every document a common way to update registers, keep the changes together and trace each movement back to its source.</p>
-          <p>Consider a correction. Yesterday’s receipt says ten units arrived, but the warehouse counted eight. What happens if the clerk posts the corrected receipt twice?</p>
-          <p>Warehouse checks whether later sales depend on the original cost. If the correction is allowed, the SQL handler replaces the receipt’s previous movements. PostgreSQL commits the receipt, movements and balances in one transaction. The receipt contributes eight units after either posting. If a posting fails, the last committed values stand. <a href="./under-the-hood.html#receipt-posting">See the SQL for a receipt</a></p>
+          <p>You choose how to apply a payment. A coding agent can draft the SQL. What should happen if the payment saves but one of its ledger entries fails?</p>
+          <p>TypeSer is an open-source platform for building custom business applications and internal tools. It gives documents a common way to update a ledger. PostgreSQL commits the document and its entries in one transaction. If a step fails, the previous values stand. <a href="./under-the-hood.html#receipt-posting">Follow a correction through the SQL and its tests</a></p>
         </section>
 
         <section id="ledger" aria-labelledby="more-than-crud">
           <h2 id="more-than-crud">How do you explain a balance?</h2>
-          <p>A stock report might show 71 kg of oats in the North warehouse. The <a href="./under-the-hood.html#warehouse">stock ledger</a> shows how North got there. It received 100 kg, sold 8 kg, transferred 20 kg to South and recorded a shortage of 1 kg. Both sides of the transfer lead back to the same document.</p>
-          <p>Try a correction in a local copy. Pick a receipt in an open period with no later movements for that item. Reduce one line by two units and repost. The balance should fall by two. Repost again and check that the balance stays at the corrected value. <a href="https://github.com/tspoh/TypeSer/blob/main/docs/registers-and-queries.md">Registers and queries</a></p>
+          <p>Open <a href="/customer-balances?period=2025-01&amp;tab=1">Customer balances by document</a> and find payment <strong>PAY000002</strong>. Each invoice adds to the debt. The payment reduces it. Each entry in the settlement ledger points back to the document that produced it.</p>
+          <p>To test the correction in a <a href="./#local-setup">local copy</a>, use an account with permission to edit payments. Change PAY000002 to $20 and post it. The customer should owe $280. Restore the original $200 and post the same document twice. The balance should be <strong>$100 after each posting</strong>. The <a href="https://github.com/tspoh/TypeSer/blob/main/solutions.demo/demo_typeser/triggers/demo_payment%24post-on_write.sql">payment handler</a> replaces the entry for that document each time.</p>
         </section>
 
         <section aria-labelledby="postgres">
-          <h2 id="postgres">How different interfaces share business rules</h2>
-          <p>In the Requests demo, the integration site’s <code>create_request</code> operation accepts a title, sets the status to <strong>New</strong>, and calls the same object writer as the staff form. Its <code>BeforeWrite</code> handler checks edit permission and assigns the current user as the requester on creation. Adding the API means mapping its inputs and outputs to the existing object. <a href="https://github.com/tspoh/TypeSer/blob/main/docs/engineering-tour.md">Trace a request from the form to PostgreSQL</a></p>
-          <p>The team assigns each form, command, and type to the sites that use it. <strong>Save Sites</strong> generates a TypeScript projection for each site. Each React interface builds its own browser bundle. The SQL handlers run on the server, where PostgreSQL applies row-level security. Two staff members can open the same list and each see only their own requests. <a href="https://github.com/tspoh/TypeSer/blob/main/docs/architecture.md">Model and types</a></p>
+          <h2 id="postgres">How forms, APIs and MCP tools share business rules</h2>
+          <p>A customer asks for a copy of an invoice. A staff member can log the request in a form, or an assistant can submit it through a Model Context Protocol (MCP) tool. Who gets recorded as the requester?</p>
+          <p>The same <a href="https://github.com/tspoh/TypeSer/blob/main/solutions.demo/demo_typeser/md.tsx">TypeScript model</a> defines the records and the input and output types for custom APIs and MCP tools. In the Requests demo, <a href="https://github.com/tspoh/TypeSer/blob/main/docs/integrations.md"><code>create_request</code></a> takes just a title. It returns the request ID, title, status and requester.</p>
+          <p>The tool and the staff form use the same <a href="https://github.com/tspoh/TypeSer/blob/main/docs/engineering-tour.md">write path</a>. PostgreSQL checks edit permission, rejects a blank title and assigns the signed-in user as the requester. Row-level security limits each user’s list to their own requests. A user who loses edit permission can still read their requests.</p>
         </section>
 
         <section aria-labelledby="primitives">
@@ -121,10 +140,31 @@
           <p>For a supported change that requires rebuilding a table, publication copies the existing rows into a shadow table, converts the values, and checks the constraints before switching tables. A conversion error or a constraint violation rolls back the transaction. A maintainer can test the change against representative data before publishing it. <a href="https://github.com/tspoh/TypeSer/blob/main/docs/source-authoring.md#publish-a-model-change">Source and publication workflow</a></p>
         </section>
 
+        <section aria-labelledby="hosting">
+          <h2 id="hosting">What runs in production?</h2>
+          <p>Your ERP and a warehouse portal can have different React interfaces and share the same PostgreSQL records. Each site gets its own build with the forms, commands and types it needs. A change to a shared validation rule takes effect for both sites when you publish it to the database.</p>
+          <p>Production requires PostgreSQL and Java. A single Java instance acts as the web server for the React UI and as a thin middle tier for authentication and request routing. It can serve multiple domains with several sites per domain. You can build applications with TypeScript and SQL without writing Java.</p>
+          <p>Independent applications can use separate schemas in one PostgreSQL database. With one Java host, you have a single service to patch and monitor. Supported schema changes require no restart. You can also add a domain without restarting Java if the running host reloads its routes on an existing port. <a href="./under-the-hood.html#why-java">See the hosting diagram</a> · <a href="https://github.com/tspoh/TypeSer/blob/main/docs/faq.md#why-is-there-a-java-host">Hosting FAQ</a></p>
+        </section>
+
         <section aria-labelledby="ax">
           <h2 id="ax">What the next developer or agent can verify</h2>
-          <p>A maintainer can start in the Configurator, open the form’s TypeScript source, and follow a field binding to its model declaration. <strong>Save to TS</strong> writes Configurator edits back to source for review in Git. To check a change to the Requests policy, use two accounts and verify which records each can read and which edits the writer accepts. <a href="https://github.com/tspoh/TypeSer/blob/main/docs/sql-triggers-and-rls.md">Triggers and row-level security</a></p>
-          <p>Record the reason for each decision alongside its test. In the bakery example, a future maintainer should know whether anyone needs a paid status for each invoice. The $100 balance alone cannot answer that question.</p>
+          <p>Keep the decision and the test together. For the payment example, record who can correct an amount, what happens after a second posting and whether the business tracks each invoice separately. The next maintainer can check all three before changing a screen.</p>
+          <p>In the <a href="./under-the-hood.html#configurator">visual Configurator</a>, a developer can trace a form field to its TypeScript declaration. <strong>Save to TS</strong> writes edits back to source for review in Git. A coding agent can read the whole configuration model in <code>md.tsx</code>, then follow the relevant custom form and <a href="https://github.com/tspoh/TypeSer/blob/main/docs/sql-triggers-and-rls.md">SQL rules</a> in their own files.</p>
+          <figure class="panel source prompt" id="agent-prompt">
+            <figcaption>
+              <span class="file-label">Test a workflow before designing the screen</span>
+              <button type="button" id="copy-prompt" hidden>Copy prompt</button>
+            </figcaption>
+            <pre id="workflow-prompt">Read https://typeser.com/philosophy.html and ask me about one task I want to move to TypeSer.
+
+Use sample data to describe a normal case and a correction. Ask who can see the record and who can change it. Give me the expected result for each case and show me how to check it with generated forms before we design a custom screen.</pre>
+          </figure>
+          <div class="prompt-actions">
+            <span>Paste this into your agent’s chat. Use fictional or anonymized records.</span>
+            <span role="status" id="copy-status"></span>
+          </div>
+          <script defer src="./workflow-prompt.js"></script>
         </section>
 
         <section aria-labelledby="platform-cost">
@@ -141,7 +181,7 @@
         </section>
 
         <div class="prose-actions">
-          <a class="button" href="/#rea">Try the bakery example</a>
+          <a class="button" href="/#rea">Check the $100 balance</a>
           <a href="./#demos">Explore live demos</a>
           <a class="text-link" href="./">← Back to TypeSer home</a>
         </div>

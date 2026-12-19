@@ -115,6 +115,23 @@ test("Every Live demos link leads to Warehouse, Restaurant, the creator’s port
     assert.ok(share.includes('href="https://restaurant.typeser.com/home"'))
 })
 
+test("The introduction connects the TypeScript model to forms and APIs and links to hosting details", async () => {
+    const page = await demoFile("app/public/landing.html")
+    const intro = /<div class="architecture">([^]*?)<\/div>/.exec(page)[1]
+    assert.match(intro, /single TypeScript model.*PostgreSQL schema.*React list views and record forms/)
+    assert.match(intro, /same model defines.*custom APIs and MCP tools.*input and output types/)
+    assert.doesNotMatch(intro, /stock correction/i)
+    assert.doesNotMatch(page, /One Java service to maintain/)
+    assert.match(intro, /thin middle tier.*web server for the React UI/)
+    assert.match(intro, /authentication and request routing.*multiple domains.*several sites.*No Java coding is required/)
+    assert.ok(intro.includes("docs/faq.md#why-is-there-a-java-host"))
+
+    const faq = await readFile(new URL("../../../docs/faq.md", import.meta.url), "utf8")
+    const hosting = faq.split("## Why is there a Java host?")[1].split("\n## ")[0]
+    assert.match(hosting, /without rebuilding the JAR or restarting Java/)
+    assert.match(hosting, /domain without restarting Java.*reloads its routes on an existing port/)
+})
+
 test("The landing page opens the generated shipping box draft from every view", async () => {
     const page = await demoFile("app/public/landing.html")
     const card = /<aside class="box-example"[^>]*>([^]*?)<\/aside>/.exec(page)[1]
@@ -133,11 +150,6 @@ test("The landing page opens the generated shipping box draft from every view", 
     assert.ok(card.includes("TypeSer generates both the list and the record form"))
     assert.ok(card.includes("docs/reactive-forms.md#boolean-fields-in-generated-forms"))
     assert.match(card, /0 lines of custom UI code\./)
-    assert.doesNotMatch(page, /One Java service to maintain/)
-    const java = /<p><strong>Java<\/strong>(.*?)<\/p>/.exec(page)[1]
-    assert.match(java, /database schema require no restart/)
-    assert.match(java, /reloads its routes.*domain without restarting Java/)
-    assert.ok(java.includes("docs/faq.md#why-is-there-a-java-host"))
 })
 
 test("Shipping box contacts use reserved, non-working numbers", async () => {
@@ -475,6 +487,33 @@ test("The Restaurant example identifies the package and keeps hypothetical price
     const costs = batch.map(coffee => coffee + 108 + 1)
     const revenue = 6 * 475
     assert.deepEqual(values, [...batch, ...costs, revenue, revenue, ...costs.map(cost => revenue - cost)])
+})
+
+test("Philosophy follows REA with business logic first and keeps its contents and agent prompt in sync", async () => {
+    const page = await demoFile("app/public/philosophy.html")
+    const article = staticMarkup(page)
+    const toc = /<nav class="contents"[^>]*>([^]*?)<\/nav>/.exec(article)[1]
+    const links = [...toc.matchAll(/href="#([^"]+)"/g)].map(match => match[1])
+    const sections = [...article.matchAll(/<section (?:id="([^"]+)" )?aria-labelledby="([^"]+)">([^]*?)<\/section>/g)]
+    assert.deepEqual(links, sections.map(([, id, heading]) => id ?? heading))
+    assert.deepEqual(links.slice(0, 3), ["rea", "business-logic-first", "balance"])
+    const content = new Map(sections.map(([, id, heading, body]) => [id ?? heading, body]))
+    const first = content.get("business-logic-first")
+    assert.ok(first.includes("Business logic first. Custom UI later."))
+    assert.ok(first.includes('href="/shipping-boxes?preview=new"'))
+    assert.match(plainText(first), /TypeScript model.*PostgreSQL schema.*React.*runtime/)
+    assert.match(plainText(content.get("migration")), /SaaS.*legacy ERP.*one department/)
+    assert.match(plainText(content.get("postgres")), /input and output types for custom APIs and MCP tools/)
+    assert.match(plainText(content.get("hosting")), /web server.*React UI.*multiple domains.*without writing Java/)
+    assert.ok(content.get("balance").includes('href="/sales-profit?period=2025-01"'))
+    assert.ok(content.get("ledger").includes('href="/customer-balances?period=2025-01&amp;tab=1"'))
+    assert.match(plainText(content.get("ledger")), /PAY000002.*\$20\b.*\$280\b.*\$200\b.*\$100\b/)
+    const prompt = await checkPromptClipboard(page)
+    assert.ok(prompt.includes("https://typeser.com/philosophy.html"))
+    assert.ok(article.includes(prompt))
+    for (const [, id] of article.matchAll(/href="#([^"]+)"/g)) {
+        assert.equal(article.split(`id="${id}"`).length, 2, id)
+    }
 })
 
 test("The ERP guide is discoverable and its prompt shares the canonical article", async () => {

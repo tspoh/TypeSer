@@ -6,6 +6,12 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Demo solution
+
+#### Changed
+
+- Updated the home page and the [Philosophy guide](docs/philosophy.md).
+
 ## [2.0.16] · 2026-12-18
 
 ### Core
