@@ -21,6 +21,7 @@ type Props = {point$?: {x: number; y: number}, children: ReactNode, elementRef$:
 
 export function DropDownPortal$({point$, children, elementRef$, returnFocusRef$, setClosed$, openSide$ = false, registered_menu_ref$, level$}: Props) {
     const menuRef = useRef<HTMLDivElement|null>(null)
+    const portalHost = level$.portal_host$?.current
     const overlayThemeClass$ = useOverlayThemeScope$()
     useLayoutEffect(() => {
         if (!registered_menu_ref$) return
@@ -30,6 +31,8 @@ export function DropDownPortal$({point$, children, elementRef$, returnFocusRef$,
     useLayoutEffect(() => {
         const menu = menuRef.current
         if (!menu) return
+        // Keep focus inside the host, but measure against the viewport even in a transformed form.
+        if (portalHost) menu.showPopover?.()
         const viewport = window.visualViewport
         const fit = () => {
             const left = viewport?.offsetLeft ?? 0, top = viewport?.offsetTop ?? 0
@@ -49,7 +52,7 @@ export function DropDownPortal$({point$, children, elementRef$, returnFocusRef$,
         sizes.observe(menu)
         viewport?.addEventListener("resize", fit)
         return () => { sizes.disconnect(); viewport?.removeEventListener("resize", fit) }
-    }, [openSide$])
+    }, [openSide$, portalHost])
     useLayoutEffect(() => {
         const anchor$ = elementRef$.current
         const closeHidden$ = () => {
@@ -136,5 +139,7 @@ export function DropDownPortal$({point$, children, elementRef$, returnFocusRef$,
         : {minWidth: width, ...(openBottom ? {top: bottom} : {bottom: window.innerHeight - top}), ...(openRight ? {left} : {right: window.innerWidth - right})}
     style.maxHeight = Math.max(32, (openBottom ? window.innerHeight - bottom : top) - 8)
     style.overflowY = "auto"
-    return createPortal(<div ref={menuRef} className={mergeThemeClassNames$(styles.dropdownMenu, overlayThemeClass$)} style={style} role="menu" onKeyDown={navigate$} onPointerDown={event => event.stopPropagation()}>{children}</div>, level$.portal_host$?.current ?? rootDiv)
+    return createPortal(<div ref={menuRef} popover={portalHost ? "manual" : undefined}
+        className={mergeThemeClassNames$(styles.dropdownMenu, overlayThemeClass$)} style={style} role="menu"
+        onKeyDown={navigate$} onPointerDown={event => event.stopPropagation()}>{children}</div>, portalHost ?? rootDiv)
 }

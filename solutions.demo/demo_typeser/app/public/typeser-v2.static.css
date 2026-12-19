@@ -160,8 +160,8 @@ h1 em { color: var(--blue); font-style: normal; }
 .steps p { color: var(--muted); margin-top: .35rem; max-width: 54ch; }
 .prompt figcaption { flex-wrap: wrap; gap: .5rem; }
 .source.prompt pre { font-size: .94rem; line-height: 1.5; padding: 1.2rem; user-select: all; }
-#copy-prompt { cursor: pointer; background: transparent; border: 1px solid #839bc0; color: #ecf2fc; padding: .45rem .7rem; border-radius: .3rem; font: inherit; }
-#copy-prompt:hover { background: #344c73; }
+.prompt figcaption button { cursor: pointer; background: transparent; border: 1px solid #839bc0; color: #ecf2fc; padding: .45rem .7rem; border-radius: .3rem; font: inherit; }
+.prompt figcaption button:hover { background: #344c73; }
 .example { background: var(--surface); border-block: 1px solid var(--line); padding-block: clamp(2.4rem, 4.2vw, 4rem); scroll-margin-top: 1.5rem; }
 h2 { font-size: clamp(2rem, 3.5vw, 3rem); font-weight: 650; line-height: 1.12; letter-spacing: -.046em; }
 .section-intro { max-width: 78ch; margin-block: .85rem 1.55rem; }
@@ -367,3 +367,8 @@ footer .wrap span:last-child { font-size: .9rem; font-weight: 400; }
 .capability-grid p { flex: 1; margin-block: .6rem 1rem; }
 .capability-grid a { align-self: flex-start; }
 .capability-grid a + a { margin-top: .35rem; }
+#coming-soon { margin-top: 1.75rem; padding-inline-start: 1rem; border-inline-start: 3px solid var(--blue); scroll-margin-top: 5rem; }
+#coming-soon h3 { margin-bottom: .4rem; }
+#coming-soon p { color: var(--muted); text-wrap: balance; }
+#coming-soon p + p { margin-top: .25rem; }
+#coming-soon strong { color: var(--ink); }

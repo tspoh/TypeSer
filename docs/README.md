@@ -8,6 +8,14 @@ TypeSer is an open-source platform for building custom business applications and
 
 [Build your first application](getting-started.md) · [Run in Docker](docker-dev.md) · [Metadata-first onboarding](metadata-first-guide.md) · [Explore the warehouse](demo.md) · [Warehouse trading and costing](warehouse-commerce.md) · [Frequently asked questions](faq.md) · [Current scope](limitations.md)
 
+## Install the TypeSer skill for your coding agent
+
+The optional [`typeser-erp` skill](../skills/typeser-erp/SKILL.md) helps your agent evaluate TypeSer, set up a project and verify changes. Run this command in your project directory.
+
+```bash
+npx skills add tspoh/TypeSer --skill typeser-erp
+```
+
 ## Core platform
 
 [Model and types](architecture.md) · [Configuration sources](source-authoring.md) · [Reactive forms](reactive-forms.md) · [SQL triggers and row-level security](sql-triggers-and-rls.md) · [Registers and dynamic queries](registers-and-queries.md) · [Dynamic list settings](dynamic-list-settings.md) · [Tables and hierarchy](table-and-hierarchy-forms.md) · [Printing and XLSX](spreadsheet-documents.md) · [Commands and shortcuts](commands-and-shortcuts.md) · [Platform utilities](platform-utilities.md)

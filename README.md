@@ -26,6 +26,11 @@ Production requires PostgreSQL and Java. **Java** serves as a thin middle tier a
 
 [Architecture](docs/architecture.md) · [Trace a request](docs/engineering-tour.md) · [Philosophy](docs/philosophy.md) · [FAQ](docs/faq.md)
 
+### Coming soon
+
+**Data exchange plans** for two-way synchronization across TypeSer and legacy applications. To migrate one department at a time, first add support for TypeSer’s exchange protocol to your legacy system.<br>
+**Double-entry accounting** with a chart of accounts and journal entries.
+
 ## Applications built with TypeSer
 
 | Application | What you can try |
@@ -120,7 +125,13 @@ The ERP and portal views share the same North warehouse balance for Rolled oats 
 
 ## Build an application
 
-Working with a coding agent? Give it the [source examples](docs/application-examples.md) or the optional [`typeser-erp` skill](skills/typeser-erp/SKILL.md). Ask it to trace one correction from the document to the balance before changing your application.
+Working with a coding agent? Share the [source examples](docs/application-examples.md) or install the optional [`typeser-erp` skill](skills/typeser-erp/SKILL.md) from your project directory.
+
+```bash
+npx skills add tspoh/TypeSer --skill typeser-erp
+```
+
+Ask your agent to trace one correction from the document to the balance before changing your application.
 
 Keep your configuration, forms, registry, and any Java extensions in your own Git repository. You can keep that repository private or publish a configuration that other teams can run and adapt. Your application takes `typeser` as an npm dependency. The package supplies platform sources, PostgreSQL scripts, and two example configurations. The prebuilt host comes from `@typeser/java-host`. Start with the [blank template](solutions.demo/empty_template) or study the [Warehouse demo](solutions.demo/demo_typeser) for its ERP workspace, branded portal, and MCP integration. [Application package and Java modules](docs/source-authoring.md#install-the-platform-and-its-matching-java-host)
 

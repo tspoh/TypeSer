@@ -922,92 +922,135 @@ CREATE OR REPLACE VIEW demo_sample_shipping_boxes WITH (security_barrier = true)
     SELECT object_ref FROM demo_stock_pack_object WHERE source_key LIKE 'shipping-box/%';
 GRANT SELECT ON demo_sample_shipping_boxes TO r1_runtime;
 
--- A range has three merchandise families, four variants, five sizes and three labels.
--- Family, variant and size each describe a real, individually editable SKU characteristic.
-CREATE OR REPLACE FUNCTION demo_stock_pack_ranges()
+-- Keep the first five sizes in their original slots. Each additional series now
+-- has its own sizes, so two items no longer differ only by brand.
+-- Recreate the private helper because the label fields change its return type.
+DROP FUNCTION IF EXISTS demo_stock_pack_ranges();
+CREATE FUNCTION demo_stock_pack_ranges()
 RETURNS TABLE(kind_no integer, department text, section text, existing_kind text,
     family_property text, families text[], family_values text[], variant_property text, variants text[],
-    size_property text, sizes integer[], unit text, brands text[])
+    size_property text, sizes integer[], unit text, products text[], styles text[], name_pattern text)
 LANGUAGE sql IMMUTABLE AS $ranges$
     VALUES
     (1, 'Food & drink', 'Baking ingredients', 'ingredient',
      'Grain', ARRAY['Wheat flour','Rye flour','Spelt flour'], ARRAY['Wheat','Rye','Spelt'],
      'Milling grade', ARRAY['Fine wholemeal','Coarse wholemeal','Stoneground white','Sifted brown'],
-     'Net weight (g)', ARRAY[500,750,1000,2000,5000], 'g', ARRAY['Millbrook','Old Silo','Fieldgate']),
+     'Net weight (g)', ARRAY[[500,750,1000,2000,5000],[200,250,300,400,450],[100,150,3000,4000,6000]], 'g',
+     ARRAY['Wheat','Rye','Spelt'], ARRAY['fine','rough','white','sifted'], '%s %s %s flour'),
     (2, 'Food & drink', 'Fruit preserves', 'product',
      'Fruit', ARRAY['Apricot preserve','Strawberry preserve','Plum preserve'], ARRAY['Apricot','Strawberry','Plum'],
      'Recipe', ARRAY['Classic','Reduced sugar','With vanilla','With ginger'],
-     'Net weight (g)', ARRAY[125,200,250,340,450], 'g', ARRAY['Orchard Lane','Bramble Hill','Hazel Grove']),
+     'Net weight (g)', ARRAY[[125,200,250,340,450],[25,40,50,75,100],[300,350,500,700,900]], 'g',
+     ARRAY['Apricot','Strawberry','Plum'], ARRAY['jam','light','vanilla','ginger'], '%s %s %s'),
     (3, 'Packaging & dispatch', 'Shipping cartons', 'material',
      'Board construction', ARRAY['Postal carton','Shipping carton','Transit carton'], ARRAY['E-flute corrugated','B-flute corrugated','Double-wall corrugated'],
      'Internal dimensions (mm)', ARRAY['200 × 150 × 100','300 × 200 × 150','400 × 300 × 200','450 × 350 × 250'],
-     'Rated payload (kg)', ARRAY[1,2,3,4,5], 'kg load', ARRAY['Parcel Works','Boxcraft','Foldwell']),
+     'Rated payload (kg)', ARRAY[[1,2,3,4,5],[6,7,8,9,10],[11,12,13,14,15]], 'kg',
+     ARRAY['Postal','Shipping','Transit'], ARRAY['S','M','L','XL'], '%s %s %s box'),
     (4, 'Home & kitchen', 'Kitchen utensils', 'good',
      'Utensil type', ARRAY['Mixing spoon','Slotted turner','Serving fork'], ARRAY['Spoon','Turner','Fork'],
      'Utensil material', ARRAY['Beech','Olive wood','Bamboo','Acacia'],
-     'Utensil length (cm)', ARRAY[22,25,28,30,32], 'cm', ARRAY['Tablefolk','Kitchen Elm','Oak Pantry']),
+     'Utensil length (cm)', ARRAY[[22,25,28,30,32],[12,15,16,18,20],[24,26,35,38,40]], 'cm',
+     ARRAY['Spoon','Turner','Fork'], ARRAY['beech','olive','bamboo','acacia'], '%s %s %s'),
     (5, 'Food & drink', 'Roasted coffee', NULL,
      'Country of origin', ARRAY['Colombian coffee beans','Brazilian coffee beans','Guatemalan coffee beans'], ARRAY['Colombia','Brazil','Guatemala'],
      'Roast level', ARRAY['Light','Medium','Medium-dark','Dark'],
-     'Net weight (g)', ARRAY[125,250,340,500,1000], 'g', ARRAY['Pier Roasters','Juniper Coffee','Daybreak']),
+     'Net weight (g)', ARRAY[[125,250,340,500,1000],[50,75,100,150,200],[225,300,400,450,750]], 'g',
+     ARRAY['Coffee CO','Coffee BR','Coffee GT'], ARRAY['light','med','bold','dark'], '%s %s %s'),
     (6, 'Food & drink', 'Dried pasta', NULL,
      'Pasta shape', ARRAY['Penne','Fusilli','Spaghetti'], ARRAY['Penne','Fusilli','Spaghetti'],
      'Main ingredient', ARRAY['Durum wheat','Whole durum wheat','Red lentil','Brown rice'],
-     'Net weight (g)', ARRAY[250,375,500,750,1000], 'g', ARRAY['Casa Riva','Ponte Alto','Terra Pasta']),
+     'Net weight (g)', ARRAY[[250,375,500,750,1000],[100,125,150,200,225],[300,350,400,450,900]], 'g',
+     ARRAY['Penne','Fusilli','Spaghetti'], ARRAY['durum','whole','lentil','rice'], '%s %s %s'),
     (7, 'Food & drink', 'Loose-leaf tea', NULL,
      'Tea style', ARRAY['Sencha green tea','Assam black tea','White peony tea'], ARRAY['Green','Black','White'],
      'Tea blend', ARRAY['Unflavoured','With peach','With bergamot','With rose petals'],
-     'Net weight (g)', ARRAY[50,75,100,200,250], 'g', ARRAY['Leaf House','Cedar Tea','Cloud Garden']),
+     'Net weight (g)', ARRAY[[50,75,100,200,250],[10,15,20,25,40],[60,80,125,150,500]], 'g',
+     ARRAY['Sencha','Assam','Peony'], ARRAY['pure','peach','bergamot','rose'], '%s %s %s'),
     (8, 'Home & kitchen', 'Drinkware', NULL,
      'Vessel type', ARRAY['Coffee mug','Tea cup','Tumbler'], ARRAY['Mug','Cup','Tumbler'],
      'Glaze colour', ARRAY['Chalk white','Deep blue','Sage green','Terracotta'],
-     'Capacity (ml)', ARRAY[180,220,250,300,350], 'ml', ARRAY['Clay Studio','Stillwater','North Kiln']),
+     'Capacity (ml)', ARRAY[[180,220,250,300,350],[100,120,150,160,200],[275,320,375,400,450]], 'ml',
+     ARRAY['Mug','Cup','Tumbler'], ARRAY['white','blue','sage','clay'], '%s %s %s'),
     (9, 'Home & kitchen', 'Food containers', NULL,
      'Container material', ARRAY['Glass food box','Steel food box','Polypropylene food box'], ARRAY['Borosilicate glass','Stainless steel','Polypropylene'],
      'Lid colour', ARRAY['Slate','Sage','Navy','Sand'],
-     'Capacity (ml)', ARRAY[350,500,750,1000,1500], 'ml', ARRAY['Pantry Mate','Freshnest','Linden Home']),
+     'Capacity (ml)', ARRAY[[350,500,750,1000,1500],[100,150,200,250,300],[400,600,800,1200,2000]], 'ml',
+     ARRAY['Glass','Steel','PP'], ARRAY['slate','sage','navy','sand'], '%s %s %s box'),
     (10, 'Home & kitchen', 'Cotton towels', NULL,
      'Weave', ARRAY['Waffle towel','Terry towel','Herringbone towel'], ARRAY['Waffle','Terry loop','Herringbone'],
      'Textile colour', ARRAY['Natural','Graphite','Sea blue','Moss'],
-     'Fabric weight (g/m²)', ARRAY[300,350,400,450,500], 'g/m²', ARRAY['Loom & Reed','Cotton Row','River Loom']),
+     'Fabric weight (g/m²)', ARRAY[[300,350,400,450,500],[250,280,320,380,420],[550,600,650,700,800]], '',
+     ARRAY['Waffle','Terry','Twill'], ARRAY['cream','grey','blue','moss'], '%s %s %s towel'),
     (11, 'Office & electronics', 'Charging cables', NULL,
      'Connector pair', ARRAY['USB-C charging cable','USB-A charging cable','Lightning charging cable'], ARRAY['USB-C to USB-C','USB-A to USB-C','USB-A to Lightning'],
      'Jacket material', ARRAY['Braided nylon','Soft silicone','Woven PET','Smooth TPE'],
-     'Cable length (cm)', ARRAY[50,100,150,200,300], 'cm', ARRAY['Signal Bay','Wireline','Voltway']),
+     'Cable length (cm)', ARRAY[[50,100,150,200,300],[15,20,25,30,40],[60,75,90,120,180]], 'cm',
+     ARRAY['USB-C','USB-A','Lightning'], ARRAY['nylon','soft','PET','TPE'], '%s %s %s'),
     (12, 'Office & electronics', 'Notebooks', NULL,
      'Page format', ARRAY['A4 notebook','A5 notebook','A6 notebook'], ARRAY['A4','A5','A6'],
      'Ruling', ARRAY['Lined','Squared','Dotted','Plain'],
-     'Page count', ARRAY[48,64,80,96,128], 'pages', ARRAY['Paper Finch','Field Notes Co','Ink Garden']),
+     'Page count', ARRAY[[48,64,80,96,128],[16,24,32,40,56],[100,120,144,160,192]], 'p',
+     ARRAY['A4','A5','A6'], ARRAY['lined','grid','dot','plain'], '%s %s %s notebook'),
     (13, 'Office & electronics', 'Filing supplies', NULL,
      'Binder format', ARRAY['A4 ring binder','A5 ring binder','Letter ring binder'], ARRAY['A4','A5','US Letter'],
      'Cover colour', ARRAY['Black','Burgundy','Forest green','Navy'],
-     'Spine width (mm)', ARRAY[20,25,32,40,50], 'mm spine', ARRAY['Ledger Lane','Deskline','Paper Wharf']),
+     'Spine width (mm)', ARRAY[[20,25,32,40,50],[10,12,15,16,18],[30,35,45,60,75]], 'mm',
+     ARRAY['A4','A5','US'], ARRAY['black','wine','green','navy'], '%s %s %s binder'),
     (14, 'Office & electronics', 'Computer accessories', NULL,
      'Surface material', ARRAY['Felt desk mat','Cork desk mat','Rubber desk mat'], ARRAY['Wool felt','Natural cork','Natural rubber'],
      'Edge finish', ARRAY['Rounded','Straight cut','Bevelled','Contrast stitched'],
-     'Mat width (cm)', ARRAY[35,45,60,70,80], 'cm wide', ARRAY['Desk Grove','Worktop','Studio Grid']),
+     'Mat width (cm)', ARRAY[[35,45,60,70,80],[25,30,40,50,55],[65,75,85,90,95]], 'cm',
+     ARRAY['Felt','Cork','Rubber'], ARRAY['arc','cut','bevel','sewn'], '%s %s %s mat'),
     (15, 'Packaging & dispatch', 'Packing tape', NULL,
      'Tape backing', ARRAY['Kraft packing tape','Polypropylene packing tape','PVC packing tape'], ARRAY['Kraft paper','Polypropylene','PVC'],
      'Print', ARRAY['Unprinted','Fragile','Handle with care','This way up'],
-     'Tape width (mm)', ARRAY[25,38,48,50,75], 'mm', ARRAY['Packline','Sealwell','Dispatch Works']),
+     'Tape width (mm)', ARRAY[[25,38,48,50,75],[12,15,18,19,24],[30,36,60,72,96]], 'mm',
+     ARRAY['Kraft','PP','PVC'], ARRAY['plain','fragile','care','up'], '%s %s %s tape'),
     (16, 'Packaging & dispatch', 'Mailing envelopes', NULL,
      'Envelope construction', ARRAY['Kraft mailer','Padded mailer','Board-backed mailer'], ARRAY['Kraft paper','Paper cushioning','Rigid board back'],
      'Envelope format', ARRAY['C6','C5','C4','DL'],
-     'Units per case', ARRAY[10,25,50,100,200], 'per case', ARRAY['Postmark','Letter Mill','Mailcraft']),
+     'Units per case', ARRAY[[10,25,50,100,200],[5,15,20,30,40],[75,125,150,250,500]], '',
+     ARRAY['Kraft','Padded','Card'], ARRAY['C6','C5','C4','DL'], '%1$s %3$s ×%2$s mailer'),
     (17, 'Workshop & garden', 'Metric fasteners', NULL,
      'Thread diameter', ARRAY['M4 machine screw','M5 machine screw','M6 machine screw'], ARRAY['M4','M5','M6'],
      'Head profile', ARRAY['Pan head','Button head','Socket cap','Countersunk'],
-     'Screw length (mm)', ARRAY[10,16,20,25,30], 'mm', ARRAY['Anchor Forge','Bolt House','Metric Works']),
+     'Screw length (mm)', ARRAY[[10,16,20,25,30],[4,5,6,8,12],[35,40,45,50,60]], '',
+     ARRAY['M4','M5','M6'], ARRAY['pan','button','cap','flat'], '%s×%s %s screw'),
     (18, 'Workshop & garden', 'Abrasives', NULL,
      'Abrasive mineral', ARRAY['Aluminium oxide sheet','Silicon carbide sheet','Garnet sanding sheet'], ARRAY['Aluminium oxide','Silicon carbide','Garnet'],
      'Sheet format (mm)', ARRAY['93 × 230','115 × 140','140 × 230','230 × 280'],
-     'FEPA grit (P)', ARRAY[80,100,120,150,180], 'grit', ARRAY['Benchcraft','True Grit','Workshop Lane']),
+     'FEPA grit (P)', ARRAY[[80,100,120,150,180],[36,40,50,60,240],[220,280,320,400,600]], '',
+     ARRAY['AlOx','SiC','Garnet'], ARRAY['93×230','115×140','140×230','230×280'], '%s P%s %s'),
     (19, 'Workshop & garden', 'Plant pots', NULL,
      'Pot material', ARRAY['Terracotta pot','Ceramic pot','Recycled plastic pot'], ARRAY['Terracotta','Glazed ceramic','Recycled polypropylene'],
      'Pot profile', ARRAY['Cylinder','Tapered','Low bowl','Square'],
-     'Rim width (cm)', ARRAY[10,12,15,18,22], 'cm', ARRAY['Fern Yard','Greenhouse Row','Root & Co']),
+     'Rim width (cm)', ARRAY[[10,12,15,18,22],[6,7,8,9,14],[16,20,25,30,35]], 'cm',
+     ARRAY['Clay','Glazed','PP'], ARRAY['round','taper','bowl','sq.'], '%s %s %s pot'),
     (20, 'Workshop & garden', 'Paint brushes', NULL,
      'Bristle material', ARRAY['Nylon paint brush','Polyester paint brush','Natural bristle brush'], ARRAY['Nylon','Polyester','Hog bristle'],
      'Brush cut', ARRAY['Flat','Angled','Oval','Chisel'],
-     'Brush width (mm)', ARRAY[20,25,38,50,63], 'mm', ARRAY['Colour Mill','Brushwright','North Studio']);
+     'Brush width (mm)', ARRAY[[20,25,38,50,63],[6,10,12,15,18],[30,40,60,75,90]], 'mm',
+     ARRAY['PA','PET','Hog'], ARRAY['flat','angle','oval','chisel'], '%s %s %s brush');
 $ranges$;
+
+-- The first sixty ordinals are identical in both packs. Use the same measurement
+-- for the name and the numeric characteristic, including when grams display as kg.
+CREATE OR REPLACE FUNCTION demo_stock_pack_skus(selection integer, is_large boolean)
+RETURNS TABLE(family_no integer, variant_no integer, size_no integer, series_no integer,
+    sku_number integer, measure integer, item_name text)
+LANGUAGE sql IMMUTABLE AS $skus$
+    SELECT family, variant, size_index, series,
+           family + 3 * (r.kind_no - 1) + 60 * (variant - 1 + 4 * (size_index - 1 + 5 * (series - 1))),
+           amount,
+           format(r.name_pattern, r.products[family],
+                  CASE WHEN r.unit = 'g' AND amount % 1000 = 0 THEN amount / 1000 || 'kg'
+                       ELSE amount || r.unit END, r.styles[variant])
+    FROM demo_stock_pack_ranges() r
+    CROSS JOIN generate_series(1, 3) family
+    CROSS JOIN generate_series(1, CASE WHEN is_large THEN 4 ELSE 1 END) variant
+    CROSS JOIN generate_series(1, CASE WHEN is_large THEN 5 ELSE 1 END) size_index
+    CROSS JOIN generate_series(1, CASE WHEN is_large THEN 3 ELSE 1 END) series
+    CROSS JOIN LATERAL (SELECT r.sizes[series][size_index] AS amount) m
+    WHERE r.kind_no = selection;
+$skus$;

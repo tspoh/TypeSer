@@ -534,13 +534,31 @@ test("The ERP guide is discoverable and its prompt shares the canonical article"
     assert.ok(prompt.includes(url))
 })
 
+test("The home page copies the same TypeSer skill command as the public guides", async () => {
+    const page = await demoFile("app/public/landing.html")
+    const command = /<code id="skill-command">([^<]+)<\/code>/.exec(page)?.[1]
+    assert.equal(command, "npx skills add tspoh/TypeSer --skill typeser-erp")
+    assert.match(page, /<button [^>]*id="copy-skill"[^>]*hidden>Copy command<\/button>/)
+    assert.match(page, /role="status" id="skill-copy-status"/)
+    for (const file of ["README.md", "docs/README.md", "solutions.demo/demo_typeser/app/public/llms.txt"]) {
+        const guide = await readFile(new URL("../../../" + file, import.meta.url), "utf8")
+        assert.ok(guide.includes(command), file)
+    }
+    await checkClipboard(command, "skill-command", "copy-skill", "skill-copy-status")
+})
+
 async function checkPromptClipboard(page) {
     const textContent = /<pre id="workflow-prompt">([^<]+)<\/pre>/.exec(page)?.[1]
     assert.ok(textContent)
-    assert.ok(page.includes('src="./workflow-prompt.js"'))
+    assert.ok(page.includes('src="./workflow-copy-v2.js"'))
     assert.match(page, /<button [^>]*id="copy-prompt"[^>]*hidden>Copy prompt<\/button>/)
     assert.match(page, /role="status" id="copy-status"/)
-    const script = await demoFile("app/public/workflow-prompt.js")
+    await checkClipboard(textContent, "workflow-prompt", "copy-prompt", "copy-status")
+    return textContent
+}
+
+async function checkClipboard(textContent, textId, buttonId, statusId) {
+    const script = await demoFile("app/public/workflow-copy-v2.js")
     for (const access of ["unavailable", "denied", "allowed"]) {
         const writes = []
         const clipboard = access === "unavailable" ? undefined : {
@@ -551,7 +569,7 @@ async function checkPromptClipboard(page) {
         }
         const button = {hidden: true, addEventListener(type, listener) { this[type] = listener }}
         const status = {}
-        const controls = {"workflow-prompt": {textContent}, "copy-prompt": button, "copy-status": status}
+        const controls = {[textId]: {textContent}, [buttonId]: button, [statusId]: status}
         runInNewContext(script, {navigator: {clipboard}, document: {getElementById: id => controls[id]}})
         assert.deepEqual(writes, [])
         assert.equal(button.hidden, access === "unavailable")
@@ -560,7 +578,6 @@ async function checkPromptClipboard(page) {
         assert.deepEqual(writes, access === "allowed" ? [textContent.trim()] : [])
         assert.match(status.textContent, access === "allowed" ? /copied/i : /manually/i)
     }
-    return textContent
 }
 
 test("Comparison links use the same stock filters on both sites without changing manager views", async () => {

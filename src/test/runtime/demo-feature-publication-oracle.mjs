@@ -106,8 +106,8 @@ export function checkWarehousePublication(payload) {
     }
     const fingerprint = createHash('sha256').update(JSON.stringify(beforeSafeNumbersAndUuid(payload)).replaceAll('\\r\\n','\\n')).digest('hex');
     const snapshots = {
-        demo_typeser: '862e641b329edc94a4cb261cb128a92a6a453df3ca8b3d4a487354d0106c46cc',
-        tasks: 'ad3835bff8003d44a41edea98887b510a553f5c8e76e17e4cb47d6986c217d33',
+        demo_typeser: '30d53e04a438e793283cba2d30a870619609e786e5faadb17a5daeedf0d8d6ac',
+        tasks: '7fc96c916bc7b2a0751538cfdba5ad46ba2a68bb20c6f6db0b7d0973e16c7238',
     };
     assert.equal(fingerprint, snapshots[payload.schema_name], 'Warehouse publication, including SQL, metadata, policies and hook order');
     return {schema:payload.schema_name, policies:payload.rls_policies.length, sha256:fingerprint};
