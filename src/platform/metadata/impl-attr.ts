@@ -75,6 +75,9 @@ export const StandardAttributeMap = {
     parent_id$: {description$: "Parent id"},
     presentation: {description$: "Presentation"},
     active$: {description$: "Active"},
+    sent_no$: {description$: "Last sent number"},
+    received_no$: {description$: "Last received number"},
+    exchange_date$: {description$: "Last exchange (UTC)"},
 } as const satisfies Record<keyof typeof standardAttributeIds, {
     readonly attribute_form_$?: unknown
     readonly description$?: string

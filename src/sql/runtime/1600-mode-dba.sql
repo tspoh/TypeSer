@@ -794,6 +794,8 @@ IF in_json ->> 'schema_name' IS DISTINCT FROM current_schema() THEN
     RAISE EXCEPTION 'Configuration schema_name % does not match current schema %',
         in_json ->> 'schema_name', current_schema();
 END IF;
+-- Validate the entire proposed exchange closure before any configuration DDL.
+CALL a_exchange_prepare_storage(in_json);
 -- Reject invalid presentation metadata before restructuring any application table.
 PERFORM a_conf_validate_numbering(in_json->'types',in_json->'numerators');
 PERFORM a_conf_validate_number_domains(in_json -> 'types');
@@ -1644,7 +1646,7 @@ FOR r IN
       ON name_field.owner_id = x.id
      AND name_field.field_name = 'predefined_name$'
     WHERE x.t_typ = 't'
-      AND tm.typ <> 'md_settings'
+      AND tm.typ NOT IN ('md_settings','md_exchange_plan')
 LOOP
     IF jsonb_typeof(r.predefined_values) <> 'array' THEN
         RAISE EXCEPTION 'predefined_values must be a JSON array. type_id=%, value=%',
@@ -2450,6 +2452,7 @@ END LOOP;
 call a_log_debug(result.msg, ctx.is_debug, '27) create trigger lookup and dispatch functions');
 CALL a_call_conf_publish_balance_policies();
 EXECUTE in_json ->> 'trigger_dispatch_sql';
+CALL a_exchange_publish(in_json);
 
 IF EXISTS (
     SELECT 1
@@ -2557,6 +2560,7 @@ BEGIN
         END IF;
     END LOOP;
     CALL a_rebuild_object_numbers();
+    CALL a_exchange_finalize_publication();
     out_json := '{}'::jsonb;
 
 EXCEPTION

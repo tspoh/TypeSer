@@ -26,6 +26,7 @@ function main$() {
     class md_boolean extends md_root {}
     class md_scalar_ref_union extends md_root {}
     class sys_integer extends md_number { static precision$ = 0 }
+    class sys_exchange_number extends md_number { static digit_count$ = 10; static precision$ = 0 }
     class sys_string100 extends md_string {}
     class sys_uuid extends md_string {}
     class sys_bool extends md_boolean {}
@@ -37,10 +38,11 @@ function main$() {
     class md_memory_object extends md_root {}
     class md_persistent extends md_root {}
     class md_ref_union extends md_root {}
-    const classes$ = {md_persistent, md_ref_union, md_root, md_number, md_string, md_boolean, md_scalar_ref_union, sys_integer, sys_string100, sys_uuid, sys_bool, md_memory_object};
-    for (const name$ of ["md_catalog", "md_document", "md_characteristic_type_plan", "md_enum", "md_accumulation_register", "md_info_register", "md_independent_info_register", "md_turnover_register", "md_temporal", "sys_data_time", "sys_timestamp"])
-        classes$[name$] = ["md_catalog", "md_document", "md_characteristic_type_plan", "md_enum"].includes(name$)
-            ? class extends md_persistent {} : class extends md_root {};
+    const classes$ = {md_persistent, md_ref_union, md_root, md_number, md_string, md_boolean, md_scalar_ref_union, sys_integer, sys_exchange_number, sys_string100, sys_uuid, sys_bool, md_memory_object};
+    for (const name$ of ["md_catalog", "md_document", "md_characteristic_type_plan", "md_exchange_plan", "md_enum"])
+        classes$[name$] = class extends md_persistent {};
+    for (const name$ of ["md_accumulation_register", "md_info_register", "md_independent_info_register", "md_turnover_register", "md_temporal", "sys_data_time", "sys_timestamp"])
+        classes$[name$] = class extends md_root {};
     md_root.children = {md_boolean, md_scalar_ref_union, sys_integer, sys_string100, sys_uuid, sys_bool, Decimal$, IntegerCode$, DefaultIntegerCode$, CustomBoolean$};
     class RuntimeAttrTable extends Array { constructor(rows$) { super(...rows$); } }
     class attr_standard { static adjust_value$(props$) { return Object.assign(new this(), props$); } }
@@ -63,6 +65,7 @@ function main$() {
     class Project$ extends classes$.md_catalog {}
     class Line$ extends md_memory_object {}
     class Plan$ extends classes$.md_characteristic_type_plan {}
+    class Exchange$ extends classes$.md_exchange_plan {}
     class Document$ extends classes$.md_document {}
     class Status$ extends classes$.md_enum {}
     class Site$ extends md_persistent {}
@@ -71,11 +74,11 @@ function main$() {
     assert.equal(runtime$.reservedStandardAttributeName(Line$, "date$"), false);
     assert.equal(runtime$.reservedStandardAttributeName(Project$, "description$"), true);
     assert.equal(runtime$.reservedStandardAttributeName(Document$, "description$"), false);
-    configuration$.children = {CharacteristicValues$, Project$, Plan$, Document$, Status$, Site$, MixedOwners$};
+    configuration$.children = {CharacteristicValues$, Project$, Plan$, Exchange$, Document$, Status$, Site$, MixedOwners$};
     const find$ = (name$, owner$) => runtime$.standardAttributeRules.find(rule$ => rule$.name$ === name$ && rule$.owners.includes(owner$));
     const choices$ = rule$ => [...runtime$.metadataTypeChoiceList(configuration$, rule$.allowedTypeGroups, configuration$, rule$.typeFilter$)].map(row$ => row$.value$);
     const ownerRule$ = find$("owner$", classes$.md_catalog);
-    assert.deepEqual(new Set(choices$(ownerRule$)), new Set([Project$, Plan$, Document$, Status$, Site$, MixedOwners$]));
+    assert.deepEqual(new Set(choices$(ownerRule$)), new Set([Project$, Plan$, Exchange$, Document$, Status$, Site$, MixedOwners$]));
     assert.equal(runtime$.standardAttributeValueType(classes$.md_catalog, ownerRule$), null);
     class OtherDocument$ extends classes$.md_document {}
     class Recorders$ extends md_ref_union { static types_$ = [Document$, OtherDocument$]; }
@@ -95,6 +98,19 @@ function main$() {
         assert.deepEqual(new Set(choices$(code$)), new Set([sys_integer, sys_string100, IntegerCode$, DefaultIntegerCode$]));
         assert.equal(runtime$.standardAttributeValueType(owner$, code$), sys_integer);
         assert.equal(code$.typeFilter$(Decimal$), false, "Decimal catalog codes stay unavailable");
+    }
+    for (const name$ of ["code$", "description$"]) {
+        const rule$ = find$(name$, classes$.md_exchange_plan);
+        assert.deepEqual(choices$(rule$), [sys_string100]);
+        assert.equal(rule$.optional, false);
+    }
+    assert.equal(runtime$.standardAttributeValueType(Exchange$, find$("code$", classes$.md_exchange_plan)), sys_string100);
+    for (const [name$, type$] of [["is_deleted$", sys_bool], ["sent_no$", sys_exchange_number], ["received_no$", sys_exchange_number], ["exchange_date$", classes$.sys_timestamp]]) {
+        const rule$ = find$(name$, classes$.md_exchange_plan);
+        assert.equal(rule$.fixedTypeGroups, type$);
+        assert.equal(rule$.optional, false);
+        assert.equal(runtime$.reservedStandardAttributeName(Exchange$, name$), true);
+        assert.equal(runtime$.reservedStandardAttributeName(Document$, name$), name$ === "is_deleted$");
     }
     const documentCode$ = find$("code$", classes$.md_document);
     assert.deepEqual(new Set(choices$(documentCode$)), new Set([sys_integer, sys_string100, IntegerCode$, DefaultIntegerCode$]));
@@ -129,6 +145,6 @@ function main$() {
         assert.equal(runtime$.standardAttributeValueType(owner$, bool$), sys_bool);
         assert.ok(!choices$(bool$).includes(sys_string100));
     }
-    console.log("PASS: configurator choices for standard owners, codes, Boolean fields, characteristic value unions, and legacy posting descriptors");
+    console.log("PASS: configurator choices for standard owners, codes, exchange node fields, Boolean fields, characteristic value unions, and legacy posting descriptors");
 }
 main$();

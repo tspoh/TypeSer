@@ -1,10 +1,10 @@
 -- Install the shared routines for object storage, typed values, and deletion.
 
 -- A fixed-snapshot delete cannot see children committed since its snapshot.
--- Membership changes touch one of eight slots per parent so independent leaf
--- inserts can proceed together. A fixed-snapshot delete checks all eight.
+-- Use per-backend slots: independent writers share no membership row.
+-- A fixed-snapshot delete checks the complete range of writer slots.
 CREATE TABLE IF NOT EXISTS a_hierarchy_membership (
-    parent uuid NOT NULL, slot smallint NOT NULL CHECK (slot BETWEEN 0 AND 7),
+    parent uuid NOT NULL, slot integer NOT NULL CHECK (slot>=0),
     PRIMARY KEY (parent,slot)
 );
 REVOKE ALL ON a_hierarchy_membership FROM PUBLIC, r1_runtime;
@@ -22,7 +22,7 @@ REVOKE ALL ON a_register_recorder_guard FROM PUBLIC,r1_runtime;
 CREATE TABLE IF NOT EXISTS a_register_master_guard (
     register_id text NOT NULL,
     master_ref uuid NOT NULL,
-    slot smallint NOT NULL CHECK (slot BETWEEN 0 AND 7),
+    slot integer NOT NULL CHECK (slot>=0),
     PRIMARY KEY (register_id, master_ref, slot)
 );
 REVOKE ALL ON a_register_master_guard FROM PUBLIC, r1_runtime;
@@ -32,16 +32,221 @@ REVOKE ALL ON a_register_master_guard FROM PUBLIC, r1_runtime;
 -- cause a serialization retry under repeatable read / serializable.
 CREATE TABLE IF NOT EXISTS a_owner_membership (
     owner uuid NOT NULL,
-    slot smallint NOT NULL CHECK (slot BETWEEN 0 AND 7),
+    slot integer NOT NULL CHECK (slot>=0),
     PRIMARY KEY (owner, slot)
 );
 REVOKE ALL ON a_owner_membership FROM PUBLIC, r1_runtime;
+
+-- Earlier installations hashed children into eight slots. Two unrelated
+-- siblings could then wait on the same witness. Widen the private slot
+-- column in place under the publication fence, keeping all existing rows.
+DO $membership$
+DECLARE tab text;
+BEGIN
+    FOREACH tab IN ARRAY ARRAY['a_owner_membership','a_hierarchy_membership','a_register_master_guard'] LOOP
+        IF EXISTS(SELECT FROM pg_attribute WHERE attrelid=format('%I.%I',current_schema(),tab)::regclass
+              AND attname='slot' AND NOT attisdropped AND atttypid='smallint'::regtype) THEN
+            EXECUTE format('ALTER TABLE %I.%I DROP CONSTRAINT %I, ALTER COLUMN slot TYPE integer,
+                ADD CHECK (slot>=0)',current_schema(),tab,tab||'_slot_check');
+        END IF;
+    END LOOP;
+END $membership$;
+
+-- Locks below are local to the database, schema and transaction. Order all
+-- known keys by the actual int8 lock id. The high bits encode the resource
+-- class. A hash collision can add contention but never identifies a row.
+-- jsonb_hash_extended respects jsonb equality (in particular 1 and 1.00).
+CREATE OR REPLACE FUNCTION a_tx_key(class integer, domain_name text, identity_key jsonb)
+RETURNS bigint LANGUAGE sql STABLE STRICT AS $$
+    SELECT ((1024::bigint+class)<<52) |
+        (jsonb_hash_extended(identity_key,hashtextextended(
+            current_database()||':'||current_schema()||':'||domain_name,0)) & 4503599627370495)
+$$;
+
+-- Keep the actual two-int resource names used by explicit data locks.
+-- A wait marker must distinguish that namespace from the int8 namespace.
+-- Class 94/95 represents legacy ids in the graph only. Physical locks
+-- still use the original full keys. A hash match never grants access.
+CREATE OR REPLACE FUNCTION a_tx_wait_id(raw_id bigint, form integer)
+RETURNS bigint LANGUAGE sql IMMUTABLE STRICT AS $$
+    SELECT CASE WHEN form=1 AND raw_id>>60=4 THEN raw_id
+        ELSE ((1117::bigint+form)<<52) | (hashint8extended(raw_id,form::bigint) & 4503599627370495) END
+$$;
+
+-- A handler, a cascade or another call in this transaction can add a
+-- dependency in reverse order. Publish our intended wait before inspecting
+-- other backends. Markers are shared, transaction-local, in disjoint classes
+-- (1280..1535 for X, 1536..1791 for S). Once the physical lock is granted,
+-- the marker ceases to be an edge. Only contention takes this path.
+CREATE OR REPLACE FUNCTION a_tx_wait(raw_id bigint,form integer,shared boolean)
+RETURNS void LANGUAGE plpgsql AS $$
+DECLARE resource bigint:=a_tx_wait_id(raw_id,form);
+BEGIN
+    PERFORM pg_advisory_xact_lock_shared(resource + ((CASE WHEN shared THEN 2::bigint ELSE 1::bigint END)<<60));
+    IF EXISTS (
+        WITH RECURSIVE physical AS MATERIALIZED (
+            SELECT pid,granted,mode,locktype,objsubid AS form_id,(classid::bigint<<32)|objid::bigint AS raw_lock
+            FROM pg_locks WHERE pid IS NOT NULL AND (NOT granted OR locktype='advisory')
+                AND (database IS NULL OR database=(SELECT oid FROM pg_database WHERE datname=current_database()))
+        ), locks AS MATERIALIZED (
+            SELECT pid,granted,mode='ExclusiveLock' AS ex,a_tx_wait_id(raw_lock,form_id) AS id
+            FROM physical WHERE locktype='advisory'
+        ), requests AS (
+            SELECT pid,raw_lock-((CASE WHEN raw_lock>>60=5 THEN 1::bigint ELSE 2::bigint END)<<60) AS wanted,
+                   raw_lock>>60=5 AS ex
+            FROM physical WHERE granted AND mode='ShareLock' AND locktype='advisory'
+                AND form_id=1 AND raw_lock>>60 IN (5,6)
+        ), edges AS (
+            SELECT w.pid AS waiter,h.pid AS holder FROM requests w JOIN locks h ON h.id=w.wanted
+            WHERE w.pid<>h.pid AND (w.ex OR h.ex) AND (h.granted OR w.pid=pg_backend_pid())
+              AND NOT EXISTS (SELECT FROM locks own WHERE own.pid=w.pid AND own.id=w.wanted
+                  AND own.granted AND (own.ex OR NOT w.ex))
+            UNION
+            -- Include existing waits on relations, tuples, transactions
+            -- and earlier incompatible waiters in PostgreSQL's lock queue.
+            SELECT pid,unnest(pg_blocking_pids(pid)) FROM physical WHERE NOT granted
+        ), blockers(blocker) AS (
+            SELECT holder FROM edges WHERE waiter=pg_backend_pid()
+            UNION SELECT e.holder FROM blockers b JOIN edges e ON e.waiter=b.blocker
+        )
+        SELECT FROM blockers WHERE blocker=pg_backend_pid()
+    ) THEN
+        RAISE EXCEPTION 'Concurrent change outside the ordered lock set. Retry the whole transaction.'
+            USING ERRCODE='40001',DETAIL=format('Lock cycle, class %s, mode %s.',
+                (resource>>52)-1024,CASE WHEN shared THEN 'S' ELSE 'X' END);
+    END IF;
+END $$;
+
+CREATE OR REPLACE FUNCTION a_tx_lock(resource bigint, shared boolean DEFAULT false)
+RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+    IF resource IS NULL OR shared IS NULL THEN RAISE EXCEPTION 'Missing transaction lock identity'; END IF;
+    IF (CASE WHEN shared THEN pg_try_advisory_xact_lock_shared(resource)
+            ELSE pg_try_advisory_xact_lock(resource) END) THEN RETURN; END IF;
+    PERFORM a_tx_wait(resource,1,shared);
+    IF shared THEN PERFORM pg_advisory_xact_lock_shared(resource);
+    ELSE PERFORM pg_advisory_xact_lock(resource); END IF;
+END $$;
+
+CREATE OR REPLACE FUNCTION a_tx_lock_pair(ns integer,k integer,shared boolean DEFAULT false)
+RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+    IF ns IS NULL OR k IS NULL OR shared IS NULL THEN RAISE EXCEPTION 'Missing data lock identity'; END IF;
+    IF (CASE WHEN shared THEN pg_try_advisory_xact_lock_shared(ns,k)
+            ELSE pg_try_advisory_xact_lock(ns,k) END) THEN RETURN; END IF;
+    PERFORM a_tx_wait((ns::bigint<<32)|(k::bigint & 4294967295),2,shared);
+    IF shared THEN PERFORM pg_advisory_xact_lock_shared(ns,k);
+    ELSE PERFORM pg_advisory_xact_lock(ns,k); END IF;
+END $$;
+REVOKE ALL ON FUNCTION a_tx_wait_id(bigint,integer),a_tx_wait(bigint,integer,boolean),
+    a_tx_lock_pair(integer,integer,boolean) FROM PUBLIC,r1_runtime;
+
+CREATE OR REPLACE FUNCTION a_tx_locks(exclusive_ids bigint[], shared_ids bigint[] DEFAULT '{}')
+RETURNS void LANGUAGE plpgsql AS $$
+DECLARE r record;
+BEGIN
+    IF coalesce(cardinality(exclusive_ids),0)=0 THEN
+        IF coalesce(cardinality(shared_ids),0)=0 THEN RETURN; END IF;
+        IF cardinality(shared_ids)=1 THEN
+            PERFORM a_tx_lock(shared_ids[array_lower(shared_ids,1)],true);
+            RETURN;
+        END IF;
+    ELSIF cardinality(exclusive_ids)=1 AND coalesce(cardinality(shared_ids),0)=0 THEN
+        PERFORM a_tx_lock(exclusive_ids[array_lower(exclusive_ids,1)]);
+        RETURN;
+    END IF;
+    FOR r IN SELECT id,bool_and(s) AS shared FROM (
+        SELECT id,false AS s FROM unnest(exclusive_ids) id
+        UNION ALL SELECT id,true FROM unnest(shared_ids) id
+    ) locks GROUP BY id ORDER BY id LOOP
+        PERFORM a_tx_lock(r.id,r.shared);
+    END LOOP;
+END $$;
+
+-- A lock cannot make an old snapshot see a concurrent commit, and even
+-- SELECT FOR UPDATE cannot see an absent/deleted key. Keep the last writer
+-- of each such identity, including removals. Writers sharing a range (e.g.
+-- different explicit codes) update independent seats, never a common row.
+CREATE TABLE IF NOT EXISTS a_change_witness (
+    resource bigint NOT NULL, seat integer NOT NULL, writer xid8 NOT NULL,
+    PRIMARY KEY(resource,seat)
+);
+REVOKE ALL ON a_change_witness FROM PUBLIC,r1_runtime;
+
+-- PG 18 backend ids are process slots. Include all possible live backends,
+-- not just the currently active ones. The bound only changes on restart,
+-- which also ends all transactions. Reject an unexpected layout.
+CREATE OR REPLACE FUNCTION a_tx_last_seat() RETURNS integer LANGUAGE sql STABLE AS $$
+    SELECT current_setting('max_connections')::integer+current_setting('max_worker_processes')::integer+
+        current_setting('autovacuum_worker_slots')::integer+current_setting('max_wal_senders')::integer+32
+$$;
+
+CREATE OR REPLACE FUNCTION a_tx_seat() RETURNS integer LANGUAGE plpgsql STABLE AS $$
+DECLARE slot integer;
+BEGIN
+    SELECT s INTO STRICT slot FROM pg_stat_get_backend_idset() s WHERE pg_stat_get_backend_pid(s)=pg_backend_pid();
+    IF slot NOT BETWEEN 0 AND a_tx_last_seat() THEN RAISE EXCEPTION 'Unexpected backend slot'; END IF;
+    RETURN slot;
+END $$;
+REVOKE ALL ON FUNCTION a_tx_seat() FROM PUBLIC,r1_runtime;
+
+CREATE OR REPLACE FUNCTION a_tx_mark(resources bigint[], span boolean DEFAULT false)
+RETURNS void LANGUAGE plpgsql AS $$
+DECLARE slot integer := -1;
+BEGIN
+    IF coalesce(cardinality(resources),0)=0 THEN RETURN; END IF;
+    IF span THEN slot:=a_tx_seat(); END IF;
+    INSERT INTO a_change_witness AS w(resource,seat,writer)
+        SELECT DISTINCT id,slot,pg_current_xact_id() FROM unnest(resources) id ORDER BY 1
+        ON CONFLICT (resource,seat) DO UPDATE SET writer=excluded.writer
+            WHERE w.writer<>excluded.writer;
+END $$;
+
+CREATE OR REPLACE FUNCTION a_tx_check(resources bigint[], span boolean DEFAULT false)
+RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+    IF current_setting('transaction_isolation') NOT IN ('repeatable read','serializable')
+        OR coalesce(cardinality(resources),0)=0 THEN RETURN; END IF;
+    -- In a fixed snapshot ON CONFLICT checks visibility of the actual
+    -- conflicting tuple, raising 40001 even for a previously absent key.
+    -- Discard only the speculative probes for unused seats. No user code,
+    -- persistent mutation or retry inside this subtransaction.
+    BEGIN
+        INSERT INTO a_change_witness(resource,seat,writer)
+            SELECT id,s,pg_current_xact_id() FROM (SELECT DISTINCT id FROM unnest(resources) id) keys
+            CROSS JOIN generate_series(CASE WHEN span THEN 0 ELSE -1 END,CASE WHEN span THEN a_tx_last_seat() ELSE -1 END) s
+            ORDER BY id,s ON CONFLICT (resource,seat) DO NOTHING;
+        IF FOUND THEN RAISE SQLSTATE 'P0X01'; END IF;
+    EXCEPTION WHEN SQLSTATE 'P0X01' THEN NULL;
+    END;
+END $$;
+REVOKE ALL ON FUNCTION a_tx_key(integer,text,jsonb),a_tx_lock(bigint,boolean),a_tx_locks(bigint[],bigint[]),
+    a_tx_last_seat(),a_tx_mark(bigint[],boolean),a_tx_check(bigint[],boolean) FROM PUBLIC,r1_runtime;
+
+-- Reserve the object exclusively and all known ancestors in shared mode
+-- before the first physical row lock. Include a missing parent as well.
+-- UNION terminates even on a historical cycle allowed by load mode.
+CREATE OR REPLACE FUNCTION a_hierarchy_key(ref uuid) RETURNS bigint LANGUAGE sql STABLE STRICT AS $$
+    SELECT a_tx_key(32,'hierarchy',to_jsonb(ref))
+$$;
+CREATE OR REPLACE FUNCTION a_hierarchy_keys(in_table text,parent_ref uuid) RETURNS bigint[] LANGUAGE plpgsql AS $$
+DECLARE ids bigint[]; empty_bound constant uuid:='00000000-0000-0000-0000-00000000ffff';
+BEGIN
+    IF parent_ref IS NULL OR parent_ref<=empty_bound THEN RETURN '{}'; END IF;
+    EXECUTE format('WITH RECURSIVE ancestors(ref) AS (
+        SELECT $1::uuid UNION SELECT p."parent$"::uuid FROM %1$I.%2$I p JOIN ancestors a ON p."ref$"=a.ref
+        WHERE p."parent$"::uuid > $2)
+        SELECT array_agg(a_hierarchy_key(ref)) FROM ancestors',current_schema(),in_table)
+        INTO ids USING parent_ref,empty_bound;
+    RETURN ids;
+END $$;
+REVOKE ALL ON FUNCTION a_hierarchy_key(uuid),a_hierarchy_keys(text,uuid) FROM PUBLIC,r1_runtime;
 
 CREATE OR REPLACE PROCEDURE a_lock_register_recorder(in_type_id text, in_table name, in_recorder uuid, in_touch_guard boolean)
 LANGUAGE plpgsql AS $$
 BEGIN
     EXECUTE format('LOCK TABLE %I.%I IN ROW EXCLUSIVE MODE',current_schema(),in_table);
-    PERFORM pg_advisory_xact_lock(hashtext(current_schema() || ':recorder:' || in_type_id),hashtext(in_recorder::text));
+    PERFORM a_tx_lock_pair(hashtext(current_schema() || ':recorder:' || in_type_id),hashtext(in_recorder::text));
     IF in_touch_guard THEN
         INSERT INTO a_register_recorder_guard AS guard(register_id,recorder) VALUES(in_type_id,in_recorder)
             ON CONFLICT (register_id,recorder) DO UPDATE SET recorder=excluded.recorder
@@ -61,47 +266,75 @@ LANGUAGE sql IMMUTABLE STRICT AS $$
     END
 $$;
 
--- A BeforeWrite handler can reserve a number and subsequently change the date
--- or owner. Every member of such a series takes the same lock before any scope.
-CREATE OR REPLACE FUNCTION a_lock_number_series_for_handlers(in_series text) RETURNS void
-LANGUAGE plpgsql AS $$
+-- Retire the old series/area fences on repeat publication. The old
+-- a_number_scope_lock table may exist but is no longer a write target.
+DROP FUNCTION IF EXISTS a_lock_number_scopes(text,text,text);
+DROP FUNCTION IF EXISTS a_lock_number_series_for_handlers(text);
+
+CREATE OR REPLACE FUNCTION a_number_area(series text, scope text)
+RETURNS bigint LANGUAGE sql STABLE STRICT AS $$
+    SELECT a_tx_key(70,'number-area',jsonb_build_array(series,scope))
+$$;
+
+-- Derive both lock keys and the projection from typed candidates/stored rows.
+-- An empty value does not occupy a position, even when moving between areas.
+CREATE OR REPLACE FUNCTION a_number_value(t text, ref uuid, series text, scope text, val jsonb)
+RETURNS a_object_number LANGUAGE plpgsql IMMUTABLE STRICT AS $$
+DECLARE n numeric; s text;
 BEGIN
-    IF EXISTS (SELECT FROM a_type_map WHERE numbering_series_id=in_series AND cardinality(before_write)>0
-               AND numbering_scope NOT IN ('non_periodical','whole_catalog')) THEN
-        PERFORM pg_advisory_xact_lock(hashtextextended(current_schema() || ':numbering-series:' || in_series,0));
-    END IF;
+    CASE jsonb_typeof(val->'code$')
+        WHEN 'number' THEN n:=nullif((val->>'code$')::numeric,0);
+        WHEN 'string' THEN s:=nullif(rtrim(val->>'code$'),'');
+        ELSE NULL;
+    END CASE;
+    IF n IS NULL AND s IS NULL THEN RETURN NULL; END IF;
+    RETURN ROW(ref,t,series,scope,n,s)::a_object_number;
 END $$;
 
-CREATE OR REPLACE FUNCTION a_lock_number_scopes(in_series text, in_scope text, in_previous text DEFAULT NULL)
-RETURNS void LANGUAGE plpgsql AS $$
-DECLARE scope text;
+CREATE OR REPLACE FUNCTION a_number_code(n a_object_number)
+RETURNS bigint LANGUAGE sql STABLE STRICT AS $$
+    SELECT a_tx_key(71,'number-code',jsonb_build_array(n.series_id,n.scope_key,n.code_num,n.code_text))
+$$;
+
+CREATE OR REPLACE FUNCTION a_lock_number_change(ref uuid, proposed a_object_number, store_value boolean)
+RETURNS boolean LANGUAGE plpgsql AS $$
+DECLARE prior a_object_number; areas bigint[]; codes bigint[];
 BEGIN
-    PERFORM a_lock_number_series_for_handlers(in_series);
-    FOR scope IN SELECT DISTINCT key COLLATE "C" FROM unnest(ARRAY[in_scope,in_previous]) key
-        WHERE key IS NOT NULL ORDER BY 1 LOOP
-        PERFORM pg_advisory_xact_lock(hashtextextended(current_schema() || ':numbering:' || in_series || ':' || scope,0));
-        INSERT INTO a_number_scope_lock AS guard(series_id,scope_key) VALUES(in_series,scope)
-            ON CONFLICT(series_id,scope_key) DO UPDATE SET scope_key=excluded.scope_key
-            WHERE guard.xmin <> pg_current_xact_id()::xid;
-    END LOOP;
+    SELECT * INTO prior FROM a_object_number WHERE object_ref=ref;
+    IF prior.object_ref IS NULL AND proposed.object_ref IS NULL OR prior IS NOT DISTINCT FROM proposed THEN
+        RETURN false;
+    END IF;
+    SELECT array_agg(a_number_area(series_id,scope_key)),
+           array_agg(a_number_code(val))
+        INTO areas,codes FROM unnest(ARRAY[prior,proposed]) val WHERE object_ref IS NOT NULL;
+    -- Explicit changes share an area and exclude only the exact old/new
+    -- values, including releases and load-mode changes. Automatic allocation
+    -- holds the entire affected area exclusively until transaction end.
+    PERFORM a_tx_locks(codes,areas);
+    IF store_value THEN
+        PERFORM a_tx_mark(codes);
+        PERFORM a_tx_mark(areas,true);
+    ELSE
+        PERFORM a_tx_check(codes);
+    END IF;
+    RETURN true;
 END $$;
+REVOKE ALL ON FUNCTION a_number_area(text,text),a_number_code(a_object_number),a_number_value(text,uuid,text,text,jsonb),
+    a_lock_number_change(uuid,a_object_number,boolean) FROM PUBLIC,r1_runtime;
 
 CREATE OR REPLACE PROCEDURE a_sync_stored_object_number(IN in_type text, IN in_ref uuid, IN in_row jsonb)
 LANGUAGE plpgsql AS $$
-DECLARE policy record; number_value numeric; text_value text;
+DECLARE policy record; actual a_object_number;
 BEGIN
     SELECT numbering_series_id,numbering_scope,auto_numbering,check_unique INTO STRICT policy FROM a_type_map WHERE id=in_type;
     IF policy.numbering_scope IS NULL OR NOT (policy.auto_numbering OR policy.check_unique) THEN RETURN; END IF;
-    CASE jsonb_typeof(in_row->'code$')
-        WHEN 'number' THEN number_value := nullif((in_row->>'code$')::numeric,0);
-        WHEN 'string' THEN text_value := nullif(rtrim(in_row->>'code$'),'');
-        ELSE NULL;
-    END CASE;
-    IF number_value IS NULL AND text_value IS NULL THEN
+    actual:=a_number_value(in_type,in_ref,policy.numbering_series_id,a_number_scope(policy.numbering_scope,in_row),in_row);
+    IF NOT a_lock_number_change(in_ref,actual,true) THEN RETURN; END IF;
+    IF actual.object_ref IS NULL THEN
         DELETE FROM a_object_number WHERE object_ref=in_ref;
     ELSE
         INSERT INTO a_object_number(object_ref,type_id,series_id,scope_key,code_num,code_text)
-            VALUES(in_ref,in_type,policy.numbering_series_id,a_number_scope(policy.numbering_scope,in_row),number_value,text_value)
+            VALUES(in_ref,in_type,actual.series_id,actual.scope_key,actual.code_num,actual.code_text)
         ON CONFLICT(object_ref) DO UPDATE SET series_id=excluded.series_id,scope_key=excluded.scope_key,
             code_num=excluded.code_num,code_text=excluded.code_text;
     END IF;
@@ -129,12 +362,165 @@ BEGIN
             CASE WHEN t.is_text THEN $expr$rtrim(r."code$") <> ''$expr$ ELSE 'r."code$" <> 0' END)
             USING t.id,t.numbering_series_id,t.numbering_scope;
     END LOOP;
-    IF in_type_id IS NULL THEN
-        DELETE FROM a_number_scope_lock g WHERE NOT EXISTS (
-            SELECT FROM a_object_number n WHERE n.series_id=g.series_id AND n.scope_key=g.scope_key);
-    END IF;
 END $$;
 REVOKE ALL ON PROCEDURE a_rebuild_object_numbers(text) FROM PUBLIC,r1_runtime;
+
+-- The preliminary traversal reserves an ordered set. Only the traversal
+-- under the root lock defines the actual boundary for BeforeDelete.
+CREATE OR REPLACE FUNCTION a_delete_cascade_refs(in_object_ref uuid)
+RETURNS uuid[] LANGUAGE plpgsql AS $walk$
+DECLARE
+    cascade_allowed uuid[];
+    bfs_frontier uuid[];
+    bfs_next uuid[];
+    bfs_found uuid[];
+    bfs_type record;
+    bfs_sub record;
+BEGIN
+    cascade_allowed := ARRAY[in_object_ref];
+    bfs_frontier := ARRAY[in_object_ref];
+    WHILE cardinality(bfs_frontier) > 0 LOOP
+        bfs_next := '{}';
+        FOR bfs_type IN
+            SELECT tm.id, tm.type_name,
+                   EXISTS (SELECT FROM a_type_field_map WHERE owner_id = tm.id AND field_id = '-6') AS is_hier,
+                   array_agg(u) AS refs
+            FROM unnest(bfs_frontier) u
+            JOIN a_type_map tm ON tm.id = a_www_persistent_type_id(u) AND tm.t_typ = 't'
+             AND tm.typ IN ('md_catalog', 'md_document', 'md_characteristic_type_plan')
+            GROUP BY tm.id, tm.type_name
+        LOOP
+            IF bfs_type.is_hier THEN
+                EXECUTE format(
+                    'SELECT coalesce(array_agg("ref$"::uuid), ''{}''::uuid[]) FROM %I.%I WHERE "parent$" = ANY($1) AND NOT ("ref$"::uuid = ANY($2))',
+                    current_schema(), bfs_type.type_name
+                ) INTO bfs_found USING bfs_type.refs, cascade_allowed;
+                IF cardinality(bfs_found) > 0 THEN
+                    cascade_allowed := cascade_allowed || bfs_found;
+                    bfs_next := bfs_next || bfs_found;
+                END IF;
+            END IF;
+            FOR bfs_sub IN
+                SELECT tm.type_name
+                FROM a_type_map tm
+                JOIN a_type_field_map fm ON fm.owner_id = tm.id AND fm.field_id = '-8' AND fm.field_name = 'owner$'
+                JOIN a_type_map rt ON rt.id = fm.field_type_id
+                WHERE tm.t_typ = 't' AND tm.id ~ '^1[0-9a-f]{4}$'
+                  AND (rt.id = bfs_type.id OR bfs_type.id = ANY(rt.reference_type_ids))
+            LOOP
+                EXECUTE format(
+                    'SELECT coalesce(array_agg("ref$"::uuid), ''{}''::uuid[]) FROM %I.%I WHERE "owner$" = ANY($1) AND NOT ("ref$"::uuid = ANY($2))',
+                    current_schema(), bfs_sub.type_name
+                ) INTO bfs_found USING bfs_type.refs, cascade_allowed;
+                IF cardinality(bfs_found) > 0 THEN
+                    cascade_allowed := cascade_allowed || bfs_found;
+                    bfs_next := bfs_next || bfs_found;
+                END IF;
+            END LOOP;
+        END LOOP;
+        bfs_frontier := bfs_next;
+    END LOOP;
+    RETURN cascade_allowed;
+END $walk$;
+
+-- Use the same master fields for the pre-lock scan and for the deletion
+-- itself, including the reference arm of a compound dimension.
+CREATE OR REPLACE FUNCTION a_delete_master_registers(owners text[],many boolean)
+RETURNS TABLE(id text,type_name text,match_sql text) LANGUAGE plpgsql STABLE AS $masters$
+BEGIN
+    RETURN QUERY
+    SELECT tm.id,tm.type_name,string_agg(
+        CASE
+            WHEN fm.field_type_t_typ='c' THEN format('((target.%I).r)::uuid',fm.field_name) ||
+                CASE WHEN many THEN ' = ANY($1)' ELSE ' = $1' END
+            WHEN many THEN format('target.%I::uuid = ANY($1)',fm.field_name)
+            ELSE format('target.%I = $1::%I.%I',fm.field_name,current_schema(),fm.field_type_name)
+        END,' OR ' ORDER BY fm.attnum)
+    FROM a_type_map tm JOIN a_type_field_map fm ON fm.owner_id=tm.id AND fm.field_typ='d' AND fm.is_master
+    LEFT JOIN a_type_field_map rfm ON fm.field_type_t_typ='c' AND rfm.owner_id=fm.field_type_id AND rfm.field_name='r'
+    JOIN a_type_map rt ON rt.id=CASE WHEN fm.field_type_t_typ='c' THEN rfm.field_type_id ELSE fm.field_type_id END
+    WHERE tm.typ='md_independent_info_register' AND tm.t_typ='t' AND tm.id ~ '^1[0-9a-f]{4}$'
+        AND fm.field_type_t_typ IN ('f','u','c') AND (rt.id=ANY(owners) OR rt.reference_type_ids && owners)
+    GROUP BY tm.id,tm.type_name;
+END $masters$;
+REVOKE ALL ON FUNCTION a_delete_master_registers(text[],boolean) FROM PUBLIC,r1_runtime;
+
+-- Reserve the known closure in transaction order, not recursion order.
+-- A force can take queue keys without the object. An explicit data lock
+-- can take the object pair alone. A load may have left duplicate codes.
+-- The root owns the initial scan; recursion still verifies each actual
+-- link, version and authorization before running an object's lifecycle.
+CREATE OR REPLACE PROCEDURE a_reserve_delete_tree(refs uuid[])
+LANGUAGE plpgsql AS $reserve$
+DECLARE targets text[]; masters jsonb; master_ids text[]; recorders text[]; tab record; entries jsonb; batch jsonb;
+    resources bigint[]; paths bigint[]; queues bigint[]; codes bigint[]; areas bigint[];
+BEGIN
+    WITH objects AS (
+        SELECT a_www_persistent_type_id(r) AS id,jsonb_agg(jsonb_build_object('ref$',r)) AS vals
+        FROM unnest(refs) r GROUP BY 1
+    ) SELECT array_agg(id),jsonb_object_agg(id,vals) INTO targets,batch FROM objects;
+    SELECT array_agg(id),jsonb_object_agg(id,match_sql) INTO master_ids,masters
+        FROM a_delete_master_registers(targets,true);
+    SELECT array_agg(t.id) INTO recorders
+        FROM a_type_map t JOIN a_type_field_map f ON f.owner_id=t.id AND f.field_name='recorder$'
+        JOIN a_type_map rt ON rt.id=f.field_type_id
+        WHERE t.typ IN ('md_info_register','md_accumulation_register','md_turnover_register')
+            AND t.t_typ='t' AND t.id ~ '^1[0-9a-f]{4}$' AND (rt.id=ANY(targets) OR rt.reference_type_ids && targets);
+    CALL a_exchange_targets(targets||master_ids||recorders);
+    IF cardinality(refs)=1 AND masters IS NULL AND recorders IS NULL THEN
+        PERFORM a_tx_lock(a_tx_key(25,'master',to_jsonb(refs[1])));
+        RETURN;
+    END IF;
+    PERFORM a_tx_locks(ARRAY(SELECT a_tx_key(25,'master',to_jsonb(r)) FROM unnest(refs) r));
+
+    -- A local master delete and a packet may see different orders of
+    -- the same groups. The master reservation excludes incoming references.
+    FOR tab IN SELECT t.id,t.class_oid::regclass AS rel FROM a_type_map t WHERE masters ? t.id LOOP
+        EXECUTE format('SELECT jsonb_agg(to_jsonb(target)) FROM %s target WHERE %s',tab.rel,masters->>tab.id)
+            INTO entries USING refs;
+        IF entries IS NOT NULL THEN batch:=batch||jsonb_build_object(tab.id,entries); END IF;
+    END LOOP;
+    SELECT array_agg(a_hierarchy_key(r)) INTO paths FROM unnest(refs) r
+        WHERE a_www_persistent_type_id(r) IN (SELECT owner_id FROM a_type_field_map WHERE field_id='-6');
+    SELECT array_agg(a_exchange_data_key(s.id,CASE WHEN t.typ='md_independent_info_register'
+            THEN a_exchange_key_of(s.id,v) ELSE jsonb_build_object('-1',v->'ref$') END))
+        INTO resources FROM jsonb_each(batch) s(id,vals) JOIN a_type_map t ON t.id=s.id
+        CROSS JOIN LATERAL jsonb_array_elements(s.vals) v
+        WHERE t.typ='md_document' OR s.id IN (SELECT target_type_id FROM a_exchange_plan_content);
+    PERFORM a_tx_locks(resources);
+
+    -- Only after all documents have been reserved can their sets be
+    -- enumerated. The ordinary writer pins the same document first.
+    FOR tab IN SELECT t.id,t.class_oid::regclass AS rel FROM a_type_map t WHERE t.id=ANY(recorders) LOOP
+        EXECUTE format('SELECT jsonb_agg(to_jsonb(r)) FROM %s r WHERE r."recorder$"::uuid = ANY($1)',tab.rel)
+            INTO entries USING refs;
+        IF entries IS NOT NULL THEN batch:=batch||jsonb_build_object(tab.id,entries); END IF;
+    END LOOP;
+    SELECT array_agg(a_exchange_data_key(s.id,jsonb_build_object('-14',v->'recorder$'))) INTO resources
+        FROM jsonb_each(batch) s(id,vals) CROSS JOIN LATERAL jsonb_array_elements(s.vals) v
+        WHERE s.id=ANY(recorders);
+    PERFORM a_tx_locks(resources||paths);
+    WITH addressed AS MATERIALIZED (
+        SELECT DISTINCT s.id,a_exchange_key_of(s.id,v) AS k
+        FROM jsonb_each(batch) s(id,vals) CROSS JOIN LATERAL jsonb_array_elements(s.vals) v
+        WHERE s.id IN (SELECT target_type_id FROM a_exchange_plan_content)
+    ) SELECT array_agg(a_exchange_queue_key(p.plan_type_id,p.node_ref,d.id,d.k)) INTO queues
+        FROM addressed d JOIN a_exchange_plan_content c ON c.target_type_id=d.id
+        JOIN a_exchange_peer p USING(plan_type_id) WHERE p.state<>'retired';
+    PERFORM a_tx_locks(queues);
+    SELECT array_agg(a_tx_key(38,'logical:'||s.id,a_exchange_logical_key(s.id,v))) INTO resources
+        FROM jsonb_each(batch) s(id,vals) JOIN a_type_map t ON t.id=s.id
+        CROSS JOIN LATERAL jsonb_array_elements(s.vals) v
+        WHERE t.typ='md_info_register' AND t.register_periodicity<>'recorder_position';
+    PERFORM a_tx_locks(resources);
+    CALL a_reserve_storage_writes(batch);
+
+    SELECT array_agg(a_number_code(n)),array_agg(a_number_area(n.series_id,n.scope_key))
+        INTO codes,areas FROM a_object_number n WHERE n.object_ref=ANY(refs);
+    PERFORM a_tx_locks(codes,areas);
+END $reserve$;
+REVOKE ALL ON FUNCTION a_delete_cascade_refs(uuid) FROM PUBLIC,r1_runtime;
+REVOKE ALL ON PROCEDURE a_reserve_delete_tree(uuid[]) FROM PUBLIC,r1_runtime;
 
 -- Typed deletion uses the same trusted platform role as object save. Business
 -- authorization belongs to BeforeDelete, never to a new DELETE RLS policy.
@@ -191,11 +577,7 @@ DECLARE
     child_ref uuid;
     child_deleted boolean;
     cascade_allowed uuid[] := in_cascade_allowed;
-    bfs_frontier uuid[];
-    bfs_next uuid[];
-    bfs_found uuid[];
-    bfs_type record;
-    bfs_sub record;
+    reserved_tree uuid[];
     scope_expected_version bigint;
 BEGIN
     out_deleted := false;
@@ -215,22 +597,28 @@ BEGIN
     END IF;
     SELECT tm.* INTO STRICT object_type FROM a_type_map tm
     WHERE tm.id = in_type_id AND tm.t_typ = 't'
-      AND tm.typ IN ('md_catalog', 'md_document', 'md_characteristic_type_plan')
+      AND tm.typ IN ('md_catalog', 'md_document', 'md_characteristic_type_plan', 'md_exchange_plan')
       AND tm.id <> '1f830';
     IF cardinality(object_type.before_delete) = 0 THEN
         CALL a_log_error(result.msg, result.failed, 'Deletion requires a BeforeDelete authorization handler');
         RETURN;
     END IF;
     SELECT EXISTS (SELECT FROM a_type_field_map WHERE owner_id = object_type.id AND field_id = '-6') INTO hierarchical;
-    IF hierarchical AND NOT in_load_mode THEN
-        PERFORM pg_advisory_xact_lock(hashtextextended(current_schema() || ':hierarchy:' || object_type.id, 0));
+    -- Master reservations precede every data key that can lead to a
+    -- dependent group. Node administration must pin its addresses first.
+    IF NOT in_load_mode AND object_type.typ<>'md_exchange_plan' THEN
+        IF in_allowed_candidates IS NULL AND cascade_allowed IS NULL THEN
+            reserved_tree:=a_delete_cascade_refs(in_object_ref);
+            CALL a_reserve_delete_tree(reserved_tree);
+        ELSE
+            PERFORM a_tx_lock(a_tx_key(25,'master',to_jsonb(in_object_ref)));
+        END IF;
     END IF;
+    CALL a_exchange_object(object_type.id,in_object_ref,in_load_mode,true);
+    IF hierarchical THEN PERFORM a_tx_lock(a_hierarchy_key(in_object_ref)); END IF;
     CALL a_lock_written_object(object_type.id, in_object_ref);
-    IF NOT in_load_mode THEN
-        -- Acquire before the row lock so for any single reference, master-register and
-        -- owner writers (:master -> FOR KEY SHARE) and object deletion (:master -> FOR UPDATE)
-        -- take those two locks in the same order. Multi-reference cycles propagate 40P01.
-        PERFORM pg_advisory_xact_lock(hashtextextended(current_schema() || ':master:' || in_object_ref::text, 0));
+    IF object_type.typ='md_exchange_plan' THEN
+        PERFORM a_tx_lock(a_tx_key(25,'master',to_jsonb(in_object_ref)));
     END IF;
     -- Lock before capturing the authoritative old state. Concurrent update/delete
     -- cannot change it between the permission check, handlers and final CAS.
@@ -256,7 +644,7 @@ BEGIN
     END IF;
     io_visited := array_append(io_visited, in_object_ref);
     IF hierarchical AND NOT in_load_mode AND current_setting('transaction_isolation') IN ('repeatable read', 'serializable') THEN
-        INSERT INTO a_hierarchy_membership(parent, slot) SELECT in_object_ref, s FROM generate_series(0, 7) s
+        INSERT INTO a_hierarchy_membership(parent, slot) SELECT in_object_ref, s FROM generate_series(0, a_tx_last_seat()) s
             ON CONFLICT (parent, slot) DO UPDATE SET slot = excluded.slot;
     END IF;
     IF NOT in_load_mode AND current_setting('transaction_isolation') IN ('repeatable read', 'serializable')
@@ -267,7 +655,7 @@ BEGIN
              AND (rt.id = object_type.id OR object_type.id = ANY(rt.reference_type_ids))
        )
     THEN
-        INSERT INTO a_owner_membership(owner, slot) SELECT in_object_ref, s FROM generate_series(0, 7) s
+        INSERT INTO a_owner_membership(owner, slot) SELECT in_object_ref, s FROM generate_series(0, a_tx_last_seat()) s
             ON CONFLICT (owner, slot) DO UPDATE SET slot = excluded.slot;
     END IF;
     old_name := ('a_delete_old_' || replace(gen_random_uuid()::text, '-', ''))::name;
@@ -276,9 +664,11 @@ BEGIN
     old_rel := format('pg_temp.%I', old_name)::regclass;
     EXECUTE format('SELECT jsonb_agg(to_jsonb(r)) FROM %s r', old_rel) INTO old_snapshot;
     IF object_type.auto_numbering OR object_type.check_unique THEN
-        PERFORM a_lock_number_scopes(object_type.numbering_series_id, a_number_scope(object_type.numbering_scope, old_snapshot -> 0));
+        PERFORM a_lock_number_change(in_object_ref,NULL,false);
     END IF;
-    IF coalesce(old_snapshot -> 0 ->> 'predefined_name$', '') <> '' THEN
+    IF coalesce(old_snapshot -> 0 ->> 'predefined_name$', '') <> '' AND NOT
+       (in_load_mode IS TRUE AND object_type.typ='md_exchange_plan' AND
+        EXISTS (SELECT FROM a_exchange_plan_binding WHERE plan_type_id=object_type.id AND this_node=in_object_ref)) THEN
         CALL a_log_error(result.msg, result.failed, 'Predefined objects cannot be deleted');
     ELSIF in_allowed_candidates IS NOT NULL AND (
         actual_version IS DISTINCT FROM (in_allowed_candidates ->> in_object_ref::text)::bigint
@@ -304,49 +694,15 @@ BEGIN
         -- root locks and before any BeforeDelete handler runs. Any node created later
         -- in any branch (visited or unvisited) is excluded from recursion and rejected
         -- atomically by the post-cascade residual dependency check.
-        cascade_allowed := ARRAY[in_object_ref];
-        bfs_frontier := ARRAY[in_object_ref];
-        WHILE cardinality(bfs_frontier) > 0 LOOP
-            bfs_next := '{}';
-            FOR bfs_type IN
-                SELECT tm.id, tm.type_name,
-                       EXISTS (SELECT FROM a_type_field_map WHERE owner_id = tm.id AND field_id = '-6') AS is_hier,
-                       array_agg(u) AS refs
-                FROM unnest(bfs_frontier) u
-                JOIN a_type_map tm ON tm.id = a_www_persistent_type_id(u) AND tm.t_typ = 't'
-                 AND tm.typ IN ('md_catalog', 'md_document', 'md_characteristic_type_plan')
-                GROUP BY tm.id, tm.type_name
-            LOOP
-                IF bfs_type.is_hier THEN
-                    EXECUTE format(
-                        'SELECT coalesce(array_agg("ref$"::uuid), ''{}''::uuid[]) FROM %I.%I WHERE "parent$" = ANY($1) AND NOT ("ref$"::uuid = ANY($2))',
-                        current_schema(), bfs_type.type_name
-                    ) INTO bfs_found USING bfs_type.refs, cascade_allowed;
-                    IF cardinality(bfs_found) > 0 THEN
-                        cascade_allowed := cascade_allowed || bfs_found;
-                        bfs_next := bfs_next || bfs_found;
-                    END IF;
-                END IF;
-                FOR bfs_sub IN
-                    SELECT tm.type_name
-                    FROM a_type_map tm
-                    JOIN a_type_field_map fm ON fm.owner_id = tm.id AND fm.field_id = '-8' AND fm.field_name = 'owner$'
-                    JOIN a_type_map rt ON rt.id = fm.field_type_id
-                    WHERE tm.t_typ = 't' AND tm.id ~ '^1[0-9a-f]{4}$'
-                      AND (rt.id = bfs_type.id OR bfs_type.id = ANY(rt.reference_type_ids))
-                LOOP
-                    EXECUTE format(
-                        'SELECT coalesce(array_agg("ref$"::uuid), ''{}''::uuid[]) FROM %I.%I WHERE "owner$" = ANY($1) AND NOT ("ref$"::uuid = ANY($2))',
-                        current_schema(), bfs_sub.type_name
-                    ) INTO bfs_found USING bfs_type.refs, cascade_allowed;
-                    IF cardinality(bfs_found) > 0 THEN
-                        cascade_allowed := cascade_allowed || bfs_found;
-                        bfs_next := bfs_next || bfs_found;
-                    END IF;
-                END LOOP;
-            END LOOP;
-            bfs_frontier := bfs_next;
-        END LOOP;
+        cascade_allowed := a_delete_cascade_refs(in_object_ref);
+        IF reserved_tree IS NOT NULL AND NOT (cascade_allowed <@ reserved_tree) THEN
+            CALL a_reserve_delete_tree(cascade_allowed);
+        END IF;
+    END IF;
+    CALL a_exchange_begin_scope(ctx,object_type.id,in_load_mode,jsonb_build_object('-1',in_object_ref));
+    IF object_type.typ='md_exchange_plan' THEN
+        CALL a_exchange_retire_node(object_type.id,in_object_ref,false,in_load_mode);
+        IF NOT a_exchange_node_clearance(ctx,object_type.id,in_object_ref,in_load_mode) THEN RAISE EXCEPTION 'exchange_node_access'; END IF;
     END IF;
     delete_ctx := (object_type.id, in_object_ref, actual_version, old_rel, in_load_mode)::a_delete_ctx;
     FOREACH handler IN ARRAY object_type.before_delete LOOP
@@ -362,38 +718,18 @@ BEGIN
         END IF;
     END LOOP;
 
-    IF NOT in_load_mode THEN
+    IF NOT in_load_mode OR object_type.typ='md_exchange_plan' THEN
+        IF object_type.typ='md_exchange_plan' AND NOT a_exchange_node_clearance(ctx,object_type.id,in_object_ref,in_load_mode)
+        THEN RAISE EXCEPTION 'exchange_node_access'; END IF;
         -- Clear independent information registers whose master dimension references this object.
-        FOR master_reg IN
-            SELECT tm.id, tm.type_name,
-                   string_agg(
-                       CASE
-                           WHEN fm.field_type_t_typ IN ('f', 'u') THEN
-                               format('target.%1$I = $1::%2$I.%3$I', fm.field_name, current_schema(), fm.field_type_name)
-                           ELSE
-                               format('((target.%1$I).r)::uuid = $1', fm.field_name)
-                       END,
-                       ' OR ' ORDER BY fm.attnum
-                   ) AS match_sql
-            FROM a_type_map tm
-            JOIN a_type_field_map fm ON fm.owner_id = tm.id AND fm.field_typ = 'd' AND fm.is_master
-            LEFT JOIN a_type_map rt ON fm.field_type_t_typ IN ('f', 'u') AND rt.id = fm.field_type_id
-            LEFT JOIN a_type_field_map rfm ON fm.field_type_t_typ = 'c' AND rfm.owner_id = fm.field_type_id AND rfm.field_name = 'r'
-            LEFT JOIN a_type_map rrt ON rfm.field_type_id = rrt.id
-            WHERE tm.typ = 'md_independent_info_register' AND tm.t_typ = 't' AND tm.id ~ '^1[0-9a-f]{4}$'
-              AND (
-                  (fm.field_type_t_typ IN ('f', 'u') AND (rt.id = object_type.id OR object_type.id = ANY(rt.reference_type_ids)))
-                  OR (fm.field_type_t_typ = 'c' AND (rrt.id = object_type.id OR object_type.id = ANY(rrt.reference_type_ids)))
-              )
-            GROUP BY tm.id, tm.type_name
-            ORDER BY tm.id
+        FOR master_reg IN SELECT * FROM a_delete_master_registers(ARRAY[object_type.id],false) ORDER BY id
         LOOP
             master_reg_ids := array_append(master_reg_ids, master_reg.id);
             master_regs := master_regs || jsonb_build_array(jsonb_build_object(
                 'id', master_reg.id, 'type_name', master_reg.type_name, 'match_sql', master_reg.match_sql));
             IF current_setting('transaction_isolation') IN ('repeatable read', 'serializable') THEN
                 INSERT INTO a_register_master_guard(register_id, master_ref, slot)
-                SELECT master_reg.id, in_object_ref, s FROM generate_series(0, 7) s
+                SELECT master_reg.id, in_object_ref, s FROM generate_series(0, a_tx_last_seat()) s
                 ON CONFLICT (register_id, master_ref, slot) DO UPDATE SET slot = excluded.slot;
             END IF;
             SELECT array_agg(field_id ORDER BY (field_id = '-13') DESC, attnum),
@@ -412,7 +748,7 @@ BEGIN
                 current_schema(), master_reg.type_name, master_reg.match_sql
             ) INTO master_delete_rows USING in_object_ref, master_key_ids;
             IF jsonb_array_length(master_delete_rows) > 0 THEN
-                CALL a_call_json_info_register(ctx, result, master_reg.id, 'delete', master_delete_rows, '{}'::jsonb, register_result, NULL, false);
+                CALL a_call_json_info_register(ctx, result, master_reg.id, 'delete', master_delete_rows, '{}'::jsonb, register_result, NULL, in_load_mode);
                 IF result.failed THEN
                     EXECUTE format('DROP TABLE IF EXISTS %s', old_rel);
                     RETURN;
@@ -534,6 +870,18 @@ BEGIN
         END LOOP;
     END IF;
 
+    -- Marked deletion checks references against its confirmed candidate
+    -- set. A direct deletion may leave unrelated referring rows in place.
+    IF object_type.typ='md_exchange_plan' AND
+       (NOT a_exchange_deletable(object_type.id,in_object_ref,in_load_mode) OR
+        in_allowed_candidates IS NOT NULL AND EXISTS (SELECT FROM a_find_references(ARRAY[in_object_ref]) h
+            WHERE h.blocks_deletion AND h.source_ref IS DISTINCT FROM in_object_ref
+                AND NOT coalesce(in_allowed_candidates ? h.source_ref::text,false)))
+    THEN
+        CALL a_log_error(result.msg, result.failed, 'exchange_node_in_use');
+        EXECUTE format('DROP TABLE IF EXISTS %s', old_rel);
+        RETURN;
+    END IF;
     EXECUTE format('DELETE FROM %I.%I WHERE "ref$" = $1 AND "version$" = $2',
         current_schema(), object_type.type_name) USING in_object_ref, actual_version;
     GET DIAGNOSTICS affected = ROW_COUNT;
@@ -542,6 +890,11 @@ BEGIN
         EXECUTE format('DROP TABLE IF EXISTS %s', old_rel);
         RETURN;
     END IF;
+    IF object_type.typ='md_exchange_plan' THEN
+        -- A nested write in OnDelete must no longer select the departed
+        -- node. A later refusal rolls back retirement with the deletion.
+        CALL a_exchange_retire_node(object_type.id,in_object_ref,true,in_load_mode);
+    END IF;
     CALL a_sync_stored_object_number(object_type.id, in_object_ref, NULL);
     IF hierarchical THEN DELETE FROM a_hierarchy_membership WHERE parent = in_object_ref; END IF;
     DELETE FROM a_owner_membership WHERE owner = in_object_ref;
@@ -549,31 +902,30 @@ BEGIN
         DELETE FROM a_register_master_guard WHERE register_id = ANY(master_reg_ids) AND master_ref = in_object_ref;
     END IF;
     DELETE FROM a_blob WHERE owner = in_object_ref;
+    -- A trusted deletion concerns only the object. The sender may omit
+    -- movements, send an empty set or replace that set independently.
     FOR register_type IN
         SELECT tm.id, tm.type_name, fm.field_type_name FROM a_type_map tm
         JOIN a_type_field_map fm ON fm.owner_id = tm.id AND fm.field_name = 'recorder$'
         JOIN a_type_map rt ON rt.id = fm.field_type_id
-        WHERE tm.typ IN ('md_info_register', 'md_accumulation_register', 'md_turnover_register')
+        WHERE in_load_mode IS NOT TRUE AND tm.typ IN ('md_info_register', 'md_accumulation_register', 'md_turnover_register')
           AND tm.t_typ = 't' AND tm.id ~ '^1[0-9a-f]{4}$' AND (rt.id = object_type.id OR object_type.id = ANY(rt.reference_type_ids))
         ORDER BY tm.id
     LOOP
         recorder_regs := recorder_regs || jsonb_build_array(jsonb_build_object(
             'type_name', register_type.type_name, 'field_type_name', register_type.field_type_name));
-        CALL a_lock_register_recorder(register_type.id, register_type.type_name, in_object_ref,
-            current_setting('transaction_isolation') IN ('repeatable read', 'serializable'));
-        EXECUTE format('SELECT EXISTS (SELECT FROM %1$I.%2$I WHERE "recorder$" = $1::%1$I.%3$I)',
-            current_schema(), register_type.type_name, register_type.field_type_name) INTO has_movements USING in_object_ref;
-        IF has_movements THEN
-            CALL a_call_json_register_set(ctx, result, register_type.id, 'replace', in_object_ref, '[]'::jsonb, register_result, NULL, in_load_mode);
-            IF result.failed THEN
-                EXECUTE format('DROP TABLE IF EXISTS %s', old_rel);
-                RETURN;
-            END IF;
-            IF register_result <> '[]'::jsonb THEN
-                CALL a_log_error(result.msg, result.failed, 'Register BeforeWrite cannot leave movements for a deleted recorder');
-                EXECUTE format('DROP TABLE IF EXISTS %s', old_rel);
-                RETURN;
-            END IF;
+        -- Ordinary physical deletion writes an empty replacement for every
+        -- recorder register, even if it had no rows. The set writer takes
+        -- the recorder lock and runs its own handlers and registrations.
+        CALL a_call_json_register_set(ctx, result, register_type.id, 'replace', in_object_ref, '[]'::jsonb, register_result, NULL, in_load_mode);
+        IF result.failed THEN
+            EXECUTE format('DROP TABLE IF EXISTS %s', old_rel);
+            RETURN;
+        END IF;
+        IF register_result <> '[]'::jsonb THEN
+            CALL a_log_error(result.msg, result.failed, 'Register BeforeWrite cannot leave movements for a deleted recorder');
+            EXECUTE format('DROP TABLE IF EXISTS %s', old_rel);
+            RETURN;
         END IF;
         DELETE FROM a_register_recorder_guard WHERE register_id = register_type.id AND recorder = in_object_ref;
     END LOOP;
@@ -593,7 +945,7 @@ BEGIN
         current_schema(), object_type.type_name) INTO actual_version USING in_object_ref;
     GET DIAGNOSTICS affected = ROW_COUNT;
     IF affected <> 0 THEN RAISE EXCEPTION 'OnDelete recreated the deleted identity'; END IF;
-    IF NOT in_load_mode THEN
+    IF NOT in_load_mode OR object_type.typ='md_exchange_plan' THEN
         IF hierarchical THEN
             EXECUTE format(
                 'SELECT EXISTS (SELECT FROM %I.%I WHERE "parent$" = $1 AND NOT ("ref$"::uuid = ANY($2)))',
@@ -637,6 +989,19 @@ BEGIN
             END IF;
         END LOOP;
     END IF;
+    IF object_type.typ='md_exchange_plan' THEN
+        -- OnDelete can add references after the marked-deletion preview.
+        IF in_allowed_candidates IS NOT NULL AND EXISTS (SELECT FROM a_find_references(ARRAY[in_object_ref]) h
+                WHERE h.blocks_deletion AND NOT coalesce(in_allowed_candidates ? h.source_ref::text,false))
+            THEN
+            CALL a_log_error(result.msg, result.failed, 'exchange_node_in_use');
+            EXECUTE format('DROP TABLE IF EXISTS %s', old_rel);
+            RETURN;
+        END IF;
+    ELSE
+        CALL a_exchange_changed(object_type.id,jsonb_build_object('-1',in_object_ref),true,old_snapshot);
+    END IF;
+    CALL a_exchange_end_scope(object_type.id);
     io_audit := io_audit || jsonb_build_array(jsonb_build_object(
         'ref', in_object_ref,
         'type_id', object_type.id,
@@ -702,6 +1067,7 @@ BEGIN
     deleted_audit := '[]'::jsonb;
     IF result.failed THEN RETURN; END IF;
     active_scope_token := nullif(current_setting('r1.delete_scope_token', true), '');
+    CALL a_exchange_barrier();
     IF active_scope_token IS NOT NULL THEN
         IF active_scope_token !~ '^[0-9a-f]{32}$' THEN
             RAISE EXCEPTION 'Delete scope does not belong to the active operation';
@@ -1145,9 +1511,10 @@ DECLARE
 BEGIN
     removed := false;
     IF result.failed THEN RETURN; END IF;
+    CALL a_exchange_barrier();
     SELECT tm.* INTO object_type FROM pg_type pt JOIN a_type_map tm ON tm.class_oid = pt.typrelid
     WHERE pt.oid = pg_typeof(data)::oid AND tm.t_typ = 't'
-      AND tm.typ IN ('md_catalog', 'md_document', 'md_characteristic_type_plan', 'md_settings')
+      AND tm.typ IN ('md_catalog', 'md_document', 'md_characteristic_type_plan', 'md_settings', 'md_exchange_plan')
       AND tm.id <> '1f830';
     IF NOT FOUND THEN RAISE EXCEPTION 'Deletion requires a published persistent object composite'; END IF;
     IF object_type.typ = 'md_settings' THEN
@@ -1187,6 +1554,7 @@ DECLARE t record; scope text; p text := btrim(in_prefix); upper_p text; last_cod
     effective text; width integer; next_digits text; query text; raw_prefix text;
     field record; default_ref jsonb;
 BEGIN
+    CALL a_exchange_barrier();
     SELECT tm.numbering_scope,tm.numbering_series_id,d.typbasetype IN ('text'::regtype,'varchar'::regtype) AS is_text,
         CASE WHEN d.typtypmod>4 THEN d.typtypmod-4 END AS max_length
         INTO STRICT t FROM a_type_map tm JOIN pg_attribute a ON a.attrelid=tm.class_oid AND a.attname='code$' AND NOT a.attisdropped
@@ -1204,7 +1572,8 @@ BEGIN
         END LOOP;
     END IF;
     scope := a_number_scope(t.numbering_scope,in_row);
-    PERFORM a_lock_number_scopes(t.numbering_series_id,scope);
+    PERFORM a_tx_lock(a_number_area(t.numbering_series_id,scope));
+    PERFORM a_tx_check(ARRAY[a_number_area(t.numbering_series_id,scope)],true);
     IF NOT t.is_text THEN
         IF p IS DISTINCT FROM '' OR in_suffix_width IS NOT NULL THEN
             PERFORM a_raise_error('A prefix or suffix width requires a string object code');
@@ -1256,7 +1625,8 @@ LANGUAGE sql VOLATILE AS $$
     SELECT a_next_object_code(in_type_id,jsonb_build_object('date$',in_date),in_prefix,in_suffix_width)
 $$;
 
-CREATE OR REPLACE PROCEDURE a_number_candidate(IN in_type_id text, IN in_ref uuid, IN in_candidate regclass)
+CREATE OR REPLACE PROCEDURE a_number_candidate(IN in_type_id text, IN in_ref uuid,
+    IN in_candidate regclass, IN in_row jsonb)
 LANGUAGE plpgsql AS $$
 DECLARE t record; candidate jsonb; scope text; code numeric; code_str text; duplicate boolean;
 BEGIN
@@ -1265,9 +1635,17 @@ BEGIN
         JOIN pg_type d ON d.oid=f.atttypid WHERE tm.id=in_type_id AND tm.numbering_scope IS NOT NULL
         AND (tm.auto_numbering OR tm.check_unique);
     IF NOT FOUND THEN RETURN; END IF;
-    EXECUTE format('SELECT to_jsonb(r) FROM %s r',in_candidate) INTO STRICT candidate;
+    IF in_candidate IS NULL THEN
+        candidate := in_row;
+    ELSE
+        EXECUTE format('SELECT to_jsonb(r) FROM %s r',in_candidate) INTO STRICT candidate;
+    END IF;
     scope := a_number_scope(t.numbering_scope,candidate);
-    PERFORM a_lock_number_scopes(t.numbering_series_id,scope,(SELECT scope_key FROM a_object_number WHERE object_ref=in_ref));
+    IF t.auto_numbering AND (CASE WHEN t.is_text THEN nullif(rtrim(candidate->>'code$'),'') IS NULL
+        ELSE nullif((candidate->>'code$')::numeric,0) IS NULL END) THEN
+        PERFORM a_tx_locks(ARRAY[a_number_area(t.numbering_series_id,scope)],
+            ARRAY(SELECT a_number_area(series_id,scope_key) FROM a_object_number WHERE object_ref=in_ref));
+    END IF;
     IF t.is_text THEN
         code_str := nullif(rtrim(candidate->>'code$'),'');
         IF code_str IS NULL AND t.auto_numbering THEN
@@ -1282,9 +1660,9 @@ BEGIN
             EXECUTE format('UPDATE %s SET "code$"=$1',in_candidate) USING code;
         END IF;
     END IF;
+    IF NOT a_lock_number_change(in_ref,CASE WHEN code IS NOT NULL OR code_str IS NOT NULL THEN
+        ROW(in_ref,in_type_id,t.numbering_series_id,scope,code,code_str)::a_object_number END,false) THEN RETURN; END IF;
     IF NOT t.check_unique OR (code IS NULL AND code_str IS NULL) THEN RETURN; END IF;
-    IF EXISTS (SELECT FROM a_object_number n WHERE n.object_ref=in_ref AND n.series_id=t.numbering_series_id AND n.scope_key=scope
-        AND n.code_num IS NOT DISTINCT FROM code AND n.code_text IS NOT DISTINCT FROM code_str) THEN RETURN; END IF;
     IF t.is_text THEN
         SELECT EXISTS(SELECT FROM a_object_number n WHERE n.series_id=t.numbering_series_id AND n.scope_key=scope
             AND n.code_text=code_str AND n.object_ref<>in_ref) INTO duplicate;
@@ -1293,6 +1671,13 @@ BEGIN
             AND n.code_num=code AND n.object_ref<>in_ref) INTO duplicate;
     END IF;
     IF duplicate THEN PERFORM a_raise_error('Object code is already in use within its numbering series'); END IF;
+END $$;
+REVOKE ALL ON PROCEDURE a_number_candidate(text,uuid,regclass,jsonb) FROM PUBLIC,r1_runtime;
+
+CREATE OR REPLACE PROCEDURE a_number_candidate(IN in_type_id text, IN in_ref uuid, IN in_candidate regclass)
+LANGUAGE plpgsql AS $$
+BEGIN
+    CALL a_number_candidate(in_type_id,in_ref,in_candidate,NULL);
 END $$;
 
 CREATE OR REPLACE FUNCTION a_conf_scalar_json_expr(in_type_id text, in_expr text, in_array boolean DEFAULT false)
@@ -1952,17 +2337,29 @@ DECLARE
     empty_bound constant uuid := '00000000-0000-0000-0000-00000000ffff';
     cyclic boolean;
     valid_path boolean;
+    path_ids bigint[];
+    covered boolean;
 BEGIN
     IF parent_ref IS NULL OR parent_ref <= empty_bound THEN RETURN NULL; END IF;
     IF parent_ref = in_ref THEN RETURN 'Hierarchy cycle: an object cannot be its own parent'; END IF;
+    -- Also used after a handler chooses a different parent. If an ancestor
+    -- moved while we waited, validate the current path under the actual
+    -- locks or refuse the expanded dependency before touching an unlocked row.
+    path_ids:=a_hierarchy_keys(in_table,parent_ref);
+    PERFORM a_tx_locks('{}',path_ids);
     EXECUTE format('WITH RECURSIVE ancestors(ref) AS (
         SELECT $1::uuid UNION SELECT p."parent$"::uuid FROM %1$I.%2$I p JOIN ancestors a ON p."ref$"=a.ref
         WHERE p."parent$"::uuid > $3),
+        complete AS MATERIALIZED (SELECT bool_and(a_hierarchy_key(ref)=ANY($4)) FROM ancestors),
         locked AS MATERIALIZED (SELECT p."ref$", p."parent$", %3$s AS allowed
-            FROM %1$I.%2$I p JOIN ancestors a ON p."ref$"=a.ref FOR SHARE OF p)
-        SELECT bool_or("ref$"=$2), bool_and(allowed) AND bool_or("parent$"::uuid <= $3) FROM locked',
+            FROM %1$I.%2$I p JOIN ancestors a ON p."ref$"=a.ref WHERE (SELECT * FROM complete) FOR SHARE OF p)
+        SELECT bool_or("ref$"=$2), bool_and(allowed) AND bool_or("parent$"::uuid <= $3),
+            (SELECT * FROM complete) FROM locked',
         current_schema(), in_table, CASE WHEN has_kind THEN 'p."is_group$"' ELSE 'true' END)
-        INTO cyclic, valid_path USING parent_ref, in_ref, empty_bound;
+        INTO cyclic, valid_path, covered USING parent_ref, in_ref, empty_bound, path_ids;
+    IF covered IS NOT TRUE THEN
+        RAISE EXCEPTION 'The hierarchy changed during path validation. Retry the whole transaction.' USING ERRCODE='40001';
+    END IF;
     IF cyclic THEN RETURN 'Hierarchy cycle: a descendant cannot be the parent'; END IF;
     IF valid_path IS DISTINCT FROM true THEN
         RETURN 'The parent must be an existing ' || CASE WHEN has_kind THEN 'folder' ELSE 'item' END || ' in a rooted hierarchy';
@@ -1997,7 +2394,7 @@ BEGIN
         END IF;
         RETURN NULL;
     END IF;
-    PERFORM pg_advisory_xact_lock_shared(hashtextextended(current_schema() || ':master:' || in_owner_ref::text, 0));
+    PERFORM a_tx_lock(a_tx_key(25,'master',to_jsonb(in_owner_ref)),true);
     EXECUTE format('SELECT 1 FROM %I.%I WHERE "ref$" = $1 FOR KEY SHARE', current_schema(), target_table)
         INTO exists_flag USING in_owner_ref;
     IF exists_flag IS NULL THEN
@@ -2015,27 +2412,39 @@ DECLARE
     has_parent boolean;
     has_kind boolean;
     candidate_kind boolean;
+    plan_type boolean;
+    selected_type text;
     parent_ref uuid;
     invalid_field text;
     checks_sql text;
 BEGIN
-    SELECT coalesce(bool_or(field_id = '-6'), false), coalesce(bool_or(field_id = '-7'), false)
-      INTO has_parent, has_kind FROM a_type_field_map WHERE owner_id = in_type AND field_id IN ('-6','-7');
+    SELECT coalesce(bool_or(field_id = '-6'), false), coalesce(bool_or(field_id = '-7'), false),
+           coalesce(bool_or(field_id = '-5' AND owner_typ = 'md_characteristic_type_plan'), false)
+      INTO has_parent, has_kind, plan_type FROM a_type_field_map WHERE owner_id = in_type AND field_id IN ('-6','-7','-5');
+    -- Loading checks the type being assigned. It never inspects other
+    -- objects or register values already referring to the definition.
+    IF in_load_mode IS TRUE AND plan_type THEN
+        EXECUTE format('SELECT "type$"::text FROM %s',in_candidate) INTO STRICT selected_type;
+        IF nullif(selected_type,'') IS NOT NULL AND NOT (a_characteristic_binding('value_types',in_type) ? selected_type)
+        THEN RETURN 'Characteristic value type is not a member of the plan'; END IF;
+    END IF;
     IF NOT (has_parent OR has_kind) THEN RETURN NULL; END IF;
     IF has_kind THEN
         EXECUTE format('SELECT "is_group$" FROM %s', in_candidate) INTO STRICT candidate_kind;
         IF in_previous IS NOT NULL AND (in_previous ->> 'is_group$')::boolean IS DISTINCT FROM candidate_kind THEN
             RETURN 'An existing item cannot change between item and folder';
         END IF;
-        IF in_load_mode IS TRUE THEN RETURN NULL; END IF;
-        -- The standard value type of a characteristic-plan folder is always empty.
-        IF candidate_kind AND EXISTS (SELECT FROM a_type_map WHERE id=in_type AND typ='md_characteristic_type_plan') THEN
+        -- A chart folder has no value type. An invalid assignment has
+        -- already failed above, before normalization.
+        IF candidate_kind AND plan_type THEN
             EXECUTE format('UPDATE %s SET "type$"=NULL WHERE "type$" IS DISTINCT FROM NULL', in_candidate);
         END IF;
+        IF in_load_mode IS TRUE AND plan_type THEN RETURN NULL; END IF;
+        -- A catalog item and a folder expose different attributes even in load mode.
         SELECT string_agg(CASE WHEN f.use_for = CASE WHEN candidate_kind THEN 'for_item' ELSE 'for_folder' END
             THEN format('WHEN %I IS DISTINCT FROM NULL THEN %L', f.field_name,
                 format('Field %s is unavailable for this kind of object', f.field_name))
-            WHEN f.field_typ = 't' OR ft.t_typ NOT IN ('u','s')
+            WHEN in_load_mode IS NOT TRUE AND (f.field_typ = 't' OR ft.t_typ NOT IN ('u','s'))
             THEN format('WHEN %I IS NOT DISTINCT FROM NULL THEN %L', f.field_name,
                 format('Field %s requires a value for this kind of object', f.field_name)) END, ' ' ORDER BY f.attnum)
           INTO checks_sql FROM a_type_field_map f JOIN a_type_map ft ON ft.id=f.field_type_id
@@ -2058,6 +2467,31 @@ BEGIN
 END;
 $$;
 
+-- Without a mutable candidate, snapshot consumer or nested subscriber,
+-- a flat catalog can use its own table composite for the entire write.
+-- Check published metadata, independently of plans and numbering control.
+CREATE OR REPLACE FUNCTION a_can_write_object_row(in_type text) RETURNS boolean
+LANGUAGE plpgsql STABLE AS $$
+BEGIN
+    RETURN EXISTS (
+        SELECT FROM a_type_map t WHERE t.id=in_type AND t.typ='md_catalog'
+            AND NOT coalesce(t.auto_numbering,false)
+            AND cardinality(t.before_write)=0 AND cardinality(t.on_write)=0
+            AND NOT EXISTS (SELECT FROM a_type_field_map f JOIN a_type_map ft ON ft.id=f.field_type_id
+                WHERE f.owner_id=t.id AND (f.field_id IN ('-6','-7','-8') OR ft.typ='md_blob'))
+    ) AND a_characteristic_binding('object',in_type) IS NULL
+      AND a_characteristic_binding('definition',in_type) IS NULL;
+END $$;
+REVOKE ALL ON FUNCTION a_can_write_object_row(text) FROM PUBLIC,r1_runtime;
+
+CREATE OR REPLACE FUNCTION a_json_object_version_error(v bigint, inserting boolean, loading boolean)
+RETURNS text LANGUAGE sql IMMUTABLE AS $$
+    SELECT CASE WHEN (v IS NULL AND (loading IS NOT TRUE OR inserting)) OR v<0
+        THEN 'Object version must be a non-negative integer'
+        WHEN inserting AND v<>0 THEN 'New object version must be 0' END
+$$;
+REVOKE ALL ON FUNCTION a_json_object_version_error(bigint,boolean,boolean) FROM PUBLIC,r1_runtime;
+
 DROP PROCEDURE IF EXISTS a_call_save_obj_rel CASCADE;
 
 CREATE PROCEDURE a_call_save_obj_rel(
@@ -2070,7 +2504,8 @@ CREATE PROCEDURE a_call_save_obj_rel(
     IN in_data_rel regclass,
     IN in_characteristic_changes jsonb DEFAULT NULL,
     IN in_params jsonb DEFAULT NULL,
-    IN in_load_mode boolean DEFAULT false
+    IN in_load_mode boolean DEFAULT false,
+    IN in_data_row record DEFAULT NULL
 )
 AS
 $$
@@ -2106,20 +2541,29 @@ DECLARE
     posting_field text;
     marked_and_posted boolean;
     hierarchy_error text;
-    hierarchy_change boolean;
+    has_parent boolean;
+    has_owner boolean;
     candidate_parent uuid;
     candidate_owner uuid;
     owner_error text;
-    candidate_scope text;
+    numbered_candidate jsonb;
     assigned_load_ref boolean := in_load_mode IS TRUE AND NOT in_is_insert;
     current_version bigint;
+    current_tid tid;
+    read_tid tid;
+    read_rows jsonb;
+    stale_instance boolean := false;
     save_refused boolean := false;
+    direct boolean := in_data_rel IS NULL;
+    candidate_source text;
+    version_error text;
 BEGIN
     IF result.failed THEN RETURN; END IF;
+    CALL a_exchange_barrier();
     IF in_table_id = '1f830' THEN
         RAISE EXCEPTION 'Event-log entries cannot be written through the object pipeline';
     END IF;
-    IF in_data_rel IS NULL THEN
+    IF direct AND in_data_row IS NOT DISTINCT FROM NULL THEN
         call a_log_error(result.msg, result.failed, 'Typed candidate relation is not initialized');
         RETURN;
     END IF;
@@ -2140,18 +2584,9 @@ BEGIN
         RETURN;
     END IF;
 
-    -- Element-only hierarchies can have descendants at every node.
-    -- For folder hierarchies only folders can close a cycle. Leaf writes lock their parent path.
-    IF EXISTS (SELECT FROM a_type_field_map WHERE owner_id=in_table_id AND field_id='-6') THEN
-        IF EXISTS (SELECT FROM a_type_field_map WHERE owner_id=in_table_id AND field_id='-7') THEN
-            EXECUTE format('SELECT "is_group$" FROM %s',in_data_rel) INTO STRICT hierarchy_change;
-        ELSE
-            hierarchy_change := true;
-        END IF;
-        IF hierarchy_change THEN
-            PERFORM pg_advisory_xact_lock(hashtextextended(current_schema() || ':hierarchy:' || in_table_id,0));
-        END IF;
-    END IF;
+    SELECT EXISTS (SELECT FROM a_type_field_map WHERE owner_id=in_table_id AND field_id='-6'),
+           EXISTS (SELECT FROM a_type_field_map WHERE owner_id=in_table_id AND field_id='-8' AND field_name='owner$')
+        INTO has_parent,has_owner;
 
     SELECT f.field_name,
            tm.type_name AS ref_type_name
@@ -2193,16 +2628,37 @@ BEGIN
         ORDER BY f.attnum
     LOOP
         update_sqls := update_sqls || CASE
+            WHEN r_field.field_name = r_version_field.field_name AND r_type.typ='md_exchange_plan'
+                THEN format('%1$I = %2$I.a_exchange_next_version(target.%1$I)', r_version_field.field_name, current_schema())
             WHEN r_field.field_name = r_version_field.field_name
                 THEN format('%1$I = target.%1$I + 1', r_version_field.field_name)
             ELSE format('%1$I = source.%1$I', r_field.field_name)
         END;
     END LOOP;
 
-    EXECUTE format('SELECT count(*) FROM %s', in_data_rel) INTO data_count;
-    IF data_count <> 1 THEN
-        call a_log_error(result.msg, result.failed, 'Typed object save requires exactly one candidate row');
-        RETURN;
+    IF direct THEN
+        IF in_load_mode OR in_characteristic_changes IS NOT NULL OR NOT a_can_write_object_row(in_table_id)
+           OR pg_typeof(in_data_row)<>format('%I.%I',current_schema(),r_type.type_name)::regtype THEN
+            RAISE EXCEPTION 'Unexpected direct object candidate';
+        END IF;
+        -- A record parameter can have different physical types in one session.
+        -- Let each statement bind the actual type instead of caching a field's type.
+        EXECUTE 'SELECT ($1)."ref$",($1)."version$",to_jsonb($1)'
+            INTO STRICT data_ref,data_version,numbered_candidate USING in_data_row;
+        in_expected_version:=data_version;
+        version_error:=a_json_object_version_error(in_expected_version,in_is_insert,false);
+        IF version_error IS NOT NULL THEN
+            CALL a_log_error(result.msg,result.failed,version_error);
+            RETURN;
+        END IF;
+        candidate_source:='(SELECT ($3).*)';
+    ELSE
+        candidate_source:=in_data_rel::text;
+        EXECUTE format('SELECT count(*) FROM %s', in_data_rel) INTO data_count;
+        IF data_count <> 1 THEN
+            call a_log_error(result.msg, result.failed, 'Typed object save requires exactly one candidate row');
+            RETURN;
+        END IF;
     END IF;
 
     IF in_actual_ref IS NULL OR right(in_actual_ref::text, 4) <> right(in_table_id, 4)
@@ -2210,63 +2666,96 @@ BEGIN
         CALL a_log_error(result.msg, result.failed, 'Object save requires a non-empty reference of the declared type');
         RETURN;
     END IF;
+    -- A deletion may be waiting for this object's key while holding
+    -- its owner. Pin the proposed owner before taking the object key.
+    IF has_owner AND in_load_mode IS NOT TRUE THEN
+        EXECUTE format('SELECT "owner$"::uuid FROM %s',in_data_rel) INTO STRICT candidate_owner;
+        IF candidate_owner > '00000000-0000-0000-0000-00000000ffff'::uuid THEN
+            PERFORM a_tx_lock(a_tx_key(25,'master',to_jsonb(candidate_owner)),true);
+        END IF;
+    END IF;
+    CALL a_exchange_object(in_table_id,in_actual_ref,in_load_mode,in_is_insert OR assigned_load_ref);
+    IF has_parent THEN
+        IF in_load_mode IS NOT TRUE THEN
+            EXECUTE format('SELECT "parent$"::uuid FROM %s',in_data_rel) INTO STRICT candidate_parent;
+        END IF;
+        PERFORM a_tx_locks(ARRAY[a_hierarchy_key(in_actual_ref)],a_hierarchy_keys(r_type.type_name,candidate_parent));
+    END IF;
     CALL a_lock_written_object(in_table_id,in_actual_ref);
     IF assigned_load_ref THEN
         -- A row lock alone cannot serialize two first deliveries of the same identity.
-        PERFORM pg_advisory_xact_lock(hashtextextended(current_schema() || ':load:' || in_actual_ref::text, 0));
-        EXECUTE format('SELECT "version$" FROM %I.%I WHERE "ref$" = $1 FOR UPDATE', current_schema(), r_type.type_name)
-            INTO current_version USING in_actual_ref;
+        PERFORM a_tx_lock(hashtextextended(current_schema() || ':load:' || in_actual_ref::text, 0));
+        EXECUTE format('SELECT "version$",ctid FROM %I.%I WHERE "ref$" = $1 FOR UPDATE', current_schema(), r_type.type_name)
+            INTO current_version,current_tid USING in_actual_ref;
         GET DIAGNOSTICS affected_rows = ROW_COUNT;
         in_is_insert := affected_rows = 0;
-        IF in_is_insert OR in_expected_version IS NULL THEN
+        SELECT r.snapshot,r.read_tid INTO read_rows,read_tid FROM a_exchange_object_read(in_table_id) r;
+        IF read_rows IS NOT NULL THEN
+            -- The receive callback saw a particular instance (or a new object).
+            -- A nested save can make it stale, even within this transaction.
+            stale_instance := read_tid IS DISTINCT FROM current_tid;
+            in_is_insert := read_rows='[]';
+            in_expected_version := coalesce((read_rows->0->>'version$')::bigint,0);
+            EXECUTE format('UPDATE %s SET "version$" = $1', in_data_rel) USING in_expected_version;
+        ELSIF in_is_insert OR in_expected_version IS NULL THEN
             in_expected_version := CASE WHEN in_is_insert THEN 0 ELSE current_version END;
             EXECUTE format('UPDATE %s SET "version$" = $1', in_data_rel) USING in_expected_version;
         END IF;
     END IF;
     expected_operation := CASE WHEN in_is_insert THEN 'insert' ELSE 'update' END;
 
-    -- A bulk rebuild takes a stronger lock before reading the physical object rows.
-    temp_token := replace(gen_random_uuid()::text, '-', '');
-    old_data_name := ('a_write_old_' || temp_token)::name;
-    EXECUTE format(
-        'CREATE TEMP TABLE %I ON COMMIT DROP AS SELECT * FROM %I.%I WITH NO DATA',
-        old_data_name,
-        current_schema(),
-        r_type.type_name
-    );
-    old_data_rel := format('pg_temp.%I', old_data_name)::regclass;
+    -- Materialize a typed OLD relation only when something can read it.
+    -- Ordinary rows still need the locked snapshot for version checks,
+    -- hierarchy, numbering and audit. Fetch it under the same FOR UPDATE.
+    IF cardinality(r_type.before_write)>0 OR cardinality(r_type.on_write)>0
+        OR jsonb_array_length(a_characteristic_bindings('definition',in_table_id))>0
+        OR EXISTS (SELECT FROM a_type_field_map f JOIN a_type_map t ON t.id=f.field_type_id
+            WHERE f.owner_id=in_table_id AND t.typ='md_blob') THEN
+        temp_token := replace(gen_random_uuid()::text, '-', '');
+        old_data_name := ('a_write_old_' || temp_token)::name;
+        EXECUTE format('CREATE TEMP TABLE %I ON COMMIT DROP AS SELECT * FROM %I.%I WITH NO DATA',
+            old_data_name,current_schema(),r_type.type_name);
+        old_data_rel := format('pg_temp.%I', old_data_name)::regclass;
+    END IF;
 
     <<write_pipeline>>
     BEGIN
-        IF NOT in_is_insert THEN
-            sql_cmd := format(
-                'INSERT INTO %s SELECT * FROM %I.%I WHERE %I = $1::%I FOR UPDATE',
-                old_data_rel,
-                current_schema(),
-                r_type.type_name,
-                r_ref_field.field_name,
-                r_ref_field.ref_type_name
-            );
-            EXECUTE sql_cmd USING in_actual_ref;
+        IF stale_instance THEN
+            -- Do not expose an intervening row to the old instance's handler.
+            old_data_snapshot := read_rows;
+            IF old_data_rel IS NOT NULL THEN
+                EXECUTE format('INSERT INTO %s SELECT * FROM jsonb_populate_recordset(NULL::%I.%I,$1)',
+                    old_data_rel,current_schema(),r_type.type_name) USING read_rows;
+            END IF;
+        ELSIF NOT in_is_insert THEN
+            IF old_data_rel IS NOT NULL THEN
+                EXECUTE format('INSERT INTO %s SELECT * FROM %I.%I WHERE %I = $1::%I FOR UPDATE',
+                    old_data_rel,current_schema(),r_type.type_name,r_ref_field.field_name,r_ref_field.ref_type_name)
+                    USING in_actual_ref;
+            ELSE
+                EXECUTE format('SELECT jsonb_build_array(to_jsonb(previous)) FROM %I.%I previous WHERE %I = $1::%I FOR UPDATE',
+                    current_schema(),r_type.type_name,r_ref_field.field_name,r_ref_field.ref_type_name)
+                    INTO old_data_snapshot USING in_actual_ref;
+            END IF;
             GET DIAGNOSTICS affected_rows = ROW_COUNT;
             IF affected_rows <> 1 THEN
                 call a_log_error(result.msg, result.failed, 'Update failed: row not found or identity is not unique. ref=' || in_actual_ref::text);
                 EXIT write_pipeline;
             END IF;
+        ELSE
+            old_data_snapshot := '[]'::jsonb;
         END IF;
 
-        EXECUTE format(
-            'SELECT coalesce(jsonb_agg(to_jsonb(snapshot_row)), ''[]''::jsonb) FROM %s AS snapshot_row',
-            old_data_rel
-        ) INTO old_data_snapshot;
+        IF old_data_rel IS NOT NULL THEN
+            EXECUTE format(
+                'SELECT coalesce(jsonb_agg(to_jsonb(snapshot_row)), ''[]''::jsonb) FROM %s AS snapshot_row',
+                old_data_rel
+            ) INTO old_data_snapshot;
+        END IF;
 
         IF NOT in_is_insert THEN
-            EXECUTE format('SELECT %1$I.presentation(jsonb_populate_record(NULL::%1$I.%2$I, to_jsonb(previous)))::text FROM %3$s previous',
-                current_schema(), r_type.type_name, old_data_rel) INTO STRICT audit_presentation_before;
-        END IF;
-
-        IF cardinality(r_type.before_write)>0 AND r_type.numbering_series_id IS NOT NULL THEN
-            PERFORM a_lock_number_series_for_handlers(r_type.numbering_series_id);
+            EXECUTE format('SELECT %1$I.presentation(jsonb_populate_record(NULL::%1$I.%2$I,$1))::text',
+                current_schema(), r_type.type_name) INTO STRICT audit_presentation_before USING old_data_snapshot->0;
         END IF;
 
         CALL a_blob_candidate(in_table_id, in_actual_ref, old_data_rel, in_data_rel, false);
@@ -2277,6 +2766,10 @@ BEGIN
         END IF;
 
 
+        CALL a_exchange_begin_scope(ctx,in_table_id,in_load_mode,jsonb_build_object('-1',in_actual_ref));
+        IF r_type.typ='md_exchange_plan' THEN
+            CALL a_exchange_check_node(in_table_id,in_actual_ref,old_data_snapshot->0,in_data_rel,'start');
+        END IF;
         before_write_ctx.operation := expected_operation;
         before_write_ctx.type_id := in_table_id;
         before_write_ctx.ref := in_actual_ref;
@@ -2286,12 +2779,14 @@ BEGIN
         before_write_ctx.params := in_params;
         before_write_ctx.load_mode := in_load_mode IS TRUE;
 
-        EXECUTE format(
-            'SELECT %I, %I FROM %s',
-            r_ref_field.field_name,
-            r_version_field.field_name,
-            in_data_rel
-        ) INTO STRICT data_ref, data_version;
+        IF NOT direct THEN
+            EXECUTE format(
+                'SELECT %I, %I FROM %s',
+                r_ref_field.field_name,
+                r_version_field.field_name,
+                in_data_rel
+            ) INTO STRICT data_ref, data_version;
+        END IF;
         IF data_ref IS DISTINCT FROM in_actual_ref THEN
             call a_log_error(result.msg, result.failed, 'Candidate object ref does not match the save identity');
             EXIT write_pipeline;
@@ -2301,7 +2796,7 @@ BEGIN
             EXIT write_pipeline;
         END IF;
 
-        IF r_type.typ = 'md_document' AND in_load_mode IS NOT TRUE THEN
+        IF r_type.typ = 'md_document' THEN
             SELECT f.field_name INTO posting_field FROM a_type_field_map f
             WHERE f.owner_id = in_table_id AND f.field_type_typ = 'md_boolean'
               AND (f.field_name = 'posted$' OR (f.field_name = 'is_logged$' AND f.field_id = '-10'))
@@ -2309,7 +2804,7 @@ BEGIN
                   AND d.field_name = 'is_deleted$' AND d.field_id = '-9')
             ORDER BY (f.field_id = '-10') DESC LIMIT 1;
         END IF;
-        IF posting_field IS NOT NULL THEN
+        IF posting_field IS NOT NULL AND in_load_mode IS NOT TRUE THEN
             EXECUTE format('SELECT "is_deleted$" AND %I FROM %s', posting_field, in_data_rel) INTO STRICT marked_and_posted;
             IF marked_and_posted THEN
                 IF (old_data_snapshot -> 0 ->> posting_field)::boolean AND
@@ -2351,7 +2846,7 @@ BEGIN
                     call a_log_error(result.msg, result.failed, 'BeforeWrite cannot change an existing object ref. trigger=' || trigger_name);
                     EXIT write_pipeline;
                 END IF;
-                IF assigned_load_ref THEN
+                IF assigned_load_ref OR r_type.typ='md_exchange_plan' THEN
                     call a_log_error(result.msg, result.failed, 'BeforeWrite cannot change a preallocated load ref. trigger=' || trigger_name);
                     EXIT write_pipeline;
                 END IF;
@@ -2363,6 +2858,9 @@ BEGIN
                 END IF;
                 -- Insert remains insert: a conflicting key is rejected by the physical PK.
                 -- Following handlers and all downstream owners use the selected identity.
+                CALL a_exchange_object(in_table_id,data_ref,in_load_mode,true);
+                IF has_parent THEN PERFORM a_tx_lock(a_hierarchy_key(data_ref)); END IF;
+                CALL a_lock_written_object(in_table_id,data_ref);
                 in_actual_ref := data_ref;
                 before_write_ctx.ref := data_ref;
             END IF;
@@ -2383,6 +2881,12 @@ BEGIN
             IF result.failed THEN EXIT write_pipeline; END IF;
         END LOOP;
 
+        IF stale_instance THEN
+            CALL a_log_error(result.msg, result.failed, CASE WHEN read_rows='[]'
+                THEN 'An object with this reference already exists.'
+                ELSE 'Object changed or deleted after reading.' END);
+            EXIT write_pipeline;
+        END IF;
         IF cardinality(r_type.before_write) > 0 THEN
             hierarchy_error := a_object_hierarchy_error(in_table_id, r_type.type_name, in_actual_ref, in_data_rel, old_data_snapshot -> 0, in_load_mode IS TRUE);
             IF hierarchy_error IS NOT NULL THEN
@@ -2390,13 +2894,15 @@ BEGIN
                 EXIT write_pipeline;
             END IF;
         END IF;
-        IF EXISTS (SELECT FROM a_type_field_map WHERE owner_id = in_table_id AND field_id = '-8' AND field_name = 'owner$') THEN
+        -- Loading accepts an empty typed owner and an undefined owner
+        -- for a reference union. The declared field still limits its types.
+        IF has_owner AND in_load_mode IS NOT TRUE THEN
             EXECUTE format('SELECT "owner$"::uuid FROM %s', in_data_rel) INTO STRICT candidate_owner;
             IF candidate_owner IS NULL OR candidate_owner <= '00000000-0000-0000-0000-00000000ffff'::uuid THEN
                 CALL a_log_error(result.msg, result.failed, 'Owner must be filled for a subordinate object');
                 EXIT write_pipeline;
             END IF;
-            IF in_load_mode IS NOT TRUE AND (in_is_insert OR candidate_owner IS DISTINCT FROM (old_data_snapshot -> 0 ->> 'owner$')::uuid) THEN
+            IF in_is_insert OR candidate_owner IS DISTINCT FROM (old_data_snapshot -> 0 ->> 'owner$')::uuid THEN
                 owner_error := a_lock_object_owner_error(candidate_owner);
                 IF owner_error IS NOT NULL THEN
                     CALL a_log_error(result.msg, result.failed, owner_error);
@@ -2404,29 +2910,45 @@ BEGIN
                 END IF;
             END IF;
         END IF;
-        IF posting_field IS NOT NULL AND cardinality(r_type.before_write) > 0 THEN
+        -- A loaded document reaches BeforeWrite unchanged. Check the
+        -- resulting document even when no subscriber is installed.
+        IF in_load_mode IS TRUE AND r_type.typ='md_document' THEN
+            EXECUTE format('SELECT to_jsonb(r) FROM %s r',in_data_rel) INTO STRICT numbered_candidate;
+            IF (numbered_candidate->>'date$')::timestamp=timestamp '0001-01-01' THEN
+                CALL a_log_error(result.msg, result.failed, 'Document date cannot be empty');
+                EXIT write_pipeline;
+            END IF;
+        END IF;
+        IF posting_field IS NOT NULL AND (in_load_mode IS TRUE OR cardinality(r_type.before_write) > 0) THEN
             EXECUTE format('SELECT "is_deleted$" AND %I FROM %s', posting_field, in_data_rel) INTO STRICT marked_and_posted;
             IF marked_and_posted THEN
                 CALL a_log_error(result.msg, result.failed, 'A document marked for deletion cannot be posted.');
                 EXIT write_pipeline;
             END IF;
         END IF;
-        IF r_type.auto_numbering OR r_type.check_unique THEN
-            EXECUTE format('SELECT a_number_scope($1,to_jsonb(r)) FROM %s r',in_data_rel)
-                INTO STRICT candidate_scope USING r_type.numbering_scope;
-            PERFORM a_lock_number_scopes(r_type.numbering_series_id,candidate_scope,a_number_scope(r_type.numbering_scope,old_data_snapshot->0));
-        END IF;
         IF in_load_mode IS NOT TRUE THEN
             CALL a_validate_characteristic_definition(in_table_id, in_actual_ref, in_data_rel, old_data_rel);
-            CALL a_number_candidate(in_table_id, in_actual_ref, in_data_rel);
+            CALL a_number_candidate(in_table_id, in_actual_ref, in_data_rel, numbered_candidate);
+        END IF;
+        IF r_type.auto_numbering OR r_type.check_unique THEN
+            IF numbered_candidate IS NULL THEN
+                EXECUTE format('SELECT to_jsonb(r) FROM %s r',in_data_rel) INTO STRICT numbered_candidate;
+            END IF;
+            IF in_load_mode THEN
+                PERFORM a_lock_number_change(in_actual_ref,a_number_value(in_table_id,in_actual_ref,r_type.numbering_series_id,
+                    a_number_scope(r_type.numbering_scope,numbered_candidate),numbered_candidate),false);
+            END IF;
         END IF;
         CALL a_blob_candidate(in_table_id, in_actual_ref, old_data_rel, in_data_rel, true);
+        IF r_type.typ='md_exchange_plan' THEN
+            CALL a_exchange_check_node(in_table_id,in_actual_ref,old_data_snapshot->0,in_data_rel,'candidate');
+        END IF;
 
-        IF hierarchy_change IS NOT NULL THEN
+        IF has_parent THEN
             EXECUTE format('SELECT "parent$"::uuid FROM %s',in_data_rel) INTO STRICT candidate_parent;
             IF candidate_parent > '00000000-0000-0000-0000-00000000ffff'::uuid
                 AND candidate_parent IS DISTINCT FROM (old_data_snapshot -> 0 ->> 'parent$')::uuid THEN
-                INSERT INTO a_hierarchy_membership(parent,slot) VALUES(candidate_parent,hashtext(in_actual_ref::text) & 7)
+                INSERT INTO a_hierarchy_membership(parent,slot) VALUES(candidate_parent,a_tx_seat())
                     ON CONFLICT (parent,slot) DO UPDATE SET slot=excluded.slot
                     WHERE a_hierarchy_membership.xmin <> pg_current_xact_id()::xid;
             END IF;
@@ -2439,7 +2961,7 @@ BEGIN
                    AND tm.t_typ = 't'
                    AND tm.typ IN ('md_catalog', 'md_document', 'md_characteristic_type_plan')
             ) THEN
-            INSERT INTO a_owner_membership(owner, slot) VALUES (candidate_owner, hashtext(in_actual_ref::text) & 7)
+            INSERT INTO a_owner_membership(owner, slot) VALUES (candidate_owner,a_tx_seat())
                 ON CONFLICT (owner, slot) DO UPDATE SET slot = excluded.slot
                 WHERE a_owner_membership.xmin <> pg_current_xact_id()::xid;
         END IF;
@@ -2450,18 +2972,18 @@ BEGIN
                 r_type.type_name,
                 array_to_string(col_sqls, ', '),
                 array_to_string(col_sqls, ', '),
-                in_data_rel,
+                candidate_source,
                 r_ref_field.field_name,
                 r_version_field.field_name
             );
-            EXECUTE sql_cmd INTO saved_ref, saved_version;
+            EXECUTE sql_cmd INTO saved_ref, saved_version USING in_actual_ref, in_expected_version, in_data_row;
         ELSE
             sql_cmd := format(
                 'UPDATE %I.%I AS target SET %s FROM %s AS source WHERE target.%I = $1::%I AND target.%I = $2::%I RETURNING target.%I, target.%I',
                 current_schema(),
                 r_type.type_name,
                 array_to_string(update_sqls, ', '),
-                in_data_rel,
+                candidate_source,
                 r_ref_field.field_name,
                 r_ref_field.ref_type_name,
                 r_version_field.field_name,
@@ -2469,7 +2991,7 @@ BEGIN
                 r_ref_field.field_name,
                 r_version_field.field_name
             );
-            EXECUTE sql_cmd USING in_actual_ref, in_expected_version INTO saved_ref, saved_version;
+            EXECUTE sql_cmd USING in_actual_ref, in_expected_version, in_data_row INTO saved_ref, saved_version;
             GET DIAGNOSTICS affected_rows = ROW_COUNT;
 
             IF affected_rows > 1 THEN
@@ -2493,29 +3015,41 @@ BEGIN
             END IF;
         END IF;
 
-        EXECUTE format('DELETE FROM %s', in_data_rel);
-        sql_cmd := format(
-            'INSERT INTO %s SELECT * FROM %I.%I WHERE %I = $1::%I',
-            in_data_rel,
-            current_schema(),
-            r_type.type_name,
-            r_ref_field.field_name,
-            r_ref_field.ref_type_name
-        );
-        EXECUTE sql_cmd USING saved_ref;
-        GET DIAGNOSTICS affected_rows = ROW_COUNT;
+        IF direct THEN
+            EXECUTE format('SELECT jsonb_build_array(to_jsonb(r)) FROM %I.%I r WHERE ref$=$1',
+                current_schema(),r_type.type_name) INTO stored_data_snapshot USING saved_ref;
+            GET DIAGNOSTICS affected_rows = ROW_COUNT;
+        ELSE
+            EXECUTE format('DELETE FROM %s', in_data_rel);
+            sql_cmd := format(
+                'INSERT INTO %s SELECT * FROM %I.%I WHERE %I = $1::%I',
+                in_data_rel,
+                current_schema(),
+                r_type.type_name,
+                r_ref_field.field_name,
+                r_ref_field.ref_type_name
+            );
+            EXECUTE sql_cmd USING saved_ref;
+            GET DIAGNOSTICS affected_rows = ROW_COUNT;
+        END IF;
         IF affected_rows <> 1 THEN
             call a_log_error(result.msg, result.failed, 'Stored object snapshot could not be loaded after physical write');
             EXIT write_pipeline;
         END IF;
-
-        EXECUTE format(
-            'SELECT coalesce(jsonb_agg(to_jsonb(snapshot_row)), ''[]''::jsonb) FROM %s AS snapshot_row',
-            in_data_rel
-        ) INTO stored_data_snapshot;
+        IF NOT direct THEN
+            EXECUTE format(
+                'SELECT coalesce(jsonb_agg(to_jsonb(snapshot_row)), ''[]''::jsonb) FROM %s AS snapshot_row',
+                in_data_rel
+            ) INTO stored_data_snapshot;
+        END IF;
 
         IF r_type.auto_numbering OR r_type.check_unique THEN
-            PERFORM a_lock_number_scopes(r_type.numbering_series_id,a_number_scope(r_type.numbering_scope,stored_data_snapshot->0));
+            IF a_number_value(in_table_id,in_actual_ref,r_type.numbering_series_id,
+                    a_number_scope(r_type.numbering_scope,numbered_candidate),numbered_candidate) IS DISTINCT FROM
+                a_number_value(in_table_id,saved_ref,r_type.numbering_series_id,
+                    a_number_scope(r_type.numbering_scope,stored_data_snapshot->0),stored_data_snapshot->0) THEN
+                RAISE EXCEPTION 'Stored object number differs from the checked candidate';
+            END IF;
             CALL a_sync_stored_object_number(in_table_id,saved_ref,stored_data_snapshot->0);
         END IF;
         CALL a_blob_store(in_table_id, in_actual_ref, in_data_rel);
@@ -2576,23 +3110,31 @@ BEGIN
             IF result.failed THEN EXIT write_pipeline; END IF;
         END LOOP;
 
-        -- A nested OnWrite save may legitimately update the same object. Always return
-        -- the canonical physical row that exists after the complete trigger chain.
-        EXECUTE format('DELETE FROM %s', in_data_rel);
-        sql_cmd := format(
-            'INSERT INTO %s SELECT * FROM %I.%I WHERE %I = $1::%I',
-            in_data_rel,
-            current_schema(),
-            r_type.type_name,
-            r_ref_field.field_name,
-            r_ref_field.ref_type_name
-        );
-        EXECUTE sql_cmd USING saved_ref;
-        GET DIAGNOSTICS affected_rows = ROW_COUNT;
-        IF affected_rows <> 1 THEN
-            call a_log_error(result.msg, result.failed, 'Canonical stored object could not be loaded after OnWrite');
-            EXIT write_pipeline;
+        IF NOT direct THEN
+            -- A nested OnWrite save may legitimately update the same object. Always return
+            -- the canonical physical row that exists after the complete trigger chain.
+            EXECUTE format('DELETE FROM %s', in_data_rel);
+            sql_cmd := format(
+                'INSERT INTO %s SELECT * FROM %I.%I WHERE %I = $1::%I',
+                in_data_rel,
+                current_schema(),
+                r_type.type_name,
+                r_ref_field.field_name,
+                r_ref_field.ref_type_name
+            );
+            EXECUTE sql_cmd USING saved_ref;
+            GET DIAGNOSTICS affected_rows = ROW_COUNT;
+            IF affected_rows <> 1 THEN
+                call a_log_error(result.msg, result.failed, 'Canonical stored object could not be loaded after OnWrite');
+                EXIT write_pipeline;
+            END IF;
         END IF;
+        IF r_type.typ='md_exchange_plan' THEN
+            CALL a_exchange_check_node(in_table_id,saved_ref,old_data_snapshot->0,in_data_rel,'stored');
+        ELSE
+            CALL a_exchange_changed(in_table_id,jsonb_build_object('-1',saved_ref));
+        END IF;
+        CALL a_exchange_end_scope(in_table_id);
     END write_pipeline;
 
     IF result.failed THEN
@@ -2603,14 +3145,21 @@ BEGIN
     END IF;
 
     IF NOT result.failed THEN
-        EXECUTE format('SELECT %1$I.presentation(jsonb_populate_record(NULL::%1$I.%2$I, to_jsonb(candidate)))::text FROM %3$s candidate',
-            current_schema(), r_type.type_name, in_data_rel) INTO STRICT audit_presentation;
+        IF direct THEN
+            EXECUTE format('SELECT %1$I.presentation(jsonb_populate_record(NULL::%1$I.%2$I,$1))::text',
+                current_schema(),r_type.type_name) INTO STRICT audit_presentation USING stored_data_snapshot->0;
+        ELSE
+            EXECUTE format('SELECT %1$I.presentation(jsonb_populate_record(NULL::%1$I.%2$I, to_jsonb(candidate)))::text FROM %3$s candidate',
+                current_schema(), r_type.type_name, in_data_rel) INTO STRICT audit_presentation;
+        END IF;
         PERFORM a_event_log_emit(ctx,
             CASE WHEN in_is_insert THEN '_$Data$_.New' ELSE '_$Data$_.Update' END,
             in_actual_ref, '', audit_presentation, 3::smallint, audit_presentation_before);
     END IF;
-    EXECUTE format('DROP TABLE IF EXISTS pg_temp.%I', old_data_name);
-    old_data_rel := NULL;
+    IF old_data_rel IS NOT NULL THEN
+        EXECUTE format('DROP TABLE IF EXISTS pg_temp.%I', old_data_name);
+        old_data_rel := NULL;
+    END IF;
 EXCEPTION
     WHEN others THEN
         -- This procedure's exception block has already rolled back the physical write scope.
@@ -2653,6 +3202,7 @@ DECLARE
     sql_cmd text;
 BEGIN
     IF result.failed THEN RETURN; END IF;
+    CALL a_exchange_barrier();
 
     SELECT tm.id,
            tm.type_name
@@ -2804,9 +3354,13 @@ DECLARE
     sql_cmd text;
     output_expr text;
     invalid_field_count integer;
+    direct boolean;
+    outcome record;
+    version_error text;
 BEGIN
     out_data := NULL;
     IF result.failed THEN RETURN; END IF;
+    CALL a_exchange_barrier();
     IF in_data IS NULL OR jsonb_typeof(in_data) <> 'object' THEN
         call a_log_error(result.msg, result.failed, 'Object value must be a field-ID JSON object');
         RETURN;
@@ -2877,20 +3431,24 @@ BEGIN
         RETURN;
     END IF;
 
+    direct := in_load_mode IS NOT TRUE AND in_characteristic_changes IS NULL
+        AND to_regclass('pg_temp.a_blob_upload') IS NULL AND a_can_write_object_row(in_table_id);
     FOR r_field IN
         SELECT f.field_typ,
                f.field_id,
                f.field_name,
                f.field_type_id,
-               tm.type_name AS field_type_name, tm.typ AS metadata_kind, f.use_for
+               tm.type_name AS field_type_name, tm.typ AS metadata_kind, f.use_for, f.owner_typ
         FROM a_type_field_map f
         JOIN a_type_map tm ON tm.id = f.field_type_id
         WHERE f.owner_id = in_table_id
-          AND f.field_name <> 'predefined_name$'
+          AND (direct OR f.field_name <> 'predefined_name$')
         ORDER BY f.attnum
     LOOP
         col_sqls := col_sqls || format('%I', r_field.field_name);
-        IF r_field.field_name = r_ref_field.field_name THEN
+        IF r_field.field_name = 'predefined_name$' THEN
+            value_expr := 'NULL';
+        ELSIF r_field.field_name = r_ref_field.field_name THEN
             value_expr := format('%L::%I', actual_ref::text, r_ref_field.type_name);
         ELSIF r_field.use_for = (CASE WHEN coalesce((in_data->>'-7')::boolean,false) THEN 'for_item' ELSE 'for_folder' END)
               AND (in_load_mode IS NOT TRUE OR in_data ->> r_field.field_id IS NULL) THEN
@@ -2903,6 +3461,9 @@ BEGIN
             value_expr := format('0::%I', r_field.field_type_name);
         ELSE
             field_value := in_data -> r_field.field_id;
+            IF r_field.owner_typ='md_exchange_plan' AND r_field.field_id IN ('-20','-21') THEN
+                field_value:=a_exchange_node_number(in_table_id,actual_ref,field_value);
+            END IF;
             value_expr := a_conf_json_value_sql(
                 'field',
                 r_field.field_type_id,
@@ -2912,6 +3473,24 @@ BEGIN
         END IF;
         val_sqls := val_sqls || value_expr;
     END LOOP;
+
+    IF direct THEN
+        -- Keep the decoded values typed. This statement owns the row constructor
+        -- so a second table in this session does not reuse the first row type.
+        sql_cmd := format('CALL %I.a_call_save_obj_rel($1,$2,$3,$4,$5,NULL,NULL,NULL,$6,$7,ROW(%s)::%I.%I)',
+            current_schema(),array_to_string(val_sqls,', '),current_schema(),r_type.type_name);
+        EXECUTE sql_cmd INTO STRICT outcome USING ctx,result,in_table_id,is_insert,actual_ref,in_params,in_load_mode;
+        result:=outcome.result;
+        IF NOT result.failed THEN
+            output_expr:=a_conf_full_json_expr(in_table_id,'r',false);
+            IF r_predefined_field.field_id IS NOT NULL THEN
+                output_expr:=format('(%s) - %L',output_expr,r_predefined_field.field_id);
+            END IF;
+            EXECUTE format('SELECT %s FROM %I.%I AS r WHERE r.ref$=$1',output_expr,current_schema(),r_type.type_name)
+                INTO STRICT out_data USING actual_ref;
+        END IF;
+        RETURN;
+    END IF;
 
     temp_token := replace(gen_random_uuid()::text, '-', '');
     data_name := ('a_write_data_' || temp_token)::name;
@@ -2937,16 +3516,11 @@ BEGIN
     IF in_load_mode AND NOT is_insert AND in_data ->> r_version_field.field_id IS NULL THEN
         input_version := NULL;
     END IF;
-    IF (input_version IS NULL AND (in_load_mode IS NOT TRUE OR is_insert)) OR input_version < 0 THEN
-        call a_log_error(result.msg, result.failed, 'Object version must be a non-negative integer');
-        EXECUTE format('DROP TABLE IF EXISTS pg_temp.%I', data_name);
-        data_rel := NULL;
-        RETURN;
-    END IF;
-    IF is_insert AND input_version <> 0 THEN
-        call a_log_error(result.msg, result.failed, 'New object version must be 0');
-        EXECUTE format('DROP TABLE IF EXISTS pg_temp.%I', data_name);
-        data_rel := NULL;
+    version_error:=a_json_object_version_error(input_version,is_insert,in_load_mode);
+    IF version_error IS NOT NULL THEN
+        CALL a_log_error(result.msg,result.failed,version_error);
+        EXECUTE format('DROP TABLE IF EXISTS pg_temp.%I',data_name);
+        data_rel:=NULL;
         RETURN;
     END IF;
 
@@ -3044,6 +3618,7 @@ DECLARE
 BEGIN
     out_json := NULL;
     IF result.failed THEN RETURN; END IF;
+    CALL a_exchange_barrier();
     IF in_json IS NULL OR jsonb_typeof(in_json) <> 'array' THEN
         call a_log_error(result.msg, result.failed, 'Input json must be array');
         RETURN;
@@ -3130,13 +3705,16 @@ BEGIN
         SELECT f.field_typ,
                f.field_id,
                f.field_name,
-               f.field_type_id, f.use_for
+               f.field_type_id, f.use_for, f.owner_typ
         FROM a_type_field_map f
         WHERE f.owner_id = table_id
           AND f.field_name NOT IN ('ref$', 'predefined_name$')
         ORDER BY f.field_id DESC
     LOOP
         v_value := in_json -> v_index;
+        IF r_field.owner_typ='md_exchange_plan' AND r_field.field_id IN ('-20','-21') AND v_value<>'null' THEN
+            v_value:=a_exchange_node_number(table_id,actual_ref,v_value);
+        END IF;
         IF r_field.use_for = (CASE WHEN candidate_kind THEN 'for_item' ELSE 'for_folder' END)
            AND (in_load_mode IS NOT TRUE OR v_value = 'null'::jsonb) THEN
             IF v_value <> 'null'::jsonb AND r_field.field_id <> '-5' THEN
@@ -3214,6 +3792,7 @@ BEGIN
     EXECUTE format('DROP TABLE IF EXISTS pg_temp.%I', data_name);
     data_rel := NULL;
 EXCEPTION
+    WHEN serialization_failure OR deadlock_detected THEN RAISE;
     WHEN others THEN
         BEGIN
             IF data_rel IS NOT NULL THEN
@@ -3228,7 +3807,7 @@ $$ LANGUAGE plpgsql;
 
 -- Browser entry points invoke these writers as the platform owner. The RLS read
 -- role must not invoke the overloads that accept trusted load mode.
-REVOKE ALL ON PROCEDURE a_call_save_obj_rel(a_ctx,a_result,text,boolean,uuid,bigint,regclass,jsonb,jsonb,boolean),
+REVOKE ALL ON PROCEDURE a_call_save_obj_rel(a_ctx,a_result,text,boolean,uuid,bigint,regclass,jsonb,jsonb,boolean,record),
     a_call_save_obj(a_ctx,a_result,anyelement,jsonb,boolean),
     a_call_json_save_obj(a_ctx,a_result,text,jsonb,jsonb,jsonb,jsonb,boolean),
     a_call_conf_save_obj(a_ctx,a_result,jsonb,jsonb,jsonb,boolean),
@@ -4222,7 +4801,7 @@ BEGIN
             */
             IF v_i < v_segment_count THEN
 
-                IF v_field.field_type_typ NOT IN ('md_site', 'md_catalog', 'md_document', 'md_enum', 'md_characteristic_type_plan') THEN
+                IF v_field.field_type_typ NOT IN ('md_site', 'md_catalog', 'md_document', 'md_enum', 'md_characteristic_type_plan', 'md_exchange_plan') THEN
                     RAISE EXCEPTION
                         'Dot-path segment must be reference field. owner_type_id=%, field_id=%, field_type_typ=%, full_path=%',
                         v_current_type_id,

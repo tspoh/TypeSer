@@ -354,8 +354,8 @@ public final class ExistingDatabasePreflight {
         catch(SQLException|RuntimeException error){statement.close();throw error;}
     }
     static PreparedStatement compatibleQuery(Connection connection,ObservationBudget budget,String sql,int rows)throws SQLException {
-        // The largest catalog query reads 42 enum labels per schema plus one overflow sentinel.
-        if(rows<1||rows>42*EntitySchema.maxLocalNumber()+1)throw new IllegalArgumentException("Bounded row limit required");
+        // The largest catalog query reads every expected enum label plus one overflow sentinel.
+        if(rows<1||rows>RuntimeCompatibility.enumRowLimit(EntitySchema.maxLocalNumber()))throw new IllegalArgumentException("Bounded row limit required");
         var statement=query(connection,budget,sql,rows);
         try{statement.setFetchSize(64);return statement;}catch(SQLException|RuntimeException error){statement.close();throw error;}
     }

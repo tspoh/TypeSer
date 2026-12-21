@@ -64,7 +64,7 @@ public final class RuntimeCompatibility {
     private static Map<String,List<String>> labels(){return Map.of(
         "a_request_mode_enum",List.of("www","auth","dba","dev","corp"),
         "a_auth_vendor_enum",List.of("google","apple","microsoft","debug"),
-        "a_type_typ",List.of("md_boolean","md_number","md_string","md_temporal","md_ref_union","md_scalar_ref_union","md_memory_object","md_site","md_catalog","md_document","md_enum","md_characteristic_type_plan","md_settings","md_info_register","md_accumulation_register","md_turnover_register","md_blob","md_independent_info_register"),
+        "a_type_typ",List.of("md_boolean","md_number","md_string","md_temporal","md_ref_union","md_scalar_ref_union","md_memory_object","md_site","md_catalog","md_document","md_enum","md_characteristic_type_plan","md_settings","md_info_register","md_accumulation_register","md_turnover_register","md_blob","md_independent_info_register","md_exchange_plan"),
         "a_t_typ",List.of("d","f","u","s","c","r","t"),"a_attr_typ",List.of("s","a","e","t","d","i","r","q"));}
     private static List<Column> columns(){return List.of(
         new Column("a_auth_user",1,"id","a_auth_user_uuid",-1,true),new Column("a_auth_user",2,"email","varchar",258,false),
@@ -129,9 +129,16 @@ public final class RuntimeCompatibility {
             }}
         }require(count==allowed);for(var target:schemas.values())require(target.types.size()==12);
     }
+    /** Maximum rows including the sentinel, for the ordinary runtime catalog only. */
+    static int enumRowLimit(int schemas) {
+        if (schemas < 1) throw new IllegalArgumentException("Positive schema count required");
+        int count = labels().values().stream().mapToInt(List::size).reduce(0, Math::addExact);
+        return Math.addExact(Math.multiplyExact(schemas, count), 1);
+    }
+
     private static void readEnums(Connection connection,Map<Long,Schema> schemas,ExistingDatabasePreflight.ObservationBudget budget)throws SQLException {
         var expected=labels();var wanted=new HashMap<Long,List<String>>();for(var target:schemas.values())for(var item:expected.entrySet())wanted.put(target.types.get(item.getKey()),item.getValue());
-        var actual=new HashMap<Long,List<String>>();int allowed=42*schemas.size(),count=0;
+        var actual=new HashMap<Long,List<String>>();int allowed=enumRowLimit(schemas.size())-1,count=0;
         try(var statement=ExistingDatabasePreflight.compatibleQuery(connection,budget,"SELECT enumtypid::bigint,enumlabel,enumsortorder FROM pg_catalog.pg_enum WHERE enumtypid=ANY(?::oid[]) ORDER BY enumtypid,enumsortorder LIMIT ?",allowed+1)){
             statement.setString(1,ids(wanted.keySet()));statement.setInt(2,allowed+1);
             try(var rows=statement.executeQuery()){while(rows.next()){

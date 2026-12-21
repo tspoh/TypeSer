@@ -1,3 +1,4 @@
+import {exchangeOperation$, validateExchangePlan$} from "src/platform/metadata/exchange-plan"
 import {expandReferenceMembers$, isReferenceFamilyBase$} from "src/platform/metadata/reference-family";
 import {documentPeriodName$, numberingCodeType$, validateDocumentNumerator$, validateNumerator$} from "src/platform/configurator/document-numbering";
 import {folderCatalog$} from "src/platform/metadata/hierarchy"
@@ -39,7 +40,7 @@ import {
     isSharedScalar$,
     md_boolean,
     md_catalog,
-    md_characteristic_type_plan,
+    md_characteristic_type_plan, md_exchange_plan,
     md_command,
     md_command_group, md_document_numerator, md_template, md_style,
     md_document,
@@ -119,7 +120,7 @@ type PostgresMetadataSuperName$ =
     "md_boolean" | "md_number" | "md_string" | "md_temporal" | "md_blob" | "md_shared_scalar" |
     "md_ref_union" | "md_scalar_ref_union" | "md_memory_object" |
     "md_site" | "md_catalog" | "md_document" | "md_enum" |
-    "md_characteristic_type_plan" | "md_settings" |
+    "md_characteristic_type_plan" | "md_exchange_plan" | "md_settings" |
     "md_info_register" | "md_independent_info_register" | "md_accumulation_register" | "md_turnover_register"
 type PostgresAttributeKind$ = "s" | "a" | "e" | "t" | "d" | "i" | "r" | "q"
 type PostgresProjectionPolicy$ = "physical" | "logical-only" | "unsupported"
@@ -133,6 +134,7 @@ type PostgresAttributePayload$ = {
     readonly included_in_search_representation?: boolean | null
     readonly use_for?: "for_item" | "for_folder" | "for_folder_and_item"
     readonly is_master?: boolean
+    readonly exchange?: ReturnType<typeof exchangeFieldSpec$>
     readonly indexing?: ReturnType<typeof fieldIndexingMode$>
 }
 
@@ -249,6 +251,7 @@ type PostgresDynamicViewSource$ = {
 }
 
 type PostgresCustomTrigger$ = {
+    readonly exchange$?: "export" | "import"
     readonly code$: number
     readonly procedureName$: string
     readonly predefinedName$: string
@@ -275,6 +278,12 @@ type PostgresTriggerProjection$ = {
 
 type PostgresConfigurationPayload$ = {
     readonly schema_name: string
+    readonly exchange_application_types: readonly string[]
+    readonly exchange_plan_bindings: readonly {
+        plan_type_id: string, content: readonly {target_type_id: string, auto_record: string,
+            dependency_order: number, key_kind: string, key_ids: readonly (string | number)[]}[]
+    }[]
+    readonly exchange_operations: readonly {id: number, procedure: string, operation: string, sites: readonly string[], input_id: string, output_id: string}[]
     readonly print_templates?: readonly {site: string, code: number, owner_code: number | null}[]
     readonly capability_commands?: readonly {site: string, code: number, modifies_data: boolean}[]
     readonly numerators: readonly {id: string, name: string, code_type: string, periodicity: string, check_unique: boolean}[]
@@ -331,6 +340,7 @@ type PostgresPayloadContext$ = {
     readonly typeById$: ReadonlyMap<PostgresTypeId$, MutablePostgresTypePayload$>
     readonly treeRowTypes$: ReadonlySet<Md_root>
     readonly characteristicMasterFields$?: ReadonlySet<attr_field>
+    readonly exchange$?: boolean
 }
 
 type PostgresConfigurationBuild$ = {
@@ -357,6 +367,7 @@ function directMetadataBase$(type$: Md_root): Md_root | undefined {
         base$ === md_document ||
         base$ === md_enum ||
         base$ === md_characteristic_type_plan ||
+        base$ === md_exchange_plan ||
         base$ === md_settings ||
         base$ === md_info_register ||
         base$ === md_independent_info_register ||
@@ -488,6 +499,7 @@ function postgresMetadataSuperName$(type$: Md_root): PostgresMetadataSuperName$ 
     if (base$ === md_document) return "md_document"
     if (base$ === md_enum) return "md_enum"
     if (base$ === md_characteristic_type_plan) return "md_characteristic_type_plan"
+    if (base$ === md_exchange_plan) return "md_exchange_plan"
     if (base$ === md_settings) return "md_settings"
     if (base$ === md_info_register) return "md_info_register"
     if (base$ === md_independent_info_register) return "md_independent_info_register"
@@ -513,6 +525,7 @@ function postgresTypeStorage$(type$: Md_root): PostgresTypeStorage$ {
         base$ === md_enum ||
         base$ === md_site ||
         base$ === md_characteristic_type_plan ||
+        base$ === md_exchange_plan ||
         base$ === md_settings ||
         base$ === md_info_register ||
         base$ === md_independent_info_register ||
@@ -671,7 +684,7 @@ function normalizedFieldValueType$(field$: attr_field): Md_root | null {
     if (isStructuralDataPathField$(field$)) return sys_integer
     if (isMetadataRoleCarrier$(field$)) return sys_integer
     if (isCharacteristicTypeField$(field$)) characteristicTypeChoices$(field$)
-    if (field$ instanceof attr_type || field$.name$ in {type$: true}) return sys_any_type_id
+    if (field$ instanceof attr_type || field$ instanceof attr_type_list || field$.name$ in {type$: true}) return sys_any_type_id
     const materializedValueType$ = field$.value_type$
     const valueType$ = field$ instanceof attr_collection_list
         ? materializedValueType$?.fields_$?.value$?.value_type$
@@ -933,6 +946,77 @@ function postgresPresentationTemplate$(owner$: Md_root): readonly PostgresPresen
     }))
 }
 
+type ExchangeShape$ = Pick<PostgresTypePayload$, "id" | "t_typ" | "new_name" | "typ" | "new_base" | "attributes">
+type ExchangeKey$ = {target_type_id: string, key_ids: readonly (number | string)[]}
+
+/** Conservative UTF-8 bound for both non-compressed B-tree tuples. Include
+ * alignment, varlena headers and, for unions, the entire composite header. */
+export function exchangeStorage$(plan$: string, key$: ExchangeKey$, types$: readonly ExchangeShape$[]) {
+    const byId$ = new Map(types$.map(t$ => [t$.id, t$]))
+    const target$ = byId$.get(key$.target_type_id)!
+    const fail$ = (why$: string): never => { throw new Error(plan$ + "." + target$.new_name + ": " + why$) }
+    const align$ = (n$: number) => Math.ceil(n$ / 8) * 8
+    const size$ = (id$: string, seen$ = new Set<string>()): number => {
+        const type$ = byId$.get(id$)
+        if (!type$ || seen$.has(id$)) return fail$("unknown key type " + id$)
+        if (type$.t_typ === "f" || type$.t_typ === "u" || type$.new_base === "uuid") return 16
+        if (type$.typ === "md_boolean" || type$.typ === "md_temporal") return 8
+        if (type$.typ === "md_number" && (type$.new_base === "integer" ||
+            /^numeric\(([1-9]|1[0-5]),([0-9]|1[0-5])\)$/.test(type$.new_base ?? ""))) return 32
+        const length$ = /^varchar\(([0-9]+)\)$/.exec(type$.new_base ?? "")
+        if (length$) return align$(4 + Number(length$[1]) * 4)
+        if (type$.t_typ === "c" && type$.typ === "md_scalar_ref_union")
+            return 32 + type$.attributes.reduce((n$, f$) => n$ + size$(f$.new_type, new Set(seen$).add(id$)), 0)
+        return fail$("no safe index size for " + type$.new_name)
+    }
+    const columns$ = key$.key_ids.map(id$ => target$.attributes.find(f$ => String(f$.id) === String(id$))
+        ?? fail$("missing key field " + id$))
+    if (!columns$.length && target$.typ !== "md_independent_info_register") fail$("missing queue key")
+    if (columns$.length + 3 > 32) fail$("queue index allows at most 29 key fields")
+    const bytes$ = columns$.reduce((n$, f$) => n$ + size$(f$.new_type), 0)
+    // Header with optional null bitmap, plan id and node. The selection index also stores the number.
+    if (64 + bytes$ > 2400) fail$("queue index width " + (64 + bytes$) + " exceeds 2400 bytes")
+    const used$ = new Set(["plan_type_id$", "node_ref$", "message_no$", "change_id$", "channel_id$", "key_id$"])
+    const key_names = columns$.map(f$ => {
+        let name$ = f$.new_name
+        if (used$.has(name$)) name$ = "a_key_" + String(f$.id).replace("-", "s")
+        if (used$.has(name$) || new TextEncoder().encode(name$).length > 63) fail$("queue field collision " + name$)
+        used$.add(name$)
+        return name$
+    })
+    if (new TextEncoder().encode(target$.new_name).length > 63) fail$("target name exceeds 63 bytes")
+    const preferred$ = target$.new_name + "$chngr"
+    const occupied$ = new Set(types$.map(t$ => t$.new_name))
+    const chngr_table_name = new TextEncoder().encode(preferred$).length <= 63 && !occupied$.has(preferred$)
+        ? preferred$ : "a_exchange_q_" + target$.id
+    if (occupied$.has(chngr_table_name)) fail$("queue name collision")
+    return {chngr_table_name, key_names, index_bytes: [64 + bytes$, 56 + bytes$]}
+}
+
+function exchangeFieldSpec$(owner$: Md_root, field$: attr_field, context$: PostgresPayloadContext$) {
+    const type$ = field$ instanceof attr_collection_list ? field$.value_type$?.fields_$.value$?.value_type$ : field$.value_type$
+    const system$ = type$?.prototype instanceof sys_enum ? type$ : undefined
+    const independent$ = owner$.prototype instanceof md_independent_info_register
+    const mainFilter$ = independent$ && (field$.name$ in {period$: 1}
+        ? (owner$ as typeof md_independent_info_register).main_filter_on_period$ !== false
+        : field$.info_register_kind$ === sys_info_register_field_kind.dimension$ && field$.main_filter$ !== false)
+    const choices$ = isCharacteristicTypeField$(field$) ? characteristicTypeChoices$(field$) :
+        (field$ instanceof attr_type || field$ instanceof attr_type_list) && type$ ?
+            [...context$.mainTypeByToken$.keys()].filter(t$ => (t$ === type$ || t$.prototype instanceof type$) &&
+                t$ !== sys_event_log_entry && t$ !== md_dynamic_view && !(t$ as typeof md_persistent).reference_only_$ &&
+                (t$.code$ > 0 && (t$.prototype instanceof md_catalog || t$.prototype instanceof md_document ||
+                    t$.prototype instanceof md_characteristic_type_plan || t$.prototype instanceof md_enum || t$.prototype instanceof md_exchange_plan) ||
+                    t$.prototype instanceof md_number || t$.prototype instanceof md_string ||
+                    t$.prototype instanceof md_temporal || t$.prototype instanceof md_boolean)) : undefined
+    return {
+        role: field$.metadata_$.name$,
+        main_filter: mainFilter$,
+        ...choices$ ? {choices: choices$.map(t$ => context$.mainTypeByToken$.get(t$)?.id).filter(Boolean)} : {},
+        ...system$ ? {system_enum: system$.name$, values: Object.fromEntries(Object.entries(system$.values_$)
+            .map(([name$, val$]) => [name$, (val$ as sys_enum).id$]))} : {},
+    }
+}
+
 function postgresFieldPayload$(owner$: Md_root, field$: attr_field, context$: PostgresPayloadContext$): PostgresAttributePayload$ | undefined {
     if (isRuntimeOnlyField$(field$)) return
     const name$ = assertPostgresIdentifier$(field$.name$, `${metadataTypeName$(owner$)}.${field$.name$}`)
@@ -941,6 +1025,7 @@ function postgresFieldPayload$(owner$: Md_root, field$: attr_field, context$: Po
         id: postgresFieldId$(owner$, field$),
         new_name: name$,
         new_type: postgresFieldTypeId$(field$, context$),
+        ...context$.exchange$ ? {exchange: exchangeFieldSpec$(owner$, field$, context$)} : {},
         included_in_representation: hasPostgresRefIdentity$(owner$) && isRepresentationField$(owner$, field$),
         indexing: fieldIndexingMode$(field$),
         ...folderCatalog$(owner$) && (!(field$ instanceof attr_standard) && Number(postgresFieldId$(owner$, field$)) > 0 ||
@@ -1759,6 +1844,7 @@ function postgresTriggers$(
                 throw new Error(`${metadataTypeName$(child$)}.${sourceName$} is not a trigger value`)
             }
             const kind$ = triggerKind$(candidate$)
+            const exchange$ = candidate$ instanceof md_trigger ? exchangeOperation$(candidate$) : undefined
             const siteAwareTrigger$ = kind$ === sys_trigger_type.custom_trigger$ || (candidate$ instanceof md_api_operation) || kind$ === sys_trigger_type.before_view$ ||
                 kind$ === sys_trigger_type.on_user_request$ || kind$ === sys_trigger_type.on_client_application_start$
             const explicitSites$ = postgresTypeSites$(candidate$ instanceof md_api_operation ? candidate$.service$ : candidate$, adminSiteGuid$, false)
@@ -1827,7 +1913,7 @@ function postgresTriggers$(
                     ? declaredSourceTypes$
                     : configurationTypes$.filter(type$ => {
                         const target$ = mainTypeByToken$.get(type$)
-                        return !!target$ && ["md_catalog", "md_document", "md_characteristic_type_plan", "md_settings"].includes(target$.typ)
+                        return !!target$ && ["md_catalog", "md_document", "md_characteristic_type_plan", "md_exchange_plan", "md_settings"].includes(target$.typ)
                     })
             if (rlsPolicy$) {
                 const targetType$ = owner$ ? mainTypeByToken$.get(owner$) : undefined
@@ -1902,6 +1988,7 @@ function postgresTriggers$(
                     }
                 }
                 const projection$: PostgresCustomTrigger$ = {
+                    exchange$,
                     code$: code$,
                     procedureName$: procedureName$,
                     predefinedName$: sourceNameWithoutSuffix$,
@@ -1951,11 +2038,11 @@ function postgresTriggers$(
                     throw new Error(`Trigger ${sourceName$} targets unavailable PostgreSQL table ${metadataTypeName$(sourceType$)}`)
                 }
                 if (kind$ === sys_trigger_type.before_write$ || kind$ === sys_trigger_type.on_write$) {
-                    if (!["md_catalog", "md_document", "md_characteristic_type_plan", "md_settings"].includes(targetType$.typ) &&
+                    if (!["md_catalog", "md_document", "md_characteristic_type_plan", "md_exchange_plan", "md_settings"].includes(targetType$.typ) &&
                         !isRegisterMetadata$(sourceType$)) throw new Error(`Trigger ${sourceName$} cannot write ${metadataTypeName$(sourceType$)}`)
                     targetType$[kind$ === sys_trigger_type.before_write$ ? "before_write" : "on_write"].push(procedureName$)
                 } else if (kind$ === sys_trigger_type.before_delete$ || kind$ === sys_trigger_type.on_delete$) {
-                    if (!["md_catalog", "md_document", "md_characteristic_type_plan", "md_settings"].includes(targetType$.typ)) {
+                    if (!["md_catalog", "md_document", "md_characteristic_type_plan", "md_exchange_plan", "md_settings"].includes(targetType$.typ)) {
                         throw new Error(`Trigger ${sourceName$} cannot delete ${metadataTypeName$(sourceType$)}`)
                     }
                     targetType$[kind$ === sys_trigger_type.before_delete$ ? "before_delete" : "on_delete"].push(procedureName$)
@@ -2133,7 +2220,9 @@ $body$ LANGUAGE sql IMMUTABLE;`
                 );
             ELSE
                 EXECUTE 'SELECT (' || a_conf_json_value_sql('record', '${trigger$.inputTypeId$}', NULL, in_data) || ').*'
-                    INTO STRICT input_value;
+                    INTO STRICT input_value;${trigger$.exchange$ === "import" ? `
+                input_value.allowed_mode$ := a_exchange_parameter(in_ctx, 'allowed_mode$');` : trigger$.exchange$ === "export" ? `
+                input_value.export_id$ := nullif(input_value.export_id$, '00000000-0000-0000-0000-000000000000'::uuid);` : ""}
                 CALL ${trigger$.procedureName$}(in_ctx, input_value, inout_result, output_value);
                 IF NOT inout_result.failed THEN
                     output_expr := a_conf_full_json_expr('${trigger$.outputTypeId$}', '$1', false);
@@ -2329,6 +2418,16 @@ export function buildPostgresConfigurationPayload$(
         return guid$
     })
 
+    const application$ = new Set(Object.values(root$.children))
+    const exchange_plan_bindings = [...application$].filter(type$ => type$.prototype instanceof md_exchange_plan).map(plan$ => ({
+        plan_type_id: physicalTypeId$(plan$),
+        content: validateExchangePlan$(plan$ as typeof md_exchange_plan, application$).map(
+            ({type$, auto_record, dependency_order, key_kind, filter$}) => ({
+                target_type_id: physicalTypeId$(type$), auto_record, dependency_order, key_kind,
+                key_ids: key_kind === "info_key" ? filter$.map(field$ => postgresFieldId$(type$, field$)) :
+                    [key_kind === "recorder" ? standardAttributeIds.recorder$ : standardAttributeIds.ref$],
+            })),
+    }))
     const metadataTypes$ = postgresMetadataTypes$(root$)
     const numeratorValues$ = new Set(Object.values(root$.children).filter(type$ => type$.prototype instanceof md_document_numerator)
         .flatMap(type$ => Object.values(type$.values_$)).filter((value$): value$ is md_document_numerator => value$ instanceof md_document_numerator))
@@ -2495,7 +2594,7 @@ export function buildPostgresConfigurationPayload$(
         if (binding$.register_object$) characteristicMasterFields$.add(binding$.register_object$)
         if (binding$.register_property$) characteristicMasterFields$.add(binding$.register_property$)
     }
-    const context$: PostgresPayloadContext$ = {mainTypeByToken$, rawTypeByToken$, typeById$, treeRowTypes$, characteristicMasterFields$}
+    const context$: PostgresPayloadContext$ = {mainTypeByToken$, rawTypeByToken$, typeById$, treeRowTypes$, characteristicMasterFields$, exchange$: !!exchange_plan_bindings.length}
     for (const metadataType$ of metadataTypes$) {
         if (
             Object.getPrototypeOf(metadataType$) === md_ref_union ||
@@ -2603,6 +2702,15 @@ export function buildPostgresConfigurationPayload$(
     return {
         payload$: {
             schema_name: schemaName$,
+            exchange_application_types: exchange_plan_bindings.length ? [...application$].flatMap(t$ =>
+                mainTypeByToken$.get(t$)?.t_typ === "t" && t$.code$ > 0 ? [physicalTypeId$(t$)] : []).sort() : [],
+            exchange_plan_bindings: exchange_plan_bindings.map(plan$ => ({...plan$, content: plan$.content.map(entry$ => ({
+                ...entry$, ...exchangeStorage$(typeById$.get(plan$.plan_type_id)!.new_name, entry$, physicalTypes$),
+            }))})),
+            exchange_operations: triggers$.custom$.flatMap(t$ => t$.exchange$ ? [{
+                id: t$.code$, procedure: t$.procedureName$, operation: t$.exchange$, sites: t$.sites$,
+                input_id: t$.inputTypeId$, output_id: t$.outputTypeId$,
+            }] : []),
             types: physicalTypes$,
             numerators,
             sites: configurationSites$,
@@ -3006,6 +3114,7 @@ REVOKE ALL ON FUNCTION ${schemaName$}.a_view_group_format(text) FROM PUBLIC,r1_r
 function postgresCharacteristicBindingsSql$(schemaName$: string, context$: PostgresPayloadContext$): string {
     const objects$: Record<string, unknown> = {}
     const definitions$: Record<string, unknown[]> = {}
+    const valueTypes$: Record<string, string[]> = {}
     const registers$: Record<string, unknown[]> = {}
     const seenPlanIds$ = new Map<string, Set<number>>()
     const seenRegisterIds$ = new Map<string, Set<number>>()
@@ -3017,6 +3126,19 @@ function postgresCharacteristicBindingsSql$(schemaName$: string, context$: Postg
         readonly valueField$: string
     }>()
     for (const [owner$, table$] of context$.mainTypeByToken$) {
+        // A chart's value type is declared on the chart itself, even when
+        // no value register or exchange plan is configured.
+        if (table$.typ === "md_characteristic_type_plan") {
+            const field$ = (owner$ as typeof md_characteristic_type_plan).fields_$.type$
+            if (field$ && isCharacteristicTypeField$(field$)) {
+                valueTypes$[table$.id] = characteristicTypeChoices$(field$).map(type$ => {
+                    const source$ = context$.mainTypeByToken$.get(type$)
+                    if (!source$) throw new Error(`${table$.new_name} includes an unpublished value type`)
+                    return source$.t_typ === "t" ? referenceDomainId$(type$) : source$.id
+                })
+            }
+            continue
+        }
         if (!(owner$.prototype instanceof md_catalog || owner$.prototype instanceof md_document)) continue
         const binding$ = (owner$ as typeof md_catalog | typeof md_document).characteristics_binding_$?.()
         if (!binding$) continue
@@ -3194,7 +3316,7 @@ function postgresCharacteristicBindingsSql$(schemaName$: string, context$: Postg
     )
     return `CREATE OR REPLACE FUNCTION a_characteristic_binding(in_kind text, in_type text)
 RETURNS jsonb LANGUAGE sql IMMUTABLE AS $body$
-SELECT ${sqlStringLiteral$(JSON.stringify({object: objects$, definition: compactMap$(definitions$), register: compactMap$(registers$)}))}::jsonb #> ARRAY[in_kind,in_type];
+SELECT ${sqlStringLiteral$(JSON.stringify({object: objects$, definition: compactMap$(definitions$), register: compactMap$(registers$), value_types: valueTypes$}))}::jsonb #> ARRAY[in_kind,in_type];
 $body$;
 REVOKE ALL ON FUNCTION ${schemaName$}.a_characteristic_binding(text,text) FROM PUBLIC,r1_runtime;`
 }

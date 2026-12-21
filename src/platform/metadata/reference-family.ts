@@ -1,12 +1,12 @@
 import {
-    md_catalog, md_characteristic_type_plan, md_document, md_enum, md_metadata, md_persistent, md_root,
+    md_catalog, md_characteristic_type_plan, md_document, md_enum, md_exchange_plan, md_metadata, md_persistent, md_root,
     type Md_root, type Md_union,
 } from "src/platform/metadata/metadata"
 import {metadataTypeRoot$} from "src/platform/metadata/impl-attr"
 
 export function isReferenceFamilyBase$(type$: Md_root): boolean {
     return type$ === md_persistent || type$ === md_catalog || type$ === md_document ||
-        type$ === md_enum || type$ === md_characteristic_type_plan
+        type$ === md_enum || type$ === md_exchange_plan || type$ === md_characteristic_type_plan
 }
 
 /** Expand the authored tokens in order. Explicit members keep their identity, including scalar branches. */

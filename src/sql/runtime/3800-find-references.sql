@@ -9,7 +9,7 @@ BEGIN
             AND f.field_typ = 's' AND f.field_id = '-9' AND f.field_name = 'is_deleted$' AND f.field_type_typ = 'md_boolean')
     FROM a_type_map m
     WHERE left(m.id, 1) = '1' AND m.t_typ = 't' AND m.pg_object_kind = 'table'
-      AND m.typ IN ('md_catalog','md_document','md_characteristic_type_plan','md_settings',
+      AND m.typ IN ('md_catalog','md_document','md_characteristic_type_plan','md_settings','md_exchange_plan',
                     'md_info_register','md_independent_info_register','md_accumulation_register','md_turnover_register')
       AND m.type_name NOT IN ('a_event_log','md_dynamic_view','app_web_socket');
 END;
@@ -98,7 +98,7 @@ BEGIN
         parts := '{}';
         binding := CASE WHEN rel.kind = 'md_independent_info_register' THEN a_characteristic_bindings('register',rel.id) -> 0 END;
         recorder_sql := 'NULL::uuid';
-        IF rel.kind IN ('md_catalog','md_document','md_characteristic_type_plan','md_settings') THEN
+        IF rel.kind IN ('md_catalog','md_document','md_characteristic_type_plan','md_settings','md_exchange_plan') THEN
             ref_sql := 't."ref$"::uuid';
             key_sql := 'NULL::jsonb';
             label_sql := 'coalesce(nullif(presentation(t)::text,'''') , t."ref$"::text)';

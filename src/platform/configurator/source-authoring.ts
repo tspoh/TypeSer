@@ -350,9 +350,124 @@ function appendBeforeClosingBrace$(source$: string, brace$: number, members$: st
     return {start: at$, end: at$, text: (ownLine$ ? "" : "\n") + body$ + "\n" + (ownLine$ ? "" : indent$)}
 }
 
+export type ExchangeSourceEntry$ = {name$: string, auto$: boolean}
+export type ExchangeSourceBinding$ = {
+    isNew$: boolean
+    original$: readonly ExchangeSourceEntry$[]
+    content$: readonly ExchangeSourceEntry$[]
+}
+
+function exchangeMethod$(class$: Node$, aliases$: ReadonlySet<string>) {
+    const methods$: Node$[] = class$.body.body.filter((item$: Node$) =>
+        item$.static && key$(item$) === "exchange_plan_binding_$")
+    if (methods$.length !== 1) throw new Error(class$.id.name + ".exchange_plan_binding_$: expected one method")
+    const method$ = methods$[0]
+    const statements$ = method$.body?.body
+    if (method$.type !== "ClassMethod" || method$.computed || method$.kind !== "method" || method$.async ||
+        method$.generator || method$.params.length || method$.decorators?.length || method$.body?.directives?.length ||
+        statements$?.length !== 1 || statements$[0].type !== "ReturnStatement" || !statements$[0].argument) return
+    const result$ = unwrap$(statements$[0].argument)
+    if (result$.type !== "ObjectExpression" || result$.properties.length !== 1) return
+    const property$ = result$.properties[0]
+    if (property$.type !== "ObjectProperty" || property$.computed || key$(property$) !== "content$") return
+    const array$ = unwrap$(property$.value)
+    if (array$.type !== "ArrayExpression") return
+    const entries$: ExchangeSourceEntry$[] = []
+    for (const member$ of array$.elements as Node$[]) {
+        if (!member$ || member$.type !== "ObjectExpression" || member$.properties.length !== 2 ||
+            member$.properties.some((item$: Node$) => item$.type !== "ObjectProperty" || item$.computed)) return
+        const properties = properties$(member$)
+        const type$ = properties.get("type$")?.value, mode$ = properties.get("auto_record$")?.value
+        if (type$?.type !== "Identifier" || mode$?.type !== "MemberExpression" || mode$.computed ||
+            mode$.object.type !== "Identifier" || !aliases$.has(mode$.object.name) ||
+            !["allow$", "deny$"].includes(mode$.property.name)) return
+        entries$.push({name$: type$.name, auto$: mode$.property.name === "allow$"})
+    }
+    return {method$, array$, entries$}
+}
+
+function exchangeImports$(syntax$: Node$, imported$: string) {
+    const result$ = new Set<string>()
+    for (const statement$ of syntax$.program.body) {
+        if (statement$.type !== "ImportDeclaration" ||
+            !["typeser", "src/platform/metadata/metadata", "src/platform/metadata/exchange-plan"].includes(statement$.source.value)) continue
+        for (const item$ of statement$.specifiers) {
+            const symbol$ = binding$(statement$, item$)
+            if (symbol$.imported === imported$ && (imported$ !== "sys_auto_change_record" || !symbol$.type))
+                result$.add(symbol$.local)
+        }
+    }
+    return result$
+}
+
+function sameContent$(one$: readonly ExchangeSourceEntry$[], two$: readonly ExchangeSourceEntry$[]) {
+    return one$.length === two$.length && one$.every((item$, index$) =>
+        item$.name$ === two$[index$].name$ && item$.auto$ === two$[index$].auto$)
+}
+
+/** Only direct, literal class bindings belong to the editor. Never evaluate the source here. */
+export function exchangeSourceEditable$(source$: string, name$: string, original$: readonly ExchangeSourceEntry$[]) {
+    const syntax$ = ast$(source$)
+    const owner$ = classes$(syntax$.program.body).find(node$ => node$.id.name === name$)
+    if (!owner$) throw new Error(name$ + ": source class not found")
+    const literal$ = exchangeMethod$(owner$, exchangeImports$(syntax$, "sys_auto_change_record"))
+    if (!literal$) return false
+    if (!sameContent$(original$, literal$.entries$)) throw new Error(name$ + ": content differs from source. Reload the configuration.")
+    return true
+}
+
+function exchangeAuthoring$(source$: string, generated$: string, oldNames$: ReadonlyMap<string, string>,
+    bindings$: ReadonlyMap<string, ExchangeSourceBinding$>) {
+    const syntax$ = ast$(source$)
+    const previous$ = new Map(classes$(syntax$.program.body).map(node$ => [node$.id.name, node$]))
+    const aliases$ = exchangeImports$(syntax$, "sys_auto_change_record")
+    const mode$ = [...aliases$][0] ?? "sys_auto_change_record"
+    const binding$ = [...exchangeImports$(syntax$, "ExchangePlanBinding$")][0] ?? "ExchangePlanBinding$"
+    const literals$ = new Set<string>()
+    const edits$: Edit$[] = [], added$: Edit$[] = []
+    for (const owner$ of classes$(generated$)) {
+        const name$: string = owner$.id.name
+        const plan$ = bindings$.get(name$)
+        if (!plan$) continue
+        const old$ = previous$.get(oldNames$.get(name$) ?? name$)
+        const entries$ = plan$.content$.map(entry$ =>
+            `            {type$: ${entry$.name$}, auto_record$: ${mode$}.${entry$.auto$ ? "allow$" : "deny$"}},`)
+        const content$ = (rows$: string[]) => rows$.length ? "[\n" + rows$.join("\n") + "\n        ]" : "[]"
+        if (plan$.isNew$) {
+            if (old$) throw new Error(name$ + ": a source class already exists")
+            const method$ = `static exchange_plan_binding_$(): ${binding$} {\n        return {content$: ${content$(entries$)}}\n    }`
+            added$.push(appendBeforeClosingBrace$(generated$, owner$.body.end - 1, [method$], ""))
+            continue
+        }
+        if (!old$) throw new Error(name$ + ": missing exchange plan source")
+        const literal$ = exchangeMethod$(old$, aliases$)
+        const changed$ = !sameContent$(plan$.original$, plan$.content$)
+        if (!literal$) {
+            if (changed$) throw new Error(name$ + ": computed exchange content requires source editing")
+            continue
+        }
+        literals$.add(name$)
+        if (!sameContent$(plan$.original$, literal$.entries$)) throw new Error(name$ + ": exchange content changed externally. Reload before saving.")
+        if (!changed$) continue
+        const array$ = literal$.array$
+        const comments$ = (syntax$.comments as Node$[]).filter(c$ => array$.start < c$.start && c$.end < array$.end)
+        edits$.push({start: array$.start, end: array$.end,
+            text: content$([...comments$.map(c$ => "            " + text$(source$, c$)), ...entries$])})
+    }
+    return {previous$: apply$(source$, edits$), generated$: apply$(generated$, added$), literals$}
+}
+
 /** Preserve authored members and hooks while replacing the metadata-owned declarations. */
 export function preserveClassExtensions$(previous$: string, generated$: string, oldNames$ = new Map<string, string>(),
-    excludedStaticHooks$?: ReadonlySet<string>, generatedOnly$?: ReadonlySet<string>) {
+    excludedStaticHooks$?: ReadonlySet<string>, generatedOnly$?: ReadonlySet<string>,
+    exchange$?: ReadonlyMap<string, ExchangeSourceBinding$>) {
+    let literals$: ReadonlySet<string> | undefined
+    if (exchange$?.size) {
+        const result$ = exchangeAuthoring$(previous$, generated$, oldNames$, exchange$)
+        previous$ = result$.previous$
+        generated$ = result$.generated$
+        literals$ = result$.literals$
+    }
     const previousClasses$ = new Map(classes$(previous$).map(node$ => [node$.id.name as string, node$]))
     const edits$: Edit$[] = []
     const authored$ = (node$: Node$) => {
@@ -381,7 +496,8 @@ export function preserveClassExtensions$(previous$: string, generated$: string, 
             if (key$(member$) === "templates_$" && member$.static && member$.kind === "get") continue
             if (owned$.has(key$(member$)) && member$.type.includes("Method")) throw new Error(nextClass$.id.name + '.' + key$(member$) + ': authored method overrides metadata')
         }
-        const members$ = oldClass$.body.body.filter((node$: Node$) => !owned$.has(key$(node$)))
+        const members$ = oldClass$.body.body.filter((node$: Node$) => !owned$.has(key$(node$)) &&
+            !(node$.static && excludedStaticHooks$?.has(key$(node$))))
         for (const member$ of members$) {
             if (nextMembers$.has(key$(member$))) throw new Error(`${nextClass$.id.name}.${key$(member$)} conflicts with generated metadata`)
         }
@@ -428,7 +544,9 @@ export function preserveClassExtensions$(previous$: string, generated$: string, 
                 throw new Error(`${nextClass$.id.name}: unsupported spec_$ extension ${name$}`)
             }
         }
-        if (oldClass$.id.name !== nextClass$.id.name && (members$.length || oldParts$.has("static$") || oldParts$.has("instance$"))) {
+        const authoredMembers$ = members$.some((member$: Node$) =>
+            !(literals$?.has(nextClass$.id.name) && member$.static && key$(member$) === "exchange_plan_binding_$"))
+        if (oldClass$.id.name !== nextClass$.id.name && (authoredMembers$ || oldParts$.has("static$") || oldParts$.has("instance$"))) {
             throw new Error(`${oldClass$.id.name}: rename with authored members requires explicit source repair`)
         }
     }
@@ -1250,7 +1368,7 @@ export function completeSourceIdentities$(sources$: ReadonlyMap<string, string>,
             " requires " + (expected$ || "<missing>") + ", document code$ has type " + (actual$ || "<missing>"))
     }
     const persistent$ = (record$: SourceClass$) => ancestry$(record$).some(owner$ =>
-        ["md_persistent", "md_catalog", "md_document", "md_enum", "md_characteristic_type_plan"].includes(owner$.base$))
+        ["md_persistent", "md_catalog", "md_document", "md_enum", "md_characteristic_type_plan", "md_exchange_plan"].includes(owner$.base$))
     const predefined$ = new Map<string, string>()
     for (const record$ of records$) {
         inspect$(record$)

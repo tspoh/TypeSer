@@ -2586,6 +2586,9 @@ BEGIN
         dispatch_data
     );
     IF result.failed THEN RETURN; END IF;
+    IF EXISTS(SELECT FROM a_exchange_operation WHERE procedure_name=ctx.dispatch_target) THEN
+        CALL a_exchange_verify_dispatch(ctx,dispatch_data);
+    END IF;
     IF a_hook_pending(ctx) IS NOT NULL THEN RETURN; END IF;
     dispatch_type_id := a_get_custom_trigger_output_type_id(ctx.dispatch_target);
     IF dispatch_type_id IS NULL THEN

@@ -63,7 +63,7 @@
         <h1 id="intro">Build business apps and internal tools with <em>TypeScript and PostgreSQL.</em></h1>
         <p class="lead">Build a custom ERP around your business processes.<br>
           Rebuild SaaS applications on an open-source stack you control.<br>
-          Migrate from legacy systems one department at a time.</p>
+          <a href="#legacy-modernization">Modernize legacy systems one business process at a time.</a></p>
         <div class="architecture">
           <h2>Business logic first. Custom UI later.</h2>
           <p><strong>From a single TypeScript model</strong>, TypeSer creates and migrates the PostgreSQL schema and generates React list views and record forms at runtime. Each field type defines its default control and behavior.</p>
@@ -111,7 +111,7 @@
               </div>
               <div>
                 <dt><a href="https://github.com/tspoh/TypeSer/blob/main/solutions.demo/demo_typeser/md.tsx#L1548">Box name</a>, <a href="https://github.com/tspoh/TypeSer/blob/main/solutions.demo/demo_typeser/md.tsx#L1555">shipping label</a></dt>
-                <dd><a href="https://github.com/tspoh/TypeSer/blob/main/src/platform/metadata/metadata.ts#L1855-L1861">Text up to 100 characters</a></dd>
+                <dd><a href="https://github.com/tspoh/TypeSer/blob/main/src/platform/metadata/metadata.ts#L1936-L1942">Text up to 100 characters</a></dd>
               </div>
               <div>
                 <dt><a href="https://github.com/tspoh/TypeSer/blob/main/solutions.demo/demo_typeser/md.tsx#L1556">Local phone</a></dt>
@@ -329,11 +329,26 @@ Ask whether I need a balance per customer or per invoice. Then propose how to ad
         <a class="text-link" href="./under-the-hood.html#site-model">How TypeSer builds three sites from one model →</a>
       </div>
     </section>
+    <section class="example" id="legacy-modernization" aria-labelledby="legacy-title">
+      <div class="wrap sites-grid">
+        <div>
+          <h2 id="legacy-title">Replace legacy software at your own pace</h2>
+          <p class="lead">Your existing systems may represent decades of business knowledge, custom development and operational experience.</p>
+        </div>
+        <div class="prose">
+          <p>Start with a single business process, department or branch. Move that work to TypeSer while the rest of your organization continues using existing applications.</p>
+          <p><strong>Built-in data exchange plans</strong> let applications share selected data, track changes independently for each recipient and exchange information in both directions, even when their database structures differ.</p>
+          <p>Connect your existing applications through adapters that implement TypeSer’s open exchange protocol.</p>
+          <p>Gradually expand the new system, retire legacy components individually, or keep applications working together indefinitely.</p>
+          <a class="text-link" href="./under-the-hood.html#exchange-plans">Explore data exchange plans →</a>
+        </div>
+      </div>
+    </section>
     <section class="warehouse" id="capabilities" aria-labelledby="capabilities-title">
       <div class="wrap">
         <h2 id="capabilities-title">Built-in platform capabilities</h2>
         <p class="section-intro">TypeSer generates the PostgreSQL schema and types for each React site from one TypeScript model. Try a feature in the demo or look <a href="./under-the-hood.html">under the hood</a> to see how it works.</p>
-        <div class="capability-grid">
+        <div class="capability-grid platform-overview">
           <article id="warehouse">
             <h3>Stock and costing</h3>
             <p>Why did 7 kg of oats cost South $84 when 8 kg cost North just $80?</p>
@@ -377,11 +392,15 @@ Ask whether I need a balance per customer or per invoice. Then propose how to ad
             <p>What happens to existing records when a field is renamed or a conversion fails?</p>
             <a href="./under-the-hood.html#how-changes-ship">Follow a field rename</a>
           </article>
+          <article id="exchange-plans">
+            <h3>Data exchange plans</h3>
+            <p>How can independently developed applications exchange data while retaining their own business logic and database structures?</p>
+            <a href="./under-the-hood.html#exchange-plans">Explore staged migration and integration →</a>
+          </article>
         </div>
         <a class="text-link" href="./under-the-hood.html#capabilities">Explore 12 interactive platform examples →</a>
         <aside id="coming-soon" aria-labelledby="coming-soon-title">
           <h3 id="coming-soon-title">Coming soon</h3>
-          <p><strong>Data exchange plans</strong> for two-way synchronization across TypeSer and legacy applications. To migrate one department at a time, first add support for TypeSer’s exchange protocol to your legacy system.</p>
           <p><strong>Double-entry accounting</strong> with a chart of accounts and journal entries.</p>
         </aside>
       </div>

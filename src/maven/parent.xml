@@ -4,7 +4,7 @@
     <parent>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-starter-parent</artifactId>
-        <version>4.2.0</version>
+        <version>4.2.1</version>
         <relativePath/>
     </parent>
     <groupId>com.typeser</groupId>
@@ -22,7 +22,7 @@
         <java.version>21</java.version>
         <tomcat.version>11.0.30</tomcat.version>
         <postgresql.version>42.7.15</postgresql.version>
-        <httpclient5.version>5.6.6</httpclient5.version>
+        <httpclient5.version>5.7</httpclient5.version>
         <httpcore5.version>5.5.1</httpcore5.version>
         <jackson-2-bom.version>2.23.1</jackson-2-bom.version>
         <jackson-bom.version>3.3.1</jackson-bom.version>

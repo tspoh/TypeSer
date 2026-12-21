@@ -1,13 +1,13 @@
 import {standardAttributeIds} from "src/platform/core/constants";
 import {valuesIncludingInherited} from "src/platform/core/helpers";
 import {
-    attr_memory, attr_ref, attr_ref_union, attr_scalar, attr_scalar_ref_union, attr_standard, md_catalog, md_characteristic_type_plan, md_document, md_persistent, md_ref_union, md_scalar_ref_union, md_temporal, sys_info_register_periodicity,
+    attr_memory, attr_ref, attr_ref_union, attr_scalar, attr_scalar_ref_union, attr_standard, md_catalog, md_characteristic_type_plan, md_exchange_plan, md_document, md_persistent, md_ref_union, md_scalar_ref_union, md_temporal, sys_info_register_periodicity,
     isSharedScalar$, md_blob, md_memory_object, md_independent_info_register, sys_info_register_field_kind, type attr_field, type Md_root,
 } from "src/platform/metadata/metadata";
 
 function isMasterReferenceTarget$(type$: Md_root | null | undefined): boolean {
     return !!type$ && (type$ === md_persistent ||
-        [md_catalog, md_document, md_characteristic_type_plan].some(base$ => type$ === base$ || type$.prototype instanceof base$))
+        [md_catalog, md_document, md_characteristic_type_plan, md_exchange_plan].some(base$ => type$ === base$ || type$.prototype instanceof base$))
 }
 
 export function isMasterDimensionEligible$(field$: attr_field): boolean {
@@ -29,6 +29,8 @@ export function independentRegisterPeriodicity$(type$: typeof md_independent_inf
 
 /** Semantic category is independent from the field's typed value/codec role. */
 export function independentInfoRegisterFieldError$(field$: attr_field): string | undefined {
+    if (field$.main_filter$ != null && (field$.info_register_kind$ !== sys_info_register_field_kind.dimension$ || field$ instanceof attr_standard))
+        return "main_filter$ is allowed only on independent information register dimensions"
     if (field$.name$ in {period$: 1}) {
         if (!(field$ instanceof attr_standard) || !(field$.value_type$?.prototype instanceof md_temporal))
             return "Period requires a standard temporal attribute"
@@ -73,6 +75,8 @@ export function validateIndependentInfoRegister$(type$: Md_root, fields$ = value
     const periodic$ = independentRegisterPeriodicity$(register$) !== sys_info_register_periodicity.nonperiodic$
     if (fields$.some(field$ => field$.name$ in {period$: 1}) !== periodic$)
         throw new Error(`${type$.name}: Period is required exactly when calendar periodicity is selected`)
+    if (!periodic$ && register$.main_filter_on_period$ != null)
+        throw new Error(type$.name + ".main_filter_on_period$: a calendar period is required")
     if (!periodic$ && (register$.enable_totals_slice_first$ || register$.enable_totals_slice_last$))
         throw new Error(`${type$.name}: slice totals require calendar periodicity`)
     if (!periodic$ && !dimensions$ && !(allowEmptyDraft$ && type$.code$ === 0)) {

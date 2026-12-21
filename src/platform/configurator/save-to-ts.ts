@@ -5,7 +5,7 @@ import {characteristicTypeChoices$, isCharacteristicTypeField$, isReferenceUnion
 import {isSharedScalar$, md_scalars, md_scalar_ref_union, sys_info_register_periodicity} from "src/platform/metadata/metadata";
 import {STORE_PATH} from "src/platform/core/constants";
 import {commandSiteDependencies$, commandGroup$, commandMode$, commandTrigger$, commandTypes$, validateCommand$} from "src/platform/metadata/configuration-commands"
-import {attr_dynamic_view, attr_field, attr_ref, attr_standard, md_accumulation_register, md_blob, md_boolean, md_catalog, md_characteristic_type_plan, md_command, md_template, md_command_group, md_document_numerator, type Md_command, md_document, md_enum, md_form, md_info_register, md_independent_info_register, md_memory_object, md_metadata, md_number, md_persistent, md_root, type Md_root, md_settings, md_site, md_string, md_style, md_subsystem, md_temporal, md_trigger, md_turnover_register, md_union, standardFieldRequiredByDefault$, sys_trigger_type, value_list_item_any,} from "src/platform/metadata/metadata";
+import {attr_dynamic_view, attr_field, attr_ref, attr_standard, md_accumulation_register, md_blob, md_boolean, md_catalog, md_characteristic_type_plan, md_exchange_plan, md_command, md_template, md_command_group, md_document_numerator, type Md_command, md_document, md_enum, md_form, md_info_register, md_independent_info_register, md_memory_object, md_metadata, md_number, md_persistent, md_root, type Md_root, md_settings, md_site, md_string, md_style, md_subsystem, md_temporal, md_trigger, md_turnover_register, md_union, standardFieldRequiredByDefault$, sys_trigger_type, value_list_item_any,} from "src/platform/metadata/metadata";
 import type {MdTsSourceContext$, MdJsonInstance} from "src/platform/types/types";
 import {persistentGuid$, Ref, refTarget$} from "src/platform/runtime/impl-ref";
 import {metadataPathParts$} from "src/platform/metadata/metadata-path";
@@ -14,6 +14,7 @@ import type {sys_ui_form_command} from "src/platform/ui/model/ui-items";
 import {autoDynamicViewGuid$, md_dynamic_view} from "src/platform/query/dynamic-view";
 import type {Md_object} from "src/platform/metadata/metadata";
 import {assertDynamicViewSettings$, projectDynamicViewSettings$} from "src/platform/query/dynamic-view-settings-context";
+import {ExchangeContentDraft$} from "./exchange-content";
 import {preserveClassExtensions$, omittedClassReferences$, normalizeManagedImports$, normalizeFormImports$, relativeImportPath$, relocateSourceImports$, projectSiteFormImports$, type SiteFormImportTarget$, projectedSourceReferences$, replaceSourceBlocks$, sourceReferences$, formMetadataSource$, sourceOutsideMdBlocks$, replaceSourceFunction$, dynamicViewFieldsSource$, validateSourceSyntax$} from "src/platform/configurator/source-authoring";
 import {validateConfigurationSave$} from "src/platform/configurator/save-validation";
 import {compactPredefinedRef$, metadataGuidWithType$, metadataTypeHex$} from "src/platform/core/guid";
@@ -26,6 +27,7 @@ type MetadataSaveRow = {
     readonly marked_deleted$: boolean
     readonly is_new$: boolean
     readonly changed$?: boolean
+    readonly exchange_content$?: ExchangeContentDraft$
     readonly parentRow?: MetadataSaveRow
     readonly children: Iterable<MetadataSaveRow>
 }
@@ -314,6 +316,7 @@ function fieldDeclarationType$(field$: attr_field, site$?: md_site): string {
     if (role$ === "attr_unknown") return "unknown"
     if (role$ === "attr_data_path") return "string"
     if (role$ === "attr_type") return `typeof ${valueName$}`
+    if (role$ === "attr_type_list") return `attr_type_list_wrapper<${sourceType$(valueType$)}>`
     if (
         role$ === "attr_ref" ||
         field$ instanceof attr_standard && (
@@ -370,6 +373,7 @@ function fieldSpec$(context$: MdTsSourceContext$, owner$: Md_root, field$: attr_
                 owner$.prototype instanceof md_info_register ||
                 owner$.prototype instanceof md_accumulation_register ||
                 owner$.prototype instanceof md_turnover_register)) continue
+        if (key$ in {main_filter$: 1} && value$ == null) continue
         if (key$ in {master$: 1}) {
             if (value$ !== true) continue
             if (!(owner$.prototype instanceof md_independent_info_register)) {
@@ -742,7 +746,7 @@ function validateReferences$(
     const dynamicViewRefs$ = new Set<string>()
     for (const snapshot$ of classes$) {
         if (!snapshot$.row$.marked_deleted$) {
-            if ([md_catalog, md_document, md_enum, md_characteristic_type_plan, md_settings,
+            if ([md_catalog, md_document, md_enum, md_characteristic_type_plan, md_exchange_plan, md_settings,
                 md_info_register, md_independent_info_register, md_accumulation_register, md_turnover_register]
                 .some(base$ => Object.getPrototypeOf(snapshot$.class$) === base$)) {
                 dynamicViewRefs$.add(autoDynamicViewGuid$(snapshot$.class$ as Md_object))
@@ -1008,6 +1012,7 @@ function generatedImports$(
             : []),
         ...(references$.has("path") ? [`import {path} from "src/platform/metadata/metadata-path";`] : []),
         ...(references$.has("keyNames$") ? [`import {keyNames$} from "src/platform/core/key-names";`] : []),
+        ...(references$.has("ExchangePlanBinding$") ? ['import type {ExchangePlanBinding$} from "typeser";'] : []),
         ...materializedImports$,
     ]
     return imports$.join("\n")
@@ -1044,6 +1049,10 @@ async function devPost$<Result$ extends object = Record<string, unknown>>(endpoi
     const result$ = await response$.json()
     if (result$?.ok !== 1) throw new Error(`${endpoint$}: ${JSON.stringify(result$?.msg ?? result$)}`)
     return result$ as Result$ & {ok: 1}
+}
+
+export async function readExchangeSource$(configuration$: Md_root) {
+    return (await readAuthoringSource$(configurationFilePath$(configuration$))).content
 }
 
 async function readAuthoringSource$(filePath$: string) {
@@ -1667,7 +1676,7 @@ export async function saveSitesToTs(
                         undefined,
                         site$, undefined, referenceOnlyTargets$,
                     )),
-            ].join("\n\n"), undefined, new Set(["characteristics_binding_$"]), new Set([...referenceOnlyTargets$].map(sourceName$)))
+            ].join("\n\n"), undefined, new Set(["characteristics_binding_$", "exchange_plan_binding_$"]), new Set([...referenceOnlyTargets$].map(sourceName$)))
             const sitePath$ = `${sourcePrefix$}sites/${siteName$}/md.tsx`
             const siteOwnTokens$ = new Set(siteOwnClasses$.map(snapshot$ => snapshot$.class$))
             const siteSource$ = relocateSourceImports$(sourceResult$.content, mdPath$, sitePath$)
@@ -2042,7 +2051,7 @@ export async function saveConfigurationToTs(
                 for (const source$ of eventSourceTypes$) {
                     if ((kind$ === sys_trigger_type.before_delete$ || kind$ === sys_trigger_type.on_delete$) &&
                         !(source$.prototype instanceof md_catalog || source$.prototype instanceof md_document ||
-                            source$.prototype instanceof md_characteristic_type_plan || source$.prototype instanceof md_settings)) {
+                            source$.prototype instanceof md_characteristic_type_plan || source$.prototype instanceof md_exchange_plan || source$.prototype instanceof md_settings)) {
                         throw new Error(`Object deletion trigger cannot target ${sourceName$(source$)}`)
                     }
                     const sourceToken$ = classToken$(source$)
@@ -2051,12 +2060,14 @@ export async function saveConfigurationToTs(
                             source$ === md_document || source$.prototype instanceof md_document ||
                             source$ === md_enum || source$.prototype instanceof md_enum ||
                             source$ === md_characteristic_type_plan || source$.prototype instanceof md_characteristic_type_plan ||
+                            source$ === md_exchange_plan || source$.prototype instanceof md_exchange_plan ||
                             source$ === md_settings || source$.prototype instanceof md_settings ||
                             isRegisterMetadata$(source$)
                         : rlsPolicy$ ? source$ === md_independent_info_register || source$.prototype instanceof md_independent_info_register
                         : source$ === md_catalog || source$.prototype instanceof md_catalog ||
                             source$ === md_document || source$.prototype instanceof md_document ||
                             source$ === md_characteristic_type_plan || source$.prototype instanceof md_characteristic_type_plan ||
+                            source$ === md_exchange_plan || source$.prototype instanceof md_exchange_plan ||
                             source$ === md_settings || source$.prototype instanceof md_settings ||
                             isRegisterMetadata$(source$))
                     if (!sourceToken$ || source$.parent_$ !== configuration$ || !supportedSource$) {
@@ -2191,11 +2202,18 @@ export async function saveConfigurationToTs(
         newTemplateBindings$.set(type$, binding$)
     }
     const authoringSource$ = [...templateImports$, mainSource$.content].join("\n")
+    const liveTokens$ = new Set(mainClasses$.map(snapshot$ => snapshot$.class$))
+    const newTokens$ = new Set(mainClasses$.filter(snapshot$ => snapshot$.row$.is_new$).map(snapshot$ => snapshot$.class$))
+    const exchange$ = new Map(mainClasses$.flatMap(({class$: plan$, row$}) => {
+        if (!(plan$.prototype instanceof md_exchange_plan)) return []
+        const draft$ = row$.exchange_content$ ?? new ExchangeContentDraft$(plan$ as typeof md_exchange_plan, row$.is_new$)
+        return [[sourceName$(plan$), draft$.sourceBinding$(mainSource$.content, liveTokens$, newTokens$)] as const]
+    }))
     const mainBody$ = preserveClassExtensions$(mainSource$.content, [
         classToTs(context$, configurationSnapshot$, sourceName$(configuration$), "Configuration", commandChildren$(mainEmissionOrder$)),
         ...mainEmissionOrder$.map(snapshot$ =>
             classToTs(context$, snapshot$, sourceName$(snapshot$.class$), undefined, commandChildren$(mainEmissionOrder$, snapshot$), triggerValueFieldSources$, undefined, undefined, undefined, undefined, newTemplateBindings$.get(snapshot$.class$))),
-    ].join("\n\n"), new Map(mainOwnClasses$.map(snapshot$ => [sourceName$(snapshot$.class$), snapshot$.class$.name])))
+    ].join("\n\n"), new Map(mainOwnClasses$.map(snapshot$ => [sourceName$(snapshot$.class$), snapshot$.class$.name])), undefined, undefined, exchange$)
     const styleSource$ = styleSheet$(mainEmissionOrder$)
     const cssPath$ = sourcePrefix$ + "md-styles.module.css"
     const existingStyleSource$ = mainSource$.content.includes('"./md-styles.module.css"')

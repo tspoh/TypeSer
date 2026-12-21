@@ -8,7 +8,7 @@ DROP PROCEDURE IF EXISTS a_prepare_request_dispatch CASCADE;
 CREATE PROCEDURE a_prepare_request_dispatch(INOUT ctx a_ctx, INOUT result a_result, IN in_json jsonb) AS
 $$
 DECLARE
-    trigger_id integer;
+    requested_trigger_id integer;
     sql_cmd text;
 BEGIN
     IF result.failed THEN RETURN; END IF;
@@ -40,20 +40,24 @@ BEGIN
     END IF;
 
     BEGIN
-        trigger_id := (in_json ->> 'trigger_id')::integer;
+        requested_trigger_id := (in_json ->> 'trigger_id')::integer;
     EXCEPTION WHEN numeric_value_out_of_range THEN
         call a_log_error(result.msg, result.failed, 'Custom trigger_id is outside the integer range');
         RETURN;
     END;
-    IF trigger_id <= 0 THEN
+    IF requested_trigger_id <= 0 THEN
         call a_log_error(result.msg, result.failed, 'Custom trigger_id must be positive');
         RETURN;
     END IF;
 
     sql_cmd := format('SELECT %I.a_get_custom_trigger_name_by_id($1, $2)', current_schema());
-    EXECUTE sql_cmd INTO ctx.dispatch_target USING trigger_id, ctx.site;
+    EXECUTE sql_cmd INTO ctx.dispatch_target USING requested_trigger_id, ctx.site;
     IF ctx.dispatch_target IS NULL THEN
         call a_log_error(result.msg, result.failed, 'Unknown custom trigger_id');
+    ELSIF EXISTS(SELECT FROM a_exchange_operation x WHERE (x.trigger_id=requested_trigger_id
+            OR x.procedure_name=ctx.dispatch_target) AND (x.trigger_id<>requested_trigger_id
+            OR x.procedure_name<>ctx.dispatch_target OR NOT ctx.site=ANY(x.sites))) THEN
+        CALL a_log_error(result.msg,result.failed,'Exchange operation is unavailable');
     END IF;
 END;
 $$ LANGUAGE plpgsql;

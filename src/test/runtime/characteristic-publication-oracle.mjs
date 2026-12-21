@@ -159,9 +159,40 @@ function beforeWordSearch(payload) {
     return result;
 }
 
+// Validate the current no-plan payload before reconstructing pre-exchange captures.
+// Keep the existing byte-level comparisons for everything outside this delta.
+function beforeExchangePlans(payload) {
+    const result=structuredClone(payload);
+    for (const key of ['exchange_application_types','exchange_plan_bindings','exchange_operations']) {
+        assert.deepEqual(result[key],[]);
+        delete result[key];
+    }
+    const id='1ffb5';
+    assert.deepEqual(result.types.filter(t=>t.id===id),[{
+        t_typ:'d',typ:'md_number',id,new_name:'sys_exchange_number',
+        sites:result.types.find(t=>t.new_name==='sys_number').sites,
+        before_write:[],on_write:[],before_delete:[],on_delete:[],attributes:[],predefined_values:[],
+        new_checks:['check (VALUE >= 0)'],new_base:'numeric(10,0)',
+    }]);
+    result.types=result.types.filter(t=>t.id!==id);
+    assert.deepEqual(result.dynamic_query_value_roles.filter(r=>r.value_type_id===id),[
+        {value_type_id:id,is_array:false,value_role_code:-103,field_typ:'a'},
+        {value_type_id:id,is_array:true,value_role_code:-112,field_typ:'t'},
+    ]);
+    result.dynamic_query_value_roles=result.dynamic_query_value_roles.filter(r=>r.value_type_id!==id);
+    const format=',"1ffb5":{"kind":"number","precision":0,"group":",","decimal":"."}';
+    const chart=result.types.some(t=>t.new_name==='demo_sku_property');
+    const values=',"value_types":'+JSON.stringify(chart?{'10d79':['1ffd7','1ffd8','1ffda']}:{});
+    for (const addition of [format,values]) {
+        assert.equal(result.trigger_dispatch_sql.split(addition).length,2,addition);
+        result.trigger_dispatch_sql=result.trigger_dispatch_sql.replace(addition,'');
+    }
+    return result;
+}
+
 // Verify the two new scalar contracts before comparing the historical publication payloads.
 export function beforeSafeNumbersAndUuid(payload) {
-    payload = beforeWordSearch(payload);
+    payload = beforeWordSearch(beforeExchangePlans(payload));
     payload = beforeOptionalMcp(beforeMasterDimensions(beforeRegisterVirtualTables(beforeReferenceFamilies(payload))));
     // Confirm current numbering metadata before reconstructing the captured pre-numerator payload.
     assert.deepEqual(payload.numerators, []);
@@ -213,7 +244,7 @@ export function historicalTemplatePayload(payload) {
     assert.ok(groupFormat && !otherFormats.length);
     assert.equal(groupFormat[2], schema);
     const formats = JSON.parse(groupFormat[1].replaceAll("''","'"));
-    const types = payload.types.filter(type => ['md_boolean','md_number','md_temporal'].includes(type.typ));
+    const types = old.types.filter(type => ['md_boolean','md_number','md_temporal'].includes(type.typ));
     assert.deepEqual(Object.keys(formats).sort(), types.map(type => type.id).sort());
     for (const type of types) {
         const format = formats[type.id];

@@ -183,10 +183,20 @@ BEGIN
     SELECT * INTO STRICT t FROM rrw_trace WHERE phase='before' ORDER BY n DESC LIMIT 1;
     ASSERT t.rows IS NULL AND t.old_rows->0->>'rn$'='77';
 
+    FOR choice IN SELECT * FROM (VALUES ('other_doc'),('empty_doc')) AS x(action) LOOP
+        PERFORM pg_temp.probe(choice.action,'rrw_stock',b);
+        reply:=pg_temp.save_set('rrw_stock','replace',a,jsonb_build_array(first_row,second_row));
+        ASSERT jsonb_array_length(reply)=2 AND reply->0->>'-14'=a::text AND reply->1->>'-14'=a::text;
+        SELECT * INTO STRICT t FROM rrw_trace ORDER BY n DESC LIMIT 1;
+        ASSERT t.phase='after' AND NOT t.load_mode AND t.recorder=a AND jsonb_array_length(t.rows)=2 AND
+            NOT EXISTS (SELECT FROM jsonb_array_elements(t.rows) e WHERE e->>'recorder$' IS DISTINCT FROM a::text);
+        PERFORM pg_temp.save_set('rrw_stock','append',a,jsonb_build_array(third_row),NULL,false,
+            'Register row recorder is outside the requested scope');
+    END LOOP;
+    PERFORM pg_temp.probe();
     initial:=pg_temp.save_set('rrw_stock','replace',a,jsonb_build_array(first_row));
     FOR choice IN SELECT * FROM (VALUES
-        ('other_doc','Register row recorder is outside the requested scope'), ('null_doc','Register row recorder is outside the requested scope'),
-        ('empty_doc','Register row recorder is outside the requested scope'),('null_rn','Duplicate recorder and row number in register set'),
+        ('null_doc','Register row recorder is outside the requested scope'),('null_rn','Duplicate recorder and row number in register set'),
         ('same_rn','Duplicate recorder and row number in register set'),('null_period','Register period$ cannot be null'),
         ('null_active','Register active$ cannot be null'), ('null_debit','Register is_debit$ cannot be null'),
         ('old_before','BeforeWrite changed the old register snapshot'),('old_after','OnWrite changed the old register snapshot'),
@@ -276,7 +286,7 @@ END $information$;
 DO $document$
 DECLARE
     doc rrw_document; blank rrw_document; r a_result; removed boolean; reg text; action text; reads bigint;
-    actual text[]; expected text[]; reply jsonb;
+    actual text[]; expected text[]; reply jsonb; before_cleanup bigint;
 BEGIN
     INSERT INTO rrw_document("ref$","code$","date$","version$","is_deleted$") VALUES
         (a_uuid_v7(right(pg_temp.tid('rrw_document'),4)),71005,'2041-03-01',1,true) RETURNING * INTO doc;
@@ -284,18 +294,22 @@ BEGIN
         (a_uuid_v7(right(pg_temp.tid('rrw_document'),4)),71006,'2041-03-02',1,true) RETURNING * INTO blank;
     SELECT count(*) INTO reads FROM rrw_trace;
     CALL a_call_delete_obj(pg_temp.actor(),r,blank,removed);
-    ASSERT removed AND (SELECT count(*) FROM rrw_trace)=reads, 'No record-set callbacks for an unposted document';
+    ASSERT removed AND (SELECT count(*) FROM rrw_trace)=reads+8 AND
+        (SELECT count(DISTINCT (rrw_trace.reg,phase))=8 AND bool_and(operation='replace' AND NOT load_mode
+            AND old_rows='[]' AND rows='[]') FROM rrw_trace WHERE recorder=blank.ref$),
+        'Ordinary deletion writes all four empty sets even on an unposted document';
     FOREACH reg IN ARRAY ARRAY['rrw_stock','rrw_turnover','rrw_daily','rrw_position'] LOOP
         PERFORM pg_temp.save_set(reg,'replace',doc.ref$,jsonb_build_array(pg_temp.movement(reg,doc.ref$,1,'deletion',6)));
     END LOOP;
-    SELECT count(*) INTO reads FROM rrw_trace;
+    SELECT count(*),max(n) INTO reads,before_cleanup FROM rrw_trace;
     FOREACH action IN ARRAY ARRAY['refuse_before','refuse_after','add'] LOOP
         PERFORM pg_temp.probe(action);
         r:=NULL;
-        CALL a_call_delete_obj(pg_temp.actor(),r,doc,removed,true);
+        CALL a_call_delete_obj(pg_temp.actor(),r,doc,removed,false);
         ASSERT NOT removed AND r.failed AND cardinality(r.msg)=1 AND
             substr(r.msg[1],3)::jsonb->>'text'=CASE action WHEN 'refuse_before' THEN 'Before refused' WHEN 'refuse_after' THEN 'After refused'
-                ELSE 'Register BeforeWrite cannot leave movements for a deleted recorder' END;
+                ELSE 'The recorder was deleted or does not exist' END,
+            format('Unexpected ordinary deletion for %s, removed=%s, result=%s',action,removed,r);
         ASSERT (SELECT count(*) FROM rrw_trace)=reads AND EXISTS (SELECT FROM rrw_document WHERE ref$=doc.ref$);
         ASSERT (SELECT quantity$=6 FROM rrw_stock$balance WHERE warehouse$='deletion') AND
             (SELECT quantity$=6 FROM rrw_turnover$turnover WHERE warehouse$='deletion') AND
@@ -304,13 +318,15 @@ BEGIN
     END LOOP;
     PERFORM pg_temp.probe();
     r:=NULL;
-    CALL a_call_delete_obj(pg_temp.actor(),r,doc,removed,true);
+    CALL a_call_delete_obj(pg_temp.actor(),r,doc,removed,false);
     ASSERT removed AND r.failed IS NOT TRUE AND NOT EXISTS (SELECT FROM rrw_document WHERE ref$=doc.ref$);
     SELECT array_agg(regname ORDER BY id) INTO expected FROM
         (SELECT type_name AS regname,id FROM a_type_map WHERE type_name IN ('rrw_stock','rrw_turnover','rrw_daily','rrw_position')) q;
-    SELECT array_agg(t.reg ORDER BY n) INTO actual FROM rrw_trace t WHERE recorder=doc.ref$ AND t.phase='before' AND load_mode AND params IS NULL;
-    ASSERT actual=expected, 'Document cleanup uses register id order and propagates load_mode';
-    ASSERT (SELECT count(*) FROM rrw_trace WHERE recorder=doc.ref$ AND phase='after' AND load_mode AND params IS NULL AND rows='[]')=4;
+    SELECT array_agg(t.reg ORDER BY n) INTO actual FROM rrw_trace t
+        WHERE n>before_cleanup AND recorder=doc.ref$ AND t.phase='before' AND NOT load_mode AND params IS NULL;
+    ASSERT actual=expected, 'Ordinary document cleanup uses register id order';
+    ASSERT (SELECT count(*) FROM rrw_trace WHERE n>before_cleanup AND recorder=doc.ref$
+        AND phase='after' AND NOT load_mode AND params IS NULL AND rows='[]')=4;
     FOREACH reg IN ARRAY expected LOOP
         ASSERT pg_temp.save_set(reg,'read',doc.ref$,'[]')='[]';
     END LOOP;
@@ -318,6 +334,27 @@ BEGIN
         NOT EXISTS (SELECT FROM rrw_turnover$turnover WHERE warehouse$='deletion') AND
         NOT EXISTS (SELECT FROM rrw_daily$slice_first WHERE warehouse$='deletion') AND
         NOT EXISTS (SELECT FROM rrw_position$slice_last WHERE warehouse$='deletion');
+
+    -- In a trusted load the document and the register sets are independent.
+    INSERT INTO rrw_document("ref$","code$","date$","version$","is_deleted$") VALUES
+        (a_uuid_v7(right(pg_temp.tid('rrw_document'),4)),71007,'2041-03-03',1,true) RETURNING * INTO doc;
+    FOREACH reg IN ARRAY expected LOOP
+        PERFORM pg_temp.save_set(reg,'replace',doc.ref$,jsonb_build_array(pg_temp.movement(reg,doc.ref$,1,'retained',8)));
+    END LOOP;
+    SELECT count(*) INTO reads FROM rrw_trace;
+    PERFORM pg_temp.probe('refuse_before');
+    r:=NULL;
+    CALL a_call_delete_obj(pg_temp.actor(),r,doc,removed,true);
+    ASSERT removed AND r.failed IS NOT TRUE AND NOT EXISTS (SELECT FROM rrw_document WHERE ref$=doc.ref$);
+    ASSERT (SELECT count(*) FROM rrw_trace)=reads, 'Load must not replace the recorder sets';
+    FOREACH reg IN ARRAY expected LOOP
+        reply:=pg_temp.save_set(reg,'read',doc.ref$,'[]');
+        ASSERT jsonb_array_length(reply)=1;
+    END LOOP;
+    ASSERT (SELECT quantity$=8 FROM rrw_stock$balance WHERE warehouse$='retained') AND
+        (SELECT quantity$=8 FROM rrw_turnover$turnover WHERE warehouse$='retained') AND
+        (SELECT quantity$=8 FROM rrw_daily$slice_first WHERE warehouse$='retained') AND
+        (SELECT quantity$=8 FROM rrw_position$slice_last WHERE warehouse$='retained');
 END $document$;
 ROLLBACK;
 \echo PASS recorder register lifecycle, context, snapshots, locks, totals, refusal and document cleanup

@@ -6,15 +6,15 @@
   <meta name="color-scheme" content="light dark">
   <meta id="theme-color-dark" name="theme-color" content="#101a2b" media="(prefers-color-scheme: dark)">
   <meta name="theme-color" content="#f6f8fc">
-  <title>Under the hood · TypeSer Warehouse</title>
+  <title>Under the hood · TypeSer</title>
   <script src="./typeser-theme.js"></script>
   <link rel="stylesheet" href="./typeser-v2.static.css">
-  <meta name="description" content="Trace a stock correction through TypeSer Warehouse, follow a field from TypeScript to PostgreSQL and explore how one model supplies three sites.">
+  <meta name="description" content="Trace a stock correction, follow a field from TypeScript to PostgreSQL and see how TypeSer exchange plans connect independent applications.">
   <link rel="canonical" href="https://typeser.com/under-the-hood.html">
   <meta property="og:type" content="article">
   <meta property="og:site_name" content="TypeSer">
-  <meta property="og:title" content="Under the hood · TypeSer Warehouse">
-  <meta property="og:description" content="Trace a stock correction through TypeSer Warehouse, follow a field from TypeScript to PostgreSQL and explore how one model supplies three sites.">
+  <meta property="og:title" content="Under the hood · TypeSer">
+  <meta property="og:description" content="Trace a stock correction, follow a field from TypeScript to PostgreSQL and see how TypeSer exchange plans connect independent applications.">
   <meta property="og:url" content="https://typeser.com/under-the-hood.html">
   <meta property="og:image" content="https://typeser.com/og-typeser.png">
   <meta property="og:image:width" content="1200">
@@ -29,9 +29,9 @@
   {
     "@context": "https://schema.org",
     "@type": "TechArticle",
-    "headline": "Under the hood · TypeSer Warehouse",
+    "headline": "Under the hood · TypeSer",
     "url": "https://typeser.com/under-the-hood.html",
-    "description": "Trace a stock correction through TypeSer Warehouse, follow a field from TypeScript to PostgreSQL and explore how one model supplies three sites.",
+    "description": "Trace a stock correction, follow a field from TypeScript to PostgreSQL and see how TypeSer exchange plans connect independent applications.",
     "inLanguage": "en",
     "isPartOf": {"@id": "https://typeser.com/#website"},
     "image": "https://typeser.com/og-typeser.png"
@@ -56,14 +56,14 @@
   </header>
   <main id="content">
     <section class="wrap setup" aria-labelledby="intro">
-      <p class="eyebrow">TypeSer Warehouse · Under the hood</p>
+      <p class="eyebrow">TypeSer · Under the hood</p>
       <h1 id="intro">How <em>TypeSer</em> works</h1>
       <p class="lead">Share this page with your AI coding agent, even if you’ve never written code. Together you can check that correcting a delivery changes the stock report exactly once.</p>
       <div class="pair">
         <div>
           <h2 class="try-receipt">How does a receipt change stock?</h2>
           <p class="section-intro">A clerk enters ten cartons, then counts eight. What if someone posts the corrected receipt again? <a href="#receipt-posting">Check the balance and run the test</a> with your agent, then see why a later sale can prevent a price change.</p>
-          <p><a href="#warehouse">Stock ledger</a> · <a href="#example">Field types</a> · <a href="#how-changes-ship">Schema changes</a> · <a href="#configurator">Configurator</a> · <a href="#site-model">Sites</a> · <a href="#why-java">Why Java?</a> · <a href="#capabilities">12 interactive examples</a></p>
+          <p><a href="#warehouse">Stock ledger</a> · <a href="#example">Field types</a> · <a href="#how-changes-ship">Schema changes</a> · <a href="#configurator">Configurator</a> · <a href="#site-model">Sites</a> · <a href="#exchange-plans">Data exchange plans</a> · <a href="#why-java">Why Java?</a> · <a href="#capabilities">12 interactive examples</a></p>
         </div>
         <div>
           <figure class="panel source prompt">
@@ -275,6 +275,26 @@ CALL a_call_save_register_set(ctx, result, doc.ref$::uuid, sett_moves, 'replace'
           </table>
         </div>
     </section>
+    <section class="example" id="exchange-plans" aria-labelledby="exchange-title">
+      <div class="wrap sites-grid">
+        <div>
+          <h2 id="exchange-title">Data exchange across independent applications</h2>
+          <p class="lead">TypeSer provides a built-in mechanism for exchanging business data between independently developed applications.</p>
+          <p class="prose">Each exchange plan defines its participants and the data they share. Applications determine which records to send to each recipient, where changes originate and how to process incoming data.</p>
+        </div>
+        <div class="prose">
+          <ul>
+            <li><strong>Incremental exchange.</strong> Track changes separately for each recipient.</li>
+            <li><strong>Independent data models.</strong> Map different table and field names between applications.</li>
+            <li><strong>Selective distribution.</strong> Exchange only the data relevant to each participant.</li>
+            <li><strong>Reliable messaging.</strong> Use numbered messages, acknowledgments and retries.</li>
+            <li><strong>Application-level control.</strong> Define ownership, validation and conflict-handling rules in your business logic.</li>
+            <li><strong>External integration.</strong> Connect existing software through an adapter that implements TypeSer’s JSON exchange protocol.</li>
+          </ul>
+          <p>Use exchange plans to <a href="./#legacy-modernization">modernize legacy systems in stages</a>, connect distributed applications or keep different platforms working together over the long term.</p>
+        </div>
+      </div>
+    </section>
     <section class="wrap setup" id="why-java" aria-labelledby="java-title">
       <p class="eyebrow">Hosting and maintenance</p>
       <h2 id="java-title">Why is there a Java host?</h2>
@@ -393,7 +413,6 @@ CALL a_call_save_register_set(ctx, result, doc.ref$::uuid, sett_moves, 'replace'
         <a href="/demo-features">Browse all interactive examples in Warehouse →</a>
         <aside id="coming-soon" aria-labelledby="coming-soon-title">
           <h3 id="coming-soon-title">Coming soon</h3>
-          <p><strong>Data exchange plans</strong> for two-way synchronization across TypeSer and legacy applications. To migrate one department at a time, first add support for TypeSer’s exchange protocol to your legacy system.</p>
           <p><strong>Double-entry accounting</strong> with a chart of accounts and journal entries.</p>
         </aside>
       </div>

@@ -7,7 +7,7 @@ DECLARE
 BEGIN
     SELECT t.id,t.type_name AS table_name INTO rel FROM a_type_map t WHERE t.id = a_www_persistent_type_id(target)
         AND t.t_typ = 't' AND ctx.site = ANY(t.sites) AND t.type_name NOT IN ('a_event_log','md_dynamic_view')
-        AND t.typ IN ('md_catalog','md_document','md_characteristic_type_plan','md_settings','md_enum');
+        AND t.typ IN ('md_catalog','md_document','md_characteristic_type_plan','md_settings','md_enum','md_exchange_plan');
     IF NOT FOUND OR NOT a_characteristic_reference_visible(rel.id,rel.table_name,'ref$',target) THEN
         RAISE EXCEPTION 'The object is unavailable on this site';
     END IF;
@@ -36,8 +36,11 @@ DECLARE
     path_type text;
     path_field a_type_field_map;
     clear_path text[];
+    proposed_owner uuid;
+    proposed_parent uuid;
     step integer;
 BEGIN
+    CALL a_exchange_barrier();
     PERFORM a_visible_reference_type(ctx,target);
     SELECT h.* INTO STRICT hit FROM a_find_references(ARRAY[target],ctx.site) h
     WHERE h.source_type_id = location->>'source_type_id'
@@ -62,6 +65,22 @@ BEGIN
         IF replacement = target THEN RAISE EXCEPTION 'Choose a different replacement'; END IF;
     END IF;
     IF hit.source_ref IS NOT NULL THEN
+        -- Reserve the same candidate dependencies as a regular save
+        -- before locking the source row. Re-read the version below.
+        IF EXISTS(SELECT FROM a_type_field_map WHERE owner_id=rel.id AND field_id IN ('-8','-6')) THEN
+            EXECUTE format('SELECT to_jsonb(t) FROM %I.%I t WHERE t."ref$"=$1',current_schema(),rel.table_name)
+                INTO STRICT original USING hit.source_ref;
+            proposed_owner:=CASE WHEN hit.storage_path[1]='owner$' THEN replacement ELSE (original->>'owner$')::uuid END;
+            IF proposed_owner > '00000000-0000-0000-0000-00000000ffff'::uuid THEN
+                PERFORM a_tx_lock(a_tx_key(25,'master',to_jsonb(proposed_owner)),true);
+            END IF;
+            proposed_parent:=CASE WHEN hit.storage_path[1]='parent$' THEN replacement ELSE (original->>'parent$')::uuid END;
+        END IF;
+        CALL a_exchange_object(rel.id,hit.source_ref,false,false);
+        IF original ? 'parent$' THEN
+            PERFORM a_tx_locks(ARRAY[a_hierarchy_key(hit.source_ref)],a_hierarchy_keys(rel.table_name,proposed_parent));
+        END IF;
+        CALL a_lock_written_object(rel.id,hit.source_ref);
         EXECUTE format('SELECT to_jsonb(t) FROM %I.%I t WHERE t."ref$"=$1 FOR UPDATE',current_schema(),rel.table_name)
             INTO STRICT original USING hit.source_ref;
         IF original->>'version$' IS DISTINCT FROM hit.source_version THEN RAISE EXCEPTION 'The source version changed'; END IF;
@@ -136,7 +155,7 @@ BEGIN
         SELECT coalesce(jsonb_agg(CASE WHEN request @> '{"include_ids":true}'::jsonb
             THEN jsonb_build_object('id',t.id,'name',t.type_name) ELSE to_jsonb(t.type_name) END ORDER BY t.type_name),'[]') INTO data
         FROM a_type_map t WHERE t.t_typ = 't' AND ctx.site = ANY(t.sites) AND t.type_name NOT IN ('md_dynamic_view','a_event_log')
-            AND t.typ IN ('md_document','md_catalog','md_characteristic_type_plan','md_enum')
+            AND t.typ IN ('md_document','md_catalog','md_characteristic_type_plan','md_enum','md_exchange_plan')
             AND (request->>'leaf_type_id' IS NULL OR EXISTS (SELECT FROM a_type_map leaf
                  WHERE leaf.id=request->>'leaf_type_id' AND t.id=ANY(leaf.reference_type_ids)));
     ELSIF action = 'settings' THEN

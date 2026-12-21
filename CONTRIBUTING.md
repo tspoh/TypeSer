@@ -100,10 +100,10 @@ Run the checks from the Git checkout. Build the platform and initializer archive
 
 Run `npm run check:create` without arguments for a clean installation. It builds the checkout's Node tools and Java host, exercises the consumer's actual `npm create` command and starts a disposable database and application. Make sure Maven is on PATH. On Windows this run uses Python 3 (`python` on PATH) to observe visible terminal windows and verify that PostgreSQL workers share the server's console. [Local installation instructions](packages/create-typeser/README.md)
 
-Run the upgrade check separately with the **previous initializer and previous platform**, in that order. For a previous platform that requires a separate Java host, put its matching host archive beside it too. The check writes an application record before upgrading, reuses the installed host if compatible or installs the required version, then checks the same record after restart and Save to PG. Look for `same PostgreSQL application row after restart and Save to PG` in the output. This example upgrades from 2.0.9.
+Run the upgrade check separately with the **previous initializer and previous platform**, in that order. For a previous platform that requires a separate Java host, put its matching host archive beside it too. The check edits a record in a disposable project and installs the platform and its matching host. With the application stopped, it runs the packaged [PostgreSQL 18 upgrade](docs/operations.md#add-exchange-plan-support) on the test database. It verifies that the type and publication version stay unchanged during the upgrade, then checks the edited record after restart and Save to PG. Look for `same PostgreSQL application row after restart and Save to PG` in the output. This example upgrades from 2.0.16.
 
 ```sh
-npm run check:create -- .local/npm-release/create-typeser-2.0.9.tgz .local/npm-release/typeser-2.0.9.tgz
+npm run check:create -- .local/npm-release/create-typeser-2.0.16.tgz .local/npm-release/typeser-2.0.16.tgz
 ```
 
 ### Test the installation matrix

@@ -12,6 +12,7 @@ import {parseNumberFormat$, temporalFormat$} from "src/platform/core/format";
 import {assertRepresentationField$, effectivePresentationTemplate$, isRepresentationField$} from "src/platform/runtime/reference-presentation-policy";
 import {STORE_PATH, standardAttributeIds} from "src/platform/core/constants";
 import {validateChoicePolicy$} from "src/platform/runtime/choice-parameters";
+import {validateExchangeNodeFields$} from "src/platform/metadata/exchange-plan"
 import {validateIndependentInfoRegister$} from "src/platform/metadata/independent-info-register";
 import {validateRecorderRegister$} from "src/platform/metadata/recorder-register";
 import {valuesIncludingInherited} from "src/platform/core/helpers";
@@ -92,6 +93,7 @@ export function validateRequiredStandardFields$(owner$: Md_root, fields$ = value
         if (field$.value_type$ === sys_uuid && field$.name$ in {description$: 1, code$: 1} && isStandardField$(field$))
             throw new Error(`${metadataTypeName(owner$)}.${field$.name$}: sys_uuid is unavailable for this standard field`)
     }
+    validateExchangeNodeFields$(owner$, fields$)
     const required$ = owner$.prototype instanceof md_document ? {code$: 1, date$: 1} :
         owner$.prototype instanceof md_catalog || owner$.prototype instanceof md_enum ||
         owner$.prototype instanceof md_characteristic_type_plan ? {description$: 1} : {}

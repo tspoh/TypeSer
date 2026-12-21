@@ -430,6 +430,7 @@ BEGIN
         EXIT WHEN pending_count + changed_count = 0;
     END LOOP;
     UPDATE pg_temp.tmp_types SET shadow_name = upper(new_name) WHERE affected;
+    CALL a_exchange_detach_storage();
 
     CREATE TEMPORARY TABLE tmp_conf_restructure_plan (
         ordinal bigserial,
@@ -876,7 +877,7 @@ BEGIN
     -- Build target primary keys after copy and before cutover.
     FOR item IN SELECT * FROM pg_temp.tmp_types WHERE affected AND t_typ = 't' ORDER BY id LOOP
         primary_key_fields := CASE
-            WHEN item.typ IN ('md_site', 'md_catalog', 'md_document', 'md_enum', 'md_characteristic_type_plan', 'md_settings')
+            WHEN item.typ IN ('md_site', 'md_catalog', 'md_document', 'md_enum', 'md_characteristic_type_plan', 'md_exchange_plan', 'md_settings')
                 THEN ARRAY['ref$']::text[]
             WHEN left(item.id, 1) IN ('3', '4') AND item.typ IN ('md_info_register','md_independent_info_register') THEN
                 ARRAY(SELECT a.new_name FROM unnest(item.attributes) WITH ORDINALITY a

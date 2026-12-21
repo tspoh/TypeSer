@@ -16,7 +16,7 @@ DECLARE
     candidates jsonb := '[]';
 BEGIN
     FOR rel IN SELECT * FROM a_reference_tables() t WHERE t.marked AND ctx.site = ANY(t.sites)
-        AND t.kind IN ('md_catalog','md_document','md_characteristic_type_plan')
+        AND t.kind IN ('md_catalog','md_document','md_characteristic_type_plan','md_exchange_plan')
         AND (selected IS NULL OR EXISTS (SELECT FROM unnest(selected) v WHERE right(v::text,4) = right(t.id,4)))
         ORDER BY t.table_name
     LOOP
@@ -101,6 +101,7 @@ BEGIN
         message := a_runtime_write_refusal(ctx);
         IF message IS NOT NULL THEN RAISE EXCEPTION '%',message; END IF;
         IF cardinality(selected) = 0 THEN output := '[]'; RETURN; END IF;
+        CALL a_exchange_barrier(true);
         -- Stabilize every potential source, including rows outside the active
         -- site. NOWAIT lets the operator retry instead of holding a partial lock set.
         FOR rel IN SELECT t.id FROM a_reference_tables() t WHERE t.marked AND EXISTS
@@ -110,9 +111,6 @@ BEGIN
             END IF;
         END LOOP;
         FOR rel IN SELECT * FROM a_reference_tables() ORDER BY id LOOP
-            IF rel.marked AND NOT pg_try_advisory_xact_lock(hashtextextended(current_schema() || ':numbering:' || rel.id,0)) THEN
-                RAISE EXCEPTION 'An object is being written. Retry deletion.';
-            END IF;
             EXECUTE format('LOCK TABLE %I.%I IN SHARE ROW EXCLUSIVE MODE NOWAIT',current_schema(),rel.table_name);
         END LOOP;
         done_token := replace(gen_random_uuid()::text, '-', '');
@@ -246,12 +244,21 @@ BEGIN
         INTO attempted,states FROM jsonb_array_elements(candidates) c
         JOIN a_type_map t ON t.type_name = c->>'type' WHERE cardinality(t.before_delete) = 0;
     END IF;
+    FOR rel IN SELECT c->>'type_id' AS id,(c->>'ref')::uuid AS ref
+        FROM jsonb_array_elements(candidates) c JOIN a_exchange_plan_binding b ON b.plan_type_id=c->>'type_id'
+    LOOP
+        IF NOT a_exchange_node_clearance(ctx,rel.id,rel.ref) THEN
+            attempted:=array_append(attempted,rel.ref);
+            states:=states||jsonb_build_object(rel.ref,jsonb_build_object('status','refused',
+                'reason','Exchange node or a dependent row is unavailable'));
+        END IF;
+    END LOOP;
     LOOP
         EXIT WHEN cardinality(pending) = 0;
         IF links IS NULL OR NOT dry_run THEN
             SELECT coalesce(jsonb_agg(DISTINCT jsonb_build_object('target',h.target_ref,
                 'source',coalesce(h.source_ref,h.recorder_ref),'hierarchy',h.field_path IN ('parent$','owner$'))),'[]') INTO links
-            FROM a_find_references(pending) h WHERE h.blocks_deletion;
+            FROM a_find_references(pending) h WHERE h.blocks_deletion AND NOT a_exchange_master_hit(h);
         END IF;
         SELECT array_agg(p ORDER BY p) INTO free_objects FROM (
             SELECT unnest(pending) AS p EXCEPT SELECT (l->>'target')::uuid FROM jsonb_array_elements(links) l
