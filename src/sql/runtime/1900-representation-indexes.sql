@@ -16,6 +16,12 @@ BEGIN
         FROM jsonb_array_elements(in_types) t(body)
         CROSS JOIN (VALUES
             ('md_catalog', 'description$', '-2'),
+            ('md_exchange_plan', 'description$', '-2'),
+            ('md_exchange_plan', 'code$', '-3'),
+            ('md_exchange_plan', 'is_deleted$', '-9'),
+            ('md_exchange_plan', 'sent_no$', '-20'),
+            ('md_exchange_plan', 'received_no$', '-21'),
+            ('md_exchange_plan', 'exchange_date$', '-22'),
             ('md_characteristic_type_plan', 'description$', '-2'),
             ('md_enum', 'description$', '-2'),
             ('md_document', 'code$', '-3'),

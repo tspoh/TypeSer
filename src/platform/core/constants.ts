@@ -23,6 +23,9 @@ export const standardAttributeIds = {
     parent_id$: -17,
     presentation: -18,
     active$: -19,
+    sent_no$: -20,
+    received_no$: -21,
+    exchange_date$: -22,
 } as const
 
 /** The wire id belongs to the descriptor on this owner, including legacy posting fields. */

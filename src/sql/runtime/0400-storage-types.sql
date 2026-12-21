@@ -30,7 +30,7 @@ BEGIN
     FOR item IN SELECT * FROM (VALUES
         ('a_request_mode_enum', ARRAY['www','auth','dba','dev','corp']),
         ('a_auth_vendor_enum', ARRAY['google','apple','microsoft','debug']),
-        ('a_type_typ', ARRAY['md_boolean','md_number','md_string','md_temporal','md_ref_union','md_scalar_ref_union','md_memory_object','md_site','md_catalog','md_document','md_enum','md_characteristic_type_plan','md_settings','md_info_register','md_accumulation_register','md_turnover_register','md_blob','md_independent_info_register']),
+        ('a_type_typ', ARRAY['md_boolean','md_number','md_string','md_temporal','md_ref_union','md_scalar_ref_union','md_memory_object','md_site','md_catalog','md_document','md_enum','md_characteristic_type_plan','md_settings','md_info_register','md_accumulation_register','md_turnover_register','md_blob','md_independent_info_register','md_exchange_plan']),
         ('a_t_typ', ARRAY['d','f','u','s','c','r','t']),
         ('a_attr_typ', ARRAY['s','a','e','t','d','i','r','q'])
     ) AS definitions(type_name, labels)

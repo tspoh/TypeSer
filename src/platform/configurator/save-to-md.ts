@@ -1,3 +1,4 @@
+import {exchangeMainFilter$, validateExchangePlan$} from "src/platform/metadata/exchange-plan"
 import {createMdTsSourceContext$} from "src/platform/configurator/class-source";
 import {isReferenceUnionField$} from "src/platform/metadata/impl-attr";
 import type {MdTsSourceContext$} from "src/platform/types/types";
@@ -9,6 +10,7 @@ import {
     attr_ref_union,
     attr_standard,
     md_persistent,
+    md_exchange_plan, md_independent_info_register,
     md_root,
     md_scalars,
     md_subsystem,
@@ -202,12 +204,20 @@ function typeRow$(entry$: MetadataMarkdownEntry$, includeValues$: boolean, scala
                 ? entry$.fields$.map(field$ =>
                 `**${markdownCell$(fieldTitle$(field$))}**: ${markdownCell$(fieldTypeTitle$(field$))} &#x20;`).join("<br>")
                 : "—"
+    const target$ = entry$.type$
+    const exchange$ = target$.prototype instanceof md_exchange_plan
+        ? validateExchangePlan$(target$ as typeof md_exchange_plan, new Set(Object.values(target$.parent_$?.children ?? {}))).map(({type$, auto_record}) =>
+            markdownCell$(typeTitle$(type$)) + (auto_record === "allow" ? " (automatic)" : " (manual)")).join(", ") || "Empty"
+        : target$.prototype instanceof md_independent_info_register
+            ? exchangeMainFilter$(target$ as typeof md_independent_info_register).map(f$ => markdownCell$(fieldTitle$(f$))).join(", ")
+            : undefined
+    const summary$ = !exchange$ ? details$ : details$ + (target$.prototype instanceof md_exchange_plan ? "<br>Content — " : "<br>Main filter — ") + exchange$
     const values$ = entry$.values$.length
         ? entry$.values$.map(value$ => markdownCell$(valueTitle$(value$))).join(", ")
         : "—"
     return includeValues$
-        ? `| ${markdownCell$(typeTitle$(entry$.type$))} | ${details$} | ${values$} |`
-        : `| ${markdownCell$(typeTitle$(entry$.type$))} | ${details$} |`
+        ? `| ${markdownCell$(typeTitle$(entry$.type$))} | ${summary$} | ${values$} |`
+        : `| ${markdownCell$(typeTitle$(entry$.type$))} | ${summary$} |`
 }
 
 export function buildConfigurationMarkdown$(

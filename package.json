@@ -1,7 +1,7 @@
 {
   "name": "typeser",
-  "version": "2.0.16",
-  "typeserHost": "2.0.4",
+  "version": "2.0.17",
+  "typeserHost": "2.0.5",
   "description": "TypeSer is an open-source platform for building custom business applications and internal tools with TypeScript and PostgreSQL.",
   "keywords": ["business-applications", "internal-tools", "typescript", "postgresql", "react", "workflow-automation", "task-management", "project-management", "crm", "erp", "ledger", "row-level-security", "inventory", "inventory-management", "warehouse", "stock-movements", "metadata"],
   "license": "Apache-2.0",

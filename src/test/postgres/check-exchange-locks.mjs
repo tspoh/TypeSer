@@ -1,0 +1,54 @@
+// Heavy comparative experiments on published, disposable schemas. Refuse to overwrite a run.
+import assert from 'node:assert/strict';
+import {preflight,results} from './exchange/locks/probe.mjs';
+import {load} from './exchange/locks/load.mjs';
+import {durable} from './exchange/locks/commit.mjs';
+import {independent} from './exchange/locks/independent.mjs';
+import {traffic} from './exchange/locks/traffic.mjs';
+import {numbering} from './exchange/locks/numbering.mjs';
+import {replacement} from './exchange/locks/replacement.mjs';
+import {moves} from './exchange/locks/replacement.mjs';
+import {periodic} from './exchange/locks/periodic.mjs';
+import {selection} from './exchange/locks/selection.mjs';
+import {turns} from './exchange/locks/turns.mjs';
+import {queries} from './exchange/locks/plans.mjs';
+import {topology} from './exchange/locks/topology.mjs';
+import {cascaded,occupied} from './exchange/locks/cascaded.mjs';
+import {multi} from './exchange/locks/multi.mjs';
+import {fixed,revoked} from './exchange/locks/fixed.mjs';
+import {overlapping} from './exchange/locks/overlapping.mjs';
+import {boundaries} from './exchange/locks/boundaries.mjs';
+import {isolation} from './exchange/locks/isolation.mjs';
+import {slots} from './exchange/locks/slots.mjs';
+import {dynamic} from './exchange/locks/dynamic.mjs';
+import {packets} from './exchange/locks/packets.mjs';
+import {decision} from './exchange/locks/decision.mjs';
+import {masters} from './exchange/locks/masters.mjs';
+import {explicit} from './exchange/locks/explicit.mjs';
+import {slicePackets} from './exchange/locks/slices.mjs';
+import {snapshot} from './exchange/locks/snapshot.mjs';
+import {paths} from './exchange/locks/paths.mjs';
+import {parents} from './exchange/locks/parents.mjs';
+import {identity} from './exchange/locks/identity.mjs';
+import {matrix} from './exchange/locks/matrix.mjs';
+import {scripts} from './exchange/publication.mjs';
+import {hash} from './exchange/checks.mjs';
+
+async function run([name,suite,...args]) {
+    const suites={matrix,identity,paths,parents,snapshot,slices:slicePackets,explicit,masters,decision,packets,dynamic,slots,isolation,boundaries,overlapping,fixed,revoked,multi,cascaded,occupied,topology,queries,turns,selection,periodic,moves,replacement,numbering,traffic,independent,durable,load};
+    assert(name && Object.hasOwn(suites,suite));
+    assert(args.every(a=>a==='--observe'||a==='--quick'||/^[A-Z][0-9]{2}$/.test(a)));
+    const keys=args.filter(k=>!k.startsWith('--'));
+    const options={observe:args.includes('--observe'),quick:args.includes('--quick'),filter:keys.length?new Set(keys):null};
+    const {t,info}=preflight();
+    const out=results(name);
+    const sql=hash(scripts(t).sql);
+    out.put('setup',{name,suite,args,info,heads:t.sourceHeads,oids:t.oids,sql});
+    await suites[suite](t,out,options);
+    const last=preflight();
+    assert.deepEqual(t.oids,last.t.oids);
+    assert.equal(hash(scripts(t).sql),sql);
+    out.put('end',{oids:t.oids,info:last.info,sql});
+    console.log('Completed',name,suite,sql);
+}
+await run(process.argv.slice(2));

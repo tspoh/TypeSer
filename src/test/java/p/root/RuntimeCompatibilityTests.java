@@ -87,7 +87,7 @@ class RuntimeCompatibilityTests {
     static Map<String,List<String>> fixtureEnums(){return Map.ofEntries(
                 Map.entry("a_request_mode_enum",List.of("www","auth","dba","dev","corp")),
                 Map.entry("a_auth_vendor_enum",List.of("google","apple","microsoft","debug")),
-                Map.entry("a_type_typ",List.of("md_boolean","md_number","md_string","md_temporal","md_ref_union","md_scalar_ref_union","md_memory_object","md_site","md_catalog","md_document","md_enum","md_characteristic_type_plan","md_settings","md_info_register","md_accumulation_register","md_turnover_register","md_blob","md_independent_info_register")),
+                Map.entry("a_type_typ",List.of("md_boolean","md_number","md_string","md_temporal","md_ref_union","md_scalar_ref_union","md_memory_object","md_site","md_catalog","md_document","md_enum","md_characteristic_type_plan","md_settings","md_info_register","md_accumulation_register","md_turnover_register","md_blob","md_independent_info_register","md_exchange_plan")),
                 Map.entry("a_t_typ",List.of("d","f","u","s","c","r","t")),
                 Map.entry("a_attr_typ",List.of("s","a","e","t","d","i","r","q")));}
     static final class CatalogFixture {
@@ -140,7 +140,7 @@ class RuntimeCompatibilityTests {
             doAnswer(call->{params.put(call.getArgument(0),call.getArgument(1));return null;}).when(statement).setInt(anyInt(),anyInt());
             when(statement.executeQuery()).thenAnswer(call->{
                 executed.add(key);if(key.equals(failExecute))throw new SQLException("SYNTHETIC-PRIVATE","08006");
-                int expected=switch(key){case "types"->12*names.size()+1;case "enums"->42*names.size()+1;case "relations","keys","routines"->4*names.size()+1;case "attributes"->29*names.size()+1;default->2;};
+                int expected=switch(key){case "types"->12*names.size()+1;case "enums"->fixtureEnums().values().stream().mapToInt(List::size).sum()*names.size()+1;case "relations","keys","routines"->4*names.size()+1;case "attributes"->29*names.size()+1;default->2;};
                 assertThat(max[0]).isEqualTo(expected);assertThat(params.values()).contains(expected);
                 if(key.equals("administrator"))assertThat(params.get(1)).isEqualTo("1@localhost");
                 var rows=data(key,sql);if(edits.containsKey(key))rows=edits.get(key).apply(rows);
@@ -214,7 +214,49 @@ class RuntimeCompatibilityTests {
         assertThat(f.sqls).allMatch(sql->!sql.contains("app_user")&&!sql.contains("CALL ")&&!sql.contains("a_runtime_contract()"));
         assertThatThrownBy(()->report.schemas().clear()).isInstanceOf(UnsupportedOperationException.class);
     }
-    @ParameterizedTest @ValueSource(ints={9,10,99})
+    @Test void enumLimitIncludesOneSentinelInBothCatalogGuards() throws Exception {
+        int expected = fixtureEnums().values().stream().mapToInt(List::size).sum();
+        assertThat(expected).isEqualTo(43);
+        assertThat(fixtureEnums().get("a_type_typ")).hasSize(19).endsWith("md_exchange_plan");
+        for (int count : new int[]{1, 9, 10, 96, 97, 99})
+            assertThat(RuntimeCompatibility.enumRowLimit(count)).isEqualTo(expected * count + 1);
+        assertThatThrownBy(() -> RuntimeCompatibility.enumRowLimit(0)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> RuntimeCompatibility.enumRowLimit(Integer.MAX_VALUE)).isInstanceOf(ArithmeticException.class);
+        var connection = mock(Connection.class);
+        var statement = mock(PreparedStatement.class);
+        when(connection.prepareStatement("SELECT 1")).thenReturn(statement);
+        var b = budget(List.of(new RuntimeCompatibility.Namespace("empty", 1001)));
+        try (var result = ExistingDatabasePreflight.compatibleQuery(connection,b,"SELECT 1",4258)) {
+            assertThat(result).isSameAs(statement);
+            verify(statement).setMaxRows(4258);
+        }
+        for (int invalid : new int[]{0, -1, 4259})
+            assertThatThrownBy(() -> ExistingDatabasePreflight.compatibleQuery(connection,b,"SELECT 1",invalid))
+                    .isInstanceOf(IllegalArgumentException.class).hasMessage("Bounded row limit required");
+        verify(connection, times(1)).prepareStatement(anyString());
+    }
+
+    @Test void rejectsOldOrReorderedStorageAndSolutionOnlyExtension() throws Exception {
+        var old = new CatalogFixture(List.of("empty"));
+        old.edits.put("enums",rows -> rows.stream().filter(row -> !"md_exchange_plan".equals(row[1])).toList());
+        refuses(old,"runtime_shape_incompatible");
+        var reordered = new CatalogFixture(List.of("empty"));
+        reordered.edits.put("enums",rows -> {
+            var values = rows.stream().filter(r -> r[0].equals(reordered.type(0,"a_type_typ"))).toList();
+            values.get(17)[1]="md_exchange_plan";
+            values.get(18)[1]="md_independent_info_register";
+            return rows;
+        });
+        refuses(reordered,"runtime_shape_incompatible");
+        var extra = new CatalogFixture(List.of("empty"));
+        extra.edits.put("enums", rows -> {
+            rows.add(new Object[]{extra.type(0,"a_type_typ"),"md_shared_scalar",20D});
+            return rows;
+        });
+        refuses(extra,"observation_limit_exceeded");
+    }
+
+    @ParameterizedTest @ValueSource(ints={1,9,10,96,97,99})
     void allUnpublishedExhaustTheBoundedStatementAllowance(int schemas)throws Exception{
         var f=new CatalogFixture(java.util.stream.IntStream.rangeClosed(1,schemas).mapToObj(i->"schema"+i).toList());var connection=f.connection();var budget=budget(f.namespaces());
         var result=RuntimeCompatibility.collect(connection,f.namespaces(),budget);

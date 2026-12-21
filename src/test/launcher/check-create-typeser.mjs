@@ -9,6 +9,7 @@ import {withDev} from './create-dev-session.mjs';
 import {withWindowsConsoleCheck} from './windows-console-check.mjs';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {freePort} from '../../../packages/create-typeser/lib/project.mjs';
+import {dataPath, pgProgram, startDatabase, stopDatabase} from '../../tooling/application/database.mjs';
 
 async function check() {
     const root = fileURLToPath(new URL('../../../', import.meta.url));
@@ -288,16 +289,30 @@ async function check() {
         // This login and port belong exclusively to the disposable cluster initialized above.
         assert.equal(oldState.mode, 'new');
         assert.equal(oldState.schema, 'existing_app');
-        const sql = statement => {
-            const pg = path.resolve(legacy, oldState.pgBin, process.platform === 'win32' ? 'psql.exe' : 'psql');
-            const result = spawnSync(pg, ['-X', '-qwAt', '-v', 'ON_ERROR_STOP=1', '-h', '127.0.0.1', '-p', String(oldState.port),
-                '-U', oldState.user, '-d', oldState.database, '-c', statement],
+        const psql = (...args) => {
+            const result = spawnSync(pgProgram(legacy, oldState, 'psql'), ['-X', '-qwAt', '-v', 'ON_ERROR_STOP=1',
+                '-h', '127.0.0.1', '-p', String(oldState.port), '-U', oldState.user, '-d', oldState.database, ...args],
                 {encoding: 'utf8', windowsHide: true, env: {...process.env, PGPASSWORD: password}});
+            if (result.error) throw result.error;
             assert.equal(result.status, 0, result.stderr);
             return result.stdout.trim();
         };
-        let ref;
+        const sql = statement => psql('-c', statement);
+        const identify = () => JSON.parse(sql(`SELECT json_build_object(
+            'system_id', (SELECT system_identifier::text FROM pg_control_system()),
+            'server_ip', inet_server_addr()::text, 'server_port', inet_server_port(),
+            'db_name', d.datname, 'db_oid', d.oid, 'db_owner', pg_get_userbyid(d.datdba),
+            'schema_name', n.nspname, 'schema_oid', n.oid, 'type_oid', t.oid)
+            FROM pg_database d, pg_namespace n JOIN pg_type t ON t.typnamespace=n.oid
+            WHERE d.datname=current_database() AND n.nspname='existing_app' AND t.typname='a_type_typ'`));
+        let ref, target;
         await withDev(legacy, npm, () => {
+            assert.equal(realpathSync(sql('SHOW data_directory')), dataPath(legacy));
+            target = identify();
+            assert.equal(target.db_owner, oldState.user);
+            assert.equal(target.db_name, oldState.database);
+            assert.equal(target.server_ip, '127.0.0.1/32');
+            assert.equal(target.server_port, Number(oldState.port));
             ref = sql("UPDATE existing_app.app_user SET description$ = 'Before upgrade' WHERE description$ = '1@localhost' RETURNING ref$");
             assert.match(ref, /^[0-9a-f-]{36}$/);
         });
@@ -321,8 +336,33 @@ async function check() {
         assert.equal(host.typeserHost, candidate.typeserHost);
         assert.ok(existsSync(host.jar));
         console.log('PASS: Java host ' + (installed === host.typeserHost ? 'reused ' : 'installed ') + host.typeserHost);
+        // Exercise the packaged DBA script with the application stopped. Each step needs a fresh session.
+        const owner = {};
+        assert.equal(startDatabase(legacy, oldState, owner), true);
+        try {
+            assert.deepEqual(identify(), target);
+            const script = path.join(legacy, 'node_modules/typeser/src/sql/migrations/add-exchange-plan.sql');
+            const args = Object.entries(target).flatMap(([key, value]) => ['-v', key + '=' + value]);
+            const migrate = mode => JSON.parse(psql(...args, '-v', 'mode=' + mode, '-f', script));
+            const before = migrate('check');
+            assert.equal(before.publication, 1);
+            assert.equal(before.target_labels.at(-1), 'md_exchange_plan');
+            if (before.action === 'append_exchange_plan') {
+                const applied = migrate('apply');
+                assert.equal(applied.action, 'applied');
+                assert.deepEqual(applied.target_labels, before.target_labels);
+            } else {
+                assert.equal(before.action, 'already_updated');
+            }
+            assert.deepEqual(migrate('check'), {...before, action: 'already_updated'});
+            assert.deepEqual(identify(), target);
+            console.log('PASS: PostgreSQL exchange upgrade ' + before.action + ', unchanged type and publication.');
+        } finally {
+            stopDatabase(legacy, oldState, owner);
+        }
         await withDev(legacy, npm, () => {
             run(legacy, ['run', 'save:pg']);
+            assert.equal(sql('SELECT pg_version FROM existing_app.a_runtime_publication'), '2');
             assert.equal(sql("SELECT description$ FROM existing_app.app_user WHERE ref$ = '" + ref + "'"), 'Before upgrade');
         });
         assert.deepEqual(sources.map(file => readFileSync(path.join(legacy, file), 'utf8')), originals);

@@ -33,7 +33,7 @@ END $$;
 DO $writes$
 DECLARE a uuid := pg_temp.fixture_doc('prr_document_a'); b uuid := pg_temp.fixture_doc('prr_document_b');
     foreign_doc uuid := pg_temp.fixture_doc('demo_purchase_receipt'); warehouse uuid;
-    ctx a_ctx := pg_temp.fixture_context(); result a_result; reg text; bad uuid; mode text;
+    ctx a_ctx := pg_temp.fixture_context(); result a_result:=(false,'{}',false)::a_result; reg text; bad uuid; mode text;
     movement jsonb; extra jsonb; reply jsonb; typed prr_stock[]; at_time timestamp := '2040-01-02 12:00:00.123';
 BEGIN
     ASSERT a > b AND right(a::text,4) < right(b::text,4), 'UUID order must oppose the fixture type suffix order';
@@ -63,13 +63,19 @@ BEGIN
                 END;
             END LOOP;
         END LOOP;
-        FOREACH bad IN ARRAY ARRAY[NULL::uuid,b] LOOP
-            BEGIN
-                PERFORM pg_temp.fixture_set(reg,'replace',a,jsonb_build_array(movement,extra||jsonb_build_object('-14',bad)));
-                RAISE EXCEPTION 'Invalid mixed set accepted' USING ERRCODE='XX000';
-            EXCEPTION WHEN raise_exception THEN
-                IF SQLERRM NOT LIKE '%outside the requested scope%' THEN RAISE; END IF;
-            END;
+        -- An untyped null still has no document type. Both branches of
+        -- the published union, including a typed empty UUID, are valid.
+        BEGIN
+            PERFORM pg_temp.fixture_set(reg,'replace',a,jsonb_build_array(movement,extra||'{"-14":null}'));
+            RAISE EXCEPTION 'Untyped null accepted' USING ERRCODE='XX000';
+        EXCEPTION WHEN raise_exception THEN
+            IF SQLERRM NOT LIKE '%outside the requested scope%' THEN RAISE; END IF;
+        END;
+        FOREACH bad IN ARRAY ARRAY[b,('00000000-0000-0000-0000-00000000'||right(b::text,4))::uuid] LOOP
+            reply:=pg_temp.fixture_set(reg,'replace',a,jsonb_build_array(movement,extra||jsonb_build_object('-14',bad)));
+            ASSERT jsonb_array_length(reply)=2 AND reply->0->>'-14'=a::text AND reply->1->>'-14'=a::text;
+            ASSERT (pg_temp.fixture_set(reg,'read',b,'[]')->0->>'2')::numeric=5;
+            PERFORM pg_temp.fixture_set(reg,'replace',a,jsonb_build_array(movement));
         END LOOP;
         ASSERT jsonb_array_length(pg_temp.fixture_set(reg,'read',a,'[]'))=1 AND
             (pg_temp.fixture_set(reg,'read',b,'[]')->0->>'2')::numeric=5, 'Atomic scoped writes '||reg;
@@ -86,7 +92,7 @@ END $writes$;
 SAVEPOINT populated;
 DO $queries$
 DECLARE a uuid := pg_temp.fixture_doc('prr_document_a'); b uuid := pg_temp.fixture_doc('prr_document_b');
-    t timestamp := '2040-01-02 12:00:00.123'; ctx a_ctx := pg_temp.fixture_context(); result a_result;
+    t timestamp := '2040-01-02 12:00:00.123'; ctx a_ctx := pg_temp.fixture_context(); result a_result:=(false,'{}',false)::a_result;
     tid text; doc uuid; kind text; raw jsonb; decoded record; blocked uuid; reg text;
     balance prr_stock$balance[]; turnovers prr_sales$turnover[]; prices prr_prices[]; preview jsonb;
 BEGIN

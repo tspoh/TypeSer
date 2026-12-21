@@ -362,11 +362,12 @@ async function checkPublicTreeWrappers$() {
         class ScalarRefCat extends md$.md_scalar_ref_union { static types_$ = [md$.sys_string, SampleCat] }
         class ScalarOnly extends md$.md_scalar_ref_union { static types_$ = [md$.sys_string, md$.sys_int] }
 
-        const makeField$ = (Role$, value_type$, kind$, master$ = true) => Object.defineProperties(Object.create(Role$.prototype), {
+        const makeField$ = (Role$, value_type$, kind$, master$ = true, main_filter$ = undefined) => Object.defineProperties(Object.create(Role$.prototype), {
             name$: {value: "f$"},
             value_type$: {value: value_type$},
             info_register_kind$: {value: kind$},
             master$: {value: master$},
+            main_filter$: {value: main_filter$},
         })
         const dim$ = md$.sys_info_register_field_kind.dimension$
         const res$ = md$.sys_info_register_field_kind.resource$
@@ -399,6 +400,8 @@ async function checkPublicTreeWrappers$() {
             assert.match(reg$.independentInfoRegisterFieldError$(badField$) ?? "", /Master flag/,
                 `${label$} dimension must reject master$`)
         }
+        assert.equal(reg$.independentInfoRegisterFieldError$(makeField$(md$.attr_ref, SampleCat, dim$, true, false)), undefined)
+        assert.match(reg$.independentInfoRegisterFieldError$(makeField$(md$.attr_ref, SampleCat, res$, false, false)), /main_filter\$/)
         class BadMasterCatalog extends md$.md_catalog {
             static spec_$ = md$.registerType(this, {
                 staticFieldValues$: () => ({code$: 63591}),

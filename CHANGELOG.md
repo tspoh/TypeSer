@@ -6,15 +6,38 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.0.17] · 2026-12-21
+
 ### Core
+
+#### Added
+
+- Edit an exchange plan's content in the configurator. Choose the registration mode for each type and change its order within a group.
+- Exchange plans track changes for each recipient. Two configurations can exchange settings, catalogs, characteristic type plans, documents, independent and recorder-based information registers, and entries in balance and turnover registers. Table and field names can differ. The receiver recalculates totals.
+- Applications choose recipients and select changes for each message. They can accept or skip each incoming item and independently request its return. Acknowledging a message and removing registrations are separate operations. Within a selection, documents and their deletions precede register sets. The plan controls the order of the registers.
+- Independent registers can exchange a single period, a group of rows or the whole register. A partial selection matches pending groups for that recipient. Each selected group is sent in full. The sender orders rows by period and declared dimensions. The receiver can skip a set or correct its rows in `BeforeWrite` before the writer checks group membership and duplicate keys.
+- Custom triggers can issue, read and retry `typeser-exchange/2` JSON files. Each side needs a compatible data contract and trusted delivery. Existing transport limits apply. The file format excludes configuration changes and binary fields.
+- Trusted application code can look up an exchange node by code and request stricter message numbering for a single read. A lookup respects row access and returns the plan's empty reference for a missing or hidden node. Delivery still requires the exact agreed address.
+- File numbers run from 1 to 9,999,999,999 within a channel cycle. An explicit local selection can assign 0 to a registration.
+- Exchange node versions advance from 2,147,483,647 to 0. A stale copy can have the same version again after 2³¹ updates. File numbering is independent.
 
 #### Changed
 
+- Publishing a plan without a type clears that plan's pending and numbered registrations for the type. Other plans keep their registrations. Adding the type again does not register existing data.
+- **Upgrade existing configuration schemas before publishing.** This release requires `@typeser/java-host` 2.0.5. Run the [PostgreSQL 18 upgrade](docs/operations.md#add-exchange-plan-support) for each earlier `a_type_typ` enum, including configurations without exchange plans. Save to PG still rejects the earlier enum.
+- Trusted loading now accepts an empty owner for items and folders in subordinate catalogs. Ordinary writes still require an owner.
+- When replacing a recorder's set, the writer applies the filter's recorder after `BeforeWrite`, even on ordinary writes. The handler sees each original reference and can refuse the write. An ordinary replacement with movements still requires the document in the filter to exist.
+- Independent saves can run concurrently when exchange plans, code uniqueness checks or register write handlers are enabled.
+- Ordinary JSON saves of simple catalogs can avoid creating a temporary table for each row. Partial selections can narrow a recipient's queue by a typed dimension before checking the full filter.
 - The [README](README.md) now links directly to the generated forms and four live applications.
+- The [README](README.md#replace-legacy-software-at-your-own-pace) and [FAQ](docs/faq.md#can-i-replace-a-legacy-system-in-stages) explain how to introduce TypeSer one process at a time and when you need an adapter.
 - The [documentation](docs/README.md#install-the-typeser-skill-for-your-coding-agent) and home page now include an installation command for the optional `typeser-erp` skill.
 
 #### Fixed
 
+- Trusted loading preserves a child's reference to a missing parent and a register entry's reference to a missing document. Both can remain absent indefinitely, including in applications without exchange plans.
+- Ordinary document deletion now writes an empty set for each recorder register, including those without rows. Register handlers and recipients see that replacement. Loading a deletion still leaves movements alone.
+- In a distributed exchange, accepting and returning an independent register group starts a fresh registration for the sender. The old message number can no longer clear that return.
 - The Markdown editor’s **Table**, **Link** and **All actions** menus now open next to their buttons in floating forms. The form no longer clips the menus.
 
 ### Demo solution
@@ -22,7 +45,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 #### Changed
 
 - New [Warehouse packs](docs/demo.md#warehouse-trading-inventory-and-finance) show sizes and variants near the start of each SKU name. The large pack uses 15 sizes per variant and keeps its 3,600 items. Previously loaded items keep their names and sizes.
-- Updated the home page and the [Philosophy guide](docs/philosophy.md).
+- The [home page](https://typeser.com/#legacy-modernization) and [Under the hood](https://typeser.com/under-the-hood.html#exchange-plans) explain how exchange plans connect independent applications during and after a migration.
+- Updated the [Philosophy guide](docs/philosophy.md).
 
 ## [2.0.16] · 2026-12-18
 

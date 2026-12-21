@@ -308,3 +308,51 @@
     background-color: color-mix(in oklab, light-dark(#fee2e2, #7f1d1d), transparent 15%);
     color: light-dark(#991b1b, #fecaca);
 }
+
+.exchangeContent {
+    font-weight: 400;
+    display: grid;
+    gap: .65rem;
+    min-width: 0;
+    padding: .9rem;
+    border: 1px solid color-mix(in oklab, currentColor 18%, transparent);
+    border-radius: .55rem;
+    background: var(--v-bg);
+}
+
+.exchangeHeading, .exchangeTools, .exchangeOrder {
+    display: flex;
+    gap: .5rem;
+    align-items: center;
+}
+
+.exchangeHeading { justify-content: space-between; }
+.exchangeTools { flex-wrap: wrap; }
+.exchangeTools input[type=search] { flex: 1 0 10rem; }
+.exchangeTools label { display: inline-flex; align-items: center; gap: .3rem; }
+.exchangeOrder { gap: .22rem; }
+.exchangeOrder span { min-width: 1.5em; font-variant-numeric: tabular-nums; }
+
+.exchangeContent :is(select, button, input[type=search]) {
+    color: inherit;
+    background: var(--v-bg-base);
+    border: 1px solid color-mix(in oklab, currentColor 32%, transparent);
+    border-radius: .3rem;
+    padding: .3rem .45rem;
+    font: inherit;
+}
+
+.exchangeContent :is(button, select):enabled { cursor: pointer; }
+.exchangeContent :disabled { opacity: .57; }
+.exchangeContent button:enabled:hover { background: var(--v-bg-active); }
+.exchangeContent :focus-visible { outline: 2px solid light-dark(#085eae, #6bbaff); outline-offset: 1px; }
+.exchangeContent [role=alert] { color: light-dark(#ac250d, #ffae9e); overflow-wrap: anywhere; }
+.exchangeWarning { background: light-dark(#fff2cf, #533e19); padding: .65rem; border-radius: .3rem; }
+.exchangeScroll { max-height: min(48vh, 34rem); overflow: auto; }
+.exchangeScroll table { width: 100%; border-spacing: 0; text-align: left; font-size: .94em; }
+.exchangeScroll th { position: sticky; top: 0; z-index: 1; background: var(--v-bg-base); }
+.exchangeScroll :is(td, th) { padding: .48rem; border-bottom: 1px solid color-mix(in oklab, currentColor 14%, transparent); }
+.exchangeScroll td:first-child { overflow-wrap: anywhere; min-width: 8rem; }
+.exchangeScroll small { display: block; margin-top: .18rem; overflow-wrap: anywhere; opacity: .82; }
+.exchangeScroll tr[data-included=true] { background: color-mix(in oklab, var(--v-bg-active) 17%, transparent); }
+.exchangeScroll tr:focus-within { background: color-mix(in oklab, var(--v-bg-active) 46%, transparent); }

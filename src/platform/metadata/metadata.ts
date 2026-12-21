@@ -1,4 +1,6 @@
 import {fieldAppliesToObject$, folderCatalog$, objectIsFolder$} from "./hierarchy"
+import type {ExchangePlanBinding$} from "./exchange-plan"
+export type {ExchangePlanBinding$, ExchangePlanContentEntry$} from "./exchange-plan"
 import type {ChoiceFixedInput$, ChoiceLinkInput$} from "src/platform/types/choice-parameters";
 import {readConfigurationVersion$, sameConfigurationVersion$, type ConfigurationVersion$} from "src/platform/auth/configuration-version"
 import {browserRuntimeRequest$, valuesIncludingInherited, type ConfigurationRequestContext$} from "src/platform/core/helpers"
@@ -404,7 +406,7 @@ export class md_union extends md_root {
     static readonly empty_value_$ = null
 
     static spec_$ = /* @__PURE__ */ registerType(this, {
-        types$: () => ([md_boolean, md_number, md_string, md_temporal, md_catalog, md_document, md_enum, md_characteristic_type_plan, md_memory_object] as const satisfies SpecTypes<Md_union>),
+        types$: () => ([md_boolean, md_number, md_string, md_temporal, md_catalog, md_document, md_enum, md_characteristic_type_plan, md_exchange_plan, md_memory_object] as const satisfies SpecTypes<Md_union>),
         staticFieldValues$: () => ({code$: -5, description$: "Union", icon$: __IS_DEV__ ? vectorUnion : undefined} as const satisfies SpecStatic<Md_union>),
         staticFields$: () => ({
             sites$: {role: attr_ref_list, type: md_site},
@@ -996,6 +998,20 @@ export class md_characteristic_type_plan extends md_persistent {
     } as const satisfies MdModelClassSpec<Md_characteristic_type_plan>)
 }
 
+export type Md_exchange_plan = typeof md_exchange_plan
+export class md_exchange_plan extends md_persistent {
+    declare private readonly md_exchange_plan_brand_$: void
+    declare predefined_name$: string
+    declare static readonly sites$: attr_list_wrapper<typeof md_site>
+    declare static readonly exchange_plan_binding_$?: () => ExchangePlanBinding$
+
+    static spec_$ = /* @__PURE__ */ registerType(this, {
+        staticFieldValues$: () => ({code$: -70, description$: "Exchange plan", icon$: databaseSync} as const satisfies SpecStatic<Md_exchange_plan>),
+        staticFields$: () => ({sites$: {role: attr_ref_list, type: md_site}} as const satisfies SpecStaticFields<Md_exchange_plan>),
+        instanceFields$: () => ({predefined_name$: {role: attr_scalar, type: sys_pg_name_dollar}} as const satisfies SpecFields<Md_exchange_plan>),
+    } as const satisfies MdModelClassSpec<Md_exchange_plan>)
+}
+
 export type Md_settings = typeof md_settings
 export class md_settings extends md_object_with_empty {
     declare private readonly md_settings_brand_$: void
@@ -1061,6 +1077,7 @@ export class md_independent_info_register extends md_object {
     declare static readonly periodicity$: sys_info_register_periodicity
     declare static readonly enable_totals_slice_first$: boolean
     declare static readonly enable_totals_slice_last$: boolean
+    declare static readonly main_filter_on_period$: U<Sys_bool_null>
     declare static readonly characteristic_editor_$?: () => CharacteristicValueEditor$
 
     static read_records_$<Class$ extends typeof md_independent_info_register>(this: Class$, filter$: IndependentRegisterFilter$<InstanceType<Class$>> = {}): Promise<InstanceType<Class$>[]> {
@@ -1132,6 +1149,7 @@ export class md_independent_info_register extends md_object {
             periodicity$: {role: attr_memory, type: sys_info_register_periodicity},
             enable_totals_slice_first$: {role: attr_scalar, type: sys_bool},
             enable_totals_slice_last$: {role: attr_scalar, type: sys_bool},
+            main_filter_on_period$: {role: attr_scalar_ref_union, type: sys_bool_null, description$: "Include period in main filter"},
         } as const satisfies SpecStaticFields<Md_independent_info_register>),
     } as const satisfies MdModelClassSpec<Md_independent_info_register>)
 }
@@ -1191,7 +1209,7 @@ export class md_ref_union extends md_union {
     declare static types$: Md_persistent
 
     static spec_$ = /* @__PURE__ */ registerType(this, {
-        types$: () => ([md_catalog, md_document, md_enum, md_characteristic_type_plan] as const satisfies SpecTypes<Md_ref_union>),
+        types$: () => ([md_catalog, md_document, md_enum, md_characteristic_type_plan, md_exchange_plan] as const satisfies SpecTypes<Md_ref_union>),
         staticFieldValues$: () => ({code$: -25, description$: "Reference Union", icon$: __IS_DEV__ ? linkVariant : undefined} as const satisfies SpecStatic<Md_ref_union>),
     } as const satisfies MdModelClassSpec<Md_ref_union>)
 }
@@ -1212,7 +1230,7 @@ export class md_scalar_ref_union extends md_union {
     declare static readonly characteristic_string_types$: attr_type_list_wrapper<Md_string>
     declare static readonly characteristic_number_types$: attr_type_list_wrapper<Md_number>
     static spec_$ = /* @__PURE__ */ registerType(this, {
-        types$: () => ([md_boolean, md_number, md_string, md_temporal, md_catalog, md_document, md_enum, md_characteristic_type_plan] as const satisfies SpecTypes<Md_scalar_ref_union>),
+        types$: () => ([md_boolean, md_number, md_string, md_temporal, md_catalog, md_document, md_enum, md_characteristic_type_plan, md_exchange_plan] as const satisfies SpecTypes<Md_scalar_ref_union>),
         staticFields$: () => ({
             characteristic_string_types$: {role: attr_type_list, type: md_string},
             characteristic_number_types$: {role: attr_type_list, type: md_number},
@@ -1233,6 +1251,7 @@ export class md_trigger extends md_object_with_empty {
     declare sites$: attr_list_wrapper<typeof md_site>
     declare handler$: string
     declare sql_library$: sys_sql_library
+    declare exchange_operation$: sys_exchange_operation
 
     static spec_$ = /* @__PURE__ */ registerType(this, {
         staticFieldValues$: () => ({code$: -28, description$: "Trigger", icon$: __IS_DEV__ ? lightningBoltOutline : undefined} as const satisfies SpecStatic<Md_trigger>),
@@ -1246,6 +1265,7 @@ export class md_trigger extends md_object_with_empty {
             out_type$: {role: attr_type, type: md_memory_object},
             sites$: {role: attr_ref_list, type: md_site},
             handler$: {role: attr_scalar, type: sys_string},
+            exchange_operation$: {role: attr_memory, type: sys_exchange_operation, description$: "Exchange operation"},
             sql_library$: {role: attr_memory, type: sys_sql_library, description$: "SQL library"},
         } as const satisfies SpecFields<Md_trigger>),
     } as const satisfies MdModelClassSpec<Md_trigger>)
@@ -1353,6 +1373,52 @@ export class sys_info_register_periodicity extends sys_enum {
             recorder_position$: {id$: 6, description$: "Recorder position"},
         } as const satisfies SpecValues<Sys_info_register_periodicity>),
     } as const satisfies MdModelClassSpec<Sys_info_register_periodicity>)
+}
+
+export type Sys_auto_change_record = typeof sys_auto_change_record
+export class sys_auto_change_record extends sys_enum {
+    declare static readonly allow$: sys_auto_change_record
+    declare static readonly deny$: sys_auto_change_record
+
+    static spec_$ = /* @__PURE__ */ registerType(this, {
+        staticFieldValues$: () => ({code$: -71, description$: "Automatic change registration"} as const satisfies SpecStatic<Sys_auto_change_record>),
+        values$: () => ({
+            allow$: {id$: 0, description$: "Allow"},
+            deny$: {id$: 1, description$: "Deny"},
+        } as const satisfies SpecValues<Sys_auto_change_record>),
+    } as const satisfies MdModelClassSpec<Sys_auto_change_record>)
+}
+
+export type Sys_allowed_message_no = typeof sys_allowed_message_no
+export class sys_allowed_message_no extends sys_enum {
+    declare static readonly greater$: sys_allowed_message_no
+    declare static readonly next$: sys_allowed_message_no
+    declare static readonly any$: sys_allowed_message_no
+
+    static spec_$ = /* @__PURE__ */ registerType(this, {
+        staticFieldValues$: () => ({code$: -72, description$: "Message number policy"} as const satisfies SpecStatic<Sys_allowed_message_no>),
+        values$: () => ({
+            greater$: {id$: 0, description$: "Greater"},
+            next$: {id$: 1, description$: "Next"},
+            any$: {id$: 2, description$: "Any"},
+        } as const satisfies SpecValues<Sys_allowed_message_no>),
+    } as const satisfies MdModelClassSpec<Sys_allowed_message_no>)
+}
+
+export type Sys_exchange_operation = typeof sys_exchange_operation
+export class sys_exchange_operation extends sys_enum {
+    declare static readonly ordinary$: sys_exchange_operation
+    declare static readonly export$: sys_exchange_operation
+    declare static readonly import$: sys_exchange_operation
+
+    static spec_$ = /* @__PURE__ */ registerType(this, {
+        staticFieldValues$: () => ({code$: -74, description$: "Exchange operation"} as const satisfies SpecStatic<Sys_exchange_operation>),
+        values$: () => ({
+            ordinary$: {id$: 0, description$: "Ordinary"},
+            export$: {id$: 1, description$: "Export"},
+            import$: {id$: 2, description$: "Import"},
+        } as const satisfies SpecValues<Sys_exchange_operation>),
+    } as const satisfies MdModelClassSpec<Sys_exchange_operation>)
 }
 
 export type Sys_trigger_type = typeof sys_trigger_type
@@ -1762,6 +1828,21 @@ export class sys_number extends md_number {
     } as const satisfies MdModelClassSpec<Sys_number>)
 }
 
+export type Sys_exchange_number = typeof sys_exchange_number
+export class sys_exchange_number extends md_number {
+    static readonly folder_$ = "sys"
+    declare static readonly digit_count$: 10
+    declare static readonly precision$: 0
+    declare static readonly mode$: Sys_number_mode["unsigned$"]
+    declare static readonly min_value$: null
+    declare static readonly max_value$: null
+
+    static spec_$ = /* @__PURE__ */ registerType(this, {
+        staticFieldValues$: () => ({code$: -75, description$: "Message number", digit_count$: 10,
+            precision$: 0, mode$: sys_number_mode.unsigned$, min_value$: null, max_value$: null} as const satisfies SpecStatic<Sys_exchange_number>),
+    } as const satisfies MdModelClassSpec<Sys_exchange_number>)
+}
+
 export type Sys_integer = typeof sys_integer
 export class sys_integer extends md_number {
     static readonly folder_$ = "sys"
@@ -2169,6 +2250,7 @@ export class attr_field extends md_object {
     declare required$: U<Sys_bool_null>
     declare info_register_kind$: sys_info_register_field_kind
     declare master$: U<Sys_bool_null>
+    declare main_filter$: U<Sys_bool_null>
     declare single_field_prevent_children$: U<Sys_bool_null>
     declare default_value$?: U<Sys_any_scalar_ref_union> | Ref<md_persistent>
 
@@ -2199,6 +2281,7 @@ export class attr_field extends md_object {
             stored_data$: {role: attr_scalar_ref_union, type: sys_bool_null, description$: "Stored data"},
             required$: {role: attr_scalar_ref_union, type: sys_bool_null, description$: "Required"},
             info_register_kind$: {role: attr_memory, type: sys_info_register_field_kind, description$: "Register field kind"},
+            main_filter$: {role: attr_scalar_ref_union, type: sys_bool_null, description$: "Main filter"},
             master$: {role: attr_scalar_ref_union, type: sys_bool_null, description$: "Master"},
             single_field_prevent_children$: {role: attr_scalar_ref_union, type: sys_bool_null},
             default_value$: {role: attr_scalar_ref_union, type: sys_any_scalar_ref_union, description$: "Default Value"}

@@ -234,18 +234,24 @@ BEGIN
     CALL a_call_json_save_obj(actor,r,sku_id,jsonb_build_object('-1',sku_ref,'-7',true,'1',kind_ref),saved,in_load_mode => true);
     ASSERT r.failed AND r.msg::text LIKE '%existing item%',r.msg::text;
     r := NULL; r.failed := false;
-    -- A newly loaded folder can retain its historical item-only field, but cannot later flip to an item.
+    -- A folder cannot receive an item-only field, including during a load.
     CALL a_call_json_save_obj(actor,r,sku_id,jsonb_build_object('-1',folder_sku,'-7',true,'1',kind_ref),saved,in_load_mode => true);
-    ASSERT NOT r.failed AND saved->>'1'=kind_ref,r.msg::text;
+    ASSERT r.failed AND r.msg::text LIKE '%kind$ is unavailable%',r.msg::text;
+    ASSERT NOT EXISTS (SELECT FROM demo_sku WHERE ref$=folder_sku);
+    r := NULL; r.failed := false;
+    CALL a_call_json_save_obj(actor,r,sku_id,jsonb_build_object('-1',folder_sku,'-7',true),saved,in_load_mode => true);
+    ASSERT NOT r.failed AND saved->>'1' IS NULL,r.msg::text;
     CALL a_call_json_save_obj(actor,r,sku_id,jsonb_build_object('-1',folder_sku,'-7',false),saved,in_load_mode => true);
     ASSERT r.failed AND r.msg::text LIKE '%existing item%',r.msg::text;
     r := NULL; r.failed := false;
-    -- Subordinate catalogs require a non-empty owner in both ordinary and load modes (single-ref and union).
+    -- Only an ordinary save requires a non-empty owner (single-ref and union).
     CALL a_call_json_save_obj(actor,r,ticket_id,'{"-2":"Missing owner"}',saved);
     ASSERT r.failed AND r.msg::text LIKE '%Owner must be filled%',r.msg::text;
     r := NULL; r.failed := false;
     CALL a_call_json_save_obj(actor,r,ticket_id,'{"-2":"Missing owner load"}',saved,in_load_mode => true);
-    ASSERT r.failed AND r.msg::text LIKE '%Owner must be filled%',r.msg::text;
+    ASSERT NOT r.failed,r.msg::text;
+    ASSERT EXISTS (SELECT FROM demo_feature_ticket WHERE ref$=(saved->>'-1')::uuid AND
+        owner$=('00000000-0000-0000-0000-00000000'||right(tid,4))::uuid);
     r := NULL; r.failed := false;
     CALL a_call_json_save_obj(actor,r,ticket_id,jsonb_build_object('-2','Forward owner load','-8',a_uuid_v7(right(tid,4)::a_table_id_domain)),saved,in_load_mode => true);
     ASSERT NOT r.failed,r.msg::text;
@@ -257,7 +263,9 @@ BEGIN
     ASSERT r.failed AND r.msg::text LIKE '%Owner must be filled%',r.msg::text;
     r := NULL; r.failed := false;
     CALL a_call_json_save_obj(actor,r,attachment_id,'{"-2":"Missing union owner load"}',saved,in_load_mode => true);
-    ASSERT r.failed AND r.msg::text LIKE '%Owner must be filled%',r.msg::text;
+    ASSERT NOT r.failed,r.msg::text;
+    ASSERT EXISTS (SELECT FROM demo_attachment WHERE ref$=(saved->>'-1')::uuid AND
+        owner$ IS NULL);
     r := NULL; r.failed := false;
     CALL a_call_json_save_obj(actor,r,attachment_id,jsonb_build_object('-2','Missing union target owner','-8',a_uuid_v7(right(sku_id,4)::a_table_id_domain)),saved);
     ASSERT r.failed AND r.msg::text LIKE '%Owner object does not exist%',r.msg::text;
@@ -270,7 +278,11 @@ BEGIN
     ASSERT r.failed AND r.msg::text LIKE '%marked for deletion%',r.msg::text;
     r := NULL; r.failed := false;
     CALL a_call_save_obj(actor,r,d,in_load_mode => true);
-    ASSERT NOT r.failed AND d.is_deleted$ AND d.posted$ AND d.code$='',r.msg::text;
+    ASSERT r.failed AND r.msg::text LIKE '%marked for deletion%',r.msg::text;
+    r := NULL; r.failed := false;
+    d.posted$ := false;
+    CALL a_call_save_obj(actor,r,d,in_load_mode => true);
+    ASSERT NOT r.failed AND d.is_deleted$ AND NOT d.posted$ AND d.code$='',r.msg::text;
     d.code$ := 'SWP-17';
     CALL a_call_save_obj(actor,r,d,in_load_mode => true);
     ASSERT NOT r.failed AND (SELECT code_text='SWP-17' AND code_num IS NULL FROM a_object_number WHERE object_ref=d.ref$),r.msg::text;
@@ -282,6 +294,10 @@ BEGIN
     CALL a_call_save_obj(actor,r,property);
     ASSERT r.failed AND r.msg::text LIKE '%not a member of the plan%',r.msg::text;
     r := NULL; r.failed := false;
+    CALL a_call_save_obj(actor,r,property,in_load_mode => true);
+    ASSERT r.failed AND r.msg::text LIKE '%not a member of the plan%',r.msg::text;
+    r := NULL; r.failed := false;
+    SELECT type$ INTO STRICT property.type$ FROM demo_sku_property WHERE type$ IS NOT NULL LIMIT 1;
     CALL a_call_save_obj(actor,r,property,in_load_mode => true);
     ASSERT NOT r.failed AND property.version$=0,r.msg::text;
 

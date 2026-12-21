@@ -66,7 +66,7 @@ import {
     md_command,
     metadataFieldId$, md_command_group, md_document_numerator, sys_document_codes_periodicity, sys_codes_periodicity, md_template, md_style,
     sys_command_group, sys_command_group_category,
-    md_characteristic_type_plan,
+    md_characteristic_type_plan, md_exchange_plan,
     md_document,
     md_enum,
     md_form,
@@ -100,7 +100,7 @@ import {
     sys_pg_name_dollar,
     sys_string,
     sys_string100,
-    sys_timestamp,
+    sys_timestamp, sys_exchange_number, sys_enum,
     sys_trigger_type,
     sys_number_mode,
     value_list_item_any,
@@ -145,7 +145,9 @@ import {
     setConfiguratorInstanceFieldActive,
     syncConfiguratorInstanceFields,
 } from "src/platform/configurator/metadata-projection";
-import {saveConfigurationToTs, saveSitesToTs} from "src/platform/configurator/save-to-ts";
+import {ExchangeContentDraft$} from "src/platform/configurator/exchange-content"
+import {ExchangeContentEditor$} from "src/platform/configurator/exchange-content-editor"
+import {readExchangeSource$, saveConfigurationToTs, saveSitesToTs} from "src/platform/configurator/save-to-ts";
 import {saveConfigurationToMarkdown$} from "src/platform/configurator/save-to-md";
 import {saveConfigurationToPg} from "src/platform/configurator/save-to-pg";
 import {ConfigurationSaveError$} from "src/platform/configurator/save-to-pg";
@@ -231,7 +233,7 @@ function MetadataProperties(this: RuntimeItem<any>, {
     }
     const {TypeUsersMenu$} = form$.createMaterializedItems_$(sys_ui_f_group_command_bar)
     TypeUsersMenu$.class_name$ = styles.typeUsersMenu
-    TypeUsersMenu$.title$ = `Types using ${String(classToken)} in fields`
+    TypeUsersMenu$.title$ = `Types using ${String(classToken)}`
     TypeUsersMenu$.auto_fill$ = false
     const typeUserButtons$ = form$.createMaterializedItems_$(sys_ui_f_button)
     for (const [index$, {owner$, fieldName$, fieldRow$}] of typeUsages$.entries()) {
@@ -298,13 +300,13 @@ function MetadataProperties(this: RuntimeItem<any>, {
             if (!isMetadataClassToken(owner$ as MetadataData) ||
                 !((owner$ as Md_root).prototype instanceof md_independent_info_register)) return true
         }
-        if (field$.name$ in {master$: true}) {
+        if (field$.name$ in {master$: true, main_filter$: true}) {
             if (!(dataPath$ instanceof attr_field) || dataPath$ instanceof attr_standard) return true
             const owner$ = dataRow$.parentRow?.parentRow?.md$
             if (!isMetadataClassToken(owner$ as MetadataData) ||
                 !((owner$ as Md_root).prototype instanceof md_independent_info_register) ||
                 dataPath$.info_register_kind$ !== sys_info_register_field_kind.dimension$ ||
-                !isMasterDimensionEligible$(dataPath$)) return true
+                field$.name$ in {master$: true} && !isMasterDimensionEligible$(dataPath$)) return true
         }
         if (field$.name$ in {use_for$: 1} && (!(dataPath$ instanceof attr_field) || dataPath$ instanceof attr_standard ||
             !fieldOwnerCandidate$ || !isMetadataClassToken(fieldOwnerCandidate$) || !folderCatalog$(fieldOwnerCandidate$))) return true
@@ -385,6 +387,18 @@ function MetadataProperties(this: RuntimeItem<any>, {
     return <>
         {sourceLink}
         {isClassToken && dataPath$.prototype instanceof md_template && <TemplateDebug template={dataPath$ as typeof md_template}/>}
+        {currentRow.exchange_content$ && <ExchangeContentEditor$
+            key={currentRow.id}
+            draft$={currentRow.exchange_content$}
+            candidates$={[...form$.metadata_tree$.iterate(true)].flatMap(row$ =>
+                !row$.marked_deleted$ && isMetadataClassToken(row$.md$) &&
+                row$.md$.parent_$ === form$.parameters$.configuration ?
+                    [{token$: row$.md$, id$: row$.id, new$: row$.is_new$}] : [])}
+            readOnly$={currentRow.marked_deleted$ || !form$.parameters$.source_authoring_allowed$ ||
+                import.meta.env?.TYPESER_CONFIG_IN_NODE_MODULES === true}
+            readSource$={() => readExchangeSource$(form$.parameters$.configuration)}
+            onChange$={() => {markChangedUpward(currentRow, true); onClassNameChange$()}}
+        />}
         {fields}
         {dataPath$ instanceof md_site && <SiteNavigationPreviewPanel
             configuration$={form$.parameters$.configuration}
@@ -454,6 +468,8 @@ function metadataTypeUsages(
             if (baseType$ === md_site || baseType$ === md_subsystem || baseType$ === md_command_group || baseType$ === md_document_numerator || owner$.prototype instanceof md_trigger || owner$.prototype instanceof md_api_service || owner$.prototype instanceof md_api_operation || owner$.prototype instanceof md_api_resource) continue
             throw new Error(`Missing configurator type row for ${owner$.name}`)
         }
+        if (!ownerRow$.marked_deleted$ && ownerRow$.exchange_content$?.entries$.some(entry$ => entry$.type$ === target$))
+            usages$.push({owner$, fieldName$: "Content", fieldRow$: ownerRow$})
         for (const field$ of valuesIncludingInherited(owner$.fields_$)) {
             const storedType$ = field$.value_type$
             const valueType$ = field$ instanceof attr_collection_list &&
@@ -558,7 +574,7 @@ const metadataFieldTypeGroups = new Map<Attr_field, readonly Md_root[] | null>([
     [attr_dynamic_view, null],
     [attr_scalar, [md_scalars]],
     [attr_scalar_list, [md_scalars]],
-    [attr_memory, [md_memory_object]],
+    [attr_memory, [md_memory_object, sys_enum]],
     [attr_table, [md_memory_object, md_independent_info_register]],
     [attr_tree, [md_memory_object]],
     [attr_persistent, [md_persistent]],
@@ -576,10 +592,15 @@ const metadataFieldTypeGroups = new Map<Attr_field, readonly Md_root[] | null>([
 ])
 
 const standardAttributeRules: readonly MetadataStandardAttributeRule[] = [
-    {name$: "ref$", owners: [md_catalog, md_document, md_characteristic_type_plan, md_enum], optional: false},
-    {name$: "description$", owners: [md_catalog, md_characteristic_type_plan], allowedTypeGroups: [md_string], typeFilter$: type$ => type$ !== sys_uuid, optional: false},
+    {name$: "ref$", owners: [md_catalog, md_document, md_characteristic_type_plan, md_exchange_plan, md_enum], optional: false},
+    {name$: "description$", owners: [md_catalog, md_characteristic_type_plan, md_exchange_plan], allowedTypeGroups: [md_string], typeFilter$: type$ => type$ !== sys_uuid, optional: false},
     {name$: "description$", owners: [md_enum], fixedTypeGroups: sys_string100, optional: false},
     {name$: "code$", owners: [md_catalog, md_characteristic_type_plan], allowedTypeGroups: [md_number, md_string], defaultValueType$: sys_integer, typeFilter$: numberingCodeType$, optional: true},
+    {name$: "code$", owners: [md_exchange_plan], allowedTypeGroups: [md_string], defaultValueType$: sys_string100, typeFilter$: type$ => type$ !== sys_uuid, optional: false},
+    {name$: "is_deleted$", owners: [md_exchange_plan], fixedTypeGroups: sys_bool, optional: false},
+    {name$: "sent_no$", owners: [md_exchange_plan], fixedTypeGroups: sys_exchange_number, optional: false},
+    {name$: "received_no$", owners: [md_exchange_plan], fixedTypeGroups: sys_exchange_number, optional: false},
+    {name$: "exchange_date$", owners: [md_exchange_plan], fixedTypeGroups: sys_timestamp, optional: false},
     {name$: "code$", owners: [md_document], allowedTypeGroups: [md_number, md_string], defaultValueType$: sys_integer, typeFilter$: numberingCodeType$, optional: false},
     {name$: "date$", owners: [md_document], fixedTypeGroups: sys_data_time, optional: false},
     {name$: "type$", owners: [md_characteristic_type_plan], allowedTypeGroups: [md_scalar_ref_union], defaultValueType$: null, typeFilter$: type$ => type$.prototype instanceof md_scalar_ref_union, optional: true},
@@ -747,6 +768,9 @@ export function metadataFieldSaveError$(
     storedType$?.prototype instanceof value_list_item_any
         ? storedType$.fields_$.value$?.value_type$ ?? storedType$
         : storedType$
+    // md_root is the open family for both a single class token and its list.
+    // It is the root itself, so the descendant picker never contains it.
+    if ((field$ instanceof attr_type_list || field$ instanceof attr_type) && type$ === md_root) return
     const metadataRow$ = row$ as Row<dba_metadata_row>
     const standardRule$ = standardAttributeRuleForMetadataRow(metadataRow$)
     if (standardRule$?.fixedTypeGroups) {
@@ -1050,6 +1074,8 @@ function addMetadataRow(rows: { addLast(): Row<dba_metadata_row> }, md: Metadata
         const sourceName$ = md.predefined_name$.endsWith("$") ? md.predefined_name$.slice(0, -1) : md.predefined_name$
         row.local_predefined_name$ = `${sourceName$.slice(sourceName$.lastIndexOf("$") + 1)}$`
     }
+    if (isMetadataClassToken(md) && md.prototype instanceof md_exchange_plan)
+        row.exchange_content$ = new ExchangeContentDraft$(md as typeof md_exchange_plan, isNew)
     if (isMetadataClassToken(md) && (md === md_union || md.prototype instanceof md_union)) {
         const typeListRow$ = dba_metadata_row.fields_$.types$.value_type$
         if (!typeListRow$) throw new Error("DBA union type-list row is not materialized")
@@ -1162,7 +1188,7 @@ function addStandardAttributes(
         const existing = Object.hasOwn(fields, rule.name$) ? fields[rule.name$] : undefined
         const field = existing ?? attr_standard.adjust_value$({
             name$: rule.name$,
-            value_type$: standardAttributeValueType(owner, rule),
+            value_type$: ownerRow.is_new$ && rule.name$ === "description$" ? sys_string100 : standardAttributeValueType(owner, rule),
             description$: metadataDescription(rule.name$),
         }) as attr_standard
         if (!rule.allowedTypeGroups && !rule.fixedTypeGroups) {
@@ -1778,6 +1804,8 @@ type Dba_metadata_row = typeof dba_metadata_row
 class dba_metadata_row extends md_object {
     declare md$: MetadataData
     declare types$: attr_type_list_wrapper
+    declare exchange_content$?: ExchangeContentDraft$
+    declare other_changed$: boolean
     declare local_predefined_name$: string
     declare marked_deleted$: boolean
     declare is_new$: boolean
@@ -1793,6 +1821,8 @@ class dba_metadata_row extends md_object {
         instanceFields$: () => ({
             md$: {role: attr_unknown, type: null},
             types$: {role: attr_type_list, type: md_root},
+            exchange_content$: {role: attr_unknown, type: null},
+            other_changed$: {role: attr_scalar, type: sys_bool},
             local_predefined_name$: {role: attr_scalar, type: sys_pg_name_dollar},
             marked_deleted$: {role: attr_scalar, type: sys_bool},
             is_new$: {role: attr_scalar, type: sys_bool},
@@ -1801,9 +1831,11 @@ class dba_metadata_row extends md_object {
     } as const satisfies MdModelClassSpec<Dba_metadata_row>
 }
 
-const markChangedUpward = (row: Row<dba_metadata_row> | undefined) => {
+function markChangedUpward(row: Row<dba_metadata_row> | undefined, contentOnly$ = false) {
     while (row) {
-        if (!row.is_new$) row.changed$ = true
+        if (!contentOnly$) row.other_changed$ = true
+        if (!row.is_new$) row.changed$ = row.other_changed$ || !!row.exchange_content$?.changed$ ||
+            [...row.children].some(child$ => child$.changed$ || child$.is_new$)
         row = row.parentRow
     }
 }
@@ -2366,10 +2398,10 @@ function confField(
     if (triggerEventSource$ || commandTypes$) {
         if (!(fieldValue$ instanceof Tree)) throw new Error(`Invalid metadata type list: ${field$.name$}`)
         const configuration$ = form$.parameters$.configuration
-        const objectTypes$ = [md_catalog, md_document, md_characteristic_type_plan, md_settings]
+        const objectTypes$ = [md_catalog, md_document, md_characteristic_type_plan, md_exchange_plan, md_settings]
         const writeEvent$ = trigger$ instanceof md_trigger &&
             (trigger$.trigger_type$ === sys_trigger_type.before_write$ || trigger$.trigger_type$ === sys_trigger_type.on_write$)
-        const availableTypes$ = commandTypes$ ? [md_persistent, md_catalog, md_document, md_enum, md_characteristic_type_plan] :
+        const availableTypes$ = commandTypes$ ? [md_persistent, md_catalog, md_document, md_enum, md_characteristic_type_plan, md_exchange_plan] :
             writeEvent$ ? [...objectTypes$, md_independent_info_register, md_info_register, md_accumulation_register, md_turnover_register] : objectTypes$
         const candidateTypes$ = Object.values(configuration$.children).filter(type$ =>
             type$.parent_$ === configuration$ && availableTypes$.some(availableType$ =>
@@ -2708,6 +2740,8 @@ function configurationMetadataGroups$(configuration: Md_root) {
             fieldRoles: persistentFieldRoles,
             standardAttributes: standardAttributesFor(md_characteristic_type_plan)
         },
+        {md: md_exchange_plan, childAutoGroups: [md_form, md_memory_object, triggerAutoGroup, fieldsAutoGroup],
+            fieldRoles: [attr_scalar, attr_ref, attr_ref_union, attr_scalar_ref_union, attr_table], standardAttributes: standardAttributesFor(md_exchange_plan)},
         {md: md_settings, childAutoGroups: [md_form, md_memory_object, triggerAutoGroup, fieldsAutoGroup, valuesAutoGroup], fieldRoles: memoryObjectFieldRoles},
         {md: md_info_register, childAutoGroups: [md_form, md_memory_object, triggerAutoGroup, fieldsAutoGroup], fieldRoles: registerFieldRoles, standardAttributes: standardAttributesFor(md_info_register)},
         {md: md_independent_info_register, childAutoGroups: [md_form, md_memory_object, triggerAutoGroup, fieldsAutoGroup], fieldRoles: [attr_scalar, attr_ref, attr_ref_union, attr_scalar_ref_union, attr_memory], standardAttributes: standardAttributesFor(md_independent_info_register)},
@@ -3364,6 +3398,16 @@ export class dba_root_layout extends md_form {
                 selectMetadataRow(row, true, true)
                 return
             }
+            if (isMetadataClassToken(row.md$)) {
+                const users$ = [...form.metadata_tree$.iterate(true)].filter(candidate$ =>
+                    !candidate$.marked_deleted$ && candidate$.exchange_content$?.entries$.some(e$ => e$.type$ === row.md$))
+                if (users$.length) {
+                    const names$ = users$.map(r$ => metadataRowName(r$)).join(", ")
+                    void doQueryBox$(`Remove ${metadataRowName(row)} from Content in ${names$} before deleting the type.`,
+                        ui_enum_question_dialog_mode.ok$, 0, undefined, "Type used in exchange plans", undefined, {owner$: form})
+                    return
+                }
+            }
             const physicallyDeleted = row.is_new$ || row.md$ instanceof folder && row.children.isEmpty()
                 ? physicallyDeleteMetadata(row)
                 : markMetadataDeleted(row)
@@ -3383,7 +3427,7 @@ export class dba_root_layout extends md_form {
             if (!policy.movable) return
             const moved = row.move(shift)
             if (!moved) return
-            if (!row.is_new$) row.changed$ = true
+            if (!row.is_new$) markChangedUpward(row)
             if (row.md$ instanceof attr_field) syncFieldGroup(fieldGroupRow(row)!)
             markChangedUpward(row.parentRow)
             selectMetadataRow(row, true, true)
@@ -3479,7 +3523,7 @@ export class dba_root_layout extends md_form {
                             throw new Error(`Moved subsystem is missing from values_$`)
                         }
                     }
-                    if (!movedRow.is_new$) movedRow.changed$ = true
+                    if (!movedRow.is_new$) markChangedUpward(movedRow)
                     if (movedRow.md$ instanceof attr_field) syncFieldGroup(fieldGroupRow(movedRow)!)
                     markChangedUpward(oldParent)
                     markChangedUpward(movedRow.parentRow)

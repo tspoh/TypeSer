@@ -65,13 +65,127 @@ For an existing database, check the constraint on `app.entity_schema.local_numbe
 
 An application with the npm dependency receives platform updates by installing the next version of `typeser` in its own repository. It retains its configuration and Java modules. For a private application linked to the platform checkout, Vite reads edits through the local dependency. [Package updates](source-authoring.md#install-the-platform-and-its-matching-java-host)
 
-After updating the platform, restart the Java host. Regenerate sites when the form projections change. Apply changes to the model, SQL handlers or runtime SQL with an explicit Save to PG. Plan a migration before applying an incompatible storage change to data you need. Reopen a saved record to verify the result. [Publication steps](source-authoring.md#publish-a-model-change) · [Storage changes](limitations.md)
+Before upgrading an existing database, check whether you need to [add exchange plan support](#add-exchange-plan-support). After the required storage updates, restart the Java host. Regenerate sites when the form projections change. Apply changes to the model, SQL handlers or runtime SQL with an explicit Save to PG. Plan a migration before applying an incompatible storage change to data you need. Reopen a saved record to verify the result. [Publication steps](source-authoring.md#publish-a-model-change) · [Storage changes](limitations.md)
 
 ### Check obsolete Warehouse assets
 
 The first 2.0.10 build of `demo_typeser.app` from a stock 2.0.7 or 2.0.8 build removes `dist/typeser-v2.css` and `dist/warehouse-links.js` when the complete legacy public asset set matches the original. If 2.0.9 already wrote `.local/typeser-dist-files.json`, later builds use that manifest. The two files may still be present in `dist` outside the manifest's ownership.
 
 Before cleaning up an installation already built with 2.0.9, verify that each file is absent from the manifest's `files` and `shared` lists and that the current site has no references to it. In a temporary directory, run `npm pack typeser@2.0.7` or `npm pack typeser@2.0.8`, using the version that originally built the site. Extract the two files from `package/solutions.demo/demo_typeser/app/public/` in that archive. Compare each SHA-256 with its counterpart in `dist` using `Get-FileHash -Algorithm SHA256` in PowerShell or `sha256sum` on Linux. Remove only unreferenced files whose hashes match the original archive. Keep files with different contents or uncertain provenance.
+
+## Add exchange plan support
+
+If you have an existing PostgreSQL 18 installation, ask your database administrator to check **every configuration**, including those without plans. A shared metadata type changed. The previous runtime ends its 18 standard labels with `md_independent_info_register`. The new runtime requires `md_exchange_plan` immediately after that label. An optional, declared `md_shared_scalar` stays last. Two different layouts have 19 labels. Save to PG refuses the old layout before updating your model. A new installation already has the required order.
+
+### Prepare a maintenance window
+
+Stop application traffic, background writers, deliveries and all publications for the entire update. Keep every configuration sharing the host offline until all are ready. Inventory each database, schema, configuration revision, compatible Java host, initializer, registered sites, bundles and publication versions. Retain the old installation, exchange files and configuration sources together with a tested, consistent backup of the databases, roles, extensions, grants, application files and publication records. Rehearse restoration on an isolated target before changing the original.
+
+Use the PostgreSQL 18 client tools and a dedicated TCP connection to the writable primary. Sign in directly as the database owner who also owns the configuration schema, its storage types and platform tables. This role needs catalog access including `pg_control_system()`. Use a protected PostgreSQL passfile. Keep credentials out of commands and logs. The following Bash examples use `PGHOST`, `PGPORT`, `PGDATABASE` and `PGUSER` from your approved connection settings and `SCHEMA` for one configuration. A schema-only dump supplements the full backup and assumes its external dependencies already exist.
+
+```bash
+set -euo pipefail
+: "${PGHOST:?}" "${PGPORT:?}" "${PGDATABASE:?}" "${PGUSER:?}" "${SCHEMA:?}"
+conn=(-h "$PGHOST" -p "$PGPORT" -d "$PGDATABASE" -U "$PGUSER")
+client=(psql -X -w -v ON_ERROR_STOP=1 "${conn[@]}")
+"${client[@]}" -v schema_name="$SCHEMA" <<'SQL'
+SET search_path = pg_catalog, pg_temp;
+SELECT current_setting('server_version'), pg_is_in_recovery(),
+       current_setting('default_transaction_read_only'), session_user, current_user,
+       system_identifier::text AS system_id, inet_server_addr()::text AS server_ip,
+       inet_server_port() AS server_port, d.datname, d.oid AS db_oid,
+       pg_get_userbyid(d.datdba) AS db_owner, n.nspname, n.oid AS schema_oid,
+       pg_get_userbyid(n.nspowner) AS schema_owner, t.oid AS type_oid,
+       pg_get_userbyid(t.typowner) AS type_owner,
+       ARRAY(SELECT enumlabel FROM pg_enum WHERE enumtypid=t.oid ORDER BY enumsortorder) AS labels
+FROM pg_control_system(), pg_database d, pg_namespace n
+JOIN pg_type t ON t.typnamespace=n.oid AND t.typname='a_type_typ'
+WHERE d.datname=current_database() AND n.nspname=:'schema_name';
+SQL
+```
+
+Check the single result against the intended server, owners and installation records. Stop on any discrepancy. Record the confirmed values for `SYSTEM_ID`, `SERVER_IP` (including the returned network suffix), `SERVER_PORT`, `DB_OID`, `SCHEMA_OID` and `TYPE_OID` separately for each schema. Keep these values fixed through both phases. Use a new protected backup directory and a unique file per schema.
+
+```bash
+umask 077
+dump="${BACKUP_DIR:?}/$SCHEMA.dump"
+test ! -e "$dump"
+pg_dump -w "${conn[@]}" --strict-names --schema="$SCHEMA" --format=custom --file="$dump"
+pg_restore --list "$dump"
+```
+
+### Check, then apply once
+
+From the platform directory (the package root under `node_modules/typeser` for a dependency), run the [upgrade script](../src/sql/migrations/add-exchange-plan.sql) in a fresh `psql` session each time. Do not wrap it in a transaction, use `-1` or turn off autocommit.
+
+```bash
+file=src/sql/migrations/add-exchange-plan.sql
+target=(-v system_id="${SYSTEM_ID:?}" -v server_ip="${SERVER_IP:?}" -v server_port="${SERVER_PORT:?}"
+        -v db_name="$PGDATABASE" -v db_owner="$PGUSER" -v db_oid="${DB_OID:?}"
+        -v schema_name="$SCHEMA" -v schema_oid="${SCHEMA_OID:?}" -v type_oid="${TYPE_OID:?}")
+"${client[@]}" "${target[@]}" -f "$file"
+```
+
+The default check runs read-only. Review the JSON result, current `publication`, ordered `target_labels` and expected action.
+
+| Existing layout | Scalar declarations | Action |
+| --- | --- | --- |
+| Previous 18 labels | None | `append_exchange_plan` |
+| Previous 18 followed by `md_shared_scalar` | Present | `insert_before_shared_scalar` |
+| Previous 18 followed by `md_exchange_plan` | None | `already_updated` |
+| Previous 18 followed by `md_exchange_plan`, then `md_shared_scalar` | Present | `already_updated` |
+
+For any other layout, missing prerequisite or wrong target, expect an error and nonzero exit. Investigate the original installation. Never replace the enum or edit the system catalogs. For an approved addition run the following commands.
+
+```bash
+"${client[@]}" "${target[@]}" -v mode=apply -f "$file"
+"${client[@]}" "${target[@]}" -f "$file"
+```
+
+Apply takes the schema's publication lock, checks the live state again and adds only the missing value. A lock wait times out after five seconds. Expect `applied` followed by `already_updated`, the same type OID, the same publication version and the same ordered target. A repeat apply on the target layout returns `already_updated`. The [new enum value becomes usable after commit](https://www.postgresql.org/docs/18/sql-altertype.html). A fresh transaction verifies it. The lock ends at commit, so keep the maintenance window in force.
+
+### Publish and verify
+
+Check all schemas first. Install matching platform sources and Java host, restart under restricted access and retain each existing application model for its first publication. For a standard development project run the following from its application directory, inspecting the dry run before publishing once.
+
+```bash
+npm exec -- typeser save-to-pg dev "$SCHEMA" --dry-run
+npm exec -- typeser save-to-pg dev "$SCHEMA"
+```
+
+For other deployments follow the [publication procedure](source-authoring.md#publish-a-model-change) for the intended environment. The standard Java compatibility check accepts the new standard layout only. It rejects the extended layout, including a valid 20-label enum. Configurations with declared shared scalars require their matching custom installer and initializer. Confirm that path separately before scheduling the change. Do not remove a declaration or override the diagnostic.
+
+```bash
+"${client[@]}" -v schema_name="$SCHEMA" <<'SQL'
+SELECT * FROM :"schema_name".a_runtime_publication;
+SELECT entry_point_id, deploy_version, deployed_pg_version
+FROM :"schema_name".a_runtime_site_publication ORDER BY entry_point_id;
+SQL
+```
+
+Compare the initial values with the version reported by Save to PG. Expect one increment of `pg_version` per committed save. Check administrator sign-in, ordinary read and write access, hidden rows, document totals, references and numbering. Add a plan only in a separate model change and publication. Verify delivery and acknowledgment with a test partner. Check the [site revisions](#git-revisions-for-a-site-publication) and restore normal access only after all applications on the host pass.
+
+### Recover an interrupted update
+
+Keep traffic stopped. For a timeout, disconnect or missing reply, reconnect with the same approved identity, run the default check and read the publication and site records again. Use the following decision table for each schema.
+
+| Observation | Next action |
+| --- | --- |
+| Old layout and original version | Resolve the error before applying the upgrade. |
+| Target layout and original version | The enum commit stands even if Save to PG rolled back. Check the failed step, handler effects and snapshots. Resume at publication only after confirming it did not commit. A failed handler may consume sequence numbers. |
+| Target layout and advanced version | Reconcile the publication outcome, saved files and bundles. Verify the published configuration before deciding what remains. Never replay handlers on an unknown outcome. |
+| Inconsistent or ambiguous result | Keep the installation closed until reconciled or restored. |
+
+For full rollback, [PostgreSQL does not support removing a single enum label](https://www.postgresql.org/docs/18/datatype-enum.html). Restore the verified backup set, old host, initializers, application sources and matching external state together. For a logical recovery into a **separate, prepared** recovery database with the original owner and no conflicting schema, verify its identity first. The example assumes the same server settings and a separate database name.
+
+```bash
+: "${RECOVERY_DB:?}"
+test "$RECOVERY_DB" != "$PGDATABASE"
+pg_restore -w -h "$PGHOST" -p "$PGPORT" -U "$PGUSER" -d "$RECOVERY_DB" \
+  --no-owner --exit-on-error --single-transaction "$dump"
+```
+
+Perform the [logical restore procedure](#restoring-a-postgresql-logical-backup) before allowing access. Restored objects can have different OIDs. Verify runtime function ownership, grants, metadata, original labels, publication versions, reads, writes and a controlled publication using the previous version on the recovery installation.
 
 ## Troubleshooting
 

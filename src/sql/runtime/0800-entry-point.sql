@@ -489,7 +489,12 @@ BEGIN
             END IF;
             CALL a_set_user_context(ctx);
             call a_prepare_request_dispatch(ctx, result, in_json);
-            call a_run_on_user_request_triggers(ctx, result);
+            IF ctx.proc='custom_trigger' AND NOT result.failed AND
+                EXISTS (SELECT FROM a_exchange_operation WHERE procedure_name=ctx.dispatch_target) THEN
+                CALL a_exchange_admission(ctx,result,in_json);
+            ELSE
+                call a_run_on_user_request_triggers(ctx, result);
+            END IF;
             call a_require_user_substitution_authorized(ctx, result, in_by_user);
         END IF;
     EXCEPTION
@@ -633,6 +638,11 @@ DECLARE
 BEGIN
     IF in_atomic AND in_proc_str <> 'save_obj' THEN
         RAISE EXCEPTION 'Atomic runtime entry is restricted to save_obj';
+    END IF;
+    IF in_proc_str='custom_trigger' AND a_exchange_marked(in_json_str) THEN
+        CALL a_exchange_runtime(in_request_mode_str,in_site_id,in_entry_point_id,in_browser_origin,
+            in_cookie_hash,in_json_str,in_by_user,in_client_ip,false,res);
+        RETURN;
     END IF;
     ctx.client_ip := in_client_ip;
     CALL a_prepare_runtime_request(in_request_mode_str, in_site_id, in_entry_point_id,

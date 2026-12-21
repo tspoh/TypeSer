@@ -271,6 +271,7 @@ export function init6(md: Md_root, confMode: boolean) {
     validateIndependentInfoRegister$(md, undefined, confMode)
     if (!(md.prototype instanceof md_independent_info_register)) {
         for (const field$ of Object.values(md.fields_$ ?? {})) {
+            if (field$.main_filter$ != null) throw new Error(md.name + "." + field$.name$ + ": main_filter$ requires an independent register dimension")
             if (field$.master$ === true) throw new Error(`${md.name}.${field$.name$}: master$ is allowed only on md_independent_info_register dimensions`)
         }
     }

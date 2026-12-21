@@ -10,7 +10,7 @@
     </parent>
     <groupId>com.typeser</groupId>
     <artifactId>typeser</artifactId>
-    <version>2.0.4</version>
+    <version>2.0.5</version>
     <name>TypeSer</name>
     <description>TypeSer is an open-source platform for building custom business applications and internal tools with TypeScript and PostgreSQL.</description>
     <url>https://typeser.com</url>

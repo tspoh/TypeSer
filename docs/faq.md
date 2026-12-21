@@ -4,6 +4,12 @@
 
 TypeSer is an open-source platform for building custom business applications and internal tools with TypeScript and PostgreSQL. A team might start with a request tracker, define who can see and change each request, then add a customer portal. Other uses include CRM, project management, workflow automation and ERP. [Explore the examples](application-examples.md) or [start your own application](getting-started.md).
 
+## Can I replace a legacy system in stages?
+
+Yes. Start with one process and decide which application owns each type of record. For example, your existing system can collect requests while a TypeSer application handles approvals and sends decisions back.
+
+[Data exchange plans](https://typeser.com/under-the-hood.html#exchange-plans) track changes for each recipient. You can map different table and field names between applications. Connecting an external system requires an adapter or native support for TypeSer’s JSON exchange protocol. You can move more processes later or keep both systems in use.
+
 ## Why is there a Java host?
 
 **Sharing one Java host can lower hosting and maintenance costs.** In production, [TypeSer](https://typeser.com/), [TypeSer Restaurant](https://restaurant.typeser.com/home), [Showroom](https://okhin.typeser.com/) and [Local Work](https://local-work.net/) all run on the same Java instance. We avoid the memory overhead of a separate JVM for each site and have one long-running Java service to patch and monitor.
@@ -97,4 +103,4 @@ In local checks of the TypeSer 2.0.10 candidate, the initial JavaScript and CSS 
 
 On PostgreSQL 18.6, one guest query for current North warehouse balances read 3,507 rows from `demo_sku_stock$balance` in 4.23 ms. The plan used a bitmap heap scan with 663 shared-buffer hits and 317 reads. That measurement covers the database balance read. The stock form also reads minimums, builds a hierarchy and renders it in the browser.
 
-Current gaps include a general report designer, exchange plans and ready-to-deploy industry configurations. [Limitations](limitations.md)
+Current gaps include a general report designer and ready-to-deploy industry configurations. [Limitations](limitations.md)

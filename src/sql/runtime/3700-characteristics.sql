@@ -366,6 +366,39 @@ BEGIN
 END;
 $$;
 
+-- Loading an independent set stores any branch of its declared union. An
+-- absent definition or a changed ValueType does not constrain stored facts.
+-- Preserve site and row access to existing references, including the actual
+-- reference branch when it differs from the current definition.
+CREATE OR REPLACE PROCEDURE a_check_loaded_characteristic_access(IN in_type text, IN in_site uuid, IN in_candidate regclass)
+LANGUAGE plpgsql AS $$
+DECLARE
+    binding jsonb := a_characteristic_bindings('register', in_type) -> 0;
+    ref uuid;
+    target text;
+    relation text;
+    key_field text;
+    denied boolean;
+BEGIN
+    IF binding IS NULL THEN RETURN; END IF;
+    FOR ref IN EXECUTE format($refs$
+        SELECT DISTINCT r FROM %s c CROSS JOIN LATERAL (VALUES
+            (c.%I::uuid), (c.%I::uuid), ((to_jsonb(c.%I) ->> 'r')::uuid)) v(r)
+        WHERE r IS NOT NULL AND r > '00000000-0000-0000-0000-00000000ffff'::uuid
+    $refs$, in_candidate, binding ->> 'register_object', binding ->> 'register_property', binding ->> 'register_value')
+    LOOP
+        target := a_www_persistent_type_id(ref);
+        SELECT type_name INTO relation FROM a_type_map WHERE id = target AND in_site = ANY(sites);
+        IF NOT FOUND THEN RAISE EXCEPTION 'Characteristic reference type is unavailable'; END IF;
+        key_field := a_www_field_name(target, '-1');
+        EXECUTE format('SELECT EXISTS (SELECT FROM %I.%I WHERE %I = $1)
+                        AND NOT a_characteristic_reference_visible($2, $3, $4, $1)',
+            current_schema(), relation, key_field) INTO denied USING ref, target, relation, key_field;
+        IF denied THEN RAISE EXCEPTION 'Characteristic reference is unavailable'; END IF;
+    END LOOP;
+END;
+$$;
+
 CREATE OR REPLACE PROCEDURE a_validate_characteristic_assignments(IN in_type text, IN in_site uuid, IN in_candidate regclass)
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -622,6 +655,7 @@ REVOKE ALL ON FUNCTION a_characteristic_type_at_site(text,uuid), a_characteristi
     a_characteristic_definitions(jsonb,uuid,uuid,jsonb) FROM PUBLIC,r1_runtime;
 REVOKE ALL ON PROCEDURE a_validate_characteristic_definition(text,uuid,regclass,regclass),
     a_validate_characteristic_raw_rows(text,uuid,jsonb),
+    a_check_loaded_characteristic_access(text,uuid,regclass),
     a_validate_characteristic_assignments(text,uuid,regclass) FROM PUBLIC,r1_runtime;
 REVOKE ALL ON FUNCTION a_characteristic_form_binding(text,uuid), a_characteristic_require_visible_object(jsonb,uuid),
     a_characteristic_form_rows(jsonb,uuid,jsonb), a_characteristic_form_token(jsonb),

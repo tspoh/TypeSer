@@ -10,6 +10,7 @@ DECLARE
     requested_id text; inserted integer;
 BEGIN
     IF ctx.proc NOT IN ('view', 'custom_trigger') THEN RETURN; END IF;
+    CALL a_exchange_forbid_hook();
     requested_id := request ->> 'operation_id';
     IF ctx.proc = 'view' THEN
         IF NOT a_has_view_subscribers(ctx.site) THEN requested_id := NULL;
@@ -71,6 +72,7 @@ DECLARE
     operation a_hook_operation%ROWTYPE;
     envelope jsonb;
 BEGIN
+    CALL a_exchange_forbid_hook();
     IF ctx.proc NOT IN ('view', 'custom_trigger') OR (ctx.hook).operation_id IS NULL
         OR in_step < 1 OR jsonb_typeof(in_state) <> 'object' OR octet_length(in_state::text) > 131072
         OR jsonb_typeof(payload) <> 'object' OR octet_length(payload::text) > 131072 THEN
@@ -221,6 +223,10 @@ DECLARE
     data jsonb;
 BEGIN
     IF proc NOT IN ('view','custom_trigger') THEN RAISE EXCEPTION 'Unsupported continuation dispatcher'; END IF;
+    IF proc='custom_trigger' AND a_exchange_marked(request) THEN
+        CALL a_exchange_runtime(mode,site,entry_point,origin,cookie_hash,request,by_user,client_ip,true,output);
+        RETURN;
+    END IF;
     ctx.client_ip := client_ip;
     CALL a_prepare_runtime_request(mode, site, entry_point, origin, cookie_hash, '', '', proc, request, by_user,
         ctx, result, input, initial);

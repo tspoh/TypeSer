@@ -419,6 +419,46 @@ END;
 $$;
 
 DROP PROCEDURE IF EXISTS a_call_json_register_set CASCADE;
+-- Complete each recorder set, including its OnWrite and registrations,
+-- before the configuration receives the next item.
+CREATE PROCEDURE a_finish_register_set(
+    IN ctx a_ctx, INOUT result a_result, IN in_type_id text, IN in_mode text,
+    IN in_recorder uuid, IN in_params jsonb, IN in_load_mode boolean,
+    IN old_rel regclass, IN stored_rel regclass, IN old_snapshot jsonb,
+    IN original_keys jsonb, IN touched_keys jsonb
+) LANGUAGE plpgsql AS $$
+DECLARE
+    snapshot_sql constant text := 'SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY r."rn$"), ''[]''::jsonb) FROM %s r';
+    stored_snapshot jsonb; current_snapshot jsonb; final_keys jsonb:='[]';
+    on_ctx a_register_on_write_ctx; trigger_name text; handlers text[];
+BEGIN
+    EXECUTE format(snapshot_sql, stored_rel) INTO stored_snapshot;
+    IF in_mode <> 'delete' THEN
+        SELECT coalesce(jsonb_agg(jsonb_build_object('-14', value->'recorder$', '-12', value->'rn$') ORDER BY ordinality), '[]')
+        INTO final_keys FROM jsonb_array_elements(stored_snapshot) WITH ORDINALITY;
+    END IF;
+    CALL a_call_rebuild_register_auxiliary(in_type_id, touched_keys);
+    SELECT on_write INTO STRICT handlers FROM a_type_map WHERE id=in_type_id;
+    on_ctx := (in_mode, in_type_id, old_rel, stored_rel, original_keys, final_keys,
+               in_recorder, in_params, coalesce(in_load_mode, false))::a_register_on_write_ctx;
+    FOREACH trigger_name IN ARRAY handlers LOOP
+        IF trigger_name !~ '^event_[a-z][a-z0-9_$]*$' THEN RAISE EXCEPTION 'Invalid register OnWrite handler'; END IF;
+        EXECUTE format('SELECT * FROM %I.a_register_on_write_trigger_dispatch($1,$2,$3,$4)', current_schema())
+            INTO STRICT result USING trigger_name, ctx, result, on_ctx;
+        EXECUTE format(snapshot_sql, old_rel) INTO current_snapshot;
+        IF current_snapshot IS DISTINCT FROM old_snapshot THEN
+            CALL a_log_error(result.msg, result.failed, 'OnWrite changed the old register snapshot');
+        END IF;
+        EXECUTE format(snapshot_sql, stored_rel) INTO current_snapshot;
+        IF current_snapshot IS DISTINCT FROM stored_snapshot THEN
+            CALL a_log_error(result.msg, result.failed, 'OnWrite changed the stored register snapshot');
+        END IF;
+        IF result.failed THEN RETURN; END IF;
+    END LOOP;
+END $$;
+REVOKE ALL ON PROCEDURE a_finish_register_set(a_ctx,a_result,text,text,uuid,jsonb,boolean,regclass,regclass,jsonb,jsonb,jsonb)
+    FROM PUBLIC,r1_runtime;
+
 CREATE PROCEDURE a_call_json_register_set(
     IN ctx a_ctx,
     INOUT result a_result,
@@ -443,6 +483,7 @@ DECLARE
     key_columns_sql text[] := '{}';
     logical_key_columns_sql text[] := '{}';
     logical_key_match_sql text[] := '{}';
+    logical_ids bigint[];
     current_set_sql text;
     statement text;
     recorder_field record;
@@ -450,6 +491,7 @@ DECLARE
     recorder_seen boolean := false;
     recorder_locked boolean := false;
     duplicate_keys boolean;
+    blank_period boolean;
     recorder_matches boolean;
     conflicting_row_number text;
     value_sql text;
@@ -471,12 +513,9 @@ DECLARE
     stored_rel regclass;
     snapshot_sql constant text := 'SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY r."rn$"), ''[]''::jsonb) FROM %s r';
     old_snapshot jsonb;
-    stored_snapshot jsonb;
     current_snapshot jsonb;
     original_keys jsonb;
-    final_keys jsonb := '[]';
     before_ctx a_register_before_write_ctx;
-    on_ctx a_register_on_write_ctx;
     trigger_name text;
     write_refused boolean := false;
     invalid_field text;
@@ -485,6 +524,7 @@ DECLARE
 BEGIN
     out_data := '[]';
     IF result.failed THEN RETURN; END IF;
+    IF in_mode <> 'read' THEN CALL a_exchange_barrier(); END IF;
     SELECT * INTO register_type
     FROM a_type_map
     WHERE id = in_type_id
@@ -501,7 +541,8 @@ BEGIN
     IF in_recorder IS NULL THEN RAISE EXCEPTION 'Recorder register-set scope is required'; END IF;
     IF jsonb_typeof(in_rows) IS DISTINCT FROM 'array' THEN RAISE EXCEPTION 'Register set requires a record array'; END IF;
     IF in_mode = 'read' AND in_rows <> '[]' THEN RAISE EXCEPTION 'Read does not accept candidate records'; END IF;
-    with_events := cardinality(register_type.before_write) > 0 OR cardinality(register_type.on_write) > 0;
+    with_events := cardinality(register_type.before_write) > 0 OR cardinality(register_type.on_write) > 0
+        OR EXISTS(SELECT FROM a_exchange_plan_content WHERE target_type_id=in_type_id);
 
     SELECT * INTO recorder_field
     FROM a_type_field_map
@@ -565,6 +606,9 @@ BEGIN
             END IF;
         ELSIF NOT input_row ?& field_ids THEN
             RAISE EXCEPTION 'Register write requires every published field';
+        ELSIF in_mode='replace' AND in_load_mode IS NOT TRUE AND input_row->'-14'='null'::jsonb THEN
+            -- A typed empty UUID has a document type. A bare JSON null does not.
+            RAISE EXCEPTION 'Register row recorder is outside the requested scope';
         END IF;
         values_sql := '{}';
         FOR field IN SELECT * FROM a_type_field_map WHERE owner_id = in_type_id ORDER BY attnum LOOP
@@ -592,14 +636,23 @@ BEGIN
             recorder_field.field_name, current_schema(), recorder_field.field_type_name,
             array_to_string(rows_sql, ', '), array_to_string(columns_sql, ', '), array_to_string(key_columns_sql, ', ')
         ) INTO recorder_matches, duplicate_keys USING in_recorder;
-        IF coalesce(recorder_matches, false) IS FALSE THEN RAISE EXCEPTION 'Register row recorder is outside the requested scope'; END IF;
+        IF NOT coalesce(recorder_matches, false) THEN
+            IF in_mode <> 'replace' AND (in_load_mode IS NOT TRUE OR in_mode <> 'append') THEN
+                RAISE EXCEPTION 'Register row recorder is outside the requested scope';
+            END IF;
+            -- Use the same candidate relation even without handlers or a plan.
+            with_events := true;
+        END IF;
         IF duplicate_keys THEN RAISE EXCEPTION 'Duplicate recorder and row number in register set'; END IF;
     END IF;
 
-    -- Lock the recorder FOR KEY SHARE before taking register locks. Reject concurrent
-    -- deletion and, in ordinary mode, any non-empty write for a deleted or missing recorder
-    -- while preserving empty-set clearing.
-    IF in_mode IN ('append','replace') AND (in_rows <> '[]'::jsonb OR cardinality(register_type.before_write)>0) THEN
+    -- Lock the set even when it is empty or outside a plan. Only ordinary
+    -- writes take a shared lock on the document identity.
+    CALL a_exchange_write_keys(in_type_id,ARRAY[jsonb_build_object('-14',in_recorder)],in_load_mode);
+    -- Ordinary writers pin the document before locking the physical set.
+    -- A trusted load needs only its typed recorder key and the set locks.
+    IF in_load_mode IS NOT TRUE AND in_mode IN ('append','replace')
+       AND (in_rows <> '[]'::jsonb OR cardinality(register_type.before_write)>0) THEN
         SELECT type_name INTO STRICT recorder_table FROM a_type_map WHERE id='1'||right(in_recorder::text,4);
         EXECUTE format('SELECT EXISTS(SELECT FROM %1$I.%2$I WHERE "ref$"=$1),
             EXISTS(SELECT FROM %1$I.%2$I WHERE "ref$"=$1 FOR KEY SHARE)',current_schema(),recorder_table)
@@ -608,13 +661,14 @@ BEGIN
             CALL a_log_error(result.msg,result.failed,'The recorder was deleted by another session');
             RETURN;
         END IF;
-        IF NOT coalesce(in_load_mode, false) AND in_rows <> '[]'::jsonb AND NOT recorder_locked THEN
+        IF in_rows <> '[]'::jsonb AND NOT recorder_locked THEN
             CALL a_log_error(result.msg,result.failed,'The recorder was deleted or does not exist');
             RETURN;
         END IF;
     END IF;
     CALL a_lock_register_recorder(in_type_id,register_type.type_name,in_recorder,true);
-    IF with_events THEN
+    -- A loading event may perform another write to this same register.
+    IF with_events AND in_load_mode IS NOT TRUE THEN
         guard_stack := coalesce(current_setting('r1.recorder_register_write_stack', true), '');
         IF strpos(guard_stack, '|' || in_type_id || '|') > 0 THEN
             RAISE EXCEPTION 'Recursive write to the same recorder register is not allowed';
@@ -624,6 +678,7 @@ BEGIN
         EXECUTE current_set_sql INTO out_data USING in_recorder;
         RETURN;
     END IF;
+    CALL a_exchange_begin_scope(ctx,in_type_id,in_load_mode,jsonb_build_object('-14',in_recorder));
     main_rel := format('%I.%I', current_schema(), register_type.type_name);
     column_list := array_to_string(columns_sql, ', ');
     IF cardinality(rows_sql) > 0 THEN
@@ -636,7 +691,9 @@ BEGIN
         END IF;
     END IF;
     IF with_events THEN
-        PERFORM set_config('r1.recorder_register_write_stack', guard_stack || '|' || in_type_id || '|', true);
+        IF guard_stack IS NOT NULL THEN
+            PERFORM set_config('r1.recorder_register_write_stack', guard_stack || '|' || in_type_id || '|', true);
+        END IF;
         temp_token := replace(gen_random_uuid()::text, '-', '');
         EXECUTE format('CREATE TEMP TABLE %I ON COMMIT DROP AS TABLE %s WITH NO DATA', 'a_rreg_old_' || temp_token, main_rel);
         EXECUTE format('CREATE TEMP TABLE %I ON COMMIT DROP AS TABLE %s WITH NO DATA', 'a_rreg_stored_' || temp_token, main_rel);
@@ -671,6 +728,17 @@ BEGIN
             END IF;
         END LOOP;
         IF candidate_rel IS NOT NULL THEN
+            -- The filter wins only after BeforeWrite. Keep untyped NULL
+            -- invalid on an ordinary write, including one set by a handler.
+            IF NOT recorder_matches OR cardinality(register_type.before_write)>0 THEN
+                IF in_load_mode IS TRUE THEN
+                    EXECUTE format('UPDATE %s SET "recorder$" = $1 WHERE "recorder$" IS DISTINCT FROM $1',
+                        candidate_rel) USING in_recorder;
+                ELSIF in_mode='replace' THEN
+                    EXECUTE format('UPDATE %s SET "recorder$" = $1 WHERE "recorder$" <> $1',
+                        candidate_rel) USING in_recorder;
+                END IF;
+            END IF;
             IF register_type.typ = 'md_info_register' AND register_type.register_periodicity IN ('second','day','month','quarter','year') THEN
                 EXECUTE format('UPDATE %s SET "period$" = date_trunc(%L, "period$")', candidate_rel, register_type.register_periodicity);
             END IF;
@@ -696,17 +764,39 @@ BEGIN
                 END IF;
             END IF;
             IF candidate_count > 0 THEN candidate_source := format('%s AS source',candidate_rel); END IF;
-            IF in_mode = 'append' AND candidate_count > 0 THEN
+            IF in_mode = 'append' AND candidate_count > 0 AND in_load_mode IS NOT TRUE THEN
                 EXECUTE format('SELECT EXISTS(SELECT FROM %s AS target JOIN %s USING ("recorder$", "rn$"))', main_rel, candidate_rel)
                     INTO duplicate_keys;
                 IF duplicate_keys THEN RAISE EXCEPTION 'Duplicate recorder and row number in register set'; END IF;
             END IF;
         END IF;
-        IF old_rows_sql IS NOT NULL THEN old_rows_sql := format('SELECT * FROM %s', old_rel); END IF;
+        IF old_rows_sql IS NOT NULL THEN
+            IF in_load_mode AND cardinality(register_type.before_write)>0 THEN
+                -- A second set written in BeforeWrite may have touched
+                -- different dates or dimensions for this same recorder.
+                EXECUTE format('TRUNCATE %s',old_rel);
+                EXECUTE format('INSERT INTO %s %s ORDER BY "rn$"',old_rel,old_rows_sql) USING in_recorder;
+                EXECUTE format(snapshot_sql,old_rel) INTO old_snapshot;
+            END IF;
+            old_rows_sql := format('SELECT * FROM %s', old_rel);
+        END IF;
         delete_source := format('%s AS source', old_rel);
     ELSE
         IF in_mode <> 'delete' THEN candidate_source := input_source; END IF;
         delete_source := input_source;
+    END IF;
+    -- Loading rejects an append after BeforeWrite, even for an empty set.
+    -- A replacement affects only this recorder.
+    IF in_load_mode IS TRUE AND in_mode = 'append' THEN
+        RAISE EXCEPTION 'This action cannot be performed during data loading: append (%)', register_type.type_name;
+    END IF;
+    -- Blank periods can be loaded in periodic information registers.
+    -- Accumulation registers (balances and turnovers) check the final rows.
+    IF in_load_mode IS TRUE AND candidate_source IS NOT NULL
+       AND register_type.typ IN ('md_accumulation_register','md_turnover_register') THEN
+        EXECUTE format('SELECT EXISTS(SELECT FROM %s WHERE source."period$"=timestamp ''0001-01-01'')',
+            candidate_source) INTO blank_period;
+        IF blank_period THEN RAISE EXCEPTION 'Period cannot be empty: %',register_type.type_name; END IF;
     END IF;
     IF old_rows_sql IS NOT NULL THEN
         movement_sources := array_append(movement_sources, format('SELECT -1 AS _change, previous.* FROM (%s) previous', old_rows_sql));
@@ -732,6 +822,14 @@ BEGIN
             'SELECT coalesce(jsonb_agg(to_jsonb(k)), ''[]''::jsonb) FROM (SELECT %s FROM (%s) AS movement GROUP BY %s) AS k',
             array_to_string(key_projection || delta_fields, ', '), array_to_string(movement_sources, ' UNION ALL '), group_positions)
         INTO touched_keys USING in_recorder;
+        IF register_type.typ='md_info_register' AND register_type.register_periodicity<>'recorder_position' THEN
+            EXECUTE format('SELECT array_agg(DISTINCT a_tx_key(38,$3,
+                a_exchange_logical_key($2,to_jsonb(movement)))) FROM (%s) movement',
+                    array_to_string(movement_sources,' UNION ALL ')) INTO logical_ids
+                USING in_recorder,in_type_id,'logical:'||in_type_id;
+            PERFORM a_tx_locks(logical_ids);
+            PERFORM a_tx_mark(logical_ids);
+        END IF;
         CALL a_lock_written_dimensions(in_type_id,touched_keys);
     END IF;
 
@@ -748,26 +846,30 @@ BEGIN
                 register_type.type_name, conflicting_row_number;
         END IF;
 
-        statement := format(
-            'SELECT source."rn$"::text FROM %s JOIN %s AS target ON %s%s ORDER BY source."rn$" LIMIT 1',
-            candidate_source, main_rel,
-            CASE WHEN cardinality(logical_key_match_sql) = 0
-                THEN 'true'
-                ELSE array_to_string(logical_key_match_sql, ' AND ')
-            END,
-            CASE WHEN in_mode = 'replace' THEN format(
-                ' WHERE target.%1$I IS DISTINCT FROM $1::%2$I.%3$I',
-                recorder_field.field_name, current_schema(), recorder_field.field_type_name
-            ) ELSE '' END
-        );
-        IF in_mode = 'replace' THEN
-            EXECUTE statement INTO conflicting_row_number USING in_recorder;
-        ELSE
-            EXECUTE statement INTO conflicting_row_number;
-        END IF;
-        IF conflicting_row_number IS NOT NULL THEN
-            RAISE EXCEPTION 'Record with these key fields exists: % (Information register; Line number: %)',
-                register_type.type_name, conflicting_row_number;
+        -- Loading still checks the candidate itself. A matching dimension
+        -- key in a different recorder does not invalidate the replacement.
+        IF in_load_mode IS NOT TRUE THEN
+            statement := format(
+                'SELECT source."rn$"::text FROM %s JOIN %s AS target ON %s%s ORDER BY source."rn$" LIMIT 1',
+                candidate_source, main_rel,
+                CASE WHEN cardinality(logical_key_match_sql) = 0
+                    THEN 'true'
+                    ELSE array_to_string(logical_key_match_sql, ' AND ')
+                END,
+                CASE WHEN in_mode = 'replace' THEN format(
+                    ' WHERE target.%1$I IS DISTINCT FROM $1::%2$I.%3$I',
+                    recorder_field.field_name, current_schema(), recorder_field.field_type_name
+                ) ELSE '' END
+            );
+            IF in_mode = 'replace' THEN
+                EXECUTE statement INTO conflicting_row_number USING in_recorder;
+            ELSE
+                EXECUTE statement INTO conflicting_row_number;
+            END IF;
+            IF conflicting_row_number IS NOT NULL THEN
+                RAISE EXCEPTION 'Record with these key fields exists: % (Information register; Line number: %)',
+                    register_type.type_name, conflicting_row_number;
+            END IF;
         END IF;
     END IF;
 
@@ -792,38 +894,26 @@ BEGIN
     END IF;
 
     IF with_events THEN
-        EXECUTE format(snapshot_sql, stored_rel) INTO stored_snapshot;
-        IF in_mode <> 'delete' THEN
-            SELECT coalesce(jsonb_agg(jsonb_build_object('-14', value->'recorder$', '-12', value->'rn$') ORDER BY ordinality), '[]')
-            INTO final_keys FROM jsonb_array_elements(stored_snapshot) WITH ORDINALITY;
+        CALL a_finish_register_set(ctx,result,in_type_id,in_mode,in_recorder,in_params,in_load_mode,
+            old_rel,stored_rel,old_snapshot,original_keys,touched_keys);
+        IF result.failed THEN
+            write_refused := true;
+            RAISE EXCEPTION USING ERRCODE = 'R1001', MESSAGE = 'Recorder register write refused';
         END IF;
-    END IF;
-    CALL a_call_rebuild_register_auxiliary(in_type_id, touched_keys);
-    IF with_events THEN
-        on_ctx := (in_mode, in_type_id, old_rel, stored_rel, original_keys, final_keys,
-                   in_recorder, in_params, coalesce(in_load_mode, false))::a_register_on_write_ctx;
-        FOREACH trigger_name IN ARRAY register_type.on_write LOOP
-            IF trigger_name !~ '^event_[a-z][a-z0-9_$]*$' THEN RAISE EXCEPTION 'Invalid register OnWrite handler'; END IF;
-            EXECUTE format('SELECT * FROM %I.a_register_on_write_trigger_dispatch($1,$2,$3,$4)', current_schema())
-                INTO STRICT result USING trigger_name, ctx, result, on_ctx;
-            EXECUTE format(snapshot_sql, old_rel) INTO current_snapshot;
-            IF current_snapshot IS DISTINCT FROM old_snapshot THEN
-                CALL a_log_error(result.msg, result.failed, 'OnWrite changed the old register snapshot');
-            END IF;
-            EXECUTE format(snapshot_sql, stored_rel) INTO current_snapshot;
-            IF current_snapshot IS DISTINCT FROM stored_snapshot THEN
-                CALL a_log_error(result.msg, result.failed, 'OnWrite changed the stored register snapshot');
-            END IF;
-            IF result.failed THEN
-                write_refused := true;
-                RAISE EXCEPTION USING ERRCODE = 'R1001', MESSAGE = 'Recorder register write refused';
-            END IF;
-        END LOOP;
-        PERFORM set_config('r1.recorder_register_write_stack', guard_stack, true);
+        IF guard_stack IS NOT NULL THEN
+            PERFORM set_config('r1.recorder_register_write_stack', guard_stack, true);
+        END IF;
         EXECUTE format('DROP TABLE %s, %s', old_rel, stored_rel);
         IF candidate_rel IS NOT NULL THEN EXECUTE format('DROP TABLE %s', candidate_rel); END IF;
+    ELSE
+        CALL a_call_rebuild_register_auxiliary(in_type_id, touched_keys);
     END IF;
     EXECUTE current_set_sql INTO out_data USING in_recorder;
+    IF in_mode='replace' OR in_mode='append' AND (in_rows<>'[]' OR out_data<>'[]')
+        OR in_mode='delete' AND old_snapshot<>'[]' THEN
+        CALL a_exchange_changed(in_type_id,jsonb_build_object('-14',in_recorder),out_data='[]',old_snapshot);
+    END IF;
+    CALL a_exchange_end_scope(in_type_id);
 EXCEPTION WHEN serialization_failure OR deadlock_detected THEN
     RAISE;
 WHEN SQLSTATE 'R1001' THEN
@@ -861,6 +951,7 @@ DECLARE
     rows_sql text[] := '{}';
 BEGIN
     IF result.failed THEN RETURN; END IF;
+    IF in_mode <> 'read' THEN CALL a_exchange_barrier(); END IF;
     SELECT tm.* INTO register_type
     FROM pg_type array_type
     JOIN pg_type element_type ON element_type.oid = array_type.typelem
@@ -886,6 +977,10 @@ BEGIN
         END IF;
     ELSE
         output_expr := a_conf_full_json_expr(register_type.id, 'r', false);
+        IF in_mode='replace' AND in_load_mode IS NOT TRUE THEN
+            -- Preserve the type suffix of an empty document reference.
+            output_expr := output_expr || ' || jsonb_build_object(''-14'', r."recorder$")';
+        END IF;
     END IF;
     EXECUTE format(
         'SELECT coalesce(jsonb_agg(%s ORDER BY ordinality), ''[]''::jsonb) FROM unnest($1) WITH ORDINALITY AS r',
@@ -987,7 +1082,7 @@ CREATE OR REPLACE PROCEDURE a_take_data_lock_pair(ns integer,k integer,ex boolea
 LANGUAGE plpgsql AS $intent$
 DECLARE gate bigint; marker bigint; waiting bigint; held_marker bigint; held_gate bigint;
 BEGIN
-    IF ex THEN PERFORM pg_advisory_xact_lock(ns,k); ELSE PERFORM pg_advisory_xact_lock_shared(ns,k); END IF;
+    PERFORM a_tx_lock_pair(ns,k,NOT ex);
     IF NOT partial_reader AND NOT full_writer THEN RETURN; END IF;
     gate := hashtextextended(ns::text || ':' || k::text,0) & (-4)::bigint;
     LOOP
@@ -1010,7 +1105,7 @@ BEGIN
         -- A savepoint releases the transient waiter even if the caller is cancelled
         -- just after PostgreSQL grants the lock. The shared transaction markers persist.
         BEGIN
-            PERFORM pg_advisory_xact_lock(waiting);
+            PERFORM a_tx_lock(waiting);
             RAISE SQLSTATE 'ZDL01';
         EXCEPTION WHEN SQLSTATE 'ZDL01' THEN NULL;
         END;
@@ -1021,6 +1116,42 @@ EXCEPTION WHEN query_canceled OR OTHERS THEN
     RAISE;
 END $intent$;
 REVOKE ALL ON PROCEDURE a_take_data_lock_pair(integer,integer,boolean,boolean,boolean) FROM PUBLIC,r1_runtime;
+
+-- A packet or cascade has a set of known writes, independent of wire or
+-- traversal order. Use the same relation and (ns,k) order as a_call_data_lock.
+-- A key with an empty array still denotes a relation to be written.
+CREATE OR REPLACE PROCEDURE a_reserve_storage_writes(batch jsonb) LANGUAGE plpgsql AS $batch$
+DECLARE target record; pair record; ids bigint[];
+BEGIN
+    IF batch IS NULL OR batch='{}' THEN RETURN; END IF;
+    FOR target IN SELECT t.id,t.class_oid::regclass AS rel FROM a_type_map t
+        WHERE batch ? t.id ORDER BY t.id LOOP
+        EXECUTE format('LOCK TABLE %s IN ROW EXCLUSIVE MODE',target.rel);
+    END LOOP;
+
+    WITH groups_in AS MATERIALIZED (
+        SELECT s.id,s.rows_in FROM jsonb_each(batch) s(id,rows_in) JOIN a_type_map t ON t.id=s.id
+        WHERE t.typ='md_independent_info_register'
+    ) SELECT array_agg(k) INTO ids FROM groups_in s
+        CROSS JOIN LATERAL unnest(a_info_resources(s.id,NULL,NULL,s.rows_in)) k;
+    IF ids IS NOT NULL THEN
+        PERFORM a_tx_locks(ids);
+        PERFORM a_tx_check(ids);
+    END IF;
+
+    FOR pair IN
+        SELECT p.ns,p.k,bool_or(p.ex) AS exclusive_mode,bool_or(p.partial_reader) AS pr,bool_or(p.full_writer) AS fw
+        FROM jsonb_each(batch) s(id,rows_in) JOIN a_type_map t ON t.id=s.id
+        CROSS JOIN LATERAL a_data_lock_pairs(s.id,s.rows_in,CASE WHEN t.typ IN
+            ('md_independent_info_register','md_info_register','md_accumulation_register','md_turnover_register')
+            THEN ARRAY(SELECT f.field_name::text FROM a_type_field_map f
+                WHERE f.owner_id=s.id AND f.field_typ='d' ORDER BY f.attnum) ELSE ARRAY['ref$'] END,
+            true,false,true,t.typ='md_turnover_register') p
+        GROUP BY p.ns,p.k ORDER BY p.ns,p.k LOOP
+        CALL a_take_data_lock_pair(pair.ns,pair.k,pair.exclusive_mode,pair.pr,pair.fw);
+    END LOOP;
+END $batch$;
+REVOKE ALL ON PROCEDURE a_reserve_storage_writes(jsonb) FROM PUBLIC,r1_runtime;
 
 CREATE OR REPLACE PROCEDURE a_lock_written_dimensions(in_type_id text, in_keys jsonb)
 LANGUAGE plpgsql AS $writer$
@@ -1048,6 +1179,7 @@ DECLARE
     old_timeout text := current_setting('lock_timeout');
 BEGIN
     IF result.failed THEN RETURN; END IF;
+    CALL a_exchange_barrier();
     IF jsonb_typeof(in_items) IS DISTINCT FROM 'array' OR in_timeout_ms NOT BETWEEN 1 AND 600000 THEN
         RAISE EXCEPTION 'Invalid data lock items or timeout';
     END IF;
@@ -1059,11 +1191,11 @@ BEGIN
             RAISE EXCEPTION 'Invalid data lock specification';
         END IF;
         SELECT * INTO t FROM a_type_map WHERE id=item->>'type_id' AND t_typ='t' AND pg_object_kind='table'
-            AND typ IN ('md_document','md_catalog','md_settings','md_characteristic_type_plan','md_independent_info_register',
+            AND typ IN ('md_document','md_catalog','md_settings','md_characteristic_type_plan','md_exchange_plan','md_independent_info_register',
                         'md_info_register','md_accumulation_register','md_turnover_register');
         IF NOT FOUND THEN RAISE EXCEPTION 'Unpublished data lock namespace'; END IF;
         exclusive_mode := item->>'mode'='exclusive';
-        is_object := t.typ IN ('md_document','md_catalog','md_settings','md_characteristic_type_plan');
+        is_object := t.typ IN ('md_document','md_catalog','md_settings','md_characteristic_type_plan','md_exchange_plan');
         SELECT count(*) INTO dim_count FROM a_type_field_map WHERE owner_id=t.id AND field_typ='d';
         FOR row_value IN SELECT value FROM jsonb_array_elements(coalesce(item->'rows',jsonb_build_array(coalesce(item->'values','{}')))) LOOP
             IF jsonb_typeof(row_value) IS DISTINCT FROM 'object' THEN RAISE EXCEPTION 'Lock row must be a field-id object'; END IF;
@@ -1121,6 +1253,7 @@ LANGUAGE plpgsql AS $typed$
 DECLARE t record; pairs text; rows jsonb;
 BEGIN
     IF result.failed THEN RETURN; END IF;
+    CALL a_exchange_barrier();
     SELECT tm.* INTO STRICT t FROM a_type_map tm JOIN pg_class c ON c.oid=tm.class_oid
         JOIN pg_type a ON a.typelem=c.reltype WHERE a.oid=pg_typeof(in_rows) AND tm.id ~ '^1[0-9a-f]{4}$'
         AND tm.typ IN ('md_info_register','md_independent_info_register','md_turnover_register','md_accumulation_register');
@@ -1144,8 +1277,7 @@ BEGIN
     FOR pair IN SELECT ns,k,ex FROM (VALUES
         (hashtext(current_schema() || ':space:' || in_type_id),0,false),
         (hashtext(current_schema() || ':object:' || in_type_id),hashtext(in_ref::text),true)) p(ns,k,ex) ORDER BY ns,k LOOP
-        IF pair.ex THEN PERFORM pg_advisory_xact_lock(pair.ns,pair.k);
-        ELSE PERFORM pg_advisory_xact_lock_shared(pair.ns,pair.k); END IF;
+        PERFORM a_tx_lock_pair(pair.ns,pair.k,NOT pair.ex);
     END LOOP;
 END $object$;
 REVOKE ALL ON PROCEDURE a_lock_written_object(text,uuid) FROM PUBLIC,r1_runtime;
@@ -1180,7 +1312,7 @@ LANGUAGE plpgsql AS $target$
 DECLARE t record; visible record; reply jsonb; statement text;
 BEGIN
     SELECT * INTO t FROM a_type_map WHERE id=in_type_id AND id ~ '^1[0-9a-f]{4}$' AND t_typ='t'
-        AND ctx.site=ANY(sites) AND pg_object_kind='table' AND typ IN ('md_document','md_catalog','md_settings','md_characteristic_type_plan','md_independent_info_register');
+        AND ctx.site=ANY(sites) AND pg_object_kind='table' AND typ IN ('md_document','md_catalog','md_settings','md_characteristic_type_plan','md_exchange_plan','md_independent_info_register');
     IF NOT FOUND THEN RAISE EXCEPTION 'Edit lock type unavailable for this site'; END IF;
     IF (coalesce((in_types->>(('x'||right(t.id,4))::bit(16)::int)::text)::int,0) & 4) = 0 THEN
         RAISE EXCEPTION 'Editing this record is not permitted';

@@ -4,7 +4,7 @@
 
 Build a custom ERP around your business processes.<br>
 Rebuild SaaS applications on an open-source stack you control.<br>
-Migrate from legacy systems one department at a time.
+[Modernize legacy systems one business process at a time.](#replace-legacy-software-at-your-own-pace)
 
 **[Explore live demos](#applications-built-with-typeser)** · **[Run locally](#quick-start)** · **[Rebuild this with AI](https://typeser.com/#rea)**
 
@@ -26,9 +26,16 @@ Production requires PostgreSQL and Java. **Java** serves as a thin middle tier a
 
 [Architecture](docs/architecture.md) · [Trace a request](docs/engineering-tour.md) · [Philosophy](docs/philosophy.md) · [FAQ](docs/faq.md)
 
-### Coming soon
+## Replace legacy software at your own pace
 
-**Data exchange plans** for two-way synchronization across TypeSer and legacy applications. To migrate one department at a time, first add support for TypeSer’s exchange protocol to your legacy system.<br>
+Start with one business process, department or branch. Move that work to TypeSer while the rest of your organization continues using existing applications.
+
+Built-in **[data exchange plans](https://typeser.com/under-the-hood.html#exchange-plans)** track changes for each recipient and support two-way exchange between applications with different data models. You decide where each record can be edited and which changes each application receives.
+
+Connect existing software through an adapter that implements TypeSer’s JSON exchange protocol. Retire legacy components one at a time or keep the applications working together indefinitely.
+
+## Coming soon
+
 **Double-entry accounting** with a chart of accounts and journal entries.
 
 ## Applications built with TypeSer
@@ -83,7 +90,7 @@ npm run dev
 
 Open the URLs printed by `npm run dev`. [Build your first application](docs/getting-started.md#npm) · [Set up a cloned workspace](docs/getting-started.md#set-up-a-cloned-workspace)
 
-For [TypeSer Restaurant](https://github.com/tspoh/TypeSer-restaurant), `@typeser/restaurant` 0.0.3 requires `typeser` 2.0.14. Pin the platform when using `create-typeser` 2.0.16. Once your registry serves these versions, use `npm create typeser@2.0.16 explore -- --platform-version=2.0.14 --with=@typeser/restaurant@0.0.3` for a read-only example alongside your own app. To edit Restaurant, choose a [learning copy or a clean project](packages/create-typeser/README.md#choose-a-starting-point). [Try local archives before publication](packages/create-typeser/README.md#try-the-unpublished-packages).
+For [TypeSer Restaurant](https://github.com/tspoh/TypeSer-restaurant), `@typeser/restaurant` 0.0.3 requires `typeser` 2.0.14. Pin the platform when using `create-typeser` 2.0.17. Once your registry serves these versions, use `npm create typeser@2.0.17 explore -- --platform-version=2.0.14 --with=@typeser/restaurant@0.0.3` for a read-only example alongside your own app. To edit Restaurant, choose a [learning copy or a clean project](packages/create-typeser/README.md#choose-a-starting-point). [Try local archives before publication](packages/create-typeser/README.md#try-the-unpublished-packages).
 
 ## Try the demo
 
