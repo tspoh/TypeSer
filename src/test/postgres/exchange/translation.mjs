@@ -55,6 +55,18 @@ export async function translated({contract='fixture/1',omitPartner=false}={}) {
 export async function translation(t) {
     const sides=await translated();
     await pair(t,async(a,b)=>{
+        const descriptor=e=>JSON.parse(e.value(`(a_exchange_plan(${e.p})).descriptor`));
+        const {test_value:value,test_ref:ref}=descriptor(a).types;
+        evidence(a,'union descriptors with translated types',{value,ref});
+        assert.deepEqual(value,descriptor(b).types.test_value);
+        assert.deepEqual(ref,descriptor(b).types.test_ref);
+        const members=['branches','business','pay_method'];
+        assert.deepEqual(value.fields,{
+            b:{kind:'s',target:'sys_bool'},n:{kind:'s',target:'currency_amount'},
+            s:{kind:'s',target:'sys_string100'},t:{kind:'s',target:'sys_timestamp'},
+            r:{kind:'s',members},
+        });
+        assert.deepEqual(ref.members,members);
         const x=newRef(a,'business');
         const concrete=sample(a,x);
         const val='test_partner.tax_code$ $node cash$ amount';
@@ -132,4 +144,36 @@ export async function translation(t) {
         assert.equal(b.import(a.export()).removed,4);
         evidence(a,'T14 T31 structural map in both directions',{forward:hash(msg),reverse:hash(back)});
     },sides);
+
+    // Aliases of synthetic fields label the descriptor only. Both sides
+    // must keep their local arm mapping when forming and reading messages.
+    const mapped=async side=>{
+        const files=modelFiles({side});
+        const arms={fields:{test_value:{n:'quantity',r:'link'}}};
+        files.set(init,change(files.get(init),"'{}'::jsonb",lit(JSON.stringify(arms))+'::jsonb'));
+        const source=files.get(md)??original;
+        files.delete(md);
+        return {model:await modelFrom(source,files)};
+    };
+    await pair(t,(a,b)=>{
+        const arms=e=>JSON.parse(e.value(`(a_exchange_plan(${e.p})).descriptor#>'{types,test_value,fields}'`));
+        const fields=arms(a);
+        assert.deepEqual(arms(b),fields);
+        assert.deepEqual(Object.keys(fields).sort(),['b','link','quantity','s','t']);
+        assert.equal(fields.quantity.target,'amount');
+        assert.deepEqual(fields.link.members,['exchange_nodes','payment_kind','test_partner']);
+        a.write(wire,{'-2':'Number',7:[2,7]});
+        a.write(wire,{'-2':'Enum',7:[0,known(a,'payment_kind','cash$')]});
+        const msg=a.export(),items=JSON.parse(msg).items;
+        const choices=Object.fromEntries(items.map(i=>[i.data.description$,i.data.choice$]));
+        assert.deepEqual(choices,{
+            Number:{$type:'number',$value:7},Enum:{$type:'payment_kind',$ref:{$enum:'payment_kind',$value:'cash$'}},
+        });
+        unchanged(b,'descriptor label as scalar tag',()=>b.import(
+            modify(msg,m=>m.items.find(i=>i.data.description$==='Number').data.choice$.$type='quantity'),
+            {error:/exchange_union_member/}));
+        assert.equal(b.import(msg).applied,2);
+        assert.equal(a.import(b.export()).removed,2);
+        evidence(a,'synthetic aliases',{fields,choices});
+    },{left:await mapped('MAIN'),right:await mapped('SUB')});
 }

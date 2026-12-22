@@ -260,6 +260,9 @@ BEGIN
         expression_sql := CASE WHEN expression_sql = '' THEN quote_literal('')
             WHEN required_sql = '' THEN expression_sql
             ELSE format('CASE WHEN %s THEN %L ELSE %s END', required_sql, '', expression_sql) END;
+        IF source_type.typ = 'md_exchange_plan' AND source_type.value -> 'node_default_presentation' = 'true'::jsonb THEN
+            expression_sql := format('coalesce(nullif((%s), %L), %L)', expression_sql, '', '<>');
+        END IF;
         body_sql := format('SELECT CASE WHEN (r).%I IS NULL THEN NULL ELSE (%s) END::%I.sys_string FROM (SELECT ($1).*) AS r',
             source_type.ref_field_name, expression_sql, current_schema());
         EXECUTE format(

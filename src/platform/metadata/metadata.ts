@@ -1002,12 +1002,26 @@ export type Md_exchange_plan = typeof md_exchange_plan
 export class md_exchange_plan extends md_persistent {
     declare private readonly md_exchange_plan_brand_$: void
     declare predefined_name$: string
+    declare static readonly object_presentation$: string
+    declare static readonly extended_object_presentation$: string
+    declare static readonly list_presentation$: string
+    declare static readonly extended_list_presentation$: string
+    declare static readonly include_in_interface$: sys_include_in_interface
+    declare static readonly sub_system$: md_subsystem
     declare static readonly sites$: attr_list_wrapper<typeof md_site>
     declare static readonly exchange_plan_binding_$?: () => ExchangePlanBinding$
 
     static spec_$ = /* @__PURE__ */ registerType(this, {
         staticFieldValues$: () => ({code$: -70, description$: "Exchange plan", icon$: databaseSync} as const satisfies SpecStatic<Md_exchange_plan>),
-        staticFields$: () => ({sites$: {role: attr_ref_list, type: md_site}} as const satisfies SpecStaticFields<Md_exchange_plan>),
+        staticFields$: () => ({
+            object_presentation$: {role: attr_scalar, type: sys_string100},
+            extended_object_presentation$: {role: attr_scalar, type: sys_string100},
+            list_presentation$: {role: attr_scalar, type: sys_string100},
+            extended_list_presentation$: {role: attr_scalar, type: sys_string100},
+            include_in_interface$: {role: attr_memory, type: sys_include_in_interface},
+            sub_system$: {role: attr_memory, type: md_subsystem},
+            sites$: {role: attr_ref_list, type: md_site},
+        } as const satisfies SpecStaticFields<Md_exchange_plan>),
         instanceFields$: () => ({predefined_name$: {role: attr_scalar, type: sys_pg_name_dollar}} as const satisfies SpecFields<Md_exchange_plan>),
     } as const satisfies MdModelClassSpec<Md_exchange_plan>)
 }

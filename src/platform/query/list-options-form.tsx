@@ -5,7 +5,7 @@ import appearanceIcon from "@iconify-icons/mdi/format-paint"
 import groupingIcon from "@iconify-icons/mdi/file-tree"
 import {metadataPresentation$} from "src/platform/metadata/metadata-representations"
 import {Tree, type Row} from "src/platform/metadata/impl-tree"
-import {md_boolean, md_catalog, md_document, md_enum, md_number, md_persistent, md_temporal, sys_any_scalar_ref_union, sys_temporal_kind, type Md_persistent, type Md_root} from "src/platform/metadata/metadata"
+import {md_boolean, md_catalog, md_exchange_plan, md_document, md_enum, md_number, md_persistent, md_temporal, sys_any_scalar_ref_union, sys_temporal_kind, type Md_persistent, type Md_root} from "src/platform/metadata/metadata"
 import {useReferencePresentation$} from "src/platform/ui/field/use-reference-presentation"
 import {getRef$, isRef$, type Ref} from "src/platform/runtime/impl-ref"
 import type {FForm, RuntimeTreeCell} from "src/platform/ui/contracts/types-ui"
@@ -36,8 +36,8 @@ function selectOption$<T,>(label$: string, choices$: readonly T[], value$: T | u
 
 function typeTitle$(type$: Md_root | null) {
     if (!type$) return "Empty value"
-    if (type$.prototype instanceof md_catalog || type$.prototype instanceof md_document) {
-        const title$ = (type$ as typeof md_catalog | typeof md_document).object_presentation$
+    if (type$.prototype instanceof md_catalog || type$.prototype instanceof md_exchange_plan || type$.prototype instanceof md_document) {
+        const title$ = (type$ as typeof md_catalog | typeof md_exchange_plan | typeof md_document).object_presentation$
         if (title$) return title$
     }
     return metadataPresentation$(type$)

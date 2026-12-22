@@ -107,7 +107,7 @@ BEGIN
             target_clauses := '{}';
             FOR dependency IN SELECT * FROM a_type_field_map fm WHERE fm.owner_id = target.id AND fm.field_id <> '-1'
                 AND coalesce(fm.included_in_search_representation, fm.included_in_representation,
-                    fm.owner_typ = 'md_catalog' AND fm.field_name = 'description$' OR
+                    fm.owner_typ IN ('md_catalog','md_exchange_plan') AND fm.field_name = 'description$' OR
                     fm.owner_typ = 'md_document' AND fm.field_name IN ('code$','date$')) ORDER BY fm.attnum LOOP
                 CALL a_list_table_path(in_context, target.id, joined_alias, jsonb_build_array(dependency.field_id::integer), io_plan, dependency_field);
                 CALL a_list_search_field(in_context, dependency_field, in_value, in_method, in_quick, in_depth + 1, io_plan, dependency_sql);

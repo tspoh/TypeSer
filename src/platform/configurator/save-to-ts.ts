@@ -1012,7 +1012,7 @@ function generatedImports$(
             : []),
         ...(references$.has("path") ? [`import {path} from "src/platform/metadata/metadata-path";`] : []),
         ...(references$.has("keyNames$") ? [`import {keyNames$} from "src/platform/core/key-names";`] : []),
-        ...(references$.has("ExchangePlanBinding$") ? ['import type {ExchangePlanBinding$} from "typeser";'] : []),
+        ...(references$.has("ExchangePlanBinding$") ? ['import type {ExchangePlanBinding$} from "src/platform/metadata/metadata";'] : []),
         ...materializedImports$,
     ]
     return imports$.join("\n")

@@ -129,8 +129,8 @@ export class Endpoint {
     node(code,plan=this.plan,extra={}) {
         return this.value(`pg_temp.write_obj(${lit(plan)},${json({'-3':code,...extra})})`);
     }
-    init() {
-        this.publish();
+    init(old=false) {
+        this.publish(undefined,{old});
         this.grant();
         this.self=this.value(`pg_temp.write_obj(${this.p},jsonb_build_object('-1',a_exchange_this_node(${this.p}),'-3',${lit(this.side)}))`);
         this.address=this.node(this.peer);
@@ -201,15 +201,15 @@ export function activate(left,right) {
     return left.cycle;
 }
 
-export async function pair(t,task,{left={},right={},active=true}={}) {
+export async function pair(t,task,{left={},right={},active=true,old=false}={}) {
     const a={side:'MAIN',...left}, b={side:'SUB',...right};
     const m=a.model??await fixture(a), n=b.model??await fixture(b);
-    const first=bootstrap(t);
+    const first=bootstrap(t,old);
     try {
-        const l=new Endpoint(t,first,m,a).init();
-        const second=bootstrap(t);
+        const l=new Endpoint(t,first,m,a).init(old);
+        const second=bootstrap(t,old);
         try {
-            const r=new Endpoint(t,second,n,b).init();
+            const r=new Endpoint(t,second,n,b).init(old);
             if (active) activate(l,r);
             await task(l,r);
         } finally {dropTestSchema(t,second);}

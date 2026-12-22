@@ -1,5 +1,5 @@
 import type {DollarKey} from "src/platform/core/constants";
-import {md_document, sys_uuid, type attr_field, type md_object} from "src/platform/metadata/metadata";
+import {md_document, md_exchange_plan, sys_uuid, type attr_field, type md_object} from "src/platform/metadata/metadata";
 import {fieldAppliesToObject$, objectIsFolder$} from "./hierarchy";
 import {STORE_PATH, STR_conf_mode_$} from "src/platform/core/constants";
 
@@ -177,7 +177,12 @@ export function persistentRepresentation$(value$: md_object): string {
     }
     const template$ = persistent$.metadata_$.presentation_template$
     if (template$ != null) return presentationTemplateRepresentation$(value$, template$)
-    return renderPresentationPlan$(value$, presentationPlan$(persistent$.metadata_$, template$))
+    const plan$ = presentationPlan$(persistent$.metadata_$, template$)
+    const text$ = renderPresentationPlan$(value$, plan$)
+    if (!text$ && value$ instanceof md_exchange_plan && persistent$.ref$ !== persistent$.metadata_$.empty_value_$ &&
+        plan$.length === 1 && plan$[0].field$.name$ in {description$: 1} &&
+        typeof plan$[0].field$.included_in_representation$ !== "boolean") return "<>"
+    return text$
 }
 
 export function valueListItemRepresentation$(value$: md_object & {presentation$?: string, value$?: unknown}): string {

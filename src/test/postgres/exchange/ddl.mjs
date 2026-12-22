@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import {completeSourceIdentities$} from '../../../platform/configurator/source-authoring.ts';
 import {randomUUID} from 'node:crypto';
-import {modelFiles,pair,admin,json} from './lab.mjs';
+import {grantsState} from './plan-grants.mjs';
+import {modelFiles,pair,admin,json,activate,another} from './lab.mjs';
 import {renamedModel,modelFrom,change,md,init,original,initSource} from './generation.mjs';
 import {lit} from './stand.mjs';
 import {behind} from './races.mjs';
@@ -291,4 +292,127 @@ export async function rename(t) {
         evidence(a,'T02 T35 EX7-02 stable IDs, no M9, RLS witnesses and pending keys survived rename',
             {pg:published.post.version,dictionary,newDictionary:a.dictionary(),m7:hash(m7),m8:hash(m8),state:a.state()});
     });
+}
+
+export async function contractHistory(t) {
+    const source=noOpenList(original);
+    const excluded=change(source,'            {type$: test_full, auto_record$: sys_auto_change_record.allow$},','');
+    const start=excluded.indexOf('export class test_full ');
+    const changed=excluded.slice(0,start)+change(excluded.slice(start),'value$: {role: attr_scalar, type: amount,','value$: {role: attr_scalar, type: sys_integer,');
+    const model=(text,rev=1,sub=false)=>modelFrom(text,[[init,initSource.replace('fixture/1','fixture/'+rev)
+        .replaceAll("'MAIN', 'SUB'",sub?"'SUB', 'MAIN'":"'MAIN', 'SUB'")]]);
+    const left={model:await model(source)},right={model:await model(source,1,true)};
+    const out=await model(excluded),incompatible=await model(changed),deleted=await model(minusTable(source));
+    const next=await model(changed,2),remote=await model(changed,2,true);
+    await pair(t,(a,b)=>{
+        const request=randomUUID();
+        a.rows('test_full',[{1:'K',2:'A',3:1}]);
+        const old=a.export({request});
+        a.publish(out.payload(a.s.name));
+        const reject=()=>{for(const item of [incompatible,deleted])
+            refusePublication(a,item,/exchange_contract_changed: exchange_nodes fixture\/1.*test_full/,'finalize')};
+        reject();
+        a.publish(left.model.payload(a.s.name));
+        assert.equal(queue(a,'test_full').length,0);
+        assert.equal(a.export({request}),old);
+        assert.equal(b.import(old).applied,1);
+        a.import(b.export());
+        a.publish(out.payload(a.s.name));
+        unchanged(a,'active contract',()=>a.publish(next.payload(a.s.name),{error:/exchange_active_contract/}));
+        closePair(a,b,'disconnect');
+        reject();
+        a.publish(next.payload(a.s.name));
+        b.publish(remote.payload(b.s.name));
+        a.check(`(SELECT count(*)=2 FROM a_exchange_contract WHERE plan_type_id=pg_temp.tid(${a.p}))
+            AND EXISTS(SELECT FROM a_exchange_packet WHERE channel_id=${lit(a.cycle)} AND number=1 AND outgoing AND body IS NULL)`);
+        const archived=a.cycle;
+        activate(a,b);
+        const file=a.export();
+        assert.equal(JSON.parse(file).header.contract_id,'fixture/2');
+        assert.equal(b.import(file).applied,0);
+        unchanged(a,'retired request',()=>a.export({request,cycle:archived,error:/exchange_channel|exchange_.*cycle|exchange_wrong/}));
+        evidence(a,'contract transition',{archived,current:a.cycle});
+    },{left,right});
+}
+
+export async function planRemoval(t) {
+    const source=noOpenList(original);
+    const left={plan:'other_nodes',model:await modelFrom(source)};
+    const right={plan:'other_nodes',model:await modelFrom(source,[[init,initSource.replaceAll("'MAIN', 'SUB'","'SUB', 'MAIN'")]])};
+    const removed=await singlePlan(source);
+    const recreated=await modelFrom(draft(change(source,'code$: 133, description$: "Other nodes"','code$: 0, description$: "Other nodes"')));
+    await pair(t,(a,b)=>{
+        const prev=a.value(`pg_temp.tid(${a.p})`);
+        const neighbor=()=>a.value("(a_exchange_plan('exchange_nodes')).this_node");
+        const unchangedNode=neighbor();
+        a.write('test_partner',{'-2':'Archived'});
+        const request=randomUUID(),packet=a.export({request});
+        assert.equal(b.import(packet).applied,1);
+        refusePublication(a,removed,/exchange_plan_in_use/);
+        assert.equal(a.export({request}),packet);
+        a.import(b.export());
+        a.export({request,error:/export_released/});
+        secondUser(a);
+        a.run(`CALL a_exchange_suspend(pg_temp.lab_ctx(),${a.p},${a.remote},${lit(a.cycle)},'2@localhost','record',true);`);
+        closePair(a,b,'disconnect');
+        const prior=grantsState(a,prev);
+        assert(prior.acl.length && prior.suspensions.length===1);
+        const other=another(a,b.side,'exchange_nodes'),remote=another(b,a.side,'exchange_nodes');
+        activate(other,remote);
+        other.grant(other.peer,other.plan,undefined,'2@localhost');
+        other.run(`CALL a_exchange_suspend(pg_temp.lab_ctx(),${other.p},${other.remote},${lit(other.cycle)},'2@localhost','record',true);`);
+        const keep=a.value("pg_temp.tid('exchange_nodes')");
+        const sibling=grantsState(a,keep);
+        assert(sibling.acl.length && sibling.suspensions.length===1);
+        const checkGrants=()=>{
+            const old=grantsState(a,prev),current=grantsState(a,keep);
+            assert.deepEqual([old.acl,old.suspensions],[[],[]]);
+            assert.deepEqual(current.acl,sibling.acl);
+            assert.deepEqual(current.suspensions,sibling.suspensions);
+            assert.equal(other.state().channel,other.cycle);
+        };
+        const past=()=>a.value(`(SELECT jsonb_agg(to_jsonb(p) ORDER BY outgoing,number) FROM a_exchange_packet p WHERE channel_id=${lit(a.cycle)})`);
+        const archive=past();
+        const bad=removed.payload(a.s.name);
+        bad.configuration_saved[0].sql+="\nDO $$ BEGIN RAISE EXCEPTION 'test rollback'; END $$;";
+        unchanged(a,'rolled back plan removal',()=>a.publish(bad,{error:/test rollback/}));
+        assert.deepEqual(grantsState(a,prev),prior);
+        a.publish(removed.payload(a.s.name));
+        checkGrants();
+        assert.equal(past(),archive);
+        assert.equal(neighbor(),unchangedNode);
+        refusePublication(a,left.model,/exchange_peer_mismatch/);
+        a.publish(recreated.payload(a.s.name));
+        const id=a.value(`pg_temp.tid(${a.p})`);
+        assert.notEqual(id,prev);
+        assert.notEqual(a.value(`a_exchange_this_node(${a.p})`),a.self);
+        const node=a.node(a.peer);
+        assert.notEqual(node,a.address);
+        assert.equal(a.state().sent,0);
+        assert.equal(a.state().received,0);
+        assert.equal(a.state().channel,null);
+        a.check(`NOT EXISTS(SELECT FROM a_exchange_acl WHERE plan_type_id=${lit(id)})
+            AND NOT EXISTS(SELECT FROM a_exchange_suspension WHERE plan_type_id=${lit(id)})`);
+        a.export({request,error:/exchange_access_denied|exchange_channel|exchange_inactive/});
+        assert.equal(past(),archive);
+        assert.equal(neighbor(),unchangedNode);
+        checkGrants();
+        evidence(a,'recreate fresh',{prev,id,archive:hash(archive),prior,other:sibling,retired:grantsState(a,prev)});
+        a.remove(a.plan,node);
+        a.publish(removed.payload(a.s.name));
+    },{left,right});
+    // A plan without peers can be removed even after its administrator
+    // provisioned future addresses. Reuse must not activate a prior grant.
+    await pair(t,a=>{
+        const plan='other_nodes';
+        a.grant('AGAIN',plan);
+        a.publish(removed.payload(a.s.name));
+        a.publish(left.model.payload(a.s.name));
+        a.write(plan,{'-1':a.value("a_exchange_this_node('other_nodes')"),'-3':'MAIN'});
+        const node=a.node('AGAIN',plan);
+        const expression=`a_exchange_setup(pg_temp.lab_ctx(),'other_nodes',${lit(node)},${lit(randomUUID())},${lit(randomUUID())},'offer',NULL)`;
+        unchanged(a,'unissued grant does not leak',()=>a.refuse(expression,/exchange_access_denied/));
+        a.grant('AGAIN',plan);
+        assert(JSON.parse(a.value(expression)).channel);
+    },{left:{model:left.model},right:{model:right.model},active:false});
 }

@@ -75,7 +75,7 @@ BEGIN
             FROM types t CROSS JOIN LATERAL jsonb_array_elements(t.body -> 'attributes') f(body)
             LEFT JOIN types target ON target.body ->> 'id' = f.body ->> 'new_type'
             WHERE (f.body ->> 'id') IS DISTINCT FROM '-1' AND coalesce((f.body ->> 'included_in_representation')::boolean,
-                t.body ->> 'typ' = 'md_catalog' AND f.body ->> 'new_name' = 'description$' OR
+                t.body ->> 'typ' IN ('md_catalog','md_exchange_plan') AND f.body ->> 'new_name' = 'description$' OR
                 t.body ->> 'typ' = 'md_document' AND f.body ->> 'new_name' IN ('code$', 'date$'))
         ) SELECT * FROM fields
     LOOP
@@ -122,7 +122,7 @@ BEGIN
             FROM types t CROSS JOIN LATERAL jsonb_array_elements(t.body -> 'attributes') f(body)
             JOIN types target ON target.body ->> 'id' = f.body ->> 'new_type'
             WHERE (f.body ->> 'id') IS DISTINCT FROM '-1' AND coalesce((f.body ->> 'included_in_representation')::boolean,
-                t.body ->> 'typ' = 'md_catalog' AND f.body ->> 'new_name' = 'description$' OR
+                t.body ->> 'typ' IN ('md_catalog','md_exchange_plan') AND f.body ->> 'new_name' = 'description$' OR
                 t.body ->> 'typ' = 'md_document' AND f.body ->> 'new_name' IN ('code$', 'date$'))
         ) SELECT owner_name, 16 + sum(bytes + 16) AS bytes, 1 + 2 * count(*) AS keys
           FROM fields GROUP BY owner_name
@@ -214,7 +214,7 @@ BEGIN
         FOR field IN
             SELECT fm.* FROM a_type_field_map fm WHERE fm.owner_id = owner.id AND fm.field_id <> '-1'
             ORDER BY coalesce(fm.included_in_representation,
-                fm.owner_typ = 'md_catalog' AND fm.field_id = '-2' OR
+                fm.owner_typ IN ('md_catalog','md_exchange_plan') AND fm.field_id = '-2' OR
                 fm.owner_typ = 'md_document' AND fm.field_id IN ('-3', '-4')) DESC, fm.attnum
         LOOP
             index_mode := coalesce(nullif(field.indexing, ''), 'Auto');
@@ -223,7 +223,7 @@ BEGIN
             END IF;
             IF index_mode = 'No' OR field.field_type_typ::text = 'md_shared_scalar' THEN CONTINUE; END IF;
             is_representation := coalesce(field.included_in_representation,
-                field.owner_typ = 'md_catalog' AND field.field_id = '-2' OR
+                field.owner_typ IN ('md_catalog','md_exchange_plan') AND field.field_id = '-2' OR
                 field.owner_typ = 'md_document' AND field.field_id IN ('-3', '-4'));
             IF index_mode = 'Auto' THEN
                 IF NOT (is_representation OR coalesce(field.included_in_search_representation, false) OR

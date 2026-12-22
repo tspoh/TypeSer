@@ -997,7 +997,16 @@ export function normalizeManagedImports$(source$: string, requiredImports$: stri
         edits$.push({start: declaration$.start, end: declaration$.end, text: retained$.length
             ? `import ${declaration$.importKind === "type" ? "type " : ""}${other$.join(", ")} from ${JSON.stringify(declaration$.source.value)};` : ""})
     }
-    const {lines$, modules$} = importLines$(required$.values(), publicImportStyle$(previousImports$))
+    // An older generator wrote this single managed type import from the
+    // package even in source checkouts. Keep authored imports and aliases.
+    const mixed$ = previousImports$.some(node$ => node$.source.value.startsWith("src/platform/"))
+    const styleImports$ = mixed$ ? previousImports$.filter(node$ => {
+        if (node$.start <= previousStart$ || node$.end > previousEnd$ || node$.source.value !== "typeser" ||
+            node$.importKind !== "type" || node$.specifiers.length !== 1) return true
+        const named$ = binding$(node$, node$.specifiers[0])
+        return named$.imported !== "ExchangePlanBinding$" || named$.local !== named$.imported
+    }) : previousImports$
+    const {lines$, modules$} = importLines$(required$.values(), publicImportStyle$(styleImports$))
     const sideEffects$ = new Set<string>()
     for (const [ownerSource$, declarations$, blockStart$, blockEnd$] of [
         [source$, sourceImports$, start$, end$],

@@ -4,7 +4,7 @@ import {ui_enum_folders_and_items} from "src/platform/metadata/metadata"
 import {changeObjectStatus$} from "src/platform/runtime/persistent-standard-commands"
 import {fetchPost} from "src/platform/core/helpers"
 import {identifierCaption$} from "src/platform/metadata/metadata-representations"
-import {md_catalog, md_document, md_characteristic_type_plan, md_independent_info_register, type Md_object, type Md_persistent, type md_persistent, type Md_root, md_settings, md_string} from "src/platform/metadata/metadata"
+import {md_catalog, md_exchange_plan, md_document, md_characteristic_type_plan, md_independent_info_register, type Md_object, type Md_persistent, type md_persistent, type Md_root, md_settings, md_string} from "src/platform/metadata/metadata"
 import type {app_manager} from "src/platform/runtime/app-manager"
 import {configurationRequestContext$} from "src/platform/runtime/configuration-version"
 import {notifyChanged$} from "src/platform/runtime/data-change-notification"
@@ -68,7 +68,7 @@ export function referenceType$(form$: RuntimeForm<any>, typeId$: string): Md_roo
 function referenceClass$(form$: RuntimeForm<any>, guid$: string): Md_persistent {
     const type$ = referenceType$(form$, "1" + guid$.slice(-4))
     if (!(type$.prototype instanceof md_catalog || type$.prototype instanceof md_document ||
-        type$.prototype instanceof md_characteristic_type_plan)) throw new Error("The object type is unavailable in the application")
+        type$.prototype instanceof md_characteristic_type_plan || type$.prototype instanceof md_exchange_plan)) throw new Error("The object type is unavailable in the application")
     return type$ as Md_persistent
 }
 

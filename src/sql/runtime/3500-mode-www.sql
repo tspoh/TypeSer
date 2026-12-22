@@ -337,7 +337,7 @@ BEGIN
                fm.field_id = '-7' AND EXISTS (SELECT FROM a_type_field_map scoped WHERE scoped.owner_id=v_type_id
                    AND scoped.use_for IN ('for_folder','for_item') AND scoped.included_in_representation) OR
                fm.included_in_representation IS NULL AND (
-                   fm.owner_typ = 'md_catalog' AND fm.field_name = 'description$' OR
+                   fm.owner_typ IN ('md_catalog','md_exchange_plan') AND fm.field_name = 'description$' OR
                    fm.owner_typ = 'md_document' AND fm.field_name IN ('code$', 'date$')
                )
            )

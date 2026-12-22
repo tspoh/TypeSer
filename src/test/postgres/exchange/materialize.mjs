@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import {readFileSync, realpathSync} from 'node:fs';
 import path from 'node:path';
 import {compileFunction} from 'node:vm';
+import {releasedFiles} from './released.mjs';
 import {build} from 'vite';
 import {devClassSourcePlugin} from '../../../tooling/vite-dev-class-source.ts';
 
 // Use the authoring compiler and real configurator tree. Only the get/save-files
 // transport is in memory. Nothing is served and no registered source is modified.
-export async function materialize(directory, {files = new Map(), schema = 'fixture_exchange', project = false} = {}) {
+export async function materialize(directory, {files = new Map(), schema = 'fixture_exchange', project = false, release = false, newPlan = false} = {}) {
     const root = realpathSync(process.cwd());
     const rel = file => path.relative(root, file).replaceAll('\\', '/');
     const resolve = file => {
@@ -47,6 +48,10 @@ import {sys_auto_change_record} from 'src/platform/metadata/metadata';
 import {saveConfigurationToTs, saveSitesToTs} from 'src/platform/configurator/save-to-ts';
 export {exchangeStorage$ as storage} from 'src/platform/configurator/save-to-pg';
 import {md_trigger} from 'src/platform/metadata/metadata';
+export {standardObjectType$,createGroupSupported$,copyPersistentDraft$,changeObjectStatus$} from 'src/platform/runtime/persistent-standard-commands';
+export {referencePresentationFields$} from 'src/platform/runtime/reference-presentation-runtime';
+export {buildSiteNavigationPreview$} from 'src/platform/configurator/site-navigation-preview';
+${newPlan?"export {createPlan} from 'src/platform/configurator/root-layout';":""}
 export function init(projection) {
     if (!projection) initMetadata(dba_root_layout, false);
     initMetadata(model.configuration, !projection, forms);
@@ -84,7 +89,30 @@ export function payload(schema) {
 }
 `;
                 const [file, raw] = id.split('?');
-                if (!path.isAbsolute(file) || !files.has(rel(file))) return;
+                if (!path.isAbsolute(file)) return;
+                if(newPlan && rel(file)==='src/platform/configurator/root-layout.tsx') {
+                    const source=release?releasedFiles().get(rel(file)):readFileSync(file,'utf8');
+                    return source+`
+export function createPlan(rows,model,modes) {
+    const root=model.configuration;
+    const groups=configurationMetadataGroups$(root);
+    const group=groups.find(r=>r.md===md_exchange_plan);
+    const plan=createDynamicMetadataClass(md_exchange_plan,'added_nodes',root);
+    projectConfiguratorChild(root,plan);
+    const row=addMetadataElement(rows.find(r=>r.md$===md_exchange_plan).children,
+        plan,group.childAutoGroups,group.standardAttributes,new Map(),groups,true);
+    plan.description$='Added nodes';
+    row.exchange_content$.set$(model.test_partner,modes.allow$);
+}
+`;
+                }
+                if(release && (rel(file).startsWith('src/platform/') || rel(file).startsWith(directory+'/')) &&
+                    /\.(tsx?|sql|css)$/.test(file) && !files.has(rel(file))) {
+                    const source=releasedFiles().get(rel(file));
+                    assert(source!==undefined,rel(file));
+                    return raw==='raw'?'export default '+JSON.stringify(source):source;
+                }
+                if (!files.has(rel(file))) return;
                 const source = files.get(rel(file));
                 if (raw === 'raw') return 'export default ' + JSON.stringify(source);
                 return source;
@@ -147,7 +175,7 @@ export function payload(schema) {
         {filename:'exchange-model.cjs'})(module, module.exports, transport, 'offline', console);
     const api = module.exports;
     const model = api.init(project);
-    return {model, markdown:api.markdown, storage:api.storage, headers:api.headers, payload:(name=schema) => api.payload(name), async generate(sites=false,edit) {
+    return {model, client:api, markdown:api.markdown, storage:api.storage, headers:api.headers, payload:(name=schema) => api.payload(name), async generate(sites=false,edit) {
         generated.clear();
         await api.generate(sites,edit);
         return new Map(generated);

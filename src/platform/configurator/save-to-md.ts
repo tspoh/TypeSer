@@ -209,7 +209,7 @@ function typeRow$(entry$: MetadataMarkdownEntry$, includeValues$: boolean, scala
         ? validateExchangePlan$(target$ as typeof md_exchange_plan, new Set(Object.values(target$.parent_$?.children ?? {}))).map(({type$, auto_record}) =>
             markdownCell$(typeTitle$(type$)) + (auto_record === "allow" ? " (automatic)" : " (manual)")).join(", ") || "Empty"
         : target$.prototype instanceof md_independent_info_register
-            ? exchangeMainFilter$(target$ as typeof md_independent_info_register).map(f$ => markdownCell$(fieldTitle$(f$))).join(", ")
+            ? exchangeMainFilter$(target$ as typeof md_independent_info_register).map(f$ => markdownCell$(fieldTitle$(f$))).join(", ") || "Empty (whole register)"
             : undefined
     const summary$ = !exchange$ ? details$ : details$ + (target$.prototype instanceof md_exchange_plan ? "<br>Content — " : "<br>Main filter — ") + exchange$
     const values$ = entry$.values$.length

@@ -276,7 +276,7 @@ BEGIN
             projection := projection || format(', %L, to_jsonb((r).%I)',dependency.field_id,dependency.field_name);
         END IF;
         IF in_json ? 'predefined_description' AND dependency.field_id = '-2' OR coalesce(dependency.included_in_representation,
-            dependency.owner_typ = 'md_catalog' AND dependency.field_name = 'description$' OR
+            dependency.owner_typ IN ('md_catalog','md_exchange_plan') AND dependency.field_name = 'description$' OR
             dependency.owner_typ = 'md_document' AND dependency.field_name IN ('code$', 'date$')) THEN
             IF NOT coalesce(dependency.field_typ IN ('a','s') AND dependency.field_type_typ IN
                 ('md_string','md_number','md_boolean','md_temporal'), false) THEN
@@ -294,7 +294,7 @@ BEGIN
             END IF;
         END IF;
         IF search_text <> '' AND coalesce(dependency.included_in_search_representation, dependency.included_in_representation,
-            dependency.owner_typ = 'md_catalog' AND dependency.field_name = 'description$' OR
+            dependency.owner_typ IN ('md_catalog','md_exchange_plan') AND dependency.field_name = 'description$' OR
             dependency.owner_typ = 'md_document' AND dependency.field_name IN ('code$', 'date$')) THEN
             CALL a_list_table_path(context, source_id, 'r', jsonb_build_array(dependency.field_id::integer), plan, field);
             search_fields := array_append(search_fields, field);

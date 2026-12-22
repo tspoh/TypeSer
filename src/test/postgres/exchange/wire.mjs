@@ -196,6 +196,8 @@ export async function malformed(t) {
         wrong(/exchange_unknown_enum/,d=>d.choice$=branch(payment,x));
         wrong(/exchange_union/,d=>d.link$={...branch(payment,emptyEnum),$value:0});
         wrong(/exchange_unknown_name/,d=>d.choice$=branch('invalid',x));
+        wrong(/exchange_union_member/,d=>d.choice$=scalar('n',1));
+        wrong(/exchange_union/,d=>d.link$=scalar('number',1));
         wrong(/exchange_missing_field/,d=>delete d.lines$[1].price$);
         wrong(/exchange_missing_field/,d=>delete d.link$);
         wrong(/exchange_extra_field/,d=>d.lines$[1].rn$=2);
@@ -216,6 +218,9 @@ export async function malformed(t) {
         wrong(/exchange_node_format/,d=>d.choice$=branch(role,emptyEnum));
         wrong(/exchange_unknown_enum/,d=>d.link$=branch(payment,emptyNode));
         wrong(/exchange_temporal/,d=>d.time$='12:05:06');
+        wrong(/"CLOCK_TIME_check1"/i,d=>d.time$='0001-01-02T12:05:06.000Z');
+        wrong(/"CLOCK_TIME_check1"/i,d=>d.time$='0001-01-01T12:05:06.001Z');
+        wrong(/"CALENDAR_DATE_check1"/i,d=>d.day$=instant);
         wrong(/exchange_temporal/,d=>d.day$='2026-12-19');
         wrong(/exchange_temporal/,d=>d.moment$='2026-12-19T01:02:03.004+03:00');
         wrong(/exchange_boolean/,d=>d.flag$=0);

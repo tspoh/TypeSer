@@ -256,7 +256,7 @@ import {initMetadata} from 'src/platform/metadata/metadata-init';
 import * as md$ from '${prefix}/md';
 import {forms} from '${prefix}/md-forms';
 import {commandCategory$, commandGroup$, commandTitle$, configurationCommands$, serviceCommand$} from 'src/platform/metadata/configuration-commands';
-import {md_command,md_command_group,sys_command_group_category,md_form,md_catalog,md_characteristic_type_plan,md_document,md_persistent,md_subsystem,sys_include_in_interface} from 'src/platform/metadata/metadata';
+import {md_command,md_command_group,sys_command_group_category,md_form,md_catalog,md_exchange_plan,md_characteristic_type_plan,md_document,md_persistent,md_subsystem,sys_include_in_interface} from 'src/platform/metadata/metadata';
 import {isRegisterClass$,isSubtype$} from 'typeser/utils';
 import {commandRequirement$,formCommandContext$} from 'src/platform/runtime/configuration-commands';
 import {typeAllows$,TypeCapability} from 'src/platform/runtime/live-capabilities';

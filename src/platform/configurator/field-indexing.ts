@@ -1,5 +1,6 @@
+import {isRepresentationField$} from "src/platform/runtime/reference-presentation-policy"
 import {isReferenceFamilyBase$} from "src/platform/metadata/reference-family";
-import {isSharedScalar$, sys_field_indexing, sys_uuid, attr_collection, attr_field, attr_memory, attr_memory_union, attr_persistent, attr_unknown, attr_event, attr_type, attr_data_path, md_catalog, md_document, md_boolean, md_number, md_string, md_temporal, md_persistent, md_union, type Md_root} from "src/platform/metadata/metadata";
+import {isSharedScalar$, sys_field_indexing, sys_uuid, attr_collection, attr_field, attr_memory, attr_memory_union, attr_persistent, attr_unknown, attr_event, attr_type, attr_data_path, md_catalog, md_boolean, md_number, md_string, md_temporal, md_persistent, md_union, type Md_root} from "src/platform/metadata/metadata";
 
 /** Explicit publication wire names; authoring uses sys_field_indexing identities. */
 export function fieldIndexingMode$(field$: attr_field): "Auto" | "No" | "Yes" | "WithAdditionalOrdering" {
@@ -53,17 +54,13 @@ export function validateFieldIndexing$(owner$: Md_root, fields$: readonly attr_f
         if ((mode$ === sys_field_indexing.yes$ || mode$ === sys_field_indexing.with_additional_ordering$) &&
             (!(owner$.prototype instanceof md_persistent) || !shared$ && fieldIndexBytes$(field$) === undefined))
             throw new Error(`${owner$.name$}.${field$.name$}: indexing is unavailable for this field role or declared type size`)
-        const representation$ = typeof field$.included_in_representation$ === "boolean" ? field$.included_in_representation$ :
-            owner$.prototype instanceof md_catalog && field$.name$ in {description$: 1} ||
-            owner$.prototype instanceof md_document && field$.name$ in {code$: 1, date$: 1}
+        const representation$ = isRepresentationField$(owner$, field$)
         if (mode$ === sys_field_indexing.with_additional_ordering$ || mode$ === sys_field_indexing.auto$ && fieldIndexBytes$(field$) !== undefined &&
             (representation$ || field$.included_in_search_representation$ === true || owner$.prototype instanceof md_catalog && field$.name$ in {owner$: 1, parent$: 1})) {
             let bytes$ = (fieldIndexBytes$(field$) ?? 0) + (field$.value_type$ === sys_uuid ? 16 : 0)
             for (const extra$ of fields$) {
                 if (extra$ === field$ || extra$.indexing$ === sys_field_indexing.no$) continue
-                const included$ = typeof extra$.included_in_representation$ === "boolean" ? extra$.included_in_representation$ :
-                    owner$.prototype instanceof md_catalog && extra$.name$ in {description$: 1} ||
-                    owner$.prototype instanceof md_document && extra$.name$ in {code$: 1, date$: 1}
+                const included$ = isRepresentationField$(owner$, extra$)
                 if (included$) bytes$ += extra$.value_type$ === sys_uuid ? 24 + 16 : (fieldIndexBytes$(extra$) ?? 16) - 16
             }
             if (bytes$ > 2400) throw new Error(`${owner$.name$}.${field$.name$}: additional ordering exceeds 2400 bytes by declared metadata sizes`)

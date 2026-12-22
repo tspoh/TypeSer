@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import {lit} from './stand.mjs';
 import {pair,ids,activate} from './lab.mjs';
-import {queue,unchanged,hash,partner,convert,evidence} from './checks.mjs';
+import {manual,snapshot,queue,unchanged,hash,partner,convert,evidence} from './checks.mjs';
 import {modelFrom,original,init,initSource} from './generation.mjs';
 import {party,house,entry,wire} from './wire.mjs';
-import {modify} from './boundary.mjs';
+import {exportRequest,importRequest} from './runtime.mjs';
+import {modify,runOnce,ok,accepted,isolated,refusal} from './boundary.mjs';
 import {element} from './sets.mjs';
 
 const predefined={$predefined:'house$'};
@@ -117,4 +118,88 @@ export async function orphanIdentity(t) {
             a.export({error:/exchange_reserved_reference/});
         });
     });
+}
+
+// Compare the unmasked server exception with the public CustomTrigger result.
+// A successful first item must roll back with a later protected deletion.
+export async function protectedDeletion(t) {
+    await pair(t,async(a,b)=>{
+        const ref=house(a),source=entry(a,party,ref);
+        const settings='test_settings';
+        manual(a,{table:party,keys:{ref:predefined}});
+        const registrations=()=>queue(a,party);
+        const [row]=registrations();
+        assert.equal(registrations().length,1);
+        assert.deepEqual([row.ref$,row.node_ref$,row.channel_id$,row.message_no$],[ref,a.address,a.cycle,null]);
+        assert(row.change_id$);
+        a.flag('observe_items');
+        a.flag('send',{[party]:{action:'delete'},[settings]:{action:'delete'}});
+        const req=exportRequest(a);
+        const attempt=async(label)=>{
+            const before=snapshot(a),state=a.state();
+            const verify=()=>{
+                assert.deepEqual(registrations(),[row]);
+                assert.deepEqual(entry(a,party,ref),source);
+                assert.deepEqual(a.state(),state);
+                assert.deepEqual(snapshot(a),before);
+                assert.equal(b.state().received,0);
+            };
+            for(let i=0;i<2;i++){
+                await isolated(a,label,async()=>refusal(await runOnce(a,req),'exchange_refused'));
+                verify();
+            }
+            a.export({request:req.value[3],error:/exchange_protected_deletion/});
+            verify();
+            a.run(`DO $$ DECLARE items jsonb; BEGIN
+                CALL a_exchange_select_changes(pg_temp.lab_ctx(),${a.p},${a.remote},1,items,NULL,fixture_callback('send'));
+                END $$;`,{error:/exchange_protected_deletion/});
+            verify();
+            evidence(a,'sender rejected protected deletion',{label,registration:row,state,
+                before:hash(before),after:hash(snapshot(a)),code:'exchange_refused',internal:'exchange_protected_deletion'});
+        };
+        await attempt('one predefined key');
+        manual(a,{table:settings,defaults:true});
+        assert.equal(queue(a,settings).length,1);
+        await attempt('settings before predefined key');
+        a.flag('send',{[settings]:{action:'delete'}});
+        const file=ok(await runOnce(a,req)),message=JSON.parse(file);
+        assert.equal(message.header.message_no,1);
+        assert.equal(message.header.received_no,0);
+        assert.deepEqual(message.items.map(i=>[i.type,i.kind,i.ref]),[
+            [settings,'object',{$settings:true}],[party,'object',predefined]]);
+        assert.equal(message.items[1].change_id,row.change_id$);
+        assert.equal(ok(await runOnce(a,req)),file);
+        assert.equal(a.export({request:null,retry:1}),file);
+        assert.equal(accepted(await runOnce(b,importRequest(file))).applied,2);
+        const numbered=registrations();
+        assert.deepEqual(numbered,[{...row,message_no$:1}]);
+        const receipt=b.export();
+        assert.equal(JSON.parse(receipt).header.received_no,1);
+        assert.equal(a.import(receipt,{remove:false}).removed,0);
+        assert.deepEqual(registrations(),numbered);
+        assert.equal(a.state().ack,1);
+        manual(a,{erase:true,upTo:1});
+        assert.deepEqual([registrations(),queue(a,settings)],[[],[]]);
+        assert.deepEqual(entry(a,party,ref),source);
+        evidence(a,'protected deletion recovery',{request:req.value[3],file:hash(file),numbered,sent:a.state(),received:b.state()});
+
+        // A predefined value in an attribute does not protect the ordinary identity.
+        const other=a.write(wire,{'-2':'Ordinary',9:ref});
+        a.rows('test_rates',[{1:'K',2:'A',3:9}]);
+        const seed=a.export();
+        assert.deepEqual(element(seed,wire).data.partner$,predefined);
+        assert.equal(b.import(seed).applied,2);
+        assert.equal(a.import(b.export()).removed,2);
+        manual(a,{table:wire,keys:{ref:other}});
+        manual(a,{table:'test_rates',keys:{filter:{org$:'K'}}});
+        a.flag('send',{[wire]:{action:'delete'},test_rates:{action:'delete'}});
+        const erase=ok(await runOnce(a,exportRequest(a)));
+        assert.deepEqual([element(erase,wire).kind,element(erase,wire).ref],['deletion',other]);
+        assert.deepEqual(element(erase,'test_rates').rows,[]);
+        assert.equal(b.import(erase).deleted,1);
+        b.check(`NOT EXISTS(SELECT FROM test_wire WHERE ref$=${lit(convert(b,wire,other))})
+            AND NOT EXISTS(SELECT FROM test_rates WHERE org$='K')`);
+        assert.equal(a.import(b.export()).removed,2);
+        assert.equal(entry(a,wire,other).partner$,ref);
+    },{left:{numbers:'next'},right:{numbers:'next'}});
 }

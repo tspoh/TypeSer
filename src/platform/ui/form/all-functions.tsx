@@ -1,6 +1,6 @@
 import {ui_enum_folders_and_items} from "src/platform/metadata/metadata"
 import {SystemCapability, typeAllows$} from "src/platform/runtime/live-capabilities"
-import {attr_scalar, attr_tree, attr_unknown, md_accumulation_register, md_catalog, md_characteristic_type_plan,
+import {attr_scalar, attr_tree, attr_unknown, md_accumulation_register, md_catalog, md_exchange_plan, md_characteristic_type_plan,
     md_document, md_form, md_independent_info_register, md_info_register, md_memory_object, md_persistent,
     md_settings, md_turnover_register, registerType, sys_string, type Md_form, type Md_root} from "src/platform/metadata/metadata"
 import type {attr_tree_wrapper} from "src/platform/metadata/tree-wrappers"
@@ -26,17 +26,6 @@ class sys_ui_function_entry extends md_memory_object {
     })
 }
 
-function category$(type$: Md_root) {
-    const proto$ = type$.prototype
-    if (proto$ instanceof md_catalog) return "Catalogs"
-    if (proto$ instanceof md_document) return "Documents"
-    if (proto$ instanceof md_characteristic_type_plan) return "Characteristic plans"
-    if (proto$ instanceof md_info_register || proto$ instanceof md_independent_info_register ||
-        proto$ instanceof md_accumulation_register || proto$ instanceof md_turnover_register) return "Registers"
-    if (proto$ instanceof md_settings) return "Settings"
-    if (proto$ instanceof md_form) return "Forms"
-}
-
 export class sys_ui_all_functions extends md_form {
     declare entries$: attr_tree_wrapper<sys_ui_function_entry>
     static render_form_$(form$: FForm<typeof sys_ui_all_functions>) {
@@ -45,6 +34,17 @@ export class sys_ui_all_functions extends md_form {
         const permitted$ = () => typeAllows$(form$,{system$: SystemCapability.allFunctions})
         if (!permitted$()) throw new Error("All functions is unavailable for this user.")
         const standard$ = manager$.form_class_$.standard_forms_$
+        const categories$ = [
+            ["Catalogs", [md_catalog]],
+            ["Documents", [md_document]],
+            ["Characteristic plans", [md_characteristic_type_plan]],
+            ["Exchange plans", [md_exchange_plan]],
+            ["Registers", [md_info_register, md_independent_info_register, md_accumulation_register, md_turnover_register]],
+            ["Settings", [md_settings]],
+            ["Forms", [md_form]],
+        ] as const
+        const category$ = (type$: Md_root) => categories$.find(([, bases$]) =>
+            bases$.some(base$ => type$.prototype instanceof base$))?.[0]
         const visible$ = (type$: Md_root) => {
             const target$ = type$.prototype instanceof md_form ? (type$ as Md_form).owner$ : type$
             return !target$ || !category$(target$) || typeAllows$(form$,{type$: target$.code$})
@@ -77,7 +77,7 @@ export class sys_ui_all_functions extends md_form {
         const fill$ = () => {
             form$.entries$.clear()
             if (!permitted$()) return
-            for (const category of ["Catalogs", "Documents", "Characteristic plans", "Registers", "Settings", "Forms"]) {
+            for (const [category] of categories$) {
                 const entries$ = Array.from(types$).filter(type$ => {
                     if (!visible$(type$) || category$(type$) !== category) return false
                     const sites$ = (type$ as typeof md_form).sites$

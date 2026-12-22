@@ -30,7 +30,21 @@ function hash(data) {
     return createHash('sha256').update(data).digest('hex');
 }
 
+// Each offline clone has its own data, manifest, snapshots, credentials
+// and prior OIDs. Only a physical subdirectory of this checkout is allowed.
+function profile(file,secret=false) {
+    const copy=process.env.EXCHANGE_TEST_COPY;
+    if (copy!==undefined) assert(/^exchange-copy-[a-f0-9]{32}$/.test(copy));
+    return physical(path.join(secret?'secrets':'.local',copy??'',file));
+}
+
 function verifySettings(t, reg, env, jdbc, user) {
+    if (process.env.EXCHANGE_TEST_COPY) {
+        assert.equal(process.env.EXCHANGE_TEST_COPY,'exchange-copy-'+t.run);
+        assert.equal(t.cluster,'exch_'+t.run);
+        assert(![5432,17432,18432].includes(t.pgport));
+        assert(![17002,18002].includes(t.port));
+    }
     assert.equal(t.profile, 'dev');
     assert.equal(t.host, '127.0.0.1');
     assert(Number.isInteger(t.pgport) && t.pgport > 1024 && t.pgport <= 65535 && t.pgport !== 5432);
@@ -38,15 +52,15 @@ function verifySettings(t, reg, env, jdbc, user) {
     assert(/^[a-z][a-z0-9_]+$/.test(t.user) && user === t.user && /^exch_[a-f0-9]{32}$/.test(t.cluster));
     assert.equal(t.root, realpathSync(process.cwd()));
     assert.equal(t.root, path.resolve(fileURLToPath(new URL('../../../../', import.meta.url))));
-    assert.equal(t.pgdata, physical('.local/pg18'));
-    assert.equal(t.manifest, physical('.local/exch-apps.json'));
+    assert.equal(t.pgdata, profile('pg18'));
+    assert.equal(t.manifest, profile('exch-apps.json'));
     assert.equal(env.TYPESER_APPS_FILE, t.manifest);
     assert.equal(t.namespace, hash(t.manifest), 'Shared publication directory');
     assert.equal(env.PGHOST, t.host);
     assert.equal(env.PGPORT, String(t.pgport));
     assert.equal(env.PGDATABASE, t.database);
     assert.equal(env.PGUSER, t.user);
-    assert.equal(env.PGPASSFILE, physical('secrets/pgpass.conf'));
+    assert.equal(env.PGPASSFILE, profile('pgpass.conf',true));
     assert(!Object.keys(env).some(k => /^(SPRING_|R1_|SERVER_|JAVA_TOOL_OPTIONS$|JDK_JAVA_OPTIONS$|_JAVA_OPTIONS$|TYPESER_(?!APPS_FILE$)|PG(SERVICE|OPTIONS|HOSTADDR|PASSWORD)|PSQL$)/i.test(k)), 'Environment override');
     assert(jdbc === 'jdbc:postgresql://' + t.host + ':' + t.pgport + '/' + t.database, 'JDBC target differs');
     assert.deepEqual(Object.keys(reg.environments), ['dev']);
@@ -163,10 +177,10 @@ function snapshots(t, reg) {
 }
 
 export function offline() {
-    const t=json('.local/exchange-test.json');
+    const t=json(profile('exchange-test.json'));
     assert.equal(hash(readFileSync(physical(t.manifest))),t.digest,'Manifest changed');
     const registry=readRegistry(t.manifest);
-    const settings=json('secrets/dev-secrets.json');
+    const settings=json(profile('dev-secrets.json',true));
     const expected=checks(t,registry,settings.TYPESER_DATABASE_URL,settings.TYPESER_DATABASE_USER);
     for (const [i,dir] of ['.','solutions'].entries()) {
         const git=(...args)=>execFileSync('git',['--no-optional-locks','-C',dir,...args],{encoding:'utf8',windowsHide:true}).trim();
@@ -285,7 +299,7 @@ function ownershipTest(t) {
 
 export function preflight(test=true) {
     const {t,registry,expected,store}=offline();
-    const file='.local/exchange-state.json';
+    const file=profile('exchange-state.json');
     const prior=json(file);
     const pid=readFileSync(physical(path.join(t.pgdata,'postmaster.pid')),'utf8').split(/\r?\n/);
     assert.equal(path.resolve(pid[1]).toLowerCase(),t.pgdata.toLowerCase());

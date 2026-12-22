@@ -22,7 +22,7 @@ npx skills add tspoh/TypeSer --skill typeser-erp
 
 ## Integrations and multi-site applications
 
-[Site projections, HTTP and MCP](integrations.md) · [Interactive examples](demo-features.md) · [Engineering tour](engineering-tour.md)
+[Site projections, HTTP and MCP](integrations.md) · [Exchange plans and server API](exchange-plans.md) · [Exchange protocol](exchange-protocol.md) · [Interactive examples](demo-features.md) · [Engineering tour](engineering-tour.md)
 
 ## Operations and deployment
 
