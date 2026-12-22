@@ -223,7 +223,9 @@ BEGIN
             RAISE EXCEPTION 'exchange_unavailable_type: % md_blob',path;
         END IF;
         IF f#>>'{exchange,role}' IN ('attr_tree','attr_persistent','attr_memory_union',
-            'attr_memory_union_list','attr_data_path','attr_dynamic_view') OR t->>'t_typ'='t' THEN
+            'attr_memory_union_list','attr_data_path','attr_dynamic_view') OR t->>'t_typ'='t'
+            OR (f#>>'{exchange,role}' IN ('attr_type','attr_type_list')
+                AND f#>>'{exchange,value_target}'='attr_field') THEN
             RAISE EXCEPTION 'exchange_unsupported_role: % %',path,f#>>'{exchange,role}';
         END IF;
         IF t->>'typ'='md_memory_object' THEN
@@ -552,8 +554,15 @@ CREATE PROCEDURE a_exchange_publish_nodes() LANGUAGE plpgsql AS $$
 DECLARE
     r record; local_ref uuid; q text; cols text; expressions text; c oid; idx text; changed boolean;
 BEGIN
-    DELETE FROM a_exchange_plan_binding b WHERE NOT EXISTS (
-        SELECT FROM tmp_exchange_plan p WHERE p.plan_id=b.plan_type_id);
+    -- A grant is addressed by plan and code. It can predate the first
+    -- peer and must not authorize another plan reusing the metadata ID.
+    -- Channel identities and their history remain available for audit.
+    FOR r IN SELECT b.plan_type_id FROM a_exchange_plan_binding b WHERE NOT EXISTS (
+        SELECT FROM tmp_exchange_plan p WHERE p.plan_id=b.plan_type_id) LOOP
+        DELETE FROM a_exchange_suspension WHERE plan_type_id=r.plan_type_id;
+        DELETE FROM a_exchange_acl WHERE plan_type_id=r.plan_type_id;
+        DELETE FROM a_exchange_plan_binding WHERE plan_type_id=r.plan_type_id;
+    END LOOP;
     FOR r IN SELECT * FROM tmp_exchange_plan ORDER BY plan_id LOOP
         q := format('%I.%I',current_schema(),r.table_name);
         SELECT this_node INTO local_ref FROM a_exchange_plan_binding WHERE plan_type_id=r.plan_id;
@@ -561,6 +570,11 @@ BEGIN
             UPDATE a_exchange_plan_binding SET plan_table_name=r.table_name WHERE plan_type_id=r.plan_id;
             PERFORM a_exchange_this_node(r.table_name);
         ELSE
+            -- Older publications could drop the binding but leave grants for
+            -- future addresses. Start this plan with its own permissions,
+            -- before OnConfigurationSaved grants access to any peers.
+            DELETE FROM a_exchange_suspension WHERE plan_type_id=r.plan_id;
+            DELETE FROM a_exchange_acl WHERE plan_type_id=r.plan_id;
             local_ref := a_uuid_v7(right(r.plan_id,4)::a_table_id_domain);
             SELECT string_agg(format('%I',field_name),',' ORDER BY attnum),
                    string_agg(CASE field_id WHEN '-1' THEN '$1' WHEN '-15' THEN quote_literal('this_node$')
@@ -778,12 +792,14 @@ BEGIN
     -- contributes its address family, never the local contact details.
     DROP TABLE IF EXISTS pg_temp.tmp_exchange_reachable;
     CREATE TEMP TABLE tmp_exchange_reachable ON COMMIT DROP AS
-    WITH RECURSIVE edges(owner,child) AS (
-        SELECT f.owner_id,f.type_id FROM a_exchange_field f JOIN a_exchange_type t ON t.id=f.owner_id
+    WITH RECURSIVE fields AS MATERIALIZED (
+        SELECT f.owner_id,f.type_id,f.spec FROM a_exchange_field f JOIN a_exchange_type t ON t.id=f.owner_id
          WHERE f.transferable AND (t.storage<>'t' OR EXISTS(SELECT FROM a_exchange_plan_content
             WHERE plan_type_id=id_plan AND target_type_id=t.id))
+    ), edges(owner,child) AS (
+        SELECT owner_id,type_id FROM fields
         UNION SELECT t.id,x FROM a_exchange_type t CROSS JOIN LATERAL jsonb_array_elements_text(t.spec->'reference_type_ids') x
-        UNION SELECT f.owner_id,x FROM a_exchange_field f CROSS JOIN LATERAL jsonb_array_elements_text(f.spec->'choices') x
+        UNION SELECT f.owner_id,x FROM fields f CROSS JOIN LATERAL jsonb_array_elements_text(f.spec->'choices') x
         UNION SELECT t.id,'2'||right(t.id,4) FROM a_exchange_type t WHERE t.storage='s'
     ), reached(id) AS (
         SELECT target_type_id FROM a_exchange_plan_content WHERE plan_type_id=id_plan
@@ -832,13 +848,21 @@ BEGIN
     IF b.contract_id IS NOT NULL THEN
         -- Promotion of a reference adds a key and fields. It cannot
         -- redefine any previously agreed part of the reference.
-        IF previous IS NOT NULL AND (previous->'plan' IS DISTINCT FROM history->'plan' OR EXISTS (
-            SELECT FROM jsonb_each(previous->'types') d
+        IF previous IS NOT NULL THEN
+            SELECT d.key INTO bad FROM jsonb_each(previous->'types') d
             WHERE d.value IS DISTINCT FROM CASE
                 WHEN d.value->>'storage'='t' AND NOT d.value ? 'content' AND history->'types'->d.key ? 'content'
                 THEN (history->'types'->d.key) - ARRAY['content','fields']
-                ELSE history->'types'->d.key END))
-        THEN RAISE EXCEPTION 'exchange_contract_changed: % %',p,b.contract_id; END IF;
+                ELSE history->'types'->d.key END
+            ORDER BY (d.value ? 'content') DESC,d.key COLLATE "C" LIMIT 1;
+            IF previous->'plan' IS DISTINCT FROM history->'plan' OR bad IS NOT NULL THEN
+                RAISE EXCEPTION 'exchange_contract_changed: % % — % %. Keep agreed fields and aliases after removal from Content. Finish outstanding messages, close channels and coordinate a new contract ID on both sides with a_exchange_configure.',
+                    p,b.contract_id,coalesce(bad,previous->>'plan'),
+                    CASE WHEN bad IS NULL THEN 'plan alias changed'
+                         WHEN history->'types' ? bad THEN 'wire definition changed'
+                         ELSE 'type or alias removed' END;
+            END IF;
+        END IF;
         INSERT INTO a_exchange_contract VALUES(id_plan,b.contract_id,history)
         ON CONFLICT (plan_type_id,contract_id) DO UPDATE SET descriptor=excluded.descriptor;
     END IF;
@@ -1714,20 +1738,83 @@ CREATE FUNCTION a_exchange_offer_domains(b a_exchange_plan_binding) RETURNS json
     WHERE b.descriptor->'types' ? k
 $$;
 
+-- During cancellation an offer can contain today's descriptor and the
+-- dictionary from an earlier publication. Validate the two independently.
+-- Neither becomes a binding as a result of cancellation.
+CREATE PROCEDURE a_exchange_check_cancellation(c a_exchange_channel, remote jsonb)
+LANGUAGE plpgsql AS $$
+DECLARE
+    d jsonb:=remote->'descriptor'; spec jsonb; list_property record;
+    name_pattern CONSTANT text:='^[a-z][a-z0-9_$]*$';
+BEGIN
+    IF NOT a_exchange_shape(remote,ARRAY['channel','operation','stage','from','to','contract',
+            'node','numbers','descriptor','domains','addresses'])
+       OR EXISTS(SELECT FROM jsonb_each(remote) e WHERE e.key NOT IN ('descriptor','domains','addresses')
+            AND jsonb_typeof(e.value)<>'string')
+       OR remote->>'numbers' NOT IN ('next','greater','any')
+       OR NOT a_exchange_shape(d,ARRAY['plan','types'])
+       OR jsonb_typeof(d->'plan') IS DISTINCT FROM 'string'
+       OR jsonb_typeof(d->'types') IS DISTINCT FROM 'object'
+       OR (c.remote_node IS NULL)<>(c.remote_domains IS NULL)
+    THEN RAISE EXCEPTION 'exchange_contract_mismatch'; END IF;
+    PERFORM a_exchange_uuid(remote->>'node');
+    IF EXISTS(SELECT FROM (
+        SELECT jsonb_object_keys(d->'types') AS name
+        UNION ALL SELECT jsonb_object_keys(remote->'domains')
+        UNION ALL SELECT jsonb_object_keys(remote->'addresses')
+        UNION ALL SELECT d->>'plan'
+    ) names WHERE name !~ name_pattern OR octet_length(name)>63)
+    THEN RAISE EXCEPTION 'exchange_contract_mismatch'; END IF;
+    IF (remote->'addresses'->(d->>'plan') ?& ARRAY[c.local_code,c.remote_code]) IS NOT TRUE
+    THEN RAISE EXCEPTION 'exchange_address_mismatch'; END IF;
+    FOR spec IN SELECT value FROM jsonb_each(d->'types') LOOP
+        -- Optional properties may be absent. An explicit JSON null, like
+        -- any other value of the wrong JSON type, is not an omission.
+        IF jsonb_typeof(spec->'kind') IS DISTINCT FROM 'string' OR spec->>'kind' !~ '^md_[a-z0-9_]+$'
+           OR jsonb_typeof(spec->'storage') IS DISTINCT FROM 'string' OR spec->>'storage' NOT IN ('t','d','u','c','s')
+           OR jsonb_typeof(spec->'fields')<>'object'
+           OR jsonb_typeof(spec->'base')<>'string' OR jsonb_typeof(spec->'period')<>'string'
+           OR jsonb_typeof(spec->'content')<>'string'
+        THEN RAISE EXCEPTION 'exchange_contract_mismatch'; END IF;
+        IF EXISTS(SELECT FROM jsonb_each(spec->'fields') f
+                  WHERE f.key !~ name_pattern OR octet_length(f.key)>63
+                     OR jsonb_typeof(f.value->'kind') IS DISTINCT FROM 'string' OR f.value->>'kind' !~ '^[a-z]$'
+                     OR jsonb_typeof(f.value->'main_filter')<>'boolean'
+                     OR jsonb_typeof(f.value->'target')<>'string'
+                     OR f.value->>'target' !~ name_pattern OR octet_length(f.value->>'target')>63
+                     OR jsonb_typeof(f.value->'role')<>'string'
+                     OR jsonb_typeof(f.value->'use_for')<>'string'
+                     OR jsonb_typeof(f.value->'semantic')<>'string'
+                     OR jsonb_typeof(f.value->'system_enum')<>'string')
+        THEN RAISE EXCEPTION 'exchange_contract_mismatch'; END IF;
+        -- Check the received lists in isolation. An unagreed peer may
+        -- legitimately name types absent from our current dictionary.
+        FOR list_property IN
+            SELECT key,value FROM jsonb_each(spec) WHERE key IN ('members','predefined','constraints')
+            UNION ALL
+            SELECT a.key,a.value FROM jsonb_each(spec->'fields') f CROSS JOIN LATERAL jsonb_each(f.value) a
+            WHERE a.key IN ('members','choices','values')
+        LOOP
+            IF jsonb_typeof(list_property.value)<>'array' THEN RAISE EXCEPTION 'exchange_contract_mismatch'; END IF;
+            IF EXISTS(SELECT FROM jsonb_array_elements(list_property.value) e
+                      WHERE jsonb_typeof(e.value)<>'string'
+                         OR list_property.key IN ('members','choices','predefined')
+                            AND ((e.value#>>'{}') !~ name_pattern OR octet_length(e.value#>>'{}')>63))
+            THEN RAISE EXCEPTION 'exchange_contract_mismatch'; END IF;
+        END LOOP;
+    END LOOP;
+END $$;
+
 CREATE PROCEDURE a_exchange_check_offer(b a_exchange_plan_binding, c a_exchange_channel,
     remote jsonb, required_stage text) LANGUAGE plpgsql AS $$
 BEGIN
-    IF (remote->>'channel',remote->>'operation',remote->>'from',remote->>'to',remote->>'contract',
-        remote->>'stage',a_exchange_wire_descriptor(remote->'descriptor')) IS DISTINCT FROM
-       (c.channel_id::text,c.op_id::text,c.remote_code,c.local_code,c.contract_id,
-        required_stage,b.descriptor) OR
-       jsonb_typeof(remote->'domains') IS DISTINCT FROM 'object' OR
-       EXISTS(SELECT FROM jsonb_each(remote->'domains') e WHERE jsonb_typeof(e.value)<>'string' OR
-          (e.value#>>'{}') !~ '^[0-9a-f]{4}$' OR NOT c.local_domains ? e.key)
-       OR EXISTS(SELECT FROM jsonb_object_keys(c.local_domains) k WHERE NOT (remote->'domains') ? k)
+    IF (remote->>'channel',remote->>'operation',remote->>'from',remote->>'to',remote->>'contract',remote->>'stage')
+       IS DISTINCT FROM (c.channel_id::text,c.op_id::text,c.remote_code,c.local_code,c.contract_id,required_stage)
+       OR jsonb_typeof(remote->'domains') IS DISTINCT FROM 'object'
+    THEN RAISE EXCEPTION 'exchange_contract_mismatch'; END IF;
+    IF EXISTS(SELECT FROM jsonb_each(remote->'domains') e WHERE jsonb_typeof(e.value)<>'string'
+              OR (e.value#>>'{}') !~ '^[0-9a-f]{4}$')
        OR EXISTS(SELECT FROM jsonb_each_text(remote->'domains') GROUP BY value HAVING count(*)>1)
-       OR c.remote_domains IS NOT NULL AND (c.remote_domains,c.remote_node) IS DISTINCT FROM
-        (remote->'domains',a_exchange_uuid(remote->>'node'))
     THEN RAISE EXCEPTION 'exchange_contract_mismatch'; END IF;
     IF jsonb_typeof(remote->'addresses') IS DISTINCT FROM 'object' OR
        EXISTS(SELECT FROM jsonb_each(remote->'addresses') n WHERE jsonb_typeof(n.value)<>'array') THEN
@@ -1737,6 +1824,21 @@ BEGIN
         GROUP BY n.key,a.value HAVING count(*)>1 OR jsonb_typeof(a.value)<>'string'
         OR (a.value#>>'{}') !~ '[^[:space:]]')
     THEN RAISE EXCEPTION 'exchange_address_mismatch'; END IF;
+
+    IF required_stage='cancelling' AND c.stage='cancelling' THEN
+        CALL a_exchange_check_cancellation(c,remote);
+        -- A local agree binds both values atomically. The opposite peer
+        -- may have agreed even when this peer has no binding.
+        IF c.remote_node IS NULL AND c.remote_domains IS NULL THEN
+            RETURN;
+        END IF;
+    END IF;
+    IF a_exchange_wire_descriptor(remote->'descriptor') IS DISTINCT FROM b.descriptor
+       OR EXISTS(SELECT FROM jsonb_object_keys(remote->'domains') k WHERE NOT c.local_domains ? k)
+       OR EXISTS(SELECT FROM jsonb_object_keys(c.local_domains) k WHERE NOT (remote->'domains') ? k)
+       OR c.remote_domains IS NOT NULL AND (c.remote_domains,c.remote_node) IS DISTINCT FROM
+        (remote->'domains',a_exchange_uuid(remote->>'node'))
+    THEN RAISE EXCEPTION 'exchange_contract_mismatch'; END IF;
 END $$;
 
 -- Each side persists its offer BEFORE it can be sent. The driver relays
@@ -2194,7 +2296,11 @@ CREATE FUNCTION a_exchange_row(c a_exchange_channel,target text,v jsonb,mode tex
 DECLARE
     result jsonb:='{}'; f a_exchange_field; cols jsonb; wire text; from_key text; to_key text;
     rest jsonb:=v; item jsonb; is_group boolean; applicability text; kind_name text; active boolean;
+    ordering boolean:=mode='order';
 BEGIN
+    -- Both images of a replaced group use the wire order. An unrelated
+    -- local attribute can refer to a node outside this channel's map.
+    IF ordering THEN mode:='encode'; END IF;
     IF jsonb_typeof(v) IS DISTINCT FROM 'object' THEN RAISE EXCEPTION 'exchange_row'; END IF;
     IF only_key THEN
         SELECT key_columns INTO cols FROM a_exchange_plan_content WHERE plan_type_id=c.plan_type_id
@@ -2210,7 +2316,8 @@ BEGIN
     END IF;
     kind_name:=CASE WHEN mode='decode' THEN a_exchange_name_for(c.plan_type_id,'field:'||target,'-7') ELSE 'is_group$' END;
     is_group:=coalesce(v->kind_name='true',false);
-    FOR f IN SELECT * FROM a_exchange_field WHERE owner_id=target AND transferable AND
+    FOR f IN SELECT * FROM a_exchange_field a WHERE owner_id=target AND transferable AND
+        (NOT ordering OR a.kind='d' OR a.id='-13') AND
         (NOT only_key OR EXISTS (SELECT FROM jsonb_array_elements(cols) x WHERE x->>'id'=id))
         ORDER BY position LOOP
         wire:=a_exchange_name_for(c.plan_type_id,'field:'||target,f.id);
@@ -2312,7 +2419,7 @@ DECLARE c a_exchange_channel;
 BEGIN
     SELECT ch.* INTO STRICT c FROM a_exchange_context x JOIN a_exchange_channel ch USING(channel_id)
         WHERE x.pid=pg_backend_pid() AND x.xid=pg_current_xact_id() AND x.phase='applying';
-    RETURN a_exchange_order(c.plan_type_id,target,a_exchange_row(c,target,local_row,'encode'));
+    RETURN a_exchange_order(c.plan_type_id,target,a_exchange_row(c,target,local_row,'order'));
 END $$;
 
 CREATE FUNCTION a_exchange_key_row(target text,k jsonb) RETURNS jsonb LANGUAGE sql STABLE AS $$
@@ -3064,7 +3171,7 @@ RETURNS text LANGUAGE sql STABLE AS $$
         LEFT JOIN LATERAL (
             SELECT * FROM columns f WHERE jsonb_typeof(s.v->f.id) IN ('number','string','boolean')
                 AND f.base IN ('text'::regtype,'varchar'::regtype,'numeric'::regtype,'uuid'::regtype,
-                               'boolean'::regtype,'timestamp'::regtype)
+                               'boolean'::regtype,'timestamp'::regtype,'integer'::regtype)
             ORDER BY f.ord LIMIT 1
         ) p ON true
         WHERE NOT s.v ?& names
@@ -3079,7 +3186,7 @@ RETURNS text LANGUAGE sql STABLE AS $$
         ELSE
             format('q.%I=ANY(ARRAY(SELECT (r.v->>%L)::%s FROM requested r WHERE NOT r.v ?& $5 AND r.v ? %L))',
                 col,id,base,id)
-        END,' OR ' ORDER BY id)
+        END,' OR ' ORDER BY id) FILTER (WHERE id IS NOT NULL)
     ELSE 'true' END
     FROM pivots
 $$;
@@ -3413,6 +3520,10 @@ BEGIN
                 CONTINUE;
             ELSIF action='delete' THEN
                 IF proposal->>'kind'='object' AND v.target_typ<>'md_settings' THEN
+                    -- Only an ordinary reference can identify a deletion.
+                    IF jsonb_typeof(proposal->'ref') IS DISTINCT FROM 'string' THEN
+                        RAISE EXCEPTION 'exchange_protected_deletion';
+                    END IF;
                     proposal:=(proposal-'data')||'{"kind":"deletion"}';
                 ELSIF proposal ? 'rows' THEN
                     proposal:=proposal||'{"rows":[]}';

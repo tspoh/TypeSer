@@ -2,12 +2,12 @@ import {fieldAppliesToObject$, objectIsFolder$} from "src/platform/metadata/hier
 import {keyNames$} from "src/platform/core/key-names"
 import {STORE_PATH} from "src/platform/core/constants"
 import {valuesIncludingInherited} from "src/platform/core/helpers"
-import {documentDay$, attr_standard, md_boolean, md_catalog, md_characteristic_type_plan, md_document, md_persistent, type Md_root} from "src/platform/metadata/metadata"
+import {documentDay$, attr_standard, md_boolean, md_catalog, md_exchange_plan, md_characteristic_type_plan, md_document, md_persistent, type Md_root} from "src/platform/metadata/metadata"
 import {BlobValue$} from "src/platform/runtime/impl-blob"
 import {isRef$, type Ref} from "src/platform/runtime/impl-ref"
 
 export function standardObjectType$(type$: Md_root | undefined) {
-    return !!type$ && [md_catalog, md_characteristic_type_plan, md_document].some(base$ => type$ === base$ || type$.prototype instanceof base$)
+    return !!type$ && [md_catalog, md_exchange_plan, md_characteristic_type_plan, md_document].some(base$ => type$ === base$ || type$.prototype instanceof base$)
 }
 
 export function postingField$(type$: Md_root | undefined) {
@@ -68,6 +68,9 @@ export async function copyPersistentDraft$(source$: md_persistent) {
     const copy$ = source$.copy_object_$()
     const store$ = copy$[STORE_PATH] as Record<string, unknown>
     for (const name$ of Object.keys({ref$: 1, version$: 1, code$: 1, predefined_name$: 1})) delete store$[name$]
+    if (source$ instanceof md_exchange_plan) {
+        for (const name$ of Object.keys({sent_no$: 1, received_no$: 1, exchange_date$: 1})) delete store$[name$]
+    }
     const fields$ = source$.metadata_$.fields_$
     if (fields$.is_deleted$ instanceof attr_standard) Reflect.set(copy$, keyNames$.is_deleted$, false)
     const posting$ = postingField$(source$.metadata_$)

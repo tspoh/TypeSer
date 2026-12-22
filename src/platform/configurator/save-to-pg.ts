@@ -176,6 +176,7 @@ type PostgresTypePayload$ = {
     readonly numbering_scope?: string
     readonly register_periodicity?: "nonperiodic" | "second" | "day" | "month" | "quarter" | "year" | "recorder_position"
     readonly presentation_template?: readonly PostgresPresentationPart$[]
+    readonly node_default_presentation?: true
     readonly reference_type_ids?: readonly string[]
     readonly reference_family?: boolean
     readonly attributes: readonly PostgresAttributePayload$[]
@@ -1011,6 +1012,8 @@ function exchangeFieldSpec$(owner$: Md_root, field$: attr_field, context$: Postg
     return {
         role: field$.metadata_$.name$,
         main_filter: mainFilter$,
+        ...(field$ instanceof attr_type || field$ instanceof attr_type_list) && type$ === attr_field
+            ? {value_target: "attr_field"} : {},
         ...choices$ ? {choices: choices$.map(t$ => context$.mainTypeByToken$.get(t$)?.id).filter(Boolean)} : {},
         ...system$ ? {system_enum: system$.name$, values: Object.fromEntries(Object.entries(system$.values_$)
             .map(([name$, val$]) => [name$, (val$ as sys_enum).id$]))} : {},
@@ -2507,6 +2510,9 @@ export function buildPostgresConfigurationPayload$(
                 auto_numbering: (metadataType$ as typeof md_document).auto_numbering$ !== false,
                 check_unique: (period$ instanceof md_document_numerator ? period$.check_unique$ : (metadataType$ as typeof md_document).check_unique$) !== false} : {}),
             ...(hasPostgresRefIdentity$(metadataType$) ? {presentation_template: postgresPresentationTemplate$(metadataType$)} : {}),
+            ...(metadataType$.prototype instanceof md_exchange_plan && (metadataType$ as typeof md_exchange_plan).presentation_template$ == null &&
+                typeof metadataType$.fields_$.description$?.included_in_representation$ !== "boolean" &&
+                effectivePresentationTemplate$(metadataType$).length === 1 ? {node_default_presentation: true as const} : {}),
             ...(storage$ === "u" ? referenceProperties$ : {}),
             attributes: [],
             predefined_values: [],

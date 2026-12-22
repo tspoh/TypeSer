@@ -14,7 +14,7 @@ import {md,original,change} from '../../postgres/exchange/generation.mjs';
 
 // Static assets for a single isolated configurator. The server can read only
 // this test model and handles source writes in memory, with compare-and-swap.
-async function bundle(root,files) {
+export async function bundle(root,files,entry='./exchange-content.tsx') {
     const plugin=devClassSourcePlugin({sourceRoot:root,ideaProject:'fixture'});
     const result=await build({
         configFile:false,envDir:false,publicDir:false,root,logLevel:'error',
@@ -34,7 +34,7 @@ async function bundle(root,files) {
         define:{__IS_DEV__:'1',__DEV_TOKEN__:'"fixture"','import.meta.env.DEV':'true',
             'import.meta.env.PROD':'false','process.env.NODE_ENV':'"production"','import.meta.env.TYPESER_ENVIRONMENT':'"dev"'},
         build:{write:false,minify:false,target:'esnext',modulePreload:false,
-            lib:{entry:fileURLToPath(new URL('./exchange-content.tsx',import.meta.url)),formats:['es']},
+            lib:{entry:fileURLToPath(new URL(entry,import.meta.url)),formats:['es']},
             rolldownOptions:{output:{keepNames:true,codeSplitting:false}}},
     });
     const out=[result].flat().flatMap(x=>x.output);
@@ -103,7 +103,7 @@ function transport(root,fixture,errors) {
     });
 }
 
-async function until(check,attempts=130) {
+export async function until(check,attempts=130) {
     for(let i=0;i<attempts;i++){
         const result=await check();
         if(result)return result;
@@ -112,7 +112,7 @@ async function until(check,attempts=130) {
     throw Error('Timed out: '+check);
 }
 
-async function browser(errors,task){
+export async function browser(errors,task){
     const executable=[process.env.CHROME_BIN,'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
         'C:/Program Files/Google/Chrome/Application/chrome.exe','/usr/bin/chromium','/usr/bin/google-chrome',
         '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].find(f=>f&&existsSync(f));

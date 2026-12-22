@@ -210,6 +210,11 @@ export async function invalidFields(t) {
         }
         const p=control.payload(a.s.name);
         const normal=a.model.payload(a.s.name);
+        const unsupported=a.model.payload(a.s.name);
+        const list=unsupported.types.find(t=>t.new_name==='test_embedded').attributes.find(f=>f.new_name==='known$');
+        assert(list.exchange.choices.length);
+        list.exchange.value_target='attr_field';
+        fail(unsupported,'nested field path list',/exchange_unsupported_role: exchange_nodes\.[^ ]+\.known\$ attr_type_list/,'conf-save');
         const line=p.types.find(t=>t.new_name==='test_line');
         line.attributes.find(f=>f.new_name==='text$').new_type=p.types.find(t=>t.typ==='md_blob').id;
         fail(p,'nested blob path',/exchange_unavailable_type: exchange_nodes\.test_folder\.item_lines\$\.text\$ md_blob/,'conf-save');

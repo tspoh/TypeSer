@@ -387,7 +387,7 @@ BEGIN
                    array_agg(u) AS refs
             FROM unnest(bfs_frontier) u
             JOIN a_type_map tm ON tm.id = a_www_persistent_type_id(u) AND tm.t_typ = 't'
-             AND tm.typ IN ('md_catalog', 'md_document', 'md_characteristic_type_plan')
+             AND tm.typ IN ('md_catalog', 'md_document', 'md_characteristic_type_plan', 'md_exchange_plan')
             GROUP BY tm.id, tm.type_name
         LOOP
             IF bfs_type.is_hier THEN
@@ -2380,7 +2380,7 @@ BEGIN
     SELECT tm.typ, tm.type_name INTO target_typ, target_table
       FROM a_type_map tm
      WHERE tm.id = target_type_id AND tm.t_typ = 't'
-       AND tm.typ IN ('md_catalog', 'md_document', 'md_characteristic_type_plan', 'md_enum', 'md_site');
+       AND tm.typ IN ('md_catalog', 'md_document', 'md_characteristic_type_plan', 'md_exchange_plan', 'md_enum', 'md_site');
     IF target_table IS NULL THEN
         RETURN 'Owner object type is unavailable';
     END IF;
@@ -2959,7 +2959,7 @@ BEGIN
                 SELECT FROM a_type_map tm
                  WHERE tm.id = a_www_persistent_type_id(candidate_owner)
                    AND tm.t_typ = 't'
-                   AND tm.typ IN ('md_catalog', 'md_document', 'md_characteristic_type_plan')
+                   AND tm.typ IN ('md_catalog', 'md_document', 'md_characteristic_type_plan', 'md_exchange_plan')
             ) THEN
             INSERT INTO a_owner_membership(owner, slot) VALUES (candidate_owner,a_tx_seat())
                 ON CONFLICT (owner, slot) DO UPDATE SET slot = excluded.slot

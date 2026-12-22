@@ -98,7 +98,7 @@ BEGIN
     FROM a_type_map ot JOIN a_type_field_map fm ON fm.owner_id = ot.id
     JOIN a_type_map bt ON bt.id = fm.field_type_id
     WHERE ot.id = '1' || right(in_owner::text, 4) AND ot.t_typ = 't'
-      AND ot.typ IN ('md_catalog', 'md_document', 'md_enum', 'md_characteristic_type_plan', 'md_site')
+      AND ot.typ IN ('md_catalog', 'md_document', 'md_enum', 'md_characteristic_type_plan', 'md_exchange_plan', 'md_site')
       AND runtime_site = ANY(ot.sites)
       AND fm.field_id = in_field::text AND fm.field_typ = 'a' AND bt.typ = 'md_blob';
     IF owner_table IS NULL THEN RETURN; END IF;

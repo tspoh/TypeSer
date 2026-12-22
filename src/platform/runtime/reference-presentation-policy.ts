@@ -1,4 +1,4 @@
-import {attr_scalar, attr_standard, md_boolean, md_catalog, md_document, md_enum, md_settings, md_number, md_string, md_temporal, type attr_field, type Md_root} from "src/platform/metadata/metadata"
+import {attr_scalar, attr_standard, md_boolean, md_catalog, md_exchange_plan, md_document, md_enum, md_settings, md_number, md_string, md_temporal, type attr_field, type Md_root} from "src/platform/metadata/metadata"
 import {assertNoEnumPresentationTemplate$, implicitPresentationPartSettings$} from "src/platform/metadata/metadata-representations"
 import type {PresentationTemplatePart$, PresentationTemplate$} from "src/platform/metadata/metadata-representations"
 import {valuesIncludingInherited} from "src/platform/core/helpers"
@@ -58,7 +58,8 @@ export function isRepresentationField$(owner$: Md_root, field$: attr_field, incl
         return typeof template$ === "object" && !Array.isArray(template$) && Object.hasOwn(template$, field$.name$)
     }
     return typeof included$ === "boolean" ? included$ :
-        (owner$ === md_catalog || owner$.prototype instanceof md_catalog) && field$.name$ in {description$: 1} ||
+        (owner$ === md_catalog || owner$.prototype instanceof md_catalog ||
+            owner$ === md_exchange_plan || owner$.prototype instanceof md_exchange_plan) && field$.name$ in {description$: 1} ||
         (owner$ === md_document || owner$.prototype instanceof md_document) && field$.name$ in {code$: 1, date$: 1}
 }
 

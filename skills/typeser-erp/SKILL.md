@@ -24,7 +24,7 @@ These are examples of application rules. A blank project needs its own model, po
 
 Use the [initializer](https://github.com/tspoh/TypeSer/tree/main/packages/create-typeser) only when a new TypeSer project is wanted. For an existing application, inspect its registry and scripts first. For advice alone, keep the answer at the planning stage.
 
-Use Node.js 24+, JDK 21–26 and PostgreSQL 18+ for TypeSer 2.0.14 through 2.0.17. The interactive wizard offers local provisioning. Database modes `new` and `server` initialize a database and publish the initial configuration. Confirm the setup is within the authorized scope before running it. Keep credentials in the local wizard.
+Use Node.js 24+, JDK 21–26 and PostgreSQL 18+ for TypeSer 2.0.14 through 2.0.18. The interactive wizard offers local provisioning. Database modes `new` and `server` initialize a database and publish the initial configuration. Confirm the setup is within the authorized scope before running it. Keep credentials in the local wizard.
 
 Choose one command in the parent directory. On Windows PowerShell use `npm.cmd` for creation.
 
@@ -34,11 +34,11 @@ Choose one command in the parent directory. On Windows PowerShell use `npm.cmd` 
 | Editable app plus Warehouse | `npm create typeser my-app -- --with-demo` |
 | Editable app plus a read-only configuration | Add `--with=<package>@<version>` after `--` with a compatible TypeSer peer. |
 
-For `@typeser/restaurant` 0.0.3, select `typeser` 2.0.14 explicitly with `create-typeser` 2.0.17. Check that the registry serves these versions. Otherwise [use matching local archives](https://github.com/tspoh/TypeSer/blob/main/packages/create-typeser/README.md#try-the-unpublished-packages). The installed platform determines which CLI commands are available.
+For `@typeser/restaurant` 0.0.3, select `typeser` 2.0.14 explicitly with `create-typeser` 2.0.18. Check that the registry serves these versions. Otherwise [use matching local archives](https://github.com/tspoh/TypeSer/blob/main/packages/create-typeser/README.md#try-the-unpublished-packages). The installed platform determines which CLI commands are available.
 
-- Read-only reference alongside a blank app — `npm create typeser@2.0.17 explore -- --platform-version=2.0.14 --with=@typeser/restaurant@0.0.3`.
-- Editable sample with The Quay — `npm create typeser@2.0.17 cafe -- --platform-version=2.0.14 --template=@typeser/restaurant@0.0.3`. After setup, run `npm run verify -- --stage dataset,server` in `cafe`.
-- Editable clean copy — `npm create typeser@2.0.17 shop -- --platform-version=2.0.14 --template=@typeser/restaurant@0.0.3 --clean`. Confirm DBA1 access and starter references without sample accounts.
+- Read-only reference alongside a blank app — `npm create typeser@2.0.18 explore -- --platform-version=2.0.14 --with=@typeser/restaurant@0.0.3`.
+- Editable sample with The Quay — `npm create typeser@2.0.18 cafe -- --platform-version=2.0.14 --template=@typeser/restaurant@0.0.3`. After setup, run `npm run verify -- --stage dataset,server` in `cafe`.
+- Editable clean copy — `npm create typeser@2.0.18 shop -- --platform-version=2.0.14 --template=@typeser/restaurant@0.0.3 --clean`. Confirm DBA1 access and starter references without sample accounts.
 
 Enter the new directory, run `npm run dev` and use the printed URLs. Each installed example has its own schema. Check the actual initializer help and package metadata before proposing a preview or sources-only setup.
 

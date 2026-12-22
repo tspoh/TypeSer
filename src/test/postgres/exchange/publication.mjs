@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {readFileSync,readdirSync,appendFileSync} from 'node:fs';
 import {db, createTestSchema, dropTestSchema, ident, lit} from './stand.mjs';
+import {released,releasedSource} from './released.mjs';
 import {materialize} from './materialize.mjs';
 
 const read = file => readFileSync(file, 'utf8').replaceAll('\r\n','\n');
@@ -19,9 +20,9 @@ export function legacySource(file) {
 
 export function scripts(t, old=false) {
     const directory = 'src/sql/runtime';
-    const source = old ? legacySource : read;
+    const source = old===released ? releasedSource : old ? legacySource : read;
     const files = old ? execFileSync('git',['--no-optional-locks','ls-tree','--name-only',
-        legacyRevision()+':'+directory],{encoding:'utf8',windowsHide:true}).trim().split(/\r?\n/) : readdirSync(directory);
+        (old===released?released:legacyRevision())+':'+directory],{encoding:'utf8',windowsHide:true}).trim().split(/\r?\n/) : readdirSync(directory);
     const names = files.filter(f=>f.endsWith('.sql')).sort();
     assert(names.every((n,i)=>n.startsWith(String(100*(i+1)).padStart(4,'0')+'-')));
     const reset = source('src/java/p/root/PgRuntimeInstaller.java').match(/DO \$routines\$[\s\S]*?\$routines\$;/)?.[0];
@@ -52,7 +53,7 @@ export function use(s) {
 
 export function bootstrap(t, old=false) {
     const runtime=scripts(t,old);
-    const source=old?legacySource:read;
+    const source=old===released?releasedSource:old?legacySource:read;
     const prepare=[source('src/sql/bootstrap/0300-configuration.sql'),runtime.sql,
         source('src/sql/bootstrap/0400-configuration-admin.sql'),`
         INSERT INTO a_auth_session (id, owner, site_id, token_hash, expire, version)

@@ -3,7 +3,7 @@ import {objectIsFolder$} from "src/platform/metadata/hierarchy"
 import {useLayoutEffect, useState, useSyncExternalStore} from "react"
 import {objectMarked$, objectPosted$, standardObjectType$} from "src/platform/runtime/persistent-standard-commands"
 import {proxyPath$} from "src/platform/core/helpers"
-import {md_enum, md_independent_info_register, md_catalog, md_persistent, md_document, md_characteristic_type_plan, type Md_root, type md_object} from "src/platform/metadata/metadata"
+import {md_enum, md_independent_info_register, md_catalog, md_persistent, md_document, md_characteristic_type_plan, md_exchange_plan, type Md_root, type md_object} from "src/platform/metadata/metadata"
 import {
     extendedListPresentation$,
     extendedObjectPresentation$,
@@ -15,7 +15,7 @@ import type {RuntimeForm} from "src/platform/ui/form/runtime-form"
 
 function persistentClassFromMain$(main$: md_object | undefined): Md_root | undefined {
     const metadata$ = main$?.metadata_$ as Md_root | undefined
-    return metadata$ && (isSubtype$(metadata$, md_catalog) || isSubtype$(metadata$, md_document) || isSubtype$(metadata$, md_characteristic_type_plan) || isSubtype$(metadata$, md_independent_info_register))
+    return metadata$ && (isSubtype$(metadata$, md_catalog) || isSubtype$(metadata$, md_document) || isSubtype$(metadata$, md_characteristic_type_plan) || isSubtype$(metadata$, md_exchange_plan) || isSubtype$(metadata$, md_independent_info_register))
         ? metadata$
         : undefined
 }
@@ -24,7 +24,7 @@ function listedPersistentClass$(form$: RuntimeForm<any>): Md_root | undefined {
     const parameters$ = form$.parameters$ as Sys_ui_form_parameters & {list_class$?: Md_root}
     const listed$ = parameters$.list_class$
     const isListed$ = (type$: Md_root) => isRegisterClass$(type$) ||
-        [md_catalog, md_document, md_characteristic_type_plan, md_enum].some(base$ => isSubtype$(type$, base$))
+        [md_catalog, md_document, md_characteristic_type_plan, md_exchange_plan, md_enum].some(base$ => isSubtype$(type$, base$))
     if (listed$ && isListed$(listed$)) return listed$
     const formClass$ = form$.form_class_$ as Md_root & {owner$?: Md_root, main_list_form$?: boolean, main_choice_form$?: boolean, main_folder_choice_form$?: boolean}
     const owner$ = formClass$.owner$

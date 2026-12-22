@@ -6,6 +6,18 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.0.18] · 2026-12-21
+
+### Core
+
+#### Added
+
+- [Exchange plans](docs/exchange-plans.md) in All functions and an [exchange protocol specification](docs/exchange-protocol.md).
+
+#### Fixed
+
+- Fixed permission cleanup, register transfers and cancellation of incomplete exchange setups.
+
 ## [2.0.17] · 2026-12-21
 
 ### Core

@@ -46,13 +46,13 @@ Choose one command with Node.js 24 or later. In Windows PowerShell use `npm.cmd`
 
 After either command, run `cd my-app` and `npm run dev`. Each configuration has its own schema. Edit your own sources in `solutions/<schema>/` or [register a writable copy](source-authoring.md#keep-a-configuration-portable).
 
-Restaurant 0.0.3 requires `typeser` 2.0.14. The following commands select that platform with `create-typeser` 2.0.17. [Try local archives before publication](https://github.com/tspoh/TypeSer/blob/main/packages/create-typeser/README.md#try-the-unpublished-packages).
+Restaurant 0.0.3 requires `typeser` 2.0.14. The following commands select that platform with `create-typeser` 2.0.18. [Try local archives before publication](https://github.com/tspoh/TypeSer/blob/main/packages/create-typeser/README.md#try-the-unpublished-packages).
 
 | Restaurant project | Command |
 | --- | --- |
-| Blank app with a read-only Restaurant example | `npm create typeser@2.0.17 explore -- --platform-version=2.0.14 --with=@typeser/restaurant@0.0.3` |
-| Editable learning copy with The Quay | `npm create typeser@2.0.17 cafe -- --platform-version=2.0.14 --template=@typeser/restaurant@0.0.3` |
-| Editable clean copy with starter references | `npm create typeser@2.0.17 shop -- --platform-version=2.0.14 --template=@typeser/restaurant@0.0.3 --clean` |
+| Blank app with a read-only Restaurant example | `npm create typeser@2.0.18 explore -- --platform-version=2.0.14 --with=@typeser/restaurant@0.0.3` |
+| Editable learning copy with The Quay | `npm create typeser@2.0.18 cafe -- --platform-version=2.0.14 --template=@typeser/restaurant@0.0.3` |
+| Editable clean copy with starter references | `npm create typeser@2.0.18 shop -- --platform-version=2.0.14 --template=@typeser/restaurant@0.0.3 --clean` |
 
 Enter the selected directory and run `npm run dev`. After setup, check the learning copy with `npm run verify -- --stage dataset,server`. In the clean copy, sign in as DBA1. The Quay and its preview accounts are absent.
 

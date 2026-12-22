@@ -280,7 +280,7 @@ function MetadataProperties(this: RuntimeItem<any>, {
         dataPath$.trigger_type$ === sys_trigger_type.custom_trigger$ || dataPath$.trigger_type$ === sys_trigger_type.before_view$)
     const skipPropertyField$ = (field$: attr_field) => {
         if (field$.name$ in {navigation_text$: 1}) return isClassToken
-            ? ![md_form, md_command, md_catalog, md_document, md_characteristic_type_plan, md_info_register, md_independent_info_register, md_accumulation_register, md_turnover_register].some(type$ => classToken.prototype instanceof type$)
+            ? ![md_form, md_command, md_catalog, md_document, md_characteristic_type_plan, md_exchange_plan, md_info_register, md_independent_info_register, md_accumulation_register, md_turnover_register].some(type$ => classToken.prototype instanceof type$)
             : !(dataPath$ instanceof md_subsystem)
         if (isClassToken && classToken.prototype instanceof md_style && !(field$.name$ in {name$: 1, sites$: 1, css_text$: 1})) return true
         if ((dataPath$ instanceof md_api_operation || dataPath$ instanceof md_api_resource) && field$.name$ in {service$: 1}) return true
@@ -3403,7 +3403,7 @@ export class dba_root_layout extends md_form {
                     !candidate$.marked_deleted$ && candidate$.exchange_content$?.entries$.some(e$ => e$.type$ === row.md$))
                 if (users$.length) {
                     const names$ = users$.map(r$ => metadataRowName(r$)).join(", ")
-                    void doQueryBox$(`Remove ${metadataRowName(row)} from Content in ${names$} before deleting the type.`,
+                    void doQueryBox$(`Remove ${metadataRowName(row)} from Content in ${names$} to stop registering changes. Keep its agreed fields and aliases for the current contract, even after closing a channel. Before deleting or changing that type, finish outstanding messages, close the channels and agree on a new contract ID on both sides through a_exchange_configure.`,
                         ui_enum_question_dialog_mode.ok$, 0, undefined, "Type used in exchange plans", undefined, {owner$: form})
                     return
                 }

@@ -24,7 +24,7 @@ import type {FForm, RuntimeTreeCell, UiFormItemComponent} from "src/platform/ui/
 import type {Sys_ui_f_group_pages_on_close_page_event, Sys_ui_f_group_pages_on_tab_activated_event} from "src/platform/ui/contracts/types-ui-events";
 import type {attr_tree_wrapper as RuntimeAttrTree} from "src/platform/metadata/tree-wrappers";
 import type {Row, Rows} from "src/platform/metadata/impl-tree";
-import {attr_tree, attr_scalar, attr_scalar_ref_union, attr_unknown, md_catalog, md_characteristic_type_plan, md_document, type Md_form, md_form, md_object, md_memory_object, type Md_root, md_persistent, md_subsystem, registerType, sys_bool, sys_bool_null, sys_include_in_interface, sys_integer, sys_string100, sys_string1000} from "src/platform/metadata/metadata";
+import {attr_tree, attr_scalar, attr_scalar_ref_union, attr_unknown, md_catalog, md_exchange_plan, md_characteristic_type_plan, md_document, type Md_form, md_form, md_object, md_memory_object, type Md_root, md_persistent, md_subsystem, registerType, sys_bool, sys_bool_null, sys_include_in_interface, sys_integer, sys_string100, sys_string1000} from "src/platform/metadata/metadata";
 import {sys_ui_pages_mode, ui_enum_button_representation, ui_enum_form_item_addition_type, ui_enum_form_view_mode, ui_enum_form_window_open_lock_mode, ui_enum_row_actions_show_type} from "src/platform/ui/model/ui-enums";
 import type {Sys_ui_form_parameters} from "src/platform/ui/model/ui-forms";
 import {gAllOpenForms, invalidateUI} from "src/platform/runtime/globals";
@@ -304,8 +304,8 @@ function fillNavigation$(form$: FForm<AppManager>, configuration$: Md_root, home
         const isCatalog$ = isSubtype$(class$, md_catalog)
         const isDocument$ = isSubtype$(class$, md_document)
         const isRegister$ = isRegisterClass$(class$)
-        const isCharacteristicPlan$ = class$.prototype instanceof md_characteristic_type_plan
-        if (!isForm$ && !isCatalog$ && !isDocument$ && !isRegister$ && !isCharacteristicPlan$) return false
+        const isPlan$ = class$.prototype instanceof md_characteristic_type_plan || class$.prototype instanceof md_exchange_plan
+        if (!isForm$ && !isCatalog$ && !isDocument$ && !isRegister$ && !isPlan$) return false
         const type$ = isForm$ ? (class$ as Md_form).owner$ : class$
         if (type$ && (type$.prototype instanceof md_persistent || isRegister$) && !typeAllows$(form$,{type$: type$.code$,mask$: TypeCapability.view})) return false
         const navigationClass$ = class$ as Md_root & {
@@ -339,7 +339,7 @@ function fillNavigation$(form$: FForm<AppManager>, configuration$: Md_root, home
             ? navigation$
             : addSubsystem$(subsystem$!).children
         rows$.addLast({
-            presentation$: isCatalog$ || isDocument$ || isRegister$ ? listPresentation$(class$) : metadataPresentation$(class$),
+            presentation$: isCatalog$ || isDocument$ || isRegister$ || class$.prototype instanceof md_exchange_plan ? listPresentation$(class$) : metadataPresentation$(class$),
             link$: routeForClass$(class$),
             navigation_text$: (class$ as typeof md_object).navigation_text$,
             icon$: navigationIcon$(class$),
@@ -1590,7 +1590,7 @@ export class app_manager extends md_form {
             const isCatalog$ = isSubtype$(routeClass$, md_catalog)
             const isDocument$ = isSubtype$(routeClass$, md_document)
             const isRegister$ = isRegisterClass$(routeClass$)
-            navigationPath$.push(isCatalog$ || isDocument$ || isRegister$ ? listPresentation$(routeClass$) : metadataPresentation$(routeClass$))
+            navigationPath$.push(isCatalog$ || isDocument$ || isRegister$ || routeClass$.prototype instanceof md_exchange_plan ? listPresentation$(routeClass$) : metadataPresentation$(routeClass$))
             return navigationPath$
         }
         const applicationTitle$ = metadataPresentation$(configuration$)

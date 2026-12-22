@@ -12,6 +12,15 @@ import {ordinaryRow} from './exchange/ordinary-row.mjs';
 import {definitionTypes,loadedDocuments,emptyFields,periodRules} from './exchange/object-rules.mjs';
 import {wrapRead,restartPhases,readVersions,readDeletions,sameGroup,nestedGroup,nestedRecorder} from './exchange/read-writes.mjs';
 import {preflight} from './exchange/stand.mjs';
+import {planGraph,releaseUpgrade} from './exchange/plan-graph.mjs';
+import {releaseCancellation,cancelTransitions} from './exchange/release-cancel.mjs';
+import {nodeOwners,nodeBlobs} from './exchange/node-local.mjs';
+import {saveAndExchange} from './exchange/save-style.mjs';
+import {integers,dictionaries} from './exchange/typed-selection.mjs';
+import {restoredGrants} from './exchange/plan-grants.mjs';
+import {contractHistory,planRemoval} from './exchange/ddl.mjs';
+import {clientNodes} from './exchange/client-nodes.mjs';
+import {nodePolicy} from './exchange/node-policy.mjs';
 import {generation,projection} from './exchange/generation.mjs';
 import {compatibility} from './exchange/publication.mjs';
 import {migrationJdbc,migrationData,migrationFresh,migrationRefusals,migrationRestore} from './exchange/migration.mjs';
@@ -32,6 +41,7 @@ import {phases,rollback,ignored} from './exchange/transactions.mjs';
 import {identifiers,orderingWrites,nodeVsRegistration,writers} from './exchange/concurrent.mjs';
 import {plans,uniqueness} from './exchange/indexes.mjs';
 import {exhaustion,sufficient} from './exchange/limits.mjs';
+import {replacementOrder} from './exchange/replacement-order.mjs';
 import {identity,obstruction,protection,masters} from './exchange/nodes.mjs';
 import {ring,residual,families,settlement} from './exchange/deletions.mjs';
 import {
@@ -54,7 +64,7 @@ import {deliveryOrder,contentOrder,keyOrder,groupOrder} from './exchange/plan-or
 import {precision,references,malformed,typeValues,fidelity,preferences} from './exchange/wire.mjs';
 import {forwardParent,emptyOwners,hierarchyCycles,sameCode,applicability} from './exchange/hierarchy.mjs';
 import {changeDefinition,externalAssignments,competingAssignment,propertyChoices} from './exchange/characteristics.mjs';
-import {predefinedNames,orphanIdentity} from './exchange/identities.mjs';
+import {predefinedNames,protectedDeletion,orphanIdentity} from './exchange/identities.mjs';
 import {groupContracts,referenceContracts,differentSettings,domains,remap,invalidFields} from './exchange/contracts.mjs';
 import {queueNames,components,tupleWidth,restrictedContent} from './exchange/storage.mjs';
 import {translation} from './exchange/translation.mjs';
@@ -66,7 +76,13 @@ const cases={
     loadWithoutPlans,loadWithPlans,loadMessages,
     loadedDocuments,definitionTypes,emptyFields,periodRules,ordinaryRow,
     wrapRead,restartPhases,readVersions,readDeletions,sameGroup,nestedGroup,nestedRecorder,
-    generation,projection,
+    generation,projection,nodePolicy,
+    clientNodes,
+    contractHistory,planRemoval,restoredGrants,
+    integers,dictionaries,
+    saveAndExchange,
+    nodeOwners,nodeBlobs,
+    planGraph,releaseUpgrade,releaseCancellation,cancelTransitions,
     compatibility,
     migrationJdbc,migrationData,migrationFresh,migrationRefusals,migrationRestore,migrationInterrupt,migrationRaces,
     rename,shadow,removal,
@@ -80,7 +96,7 @@ const cases={
     identifiers,orderingWrites,nodeVsRegistration,writers,
     plans,uniqueness,
     exhaustion,sufficient,
-    identity,obstruction,protection,masters,nodeCodes,nodeVersions,activeNodes,addNode,renamePeer,
+    replacementOrder,identity,obstruction,protection,masters,nodeCodes,nodeVersions,activeNodes,addNode,renamePeer,
     ring,residual,families,settlement,
     dimensions,registerSender,visibility,movement,departures,replacements,groupRefusals,editor,overlap,calendar,
     setFilters,typedFilters,wholeRegister,setWrite,movementRows,ordinaryReplace,ordinaryDelete,stableOrder,
@@ -91,7 +107,7 @@ const cases={
     precision,references,malformed,typeValues,fidelity,preferences,
     forwardParent,emptyOwners,hierarchyCycles,sameCode,applicability,
     changeDefinition,externalAssignments,competingAssignment,propertyChoices,
-    predefinedNames,orphanIdentity,
+    predefinedNames,protectedDeletion,orphanIdentity,
     groupContracts,referenceContracts,differentSettings,domains,remap,invalidFields,
     queueNames,components,tupleWidth,restrictedContent,
     translation,concurrentWrites,

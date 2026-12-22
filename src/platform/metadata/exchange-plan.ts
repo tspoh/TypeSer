@@ -1,7 +1,7 @@
 import {valuesIncludingInherited} from "src/platform/core/helpers"
 import {
     attr_collection_list, attr_data_path, attr_dynamic_view, attr_field, attr_memory_union, attr_memory_union_list,
-    attr_persistent, attr_ref, attr_ref_union, attr_scalar, attr_scalar_ref_union, attr_standard, attr_table, attr_tree, attr_type,
+    attr_persistent, attr_ref, attr_ref_union, attr_scalar, attr_scalar_ref_union, attr_standard, attr_table, attr_tree, attr_type, attr_type_list,
     md_accumulation_register, md_blob, md_catalog, md_characteristic_type_plan, md_document,
     md_exchange_plan, md_independent_info_register, md_info_register, md_memory_object,
     md_settings, md_string, md_trigger, md_turnover_register, sys_allowed_message_no,
@@ -38,15 +38,15 @@ function checkDataFields$(path$: string, type$: Md_root, visited$: Set<Md_root>)
     visited$.add(type$)
     for (const field$ of valuesIncludingInherited(type$.fields_$ ?? {})) {
         const at$ = path$ + "." + field$.name$
+        const target$ = field$ instanceof attr_collection_list
+            ? field$.value_type$?.fields_$?.value$?.value_type$ : field$.value_type$
         // Flattening a tree would discard parent links. A persistent row
         // cannot stand in for a reference, nor a metadata path for a scalar.
         if (field$ instanceof attr_tree || field$ instanceof attr_persistent ||
             field$ instanceof attr_memory_union || field$ instanceof attr_memory_union_list ||
             field$ instanceof attr_data_path || field$ instanceof attr_dynamic_view ||
-            field$ instanceof attr_type && field$.value_type$ === attr_field)
+            (field$ instanceof attr_type || field$ instanceof attr_type_list) && target$ === attr_field)
             throw new Error(at$ + ": unsupported exchange role " + field$.metadata_$.name$)
-        const target$ = field$ instanceof attr_collection_list
-            ? field$.value_type$?.fields_$?.value$?.value_type$ : field$.value_type$
         if (!target$) continue
         if (target$ === md_blob || target$.prototype instanceof md_blob)
             throw new Error(at$ + ": md_blob is unavailable for exchange")

@@ -6,6 +6,7 @@ import {includesSiteList$, isConfigurationApplicationUser$, mainFormSites$} from
 import {commandCategory$, commandGroup$, commandTitle$, configurationCommands$, serviceCommand$} from "src/platform/metadata/configuration-commands"
 import {
     md_catalog,
+    md_exchange_plan,
     md_characteristic_type_plan,
     md_command_group,
     md_document,
@@ -49,6 +50,7 @@ function requiresSelectRls$(type$: Md_root | null | undefined): type$ is Md_root
     if (!type$ || type$ === md_enum || type$.prototype instanceof md_enum) return false
     return isRegisterClass$(type$) ||
         type$.prototype instanceof md_catalog ||
+        type$.prototype instanceof md_exchange_plan ||
         type$.prototype instanceof md_document ||
         type$.prototype instanceof md_characteristic_type_plan ||
         type$.prototype instanceof md_settings
@@ -183,8 +185,8 @@ export function buildSiteNavigationPreview$(configuration$: Md_root, site$: md_s
         const isCatalog$ = isSubtype$(class$, md_catalog)
         const isDocument$ = isSubtype$(class$, md_document)
         const isRegister$ = isRegisterClass$(class$)
-        const isCharacteristicPlan$ = class$.prototype instanceof md_characteristic_type_plan
-        if (!isForm$ && !isCatalog$ && !isDocument$ && !isRegister$ && !isCharacteristicPlan$) return false
+        const isPlan$ = class$.prototype instanceof md_characteristic_type_plan || class$.prototype instanceof md_exchange_plan
+        if (!isForm$ && !isCatalog$ && !isDocument$ && !isRegister$ && !isPlan$) return false
         const navigationClass$ = class$ as Md_root & {
             include_in_interface$?: sys_include_in_interface
             sub_system$?: md_subsystem
@@ -220,7 +222,7 @@ export function buildSiteNavigationPreview$(configuration$: Md_root, site$: md_s
         targetList$.push({
             key$: `${isForm$ ? "form" : "list"}:${metadataClassSourceName$(class$)}`,
             kind$: isForm$ ? "form" : "list",
-            title$: isCatalog$ || isDocument$ || isRegister$ ? listPresentation$(class$) : metadataPresentation$(class$),
+            title$: isCatalog$ || isDocument$ || isRegister$ || class$.prototype instanceof md_exchange_plan ? listPresentation$(class$) : metadataPresentation$(class$),
             subtitle$: (class$ as typeof md_object).navigation_text$ || undefined,
             target$: class$,
             missing_select_rls$: missingRls$ || undefined,

@@ -15,7 +15,7 @@ export async function runtime(e,task) {
     try {
         let pinned=false;
         const invoke=async (raw,{mode='www',site=2,login='1@localhost',byUser='',hook,claim=false,transport={},invalid=false,version,proc='custom_trigger'}={})=>{
-            assert(!pinned && ['www','corp'].includes(mode) && [1,2].includes(site) && ['custom_trigger','get_obj','save_obj','delete_obj'].includes(proc));
+            assert(!pinned && ['www','corp'].includes(mode) && [1,2].includes(site) && ['custom_trigger','get_obj','save_obj','delete_obj','init','view','choice','edit_lock','capabilities','reference_tools'].includes(proc));
             let locked=false;
             try {
                 await c.query(use(e.s));

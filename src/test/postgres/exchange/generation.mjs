@@ -98,6 +98,11 @@ export async function generation() {
     const whole=await filterModel();
     const savedWhole=await materialize(modelDirectory,{files:await whole.generate()});
     for (const model of [whole,savedWhole]) {
+        const lines=model.markdown().split('\n');
+        const summary=title=>lines.find(line=>line.startsWith('| '+title+' |'));
+        assert.match(summary('Test rates'),/Main filter — Empty \(whole register\)/);
+        assert.match(summary('Test full'),/Main filter — Org, Key code/);
+        assert.doesNotMatch(summary('Test partner'),/Main filter/);
         const content=model.payload().exchange_plan_bindings.flatMap(p=>p.content);
         for (const table of ['test_rates','test_calendar','test_period']) {
             const all=content.filter(c=>c.chngr_table_name===table+'$chngr');
@@ -165,6 +170,13 @@ export async function generation() {
     await assert.rejects(async()=>{(await modelFrom(blob)).payload();},/binary\$.*md_blob/);
     await assert.rejects(async()=>{(await modelFrom(binaryModel)).payload();},
         /exchange_nodes\.content\$\[\d+\]\.test_folder\.item_lines\$\.binary\$: md_blob/);
+    const unsupported='import {attr_field} from "typeser";\n'+change(original,
+        'known$: {role: attr_type_list, type: md_root','known$: {role: attr_type_list, type: attr_field');
+    await assert.rejects(async()=>(await modelFrom(unsupported)).payload(),
+        /exchange_nodes.*test_nested\.info\$\.known\$: unsupported exchange role attr_type_list/);
+    const localOnly=change(unsupported,'{type$: test_nested, auto_record$: sys_auto_change_record.allow$},','');
+    const local=await modelFrom(localOnly);
+    assert.match(JSON.stringify(local.payload()),/"value_target":"attr_field"/);
     const tree='import {attr_tree} from "typeser";\n'+change(original,'item_lines$: {role: attr_table,',
         'item_lines$: {role: attr_tree,');
     await assert.rejects(async()=>{(await modelFrom(tree)).payload();},
@@ -176,7 +188,8 @@ export async function generation() {
 export async function projection() {
     const source=change(original,'description$: "Test sales", sites$: [app_site.app$]',
         'description$: "Test sales", sites$: [app_site.admin$]');
-    const baseline=await modelFrom(source);
+    const baseline=await modelFrom(change(source,'description$: "Other nodes", sites$: [app_site.app$]',
+        'description$: "Other nodes", sites$: [app_site.admin$]'));
     const generated=await baseline.generate(true);
     const entry=[...generated.keys()].find(f=>f.endsWith('/app$/md.tsx'));
     assert(entry);
@@ -187,6 +200,7 @@ export async function projection() {
     const data=await materialize(modelDirectory,{files,project:true});
     assert.equal(data.model.exchange_nodes.exchange_plan_binding_$,undefined);
     assert.equal(data.model.test_sales,undefined);
+    assert.equal(data.model.other_nodes,undefined);
     assert(data.model.exchange_nodes.fields_$.sent_no$);
     console.log('T02 reduced source materialized without hidden register or server bindings');
 }
