@@ -7,7 +7,7 @@ async function checkMetadataSourceContext() {
     const {transformWithOxc} = require('vite');
     function parse(file) {
         const source = fs.readFileSync(file, 'utf8');
-        return {source, ast: parser.parse(source, {sourceType: 'module', plugins: ['typescript']})};
+        return {source, ast: parser.parse(source, {sourceType: 'module', plugins: file.endsWith('.tsx') ? ['typescript', 'jsx'] : ['typescript']})};
     }
     function declaration(node) { return node.type === 'ExportNamedDeclaration' ? node.declaration : node; }
     function extract(file, names) {
@@ -24,6 +24,49 @@ async function checkMetadataSourceContext() {
         assert.ok(!ast.program.body.map(declaration).some(node => node?.type === 'FunctionDeclaration' && ['valueToTs$', 'metadataClassSourceName$'].includes(node.id?.name)));
         console.log(`PASS selected runtime source boundary: ${file}`);
     }
+    const layout = extract('src/platform/configurator/root-layout.tsx',
+        ['isMetadataClassToken', 'metadataTypeUsages', 'metadataFieldDefinitionRow']);
+    const lookup = (await transformWithOxc(layout, 'metadata-usages.ts')).code;
+    class Root {}
+    class Field {}
+    class Model extends Root {}
+    class Detail extends Root {}
+    class Target extends Root {}
+    const usageContext = {md_root: Root, attr_field: Field, attr_collection_list: class {}, attr_standard: class {},
+        standard: Symbol('standard')};
+    vm.runInNewContext(lookup, usageContext);
+    const definition = Object.assign(new Field(), {name$: 'item$', value_type$: Target});
+    Model.children = {Detail};
+    Model.fields_$ = {};
+    const inheritedName = Object.assign(new Field(), {name$: 'predefined_name$', value_type$: Target});
+    Detail.fields_$ = Object.assign(Object.create({predefined_name$: inheritedName}), {item$: definition});
+    const owner = {md$: Model, exchange_content$: {entries$: [{type$: Target}]}};
+    const field = {md$: definition};
+    const detail = {md$: Detail, children: [{md$: Field, children: [field]}]};
+    let traversals = 0;
+    const rows = {*iterate(deep) {
+        assert.equal(deep, true);
+        traversals++;
+        yield owner;
+        yield detail;
+        yield {md$: Detail, children: []}; // A later reference must not replace the first definition.
+    }};
+    const usages = () => usageContext.metadataTypeUsages({children: {Model}}, Target, rows);
+    const initial = usages();
+    assert.equal(traversals, 1);
+    assert.equal(initial.length, 2);
+    assert.equal(initial[0].fieldRow$, field);
+    assert.equal(initial[1].fieldRow$, owner);
+    owner.marked_deleted$ = true;
+    const replacement = {md$: definition};
+    detail.children[0].children = [replacement];
+    const edited = usages();
+    assert.equal(traversals, 2);
+    assert.equal(edited.length, 1);
+    assert.equal(edited[0].fieldRow$, replacement);
+    detail.children[0].children = [];
+    assert.throws(usages, /Missing configurator field row/);
+    console.log('PASS type usages scan owners once, follow declared fields and reflect edited exchange content');
     const ids = extract('src/platform/metadata/metadata.ts', ['metadataFieldId$']);
     const modes = extract('src/platform/types/types.ts', ['assertMdJsonModeAvailable$', 'isMdTsJsonMode$', 'isMdTsSourceMode$', 'requireMdTsSourceContext$']);
     const generator = extract('src/platform/configurator/save-to-ts.ts', ['toTsDeep']);

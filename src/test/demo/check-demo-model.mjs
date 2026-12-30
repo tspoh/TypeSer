@@ -615,7 +615,7 @@ export async function run$(confMode$: boolean) {
         }],
         resolve: {alias: {'solutions.demo': path.join(root, 'solutions.demo'), src: path.join(root, 'src'), 'typeser-apps.json': path.join(root, 'common-resources/typeser-demo-apps.json')}},
         define: {__IS_DEV__: '1', __DEV_TOKEN__: '""', 'import.meta.env.TYPESER_ENVIRONMENT': '"dev"', 'process.env.NODE_ENV': '"production"'},
-        build: {write: false, minify: false, target: 'esnext', lib: {entry, name: 'DemoModelCheck', formats: ['iife']}}});
+        build: {write: false, minify: false, target: 'esnext', rolldownOptions: {output: {keepNames: true}}, lib: {entry, name: 'DemoModelCheck', formats: ['iife']}}});
     const code = [bundled].flat().flatMap(result => result.output).find(item => item.type === 'chunk' && item.isEntry).code;
     const results = [];
     for (const confMode of [false, true]) {

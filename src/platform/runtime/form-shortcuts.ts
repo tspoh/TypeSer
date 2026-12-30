@@ -27,6 +27,10 @@ export function dispatchFormShortcut$(event$: KeyboardEvent, form$: RuntimeForm<
         return
     }
     if (matchesShortcut$(event$, {key$: "Escape"}) && Array.from(form$.native_popovers_$).some(p$ => p$.matches(":popover-open"))) return
+    if (matchesShortcut$(event$, {key$: "Escape"}) && scopeCurrent$() && form$.dismiss_popup_$?.()) {
+        event$.preventDefault()
+        return
+    }
     if (nativeTextKey$(target$, event$)) return
     const items$ = Object.values(form$.items$) as (sys_ui_f_item & RuntimeItem<any>)[]
     type Table$ = sys_ui_f_tree & RuntimeItem<any>

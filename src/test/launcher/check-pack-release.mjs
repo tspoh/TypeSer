@@ -186,7 +186,7 @@ test('TSR207-M01: pack-release copies tracked, modified and untracked sources an
                 'src/maven/wrapper/mvnw.cmd',
                 'src/java/p/dev/ControllerDevJavaDeployment.java',
                 'src/tooling/sample.mjs',
-                'solutions.demo/demo_typeser/app/public/assets/',
+                ...JSON.parse(readFileSync(path.join(repoRoot, 'package.json'), 'utf8')).files.filter(p => p.startsWith('solutions.demo/')),
                 'README.md',
             ],
         }, null, 2) + '\n');
@@ -203,6 +203,14 @@ test('TSR207-M01: pack-release copies tracked, modified and untracked sources an
         writeFileSync(path.join(work, 'src/java/p/dev/ControllerDevJavaDeployment.java'), javaCrlf);
         writeFileSync(path.join(work, 'src/tooling/sample.mjs'), 'export const value = 1;\r\n');
 
+        const report = readFileSync(path.join(repoRoot, 'src/test/skd/fixture-app/reports/skd_ledger_report.skd.json'));
+        const demos = ['empty_template', 'demo_typeser'];
+        for (const demo of demos) {
+            const dir = path.join(work, 'solutions.demo', demo, 'reports');
+            mkdirSync(dir, {recursive: true});
+            writeFileSync(path.join(dir, 'ledger.skd.json'), report);
+            writeFileSync(path.join(dir, 'draft.json'), '{}');
+        }
         const cborBytes = Buffer.from([0x82, 0x18, 0xff, 0x61, 0x78]);
         const autoCborSeqBytes = Buffer.from([0x82, 0x18, 0xff, 0x0d, 0x0a, 0x61, 0x78]);
         const smallCborSeqBytes = Buffer.from([0x01, 0x0d, 0x0a, 0x02]);
@@ -255,6 +263,22 @@ test('TSR207-M01: pack-release copies tracked, modified and untracked sources an
         const tarball = path.join(work, '.local/npm-release/typeser-2.0.7.tgz');
         assert.ok(existsSync(tarball), 'Expected packed platform archive');
         const entries = readTarEntries(tarball);
+        for (const demo of demos) {
+            const dir = 'package/solutions.demo/' + demo + '/reports/';
+            assert.deepEqual(entries.get(dir + 'ledger.skd.json'), report);
+            assert.equal(entries.has(dir + 'draft.json'), false);
+        }
+
+        const consumer = path.join(work, '.local/consumer');
+        mkdirSync(consumer, {recursive: true});
+        writeFileSync(path.join(consumer, 'package.json'), JSON.stringify({private: true}));
+        execFileSync(process.execPath, [npmCli, 'install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', tarball],
+            {cwd: consumer, stdio: 'pipe', windowsHide: true});
+        for (const demo of demos) {
+            const dir = path.join(consumer, 'node_modules/typeser/solutions.demo', demo, 'reports');
+            assert.deepEqual(readFileSync(path.join(dir, 'ledger.skd.json')), report);
+            assert.equal(existsSync(path.join(dir, 'draft.json')), false);
+        }
 
         const filesToMatchDisk = [
             'bin/typeser.mjs',

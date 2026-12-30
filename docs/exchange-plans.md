@@ -1,6 +1,6 @@
 # Exchange plans and server API
 
-This specification covers the TypeSer 2.0.18 data exchange mechanism. It was checked with PostgreSQL 18. For the peer contract, see [Exchange protocol](exchange-protocol.md). Application tables, values and changes cross the boundary. Configuration source, database schemas, users, permissions and transport settings stay local.
+This specification covers the TypeSer 2.0.19 data exchange mechanism. It was checked with PostgreSQL 18. For the peer contract, see [Exchange protocol](exchange-protocol.md). Application tables, values and changes cross the boundary. Configuration source, database schemas, users, permissions and transport settings stay local.
 
 ## Model and units of change
 
@@ -8,12 +8,14 @@ Declare a persistent class derived from `md_exchange_plan`. In the configurator,
 
 | Member | One registration identifies | Outgoing state |
 | --- | --- | --- |
-| Catalog, document, characteristic type plan | Object reference | Current complete transferable object including nested rows, or deletion by reference |
+| Catalog, document, characteristic type plan or chart of accounts | Object reference | Current complete transferable object including nested rows, or deletion by reference |
 | Settings | Singleton reference | Current settings object |
 | Independent information register | Values of all main filter dimensions and main period, when included | Complete replacement of the group |
-| Recorder-based information, accumulation or turnover register | Recorder type and reference within that register | Complete replacement of the movements of that recorder |
+| Recorder-based information, accumulation, turnover or accounting register | Recorder type and reference within that register | Complete set for that recorder, including an empty set after all its movements are removed |
 
 Use `main_filter$` on dimensions and `main_filter_on_period$` for the period. A false flag excludes that component from the grouping key. A period in the key uses the declared precision. An empty main filter addresses the **entire register**, including when its current state has zero rows. A partial change can therefore send many rows. Changing a key can affect both old and new groups. Recorder inclusion is independent of document inclusion. Do not register individual nested rows. Nodes, enumerations, system data, logs and stand-alone field types are not content. Unsupported reachable fields such as blobs, trees or a list of field descriptors prevent publication. A local node can have attachments and can own a catalog item.
+
+For [accounting registers](registers-and-queries.md#accounting-registers), a set can arrive before its document. A nonempty reference of an allowed recorder type is required. When deleting an account or analytical dimension kind, resolve dependent entries by the end of the transaction or incoming exchange batch. The check includes entries hidden by access rules and registers outside the plan. A remaining dependency prevents the deletion.
 
 ### Nodes and visibility
 
@@ -35,6 +37,8 @@ All signatures below describe **server** calls in the configuration schema. `CAL
 - `node_status` locks the correspondent and returns `sent`, `received`, `version`, `remaining`, `state`, `channel` and `ack`. The last two may be null. `remaining` measures the distance to the next version maximum. Versions advance from 2,147,483,647 to 0. Use the version actually read when updating. The unique code index compares lowercased values after trimming trailing spaces. A blank code therefore also occupies a unique slot.
 
 Protect local identity, the local node and all channel bindings. An ordinary write cannot mark the local node. A free peer can be edited subject to the standard rights, address and reference checks. An active pair owns its addresses, counters and exchange timestamp. An active peer can be marked but cannot be directly deleted. A trusted load can even mark or delete the local node. Physical deletion makes the channel unusable until the identity is restored. Direct deletion of a free peer removes its registrations and dependent records on master dimensions. Other references can survive. A mapped node can remain protected by another open channel. A mark and a permanent deletion are separate operations. Use the reference search and deletion check before deleting an eligible node. Never update channel or queue tables directly.
+
+A trusted load can restore a deleted local peer with its original UUID and address in a plan that has no content, configured contract, contract history, channels, node mappings or access grants. The retired peer must have no channel ID. Validation keeps the retired address reserved until the object is stored. An ordinary save cannot restore the retired UUID.
 
 ## Provisioning and authorization
 

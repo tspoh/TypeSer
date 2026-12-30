@@ -1,0 +1,315 @@
+{
+  "version": 1,
+  "reportCode": "demo_inventory_activity",
+  "reportName": "Inventory Activity",
+  "queryLanguage": "sql",
+  "queryText": "SELECT c.rn$, c.recorder$::uuid AS ref$, w.description$ AS warehouse$, s.description$ AS item$,\n       c.period$::date AS date$, d.code$ AS document_no$,\n       CASE WHEN c.period$ < ($1::jsonb ->> 'begin')::date THEN CASE WHEN c.is_debit$ THEN c.cost$ ELSE -c.cost$ END ELSE 0 END AS opening$,\n       CASE WHEN c.period$ >= ($1::jsonb ->> 'begin')::date AND c.is_debit$ THEN c.cost$ ELSE 0 END AS in$,\n       CASE WHEN c.period$ >= ($1::jsonb ->> 'begin')::date AND NOT c.is_debit$ THEN c.cost$ ELSE 0 END AS out$,\n       CASE WHEN c.is_debit$ THEN c.cost$ ELSE -c.cost$ END AS closing$,\n       CASE WHEN q.is_debit$ THEN q.quantity$ ELSE -q.quantity$ END AS quantity$\nFROM demo_sku_cost c\nINNER JOIN demo_sku_stock q ON q.recorder$ = c.recorder$ AND q.rn$ = c.rn$ AND q.active$\nINNER JOIN demo_warehouse w ON w.ref$ = c.warehouse$\nINNER JOIN demo_sku s ON s.ref$ = c.sku$\nLEFT JOIN demo_source_numbers d ON d.ref$ = c.recorder$\nWHERE c.active$ AND c.period$ < ($1::jsonb ->> 'end')::date + 1",
+  "autoFill": true,
+  "useQueryGroupIfPossible": false,
+  "recordKeyFields": [
+    "ref$",
+    "rn$"
+  ],
+  "hiddenFields": [
+    "ref$",
+    "rn$"
+  ],
+  "fields": [
+    {
+      "logicalId": 1,
+      "field": "warehouse$",
+      "dataPath": "warehouse$",
+      "title": "Warehouse",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 1,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 2,
+      "field": "item$",
+      "dataPath": "item$",
+      "title": "Item",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 2,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 3,
+      "field": "date$",
+      "dataPath": "date$",
+      "title": "Date",
+      "valueType": "date",
+      "scalarKind": "date",
+      "ordinal": 3,
+      "origin": null,
+      "role": null,
+      "appearance": {
+        "dateOnly": true
+      }
+    },
+    {
+      "logicalId": 4,
+      "field": "document_no$",
+      "dataPath": "document_no$",
+      "title": "Document",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 4,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 5,
+      "field": "opening$",
+      "dataPath": "opening$",
+      "title": "Opening",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 5,
+      "origin": null,
+      "role": null,
+      "appearance": {
+        "decimals": 2
+      }
+    },
+    {
+      "logicalId": 6,
+      "field": "in$",
+      "dataPath": "in$",
+      "title": "Received",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 6,
+      "origin": null,
+      "role": null,
+      "appearance": {
+        "decimals": 2
+      }
+    },
+    {
+      "logicalId": 7,
+      "field": "out$",
+      "dataPath": "out$",
+      "title": "Issued",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 7,
+      "origin": null,
+      "role": null,
+      "appearance": {
+        "decimals": 2
+      }
+    },
+    {
+      "logicalId": 8,
+      "field": "closing$",
+      "dataPath": "closing$",
+      "title": "Inventory (USD)",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 8,
+      "origin": null,
+      "role": null,
+      "appearance": {
+        "decimals": 2
+      }
+    },
+    {
+      "logicalId": 9,
+      "field": "quantity$",
+      "dataPath": "quantity$",
+      "title": "Quantity",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 9,
+      "origin": null,
+      "role": null,
+      "appearance": {
+        "decimals": 3
+      }
+    },
+    {
+      "logicalId": 10,
+      "field": "ref$",
+      "dataPath": "ref$",
+      "title": "ref$",
+      "valueType": "ref",
+      "scalarKind": "ref",
+      "ordinal": 10,
+      "origin": null,
+      "role": null,
+      "isHiddenKey": true
+    },
+    {
+      "logicalId": 11,
+      "field": "rn$",
+      "dataPath": "rn$",
+      "title": "rn$",
+      "valueType": "integer",
+      "scalarKind": "integer",
+      "ordinal": 11,
+      "origin": null,
+      "role": null,
+      "isHiddenKey": true
+    }
+  ],
+  "parameters": [
+    {
+      "name": "begin",
+      "title": "From",
+      "scalarKind": "date",
+      "required": true,
+      "viewMode": "quick_access",
+      "defaultValue": {
+        "kind": "date",
+        "raw": "2025-01-01"
+      }
+    },
+    {
+      "name": "end",
+      "title": "Through",
+      "scalarKind": "date",
+      "required": true,
+      "viewMode": "quick_access",
+      "defaultValue": {
+        "kind": "date",
+        "raw": "2025-01-31"
+      }
+    }
+  ],
+  "totalFields": [
+    {
+      "name": "opening$",
+      "dataPath": "opening$",
+      "title": "Opening",
+      "expression": "Sum(opening$)",
+      "scope": "*",
+      "scopeKind": "universal"
+    },
+    {
+      "name": "in$",
+      "dataPath": "in$",
+      "title": "Received",
+      "expression": "Sum(in$)",
+      "scope": "*",
+      "scopeKind": "universal"
+    },
+    {
+      "name": "out$",
+      "dataPath": "out$",
+      "title": "Issued",
+      "expression": "Sum(out$)",
+      "scope": "*",
+      "scopeKind": "universal"
+    },
+    {
+      "name": "closing$",
+      "dataPath": "closing$",
+      "title": "Inventory (USD)",
+      "expression": "Sum(closing$)",
+      "scope": "*",
+      "scopeKind": "universal"
+    }
+  ],
+  "variants": [
+    {
+      "name": "Default",
+      "presentation": "Inventory value by warehouse",
+      "settings": {
+        "groupFields": [
+          "warehouse$",
+          "item$"
+        ],
+        "detailMode": "aggregated",
+        "includeDetails": false,
+        "totalsPlacement": "begin",
+        "resources": [
+          "opening$",
+          "in$",
+          "out$",
+          "closing$"
+        ],
+        "selection": [
+          "warehouse$",
+          "item$",
+          "opening$",
+          "in$",
+          "out$",
+          "closing$"
+        ],
+        "order": [
+          {
+            "field": "warehouse$",
+            "dir": "asc"
+          },
+          {
+            "field": "item$",
+            "dir": "asc"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ByItem",
+      "presentation": "Stock and cost by item",
+      "settings": {
+        "groupFields": [
+          "item$",
+          "warehouse$"
+        ],
+        "detailMode": "records",
+        "includeDetails": true,
+        "totalsPlacement": "begin",
+        "resources": [
+          "opening$",
+          "in$",
+          "out$",
+          "closing$"
+        ],
+        "selection": [
+          "item$",
+          "warehouse$",
+          "date$",
+          "document_no$",
+          "quantity$",
+          "opening$",
+          "in$",
+          "out$",
+          "closing$"
+        ],
+        "order": [
+          {
+            "field": "item$",
+            "dir": "asc"
+          },
+          {
+            "field": "warehouse$",
+            "dir": "asc"
+          },
+          {
+            "field": "date$",
+            "dir": "asc"
+          }
+        ]
+      }
+    }
+  ],
+  "fixedSettings": {
+    "filter": [],
+    "parameters": [],
+    "order": [],
+    "selection": []
+  },
+  "rowLimit": 50000,
+  "ttlSeconds": 3600
+}

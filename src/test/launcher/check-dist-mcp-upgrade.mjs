@@ -51,7 +51,7 @@ try {
     delete template.dependencies.typeser;
     const legacyPackage = JSON.parse(execFileSync('tar', ['-xOf', previous, 'package/package.json'], {encoding: 'utf8'}));
     for (const [name, version] of Object.entries(legacyPackage.peerDependencies)) {
-        if (name === 'qrcode' || name.startsWith('@modelcontextprotocol/')) template.dependencies[name] = version;
+        if (name === 'qrcode' || name.startsWith('@modelcontextprotocol/')) template.dependencies[name] = version.split(' || ')[0];
     }
     put('package.json', JSON.stringify({name: 'typeser-upgrade-fixture', version: '1.0.0', private: true,
         workspaces: [workspace], dependencies: template.dependencies, devDependencies: template.devDependencies}));

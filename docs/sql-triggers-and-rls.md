@@ -5,8 +5,8 @@ Save to TS writes the signature of each configured trigger and an editable Postg
 | Trigger family | Contract and example |
 | --- | --- |
 | Register before write / on write | A recorder-owned register can edit or replace its candidate rows in `BeforeWrite` and check the updated totals in `OnWrite`. Call `a_log_error` to roll back the whole set. One subscription may serve several registers. [Register write contracts](registers-and-queries.md) |
-| Before write / before delete | Inspect the candidate and previous row with `a_write_temp_row` and the relation in `write_ctx`. Reject with `CALL a_log_error(result.msg, result.failed, '…')` and return. Warehouse checks document rights and closed periods here. |
-| On write | Read the stored typed row. Posting replaces the recorder's existing movement set within the document transaction. Clearing Posted sends empty movements. A failure rolls back the write and the totals. |
+| Before write / before delete | Read and edit the typed candidate in `object_row`. Read any previous values from the locked row before writing. Before delete, use `old_data_rel`. Reject with `CALL a_log_error(result.msg, result.failed, '…')` and return. Warehouse checks document rights and closed periods here. |
+| On write | Read the stored row from `object_row`. Posting replaces the recorder's existing movement set within the document transaction. Clearing Posted sends empty movements. A failure rolls back the write and the totals. |
 | RLS select, insert, update, delete | Scope reads with `USING`, new row values with `WITH CHECK`, and updates with both as required. Policies run for `r1_runtime`. Warehouse filters on warehouses visible to the current principal. |
 | Before view | Amend a dynamic view using the published view context before fetching its rows. Keep the filters and selected columns valid for the active site. |
 | Custom trigger | Export a typed input and output memory object. Form code calls the published trigger. The work summary reads balances, turnover buckets and two policy boundaries in one call. |
@@ -84,6 +84,132 @@ $$;
 
 In a standalone transaction block or script, roll back (`ROLLBACK`) instead of committing whenever `result.failed` is true. Pass `in_characteristic_changes` when updating catalog characteristics together with the object, `in_params` to forward operation metadata to `write_ctx.params`, and `in_load_mode => true` only for authorized imports.
 
+### Lifetime of an object candidate
+
+The typed, ID-JSON and positional entry points all pass a single row of the published table type to the writer. Each save has its own row and state, including nested saves of the same type. The writer creates no temporary table for the object candidate.
+
+`BeforeWrite` receives the fourth argument as `INOUT object_row anyelement`. Assign it to a local variable of the table type, edit the fields and assign the row back. Each subscriber sees the previous subscriber's changes. The writer checks the returned row, reference and version after each call.
+
+```sql
+-- Inside the BeforeWrite procedure for demo_payment
+DECLARE
+    pay demo_payment := object_row;
+BEGIN
+    IF pay.is_deleted$ THEN pay.posted$ := false; END IF;
+    pay.comment$ := coalesce(pay.comment$, '');
+    object_row := pay;
+END;
+```
+
+`OnWrite` and posting handlers receive the stored row as `IN object_row anyelement`. Undo posting receives the candidate before the physical write. Reassigning an input parameter affects only that handler. Load mode still runs both object write phases and skips posting and undo posting.
+
+### Clear a blob during BeforeWrite
+
+Use the physical attribute name of a blob on the current object. The writer owns the generation counter.
+
+```sql
+-- In a BeforeWrite handler for an object with a file$ attribute
+IF NOT write_ctx.load_mode AND object_row.is_deleted$ THEN
+    CALL a_clear_blob(write_ctx,'file$');
+END IF;
+```
+
+A later subscriber sees the new generation if a stored file exists. Repeated clear requests in one save advance it once. Clearing an empty field leaves its generation unchanged. If the same save includes an upload for that attribute, the clear discards the upload and uses its reserved generation. Each nested save tracks its own requests. Refusal rolls the deletion back with the object. The writer rejects unknown fields and manual changes to a blob generation.
+
+### Pass server state across object handlers
+
+Each object save initializes `write_ctx.write_state` to an empty JSON object. A handler can add its own key. Later handlers in the same save see that value, including posting and undo posting. A nested save starts with its own empty object, even when it writes the same reference. The state is local to the procedure call. It never comes from the client's `params$` and is never returned to the client.
+
+For an update, read any required previous fields in `BeforeWrite` while the writer holds the row lock. On insert there is no previous row. By `OnWrite` the new row is already stored. For example, the [sales invoice preparation](../solutions.demo/demo_typeser/triggers/demo_sales_invoice$prepare-before_write.sql) retains the date, warehouse, reference and posting flag needed for the [closed-period check](../solutions.demo/demo_typeser/triggers/demo_sales_invoice$post-on_write.sql).
+
+```sql
+-- Inside a BeforeWrite handler for demo_sales_invoice
+IF write_ctx.operation = 'update' THEN
+    SELECT p.warehouse$ INTO STRICT previous_warehouse
+    FROM demo_sales_invoice p WHERE p.ref$ = write_ctx.ref;
+    write_ctx.write_state := write_ctx.write_state
+        || jsonb_build_object('previous_warehouse', previous_warehouse);
+END IF;
+
+-- Inside the matching OnWrite handler
+IF write_ctx.operation = 'update' THEN
+    previous_warehouse := (write_ctx.write_state->>'previous_warehouse')::uuid;
+END IF;
+```
+
+Declare `previous_warehouse uuid` in both handlers. Check permissions on the server before using previous values. Keep unrelated state keys when adding your own. A handler that needs a full comparison can explicitly retain a complete row in its own key.
+
+**Upgrading existing handlers.** Regenerate procedure headers with **Save to TS**. Replace reads of `write_ctx.candidate_data_rel` and `write_ctx.stored_data_rel` with `object_row`. Replace calls to `a_write_temp_replace_row` with an assignment to `object_row` in `BeforeWrite`. Move any reads of previous values from `old_data_rel` to a query in `BeforeWrite` as shown above. Object handlers propagate `write_state`. Posting handlers also pass the document's movement sets to the next handler. Publish the updated handlers with **Save to PG**. Object deletion still exposes `old_data_rel`.
+
+## Document register sets
+
+Declare `static posting_registers_$ = () => [stock, sales] as const` on the document. The sequence controls the write order. An explicit empty list enables posting and undo handlers for documents that only change independent registers or other objects. Give each recorder register a compatible `recorder$` domain and sites.
+
+In `staticFieldValues$`, set `register_records_deletion$` and `register_records_writing_on_post$` to the required policies.
+
+| Deletion policy | Post while inserting | Post an existing draft or repost | Undo |
+| --- | --- | --- | --- |
+| `AutoDelete` | Keep | Clear before Posting | Clear after UndoPosting |
+| `AutoDeleteOnUnpost` | Keep | Keep | Clear after UndoPosting |
+| `AutoDeleteOff` | Keep | Keep | Keep |
+
+An explicit undo of a stored draft also runs UndoPosting. It receives the original false posting flag and any existing sets. The deletion policy still applies. For a new document, UndoPosting runs before the first insert. An automatic clear of a declared register then fails and rolls the write back because it has no stored recorder. With no automatic clear a new draft can be saved.
+
+A clear writes an empty replacement through the normal register handlers, even when the set was empty. UndoPosting sees the old records before any automatic clear. It can replace sets explicitly. After this phase the writer discards staged rows and runs the document's OnWrite without a final collection write. To remove obsolete records under `AutoDeleteOff`, explicitly write the empty sets.
+
+`BeforeWrite` receives the original posting flag and the effective `write_ctx.document_mode` on a document with a posting declaration. An earlier handler can assign `'save'`, `'post'` or `'undo'` to this field. Later handlers see the new command. Reserve the final subscriber for checking permissions, the period and locks on the final keys. Check `write_ctx.is_last` there. The writer rejects a mode or deletion mark change in that last check. A marked document cannot be posted. Load mode preserves the supplied flag and skips Posting and UndoPosting.
+
+The same `write_ctx.sets` collection passes through all document handlers. Each entry starts empty, unselected and unmodified. Use the published register type when replacing rows. For example, a handler that always owns the entire stock set can clear it like this.
+
+```sql
+CALL a_document_set_records(write_ctx, ARRAY[]::stock[], true, true);
+CALL a_write_document_sets(ctx, result, write_ctx);
+IF result.failed THEN RETURN; END IF;
+```
+
+The last two arguments of `a_document_set_records` specify `selected` and `modified`. They default to false and true respectively. On ordinary save the writer flushes the collection after OnWrite. On post it first runs the posting handlers, then flushes. Guard preparation with `IF write_ctx.load_mode THEN RETURN; END IF;` in object write handlers when exchange supplies the records separately.
+
+* `WriteSelected` writes selected sets, including empty or unchanged ones. A successful collection write resets both flags on those sets.
+* `WriteModified` writes modified sets, then clears their modified flag. Selection survives.
+* `CALL a_write_document_set(ctx, result, write_ctx, 'stock');` writes just that set regardless of either flag. It clears only the modified flag. Under `WriteSelected`, a still selected set will be written again at the next collection write.
+
+To pass server state to one register, declare `i integer` and `item a_document_set` in the document handler. Look up the set by name so changing the publication order does not change the target.
+
+```sql
+i := a_document_set_index(write_ctx, 'stock');
+item := write_ctx.sets[i];
+item.write_state := item.write_state || '{"check_balance":true}'::jsonb;
+write_ctx.sets[i] := item;
+```
+
+Each register handler sees that set's `write_ctx.write_state`. Read the updated entry from `write_ctx.sets[i]` after a successful explicit write. A refusal rolls back the entire document write including earlier registers, totals and nested writes.
+
+## Register write handlers
+
+Each handler receives `ctx`, `result`, `INOUT write_ctx` and the following arrays. Regenerate the header with **Save to TS** when upgrading. Use `write_ctx.write_state` for a JSON object shared across this set's BeforeWrite and OnWrite handlers. Standalone writes start with an empty object. Changes to other context fields stay local to the handler. The generated header uses `anyarray`. PostgreSQL binds it to the published register's row type on each call, so one subscription can serve several registers.
+
+| Phase | Additional arguments | What the handler can change |
+| --- | --- | --- |
+| BeforeWrite | `IN old_rows`, `INOUT new_rows` | Edit, add, reorder or remove rows by assigning to `new_rows`. The next handler sees the returned array. |
+| OnWrite | `IN old_rows`, `IN stored_rows`, `INOUT memory_rows` | Inspect the affected rows and updated totals. Recorder replacements and accounting appends supply a local editable copy in `memory_rows`. Changes to that copy leave persisted rows and totals unchanged. |
+
+A point deletion passes SQL `NULL` for `new_rows`. Keep it null. An empty replacement passes an empty array and can be populated by a handler. For an independent register editor, preserve exactly one candidate on create and update. On deletion, `stored_rows` contains the rows removed by the write. Assigning to a local `IN` parameter cannot change the rows passed to later handlers.
+
+Read a set with `SELECT ... FROM unnest(old_rows) AS r`. Keep input order when rebuilding an array, especially before accounting row numbers have been assigned. For example, a register with a text field `note$` can trim each value in BeforeWrite.
+
+```sql
+IF new_rows IS NOT NULL THEN
+    new_rows := ARRAY(
+        SELECT jsonb_populate_record(new_rows[i],
+            jsonb_build_object('note$', btrim((new_rows[i]).note$)))
+        FROM generate_subscripts(new_rows, 1) AS i
+        ORDER BY i
+    );
+END IF;
+```
+
+To migrate, replace dynamic queries on `write_ctx.old_data_rel`, `candidate_data_rel`, `stored_data_rel` and `memory_data_rel` with the corresponding arrays above. Keep any temporary tables required for configuration-specific queries local to that configuration. Regenerate managed headers with **Save to TS**, install the updated runtime and run **Save to PG** for each configuration. Existing register procedures and dispatchers use incompatible signatures. [Posting document movements](registers-and-queries.md#document-movement-sets)
+
 ## Direct object deletion (`a_call_delete_obj`)
 
 Direct physical deletion through `a_call_delete_obj(ctx, result, data, removed, in_load_mode)` requires at least one `BeforeDelete` handler on every deleted persistent object type (`md_catalog`, `md_document`, `md_characteristic_type_plan`):
@@ -128,6 +254,26 @@ Persistent configuration tables are published with PostgreSQL row-level security
 3. **One `trigger` container owns all triggers and RLS policies.** Declare every configuration trigger and RLS policy as a value inside the single class named `trigger` extending `md_trigger` (declaring more than one `md_trigger` class or using another class name fails validation). Each RLS policy targets one persistent owner in `event_source$` and lives in its own managed `.sql` file under `triggers/` (for example `triggers/supplier$read-rls_select_permissive.sql`). Note that `INSERT`, `UPDATE` and `DELETE` RLS policies are supported only on `md_independent_info_register`; catalogs, documents, characteristic type plans, settings and recorder-owned registers enforce write rules in `BeforeWrite` / `BeforeDelete` handlers.
 4. **Use `USING (true)` only as an initial development baseline.** A permissive `SELECT` policy with `USING (true)` is an explicit, fast baseline for verifying navigation, metadata projections and empty lists early in development — it is **not** a production access matrix. Replace it with principal- and scope-aware predicates before exposing real data.
 5. **`SELECT` policies alone do not make an application read-only.** Having only `SELECT` policies controls row visibility, not every write path. Write access, `BeforeWrite` / `BeforeDelete` handlers, `INSERT` / `UPDATE` / `DELETE` policies on independent registers, and `on_resolve_capabilities` are evaluated and configured separately. [Live command permissions](commands-and-shortcuts.md#live-command-permissions)
+
+## Choosing a read predicate for a list
+
+The application defines permissions, membership and inheritance. TypeSer executes the list under `r1_runtime`. A folder in a permission catalog confers no access unless the configuration explicitly implements that rule. Use the same trusted principal and effective grants for the list, the object and the write checks.
+
+For an organization filter, compute the organizations the current user may read. A predicate that builds the whole set again for each document can dominate both page and total queries. Here are two alternatives for the body after `--MD>>` in a managed read policy. The first assumes a configuration helper returning `uuid[]`. The second assumes a source that exposes only the current user's allowed IDs.
+
+```sql
+USING (organization$ = ANY((SELECT allowed_organizations())::uuid[]));
+```
+
+```sql
+USING (organization$ IN (SELECT organization_id FROM allowed_organization_rows));
+```
+
+Choose one predicate. An uncorrelated scalar subquery can become a PostgreSQL [InitPlan](https://www.postgresql.org/docs/18/using-explain.html). A page, a count and a lookup by key can each have their own plan. For a large set, test `IN` or `EXISTS` as well. Overlapping grants should not multiply rows or totals. Keep the grants themselves private, and authorize any helper or view separately.
+
+Compare `EXPLAIN (ANALYZE, BUFFERS)` under the runtime role for narrow and broad access. Check loops, index conditions and rows removed by the filter. Verify page keys, totals, empty access and revocation in the next request. The [isolated SQL test](../src/test/postgres/check-list-rls-scopes.sql) exercises the list compiler and shows how to print the plans. It uses synthetic integer keys.
+
+Save to PG can retain a matching generated `SELECT` policy with only `USING (true);` on an unchanged catalog or document. It verifies the actual table, role, command and expression. Changing or removing the declaration takes the normal policy update path. Use a scoped predicate whenever the business rule restricts rows. The reuse optimization never justifies granting additional access.
 
 ## Diagnosing database errors
 

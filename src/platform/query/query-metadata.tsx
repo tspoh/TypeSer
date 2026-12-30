@@ -1,5 +1,5 @@
 import type {MdModelClassSpec, RU, SpecFields, SpecStaticValues, SpecValues, U} from "src/platform/types/types"
-import {type Attr_field, attr_field, attr_memory, attr_ref, attr_ref_union, attr_scalar, attr_scalar_list, attr_scalar_ref_union, attr_scalar_ref_union_list, attr_table, attr_tree, attr_type, md_enum, md_memory_object, type Md_root, md_root, md_style, registerType, sys_any_scalar_ref_union, type Sys_any_scalar_ref_union, sys_characteristic_definition_ref, sys_bool, sys_bool_null, type Sys_bool_null, sys_integer, sys_register_boundary, sys_register_document_position, sys_string, sys_timestamp, sys_todo} from "src/platform/metadata/metadata"
+import {type Attr_field, attr_field, attr_memory, attr_ref, attr_ref_union, attr_scalar, attr_scalar_list, attr_scalar_ref_union, attr_scalar_ref_union_list, attr_table, attr_tree, attr_type, md_enum, md_memory_object, md_object, type Md_root, md_root, md_style, md_template, registerType, sys_accounting_boundary, sys_accounting_position, sys_any_scalar_ref_union, type Sys_any_scalar_ref_union, sys_characteristic_definition_ref, sys_bool, sys_bool_null, type Sys_bool_null, sys_integer, sys_register_boundary, sys_register_document_position, sys_string, sys_timestamp} from "src/platform/metadata/metadata"
 import type {attr_list_wrapper, attr_table_wrapper, attr_tree_wrapper} from "src/platform/metadata/tree-wrappers"
 import type {Ref} from "src/platform/runtime/impl-ref"
 
@@ -440,10 +440,11 @@ export class q_setting_structure_item_collection$items extends md_memory_object 
     declare group$: q_group
     declare table$: q_table
     declare nested_object_settings$: q_nested_object_settings
+    declare chart$: q_chart
 
     static spec_$ = /* @__PURE__ */ registerType(this, {
         staticFieldValues$: () => ({code$: -1117, single_field$: true} as const satisfies SpecStaticValues<Q_setting_structure_item_collection$items>),
-        instanceFields$: () => ({group$: {role: attr_memory, type: q_group, code$: 1}, table$: {role: attr_memory, type: q_table, code$: 2, single_field_prevent_children$: true}, nested_object_settings$: {role: attr_memory, type: q_nested_object_settings, code$: 3, single_field_prevent_children$: true}} as const satisfies SpecFields<Q_setting_structure_item_collection$items>),
+        instanceFields$: () => ({group$: {role: attr_memory, type: q_group, code$: 1}, table$: {role: attr_memory, type: q_table, code$: 2, single_field_prevent_children$: true}, nested_object_settings$: {role: attr_memory, type: q_nested_object_settings, code$: 3, single_field_prevent_children$: true}, chart$: {role: attr_memory, type: q_chart, code$: 4, single_field_prevent_children$: true}} as const satisfies SpecFields<Q_setting_structure_item_collection$items>),
     } as const satisfies MdModelClassSpec<Q_setting_structure_item_collection$items>)
 }
 
@@ -524,6 +525,143 @@ export class q_schema_data_sets$items extends md_memory_object {
     } as const satisfies MdModelClassSpec<Q_schema_data_sets$items>)
 }
 
+export class q_dynamic_query_language extends md_enum {
+    static readonly folder_$ = "sys/skd/dynamic_view"
+    declare static readonly sql$: q_dynamic_query_language
+    declare static readonly onec$: q_dynamic_query_language
+    static spec_$ = /* @__PURE__ */ registerType(this, {
+        staticFieldValues$: () => ({code$: -1337, description$: "Dynamic query language"} as const satisfies SpecStaticValues<typeof q_dynamic_query_language>),
+        values$: () => ({sql$: {ref$: 1, description$: "SQL"}, onec$: {ref$: 2, description$: "Register query"}} as const satisfies SpecValues<typeof q_dynamic_query_language>),
+    } as const satisfies MdModelClassSpec<typeof q_dynamic_query_language>)
+}
+
+export type Q_details_action = typeof q_details_action
+export class q_details_action extends md_enum {
+    static readonly folder_$ = "sys/skd/enums"
+    declare static readonly none$: q_details_action
+    declare static readonly drill_down$: q_details_action
+    declare static readonly open_value$: q_details_action
+    declare static readonly filter$: q_details_action
+    declare static readonly order$: q_details_action
+    declare static readonly group$: q_details_action
+    declare static readonly apply_appearance$: q_details_action
+    static spec_$ = /* @__PURE__ */ registerType(this, {
+        staticFieldValues$: () => ({code$: -1340, description$: "Details Action"} as const satisfies SpecStaticValues<Q_details_action>),
+        values$: () => ({none$: {ref$: 0, description$: "None"}, drill_down$: {ref$: 1, description$: "Drill down"}, open_value$: {ref$: 2, description$: "Open value"}, filter$: {ref$: 4, description$: "Filter"}, order$: {ref$: 5, description$: "Order"}, group$: {ref$: 6, description$: "Group"}, apply_appearance$: {ref$: 7, description$: "Apply appearance"}} as const satisfies SpecValues<Q_details_action>),
+    } as const satisfies MdModelClassSpec<Q_details_action>)
+}
+
+export type Q_detail_mode = typeof q_detail_mode
+export class q_detail_mode extends md_enum {
+    static readonly folder_$ = "sys/skd/enums"
+    declare static readonly records$: q_detail_mode
+    declare static readonly aggregated$: q_detail_mode
+    static spec_$ = /* @__PURE__ */ registerType(this, {
+        staticFieldValues$: () => ({code$: -1344, description$: "Detail Mode"} as const satisfies SpecStaticValues<Q_detail_mode>),
+        values$: () => ({records$: {ref$: 1, description$: "Detailed records"}, aggregated$: {ref$: 2, description$: "Aggregated rows"}} as const satisfies SpecValues<Q_detail_mode>),
+    } as const satisfies MdModelClassSpec<Q_detail_mode>)
+}
+
+export type Sys_standard_period_variant = typeof sys_standard_period_variant
+export class sys_standard_period_variant extends md_enum {
+    static readonly folder_$ = "sys/skd/enums"
+    declare static readonly custom$: sys_standard_period_variant
+    declare static readonly today$: sys_standard_period_variant
+    declare static readonly yesterday$: sys_standard_period_variant
+    declare static readonly this_week$: sys_standard_period_variant
+    declare static readonly last_week$: sys_standard_period_variant
+    declare static readonly this_month$: sys_standard_period_variant
+    declare static readonly last_month$: sys_standard_period_variant
+    declare static readonly this_quarter$: sys_standard_period_variant
+    declare static readonly last_quarter$: sys_standard_period_variant
+    declare static readonly this_year$: sys_standard_period_variant
+    declare static readonly last_year$: sys_standard_period_variant
+    declare static readonly from_beginning_of_month$: sys_standard_period_variant
+    declare static readonly from_beginning_of_quarter$: sys_standard_period_variant
+    declare static readonly from_beginning_of_year$: sys_standard_period_variant
+
+    static spec_$ = /* @__PURE__ */ registerType(this, {
+        staticFieldValues$: () => ({code$: -1347, description$: "Standard Period Variant"} as const satisfies SpecStaticValues<Sys_standard_period_variant>),
+        values$: () => ({
+            custom$: {ref$: 0, description$: "Custom period"},
+            today$: {ref$: 1, description$: "Today"},
+            yesterday$: {ref$: 2, description$: "Yesterday"},
+            this_week$: {ref$: 3, description$: "This week"},
+            last_week$: {ref$: 4, description$: "Last week"},
+            this_month$: {ref$: 5, description$: "This month"},
+            last_month$: {ref$: 6, description$: "Last month"},
+            this_quarter$: {ref$: 7, description$: "This quarter"},
+            last_quarter$: {ref$: 8, description$: "Last quarter"},
+            this_year$: {ref$: 9, description$: "This year"},
+            last_year$: {ref$: 10, description$: "Last year"},
+            from_beginning_of_month$: {ref$: 11, description$: "From beginning of month"},
+            from_beginning_of_quarter$: {ref$: 12, description$: "From beginning of quarter"},
+            from_beginning_of_year$: {ref$: 13, description$: "From beginning of year"},
+        } as const satisfies SpecValues<Sys_standard_period_variant>),
+    } as const satisfies MdModelClassSpec<Sys_standard_period_variant>)
+}
+
+export type Sys_standard_period = typeof sys_standard_period
+export class sys_standard_period extends md_memory_object {
+    static readonly folder_$ = "sys/skd/schema/parameters"
+    declare variant$: Ref<sys_standard_period_variant>
+    declare start_date$: Date
+    declare end_date$: Date
+
+    static spec_$ = /* @__PURE__ */ registerType(this, {
+        staticFieldValues$: () => ({code$: -1348, description$: "Standard Period"} as const satisfies SpecStaticValues<Sys_standard_period>),
+        instanceFields$: () => ({
+            variant$: {role: attr_ref, type: sys_standard_period_variant, code$: 1},
+            start_date$: {role: attr_scalar, type: sys_timestamp, code$: 2},
+            end_date$: {role: attr_scalar, type: sys_timestamp, code$: 3},
+        } as const satisfies SpecFields<Sys_standard_period>),
+    } as const satisfies MdModelClassSpec<Sys_standard_period>)
+}
+
+export type Q_schema_calculated_field = typeof q_schema_calculated_field
+export class q_schema_calculated_field extends md_memory_object {
+    static readonly folder_$ = "sys/skd/schema/fields"
+    declare data_path$: string
+    declare expression$: string
+    declare title$: string
+    declare value_type$: Md_root | null
+    declare use_restriction$: q_schema_field_use_restriction
+    declare appearance$: q_appearance
+
+    static spec_$ = /* @__PURE__ */ registerType(this, {
+        staticFieldValues$: () => ({code$: -1349, description$: __IS_DEV__ ? "Schema Calculated Field" : ""} as const satisfies SpecStaticValues<Q_schema_calculated_field>),
+        instanceFields$: () => ({
+            data_path$: {role: attr_scalar, type: sys_string, code$: 1},
+            expression$: {role: attr_scalar, type: sys_string, code$: 2},
+            title$: {role: attr_scalar, type: sys_string, code$: 3},
+            value_type$: {role: attr_type, type: md_root, code$: 4},
+            use_restriction$: {role: attr_memory, type: q_schema_field_use_restriction, code$: 5},
+            appearance$: {role: attr_memory, type: q_appearance, code$: 6},
+        } as const satisfies SpecFields<Q_schema_calculated_field>),
+    } as const satisfies MdModelClassSpec<Q_schema_calculated_field>)
+}
+
+export type Q_schema_template_parameter = typeof q_schema_template_parameter
+export class q_schema_template_parameter extends md_memory_object {
+    static readonly folder_$ = "sys/skd/schema/templates"
+    declare name$: string
+    declare expression$: string
+    declare is_details$: boolean
+    declare details_field$: string
+    declare action$: Ref<q_details_action>
+    declare target_report$: typeof md_object
+    declare target_variant$: string
+    declare required$: boolean
+    declare expected_type$: Md_root
+
+    static spec_$ = /* @__PURE__ */ registerType(this, {
+        staticFieldValues$: () => ({code$: -1341, description$: __IS_DEV__ ? "Schema Template Parameter" : ""} as const satisfies SpecStaticValues<Q_schema_template_parameter>),
+        instanceFields$: () => ({name$: {role: attr_scalar, type: sys_string, code$: 1}, expression$: {role: attr_scalar, type: sys_string, code$: 2}, is_details$: {role: attr_scalar, type: sys_bool, code$: 3}, details_field$: {role: attr_scalar, type: sys_string, code$: 4}, action$: {role: attr_ref, type: q_details_action, code$: 5}, target_report$: {role: attr_type, type: md_object, code$: 6}, target_variant$: {role: attr_scalar, type: sys_string, code$: 7}, required$: {role: attr_scalar, type: sys_bool, code$: 8}, expected_type$: {role: attr_type, type: md_root, code$: 9}} as const satisfies SpecFields<Q_schema_template_parameter>),
+    } as const satisfies MdModelClassSpec<Q_schema_template_parameter>)
+}
+
+// Retired system type codes -1342 and -1343 (removed drillDownTargets from platform per SKB-01).
+
 export type Q_schema_data_set_query = typeof q_schema_data_set_query
 export class q_schema_data_set_query extends md_memory_object {
     static readonly folder_$ = "sys/skd/schema/data_sets"
@@ -533,10 +671,12 @@ export class q_schema_data_set_query extends md_memory_object {
     declare use_query_group_if_possible$: boolean
     declare data_source$: string
     declare fields$: attr_tree_wrapper<q_schema_data_set_fields$items>
+    declare record_key_fields$: attr_list_wrapper<typeof sys_string>
+    declare query_language$: Ref<q_dynamic_query_language>
 
     static spec_$ = /* @__PURE__ */ registerType(this, {
         staticFieldValues$: () => ({code$: -1301, description$: __IS_DEV__ ? "Schema Query Data Set" : ""} as const satisfies SpecStaticValues<Q_schema_data_set_query>),
-        instanceFields$: () => ({auto_fill_available_fields$: {role: attr_scalar, type: sys_bool, code$: 1}, query$: {role: attr_scalar, type: sys_string, code$: 2}, name$: {role: attr_scalar, type: sys_string, code$: 3}, use_query_group_if_possible$: {role: attr_scalar, type: sys_bool, code$: 4}, data_source$: {role: attr_scalar, type: sys_string, code$: 5}, fields$: {role: attr_tree, type: q_schema_data_set_fields$items, code$: 6}} as const satisfies SpecFields<Q_schema_data_set_query>),
+        instanceFields$: () => ({auto_fill_available_fields$: {role: attr_scalar, type: sys_bool, code$: 1}, query$: {role: attr_scalar, type: sys_string, code$: 2}, name$: {role: attr_scalar, type: sys_string, code$: 3}, use_query_group_if_possible$: {role: attr_scalar, type: sys_bool, code$: 4}, data_source$: {role: attr_scalar, type: sys_string, code$: 5}, fields$: {role: attr_tree, type: q_schema_data_set_fields$items, code$: 6}, record_key_fields$: {role: attr_scalar_list, type: sys_string, code$: 7}, query_language$: {role: attr_ref, type: q_dynamic_query_language, code$: 8}} as const satisfies SpecFields<Q_schema_data_set_query>),
     } as const satisfies MdModelClassSpec<Q_schema_data_set_query>)
 }
 
@@ -671,11 +811,13 @@ export class q_schema_parameter_value extends md_memory_object {
     declare value$: U<Sys_any_scalar_ref_union>
     declare boundary_value$: sys_register_boundary | null
     declare position_value$: sys_register_document_position | null
+    declare accounting_boundary_value$: sys_accounting_boundary | null
+    declare accounting_position_value$: sys_accounting_position | null
     declare use$: boolean
 
     static spec_$ = /* @__PURE__ */ registerType(this, {
         staticFieldValues$: () => ({code$: -1311, description$: __IS_DEV__ ? "Schema Parameter Value" : ""} as const satisfies SpecStaticValues<Q_schema_parameter_value>),
-        instanceFields$: () => ({parameter$: {role: attr_memory, type: q_parameter, code$: 1}, value$: {role: attr_scalar_ref_union, type: sys_any_scalar_ref_union, code$: 2}, use$: {role: attr_scalar, type: sys_bool, code$: 3}, boundary_value$: {role: attr_memory, type: sys_register_boundary, code$: 4}, position_value$: {role: attr_memory, type: sys_register_document_position, code$: 5}} as const satisfies SpecFields<Q_schema_parameter_value>),
+        instanceFields$: () => ({parameter$: {role: attr_memory, type: q_parameter, code$: 1}, value$: {role: attr_scalar_ref_union, type: sys_any_scalar_ref_union, code$: 2}, use$: {role: attr_scalar, type: sys_bool, code$: 3}, boundary_value$: {role: attr_memory, type: sys_register_boundary, code$: 4}, position_value$: {role: attr_memory, type: sys_register_document_position, code$: 5}, accounting_boundary_value$: {role: attr_memory, type: sys_accounting_boundary, code$: 6}, accounting_position_value$: {role: attr_memory, type: sys_accounting_position, code$: 7}} as const satisfies SpecFields<Q_schema_parameter_value>),
     } as const satisfies MdModelClassSpec<Q_schema_parameter_value>)
 }
 
@@ -725,6 +867,9 @@ export class q_schema_parameter extends md_memory_object {
     declare value$: U<Sys_any_scalar_ref_union>
     declare boundary_value$: sys_register_boundary | null
     declare position_value$: sys_register_document_position | null
+    declare accounting_boundary_value$: sys_accounting_boundary | null
+    declare accounting_position_value$: sys_accounting_position | null
+    declare standard_period_value$: sys_standard_period | null
     declare name$: string
     declare use$: Ref<q_parameter_use>
     declare use_restriction$: boolean
@@ -734,7 +879,7 @@ export class q_schema_parameter extends md_memory_object {
 
     static spec_$ = /* @__PURE__ */ registerType(this, {
         staticFieldValues$: () => ({code$: -1315, description$: __IS_DEV__ ? "Schema Parameter" : ""} as const satisfies SpecStaticValues<Q_schema_parameter>),
-        instanceFields$: () => ({include_in_available_fields$: {role: attr_scalar, type: sys_bool, code$: 1}, expression$: {role: attr_scalar, type: sys_string, code$: 2}, value_list_allowed$: {role: attr_scalar, type: sys_bool, code$: 3}, title$: {role: attr_scalar, type: sys_string, code$: 4}, deny_incomplete_values$: {role: attr_scalar, type: sys_bool, code$: 5}, value$: {role: attr_scalar_ref_union, type: sys_any_scalar_ref_union, code$: 6}, name$: {role: attr_scalar, type: sys_string, code$: 7}, use$: {role: attr_ref, type: q_parameter_use, code$: 8}, use_restriction$: {role: attr_scalar, type: sys_bool, code$: 9}, functional_options_parameter$: {role: attr_scalar, type: sys_string, code$: 10}, edit_parameters$: {role: attr_memory, type: q_schema_edit_parameters, code$: 11}, value_type$: {role: attr_type, type: md_root, code$: 12}, boundary_value$: {role: attr_memory, type: sys_register_boundary, code$: 13}, position_value$: {role: attr_memory, type: sys_register_document_position, code$: 14}} as const satisfies SpecFields<Q_schema_parameter>),
+        instanceFields$: () => ({include_in_available_fields$: {role: attr_scalar, type: sys_bool, code$: 1}, expression$: {role: attr_scalar, type: sys_string, code$: 2}, value_list_allowed$: {role: attr_scalar, type: sys_bool, code$: 3}, title$: {role: attr_scalar, type: sys_string, code$: 4}, deny_incomplete_values$: {role: attr_scalar, type: sys_bool, code$: 5}, value$: {role: attr_scalar_ref_union, type: sys_any_scalar_ref_union, code$: 6}, name$: {role: attr_scalar, type: sys_string, code$: 7}, use$: {role: attr_ref, type: q_parameter_use, code$: 8}, use_restriction$: {role: attr_scalar, type: sys_bool, code$: 9}, functional_options_parameter$: {role: attr_scalar, type: sys_string, code$: 10}, edit_parameters$: {role: attr_memory, type: q_schema_edit_parameters, code$: 11}, value_type$: {role: attr_type, type: md_root, code$: 12}, boundary_value$: {role: attr_memory, type: sys_register_boundary, code$: 13}, position_value$: {role: attr_memory, type: sys_register_document_position, code$: 14}, accounting_boundary_value$: {role: attr_memory, type: sys_accounting_boundary, code$: 15}, accounting_position_value$: {role: attr_memory, type: sys_accounting_position, code$: 16}, standard_period_value$: {role: attr_memory, type: sys_standard_period, code$: 17}} as const satisfies SpecFields<Q_schema_parameter>),
     } as const satisfies MdModelClassSpec<Q_schema_parameter>)
 }
 
@@ -774,7 +919,7 @@ export class q_schema_nested_schema extends md_memory_object {
 
     static spec_$ = /* @__PURE__ */ registerType(this, {
         staticFieldValues$: () => ({code$: -1318, description$: __IS_DEV__ ? "Nested Data Composition Schema" : ""} as const satisfies SpecStaticValues<Q_schema_nested_schema>),
-        instanceFields$: () => ({title$: {role: attr_scalar, type: sys_string, code$: 1}, name$: {role: attr_scalar, type: sys_string, code$: 2}, settings$: {role: attr_tree, type: q_settings, code$: 3}, schema$: {role: attr_scalar, type: sys_todo, code$: 4}} as const satisfies SpecFields<Q_schema_nested_schema>),
+        instanceFields$: () => ({title$: {role: attr_scalar, type: sys_string, code$: 1}, name$: {role: attr_scalar, type: sys_string, code$: 2}, settings$: {role: attr_tree, type: q_settings, code$: 3}, schema$: {role: attr_scalar, type: sys_string, code$: 4}} as const satisfies SpecFields<Q_schema_nested_schema>),
     } as const satisfies MdModelClassSpec<Q_schema_nested_schema>)
 }
 
@@ -795,12 +940,13 @@ export type Q_schema_template_description = typeof q_schema_template_description
 export class q_schema_template_description extends md_memory_object {
     static readonly folder_$ = "sys/skd/schema/templates"
     declare name$: string
-    declare template$: string
-    declare parameters$: string
+    declare template$: typeof md_template
+    declare parameters$: attr_table_wrapper<q_schema_template_parameter>
+    declare section$: string
 
     static spec_$ = /* @__PURE__ */ registerType(this, {
         staticFieldValues$: () => ({code$: -1320, description$: __IS_DEV__ ? "Schema Template Description" : ""} as const satisfies SpecStaticValues<Q_schema_template_description>),
-        instanceFields$: () => ({name$: {role: attr_scalar, type: sys_string, code$: 1}, template$: {role: attr_scalar, type: sys_todo, code$: 2}, parameters$: {role: attr_scalar, type: sys_todo, code$: 3}} as const satisfies SpecFields<Q_schema_template_description>),
+        instanceFields$: () => ({name$: {role: attr_scalar, type: sys_string, code$: 1}, template$: {role: attr_type, type: md_template, code$: 2}, parameters$: {role: attr_table, type: q_schema_template_parameter, code$: 3}, section$: {role: attr_scalar, type: sys_string, code$: 4}} as const satisfies SpecFields<Q_schema_template_description>),
     } as const satisfies MdModelClassSpec<Q_schema_template_description>)
 }
 
@@ -1036,6 +1182,9 @@ export class q_parameter_value extends md_memory_object {
     declare value$: U<Sys_any_scalar_ref_union>
     declare boundary_value$: sys_register_boundary | null
     declare position_value$: sys_register_document_position | null
+    declare accounting_boundary_value$: sys_accounting_boundary | null
+    declare accounting_position_value$: sys_accounting_position | null
+    declare standard_period_value$: sys_standard_period | null
     declare source_filter_value$: q_filter | null
     declare periodicity_value$: Ref<q_register_turnover_periodicity> | null
     declare value_list$: attr_list_wrapper<typeof sys_any_scalar_ref_union>
@@ -1043,7 +1192,7 @@ export class q_parameter_value extends md_memory_object {
 
     static spec_$ = /* @__PURE__ */ registerType(this, {
         staticFieldValues$: () => ({code$: -1166, description$: __IS_DEV__ ? "Parameter Value" : ""} as const satisfies SpecStaticValues<Q_parameter_value>),
-        instanceFields$: () => ({use$: {role: attr_scalar, type: sys_bool, code$: 1}, user_setting_id$: {role: attr_scalar, type: sys_string, code$: 2}, user_setting_presentation$: {role: attr_scalar, type: sys_string, code$: 3}, view_mode$: {role: attr_ref, type: q_settings_item_view_mode, code$: 4}, parameter$: {role: attr_memory, type: q_parameter, code$: 5}, value$: {role: attr_scalar_ref_union, type: sys_any_scalar_ref_union, code$: 6}, boundary_value$: {role: attr_memory, type: sys_register_boundary, code$: 7}, position_value$: {role: attr_memory, type: sys_register_document_position, code$: 8}, source_filter_value$: {role: attr_memory, type: q_filter, code$: 9}, periodicity_value$: {role: attr_ref, type: q_register_turnover_periodicity, code$: 10}, value_list$: {role: attr_scalar_ref_union_list, type: sys_any_scalar_ref_union, code$: 13}} as const satisfies SpecFields<Q_parameter_value>),
+        instanceFields$: () => ({use$: {role: attr_scalar, type: sys_bool, code$: 1}, user_setting_id$: {role: attr_scalar, type: sys_string, code$: 2}, user_setting_presentation$: {role: attr_scalar, type: sys_string, code$: 3}, view_mode$: {role: attr_ref, type: q_settings_item_view_mode, code$: 4}, parameter$: {role: attr_memory, type: q_parameter, code$: 5}, value$: {role: attr_scalar_ref_union, type: sys_any_scalar_ref_union, code$: 6}, boundary_value$: {role: attr_memory, type: sys_register_boundary, code$: 7}, position_value$: {role: attr_memory, type: sys_register_document_position, code$: 8}, accounting_boundary_value$: {role: attr_memory, type: sys_accounting_boundary, code$: 14}, accounting_position_value$: {role: attr_memory, type: sys_accounting_position, code$: 15}, standard_period_value$: {role: attr_memory, type: sys_standard_period, code$: 16}, source_filter_value$: {role: attr_memory, type: q_filter, code$: 9}, periodicity_value$: {role: attr_ref, type: q_register_turnover_periodicity, code$: 10}, value_list$: {role: attr_scalar_ref_union_list, type: sys_any_scalar_ref_union, code$: 13}} as const satisfies SpecFields<Q_parameter_value>),
     } as const satisfies MdModelClassSpec<Q_parameter_value>)
 }
 
@@ -1219,10 +1368,11 @@ export class q_group extends md_memory_object {
     declare conditional_appearance$: q_conditional_appearance
     declare group_fields$: q_group_fields
     declare structure_settings$: q_structure_collection_settings
+    declare detail_mode$: Ref<q_detail_mode>
 
     static spec_$ = /* @__PURE__ */ registerType(this, {
         staticFieldValues$: () => ({code$: -1176, description$: "Group"} as const satisfies SpecStaticValues<Q_group>),
-        instanceFields$: () => ({id$: {role: attr_scalar, type: sys_string, code$: 1}, name$: {role: attr_scalar, type: sys_string, code$: 2}, use$: {role: attr_scalar, type: sys_bool, code$: 3}, state$: {role: attr_ref, type: q_settings_item_state, code$: 4}, user_setting_id$: {role: attr_scalar, type: sys_string, code$: 5}, user_setting_presentation$: {role: attr_scalar, type: sys_string, code$: 6}, view_mode$: {role: attr_ref, type: q_settings_item_view_mode, code$: 7}, selection$: {role: attr_memory, type: q_selected_fields, code$: 8}, filter$: {role: attr_memory, type: q_filter, code$: 9}, order$: {role: attr_memory, type: q_order, code$: 10}, output_parameters$: {role: attr_memory, type: q_group_output_parameter_values, code$: 11}, conditional_appearance$: {role: attr_memory, type: q_conditional_appearance, code$: 12}, group_fields$: {role: attr_memory, type: q_group_fields, code$: 13}, structure_settings$: {role: attr_memory, type: q_structure_collection_settings, code$: 14}} as const satisfies SpecFields<Q_group>),
+        instanceFields$: () => ({id$: {role: attr_scalar, type: sys_string, code$: 1}, name$: {role: attr_scalar, type: sys_string, code$: 2}, use$: {role: attr_scalar, type: sys_bool, code$: 3}, state$: {role: attr_ref, type: q_settings_item_state, code$: 4}, user_setting_id$: {role: attr_scalar, type: sys_string, code$: 5}, user_setting_presentation$: {role: attr_scalar, type: sys_string, code$: 6}, view_mode$: {role: attr_ref, type: q_settings_item_view_mode, code$: 7}, selection$: {role: attr_memory, type: q_selected_fields, code$: 8}, filter$: {role: attr_memory, type: q_filter, code$: 9}, order$: {role: attr_memory, type: q_order, code$: 10}, output_parameters$: {role: attr_memory, type: q_group_output_parameter_values, code$: 11}, conditional_appearance$: {role: attr_memory, type: q_conditional_appearance, code$: 12}, group_fields$: {role: attr_memory, type: q_group_fields, code$: 13}, structure_settings$: {role: attr_memory, type: q_structure_collection_settings, code$: 14}, detail_mode$: {role: attr_ref, type: q_detail_mode, code$: 15}} as const satisfies SpecFields<Q_group>),
     } as const satisfies MdModelClassSpec<Q_group>)
 }
 
@@ -1259,6 +1409,70 @@ export class q_table extends md_memory_object {
         staticFieldValues$: () => ({code$: -1177, description$: __IS_DEV__ ? "Table" : ""} as const satisfies SpecStaticValues<Q_table>),
         instanceFields$: () => ({id$: {role: attr_scalar, type: sys_string, code$: 1}, name$: {role: attr_scalar, type: sys_string, code$: 2}, use$: {role: attr_scalar, type: sys_bool, code$: 3}, user_setting_id$: {role: attr_scalar, type: sys_string, code$: 4}, user_setting_presentation$: {role: attr_scalar, type: sys_string, code$: 5}, view_mode$: {role: attr_ref, type: q_settings_item_view_mode, code$: 6}, selection$: {role: attr_memory, type: q_selected_fields, code$: 7}, output_parameters$: {role: attr_memory, type: q_table_output_parameter_values, code$: 8}, conditional_appearance$: {role: attr_memory, type: q_conditional_appearance, code$: 9}, rows$: {role: attr_memory, type: q_table_structure_item_collection, code$: 10}, columns$: {role: attr_memory, type: q_table_structure_item_collection, code$: 11}} as const satisfies SpecFields<Q_table>),
     } as const satisfies MdModelClassSpec<Q_table>)
+}
+
+export type Q_chart_type = typeof q_chart_type
+export class q_chart_type extends md_enum {
+    static readonly folder_$ = "sys/skd/enums"
+    declare static readonly bar$: q_chart_type
+    declare static readonly stacked_bar$: q_chart_type
+    declare static readonly line$: q_chart_type
+    declare static readonly pie$: q_chart_type
+    declare static readonly funnel$: q_chart_type
+
+    static spec_$ = /* @__PURE__ */ registerType(this, {
+        staticFieldValues$: () => ({code$: -1350, description$: "Chart Type"} as const satisfies SpecStaticValues<Q_chart_type>),
+        values$: () => ({
+            bar$: {ref$: 1, description$: "Bar"},
+            stacked_bar$: {ref$: 2, description$: "Stacked bar"},
+            line$: {ref$: 3, description$: "Line"},
+            pie$: {ref$: 4, description$: "Pie"},
+            funnel$: {ref$: 5, description$: "Funnel"},
+        } as const satisfies SpecValues<Q_chart_type>),
+    } as const satisfies MdModelClassSpec<Q_chart_type>)
+}
+
+export type Q_chart = typeof q_chart
+export class q_chart extends md_memory_object {
+    static readonly folder_$ = "sys/skd/settings/structure"
+    declare id$: string
+    declare name$: string
+    declare use$: boolean
+    declare user_setting_id$: string
+    declare user_setting_presentation$: string
+    declare view_mode$: Ref<q_settings_item_view_mode>
+    declare chart_type$: Ref<q_chart_type>
+    declare title$: string
+    declare show_legend$: boolean
+    declare show_values$: boolean
+    declare series_fields$: q_group_fields
+    declare points_fields$: q_group_fields
+    declare values_fields$: q_selected_fields
+    declare filter$: q_filter
+    declare order$: q_order
+    declare conditional_appearance$: q_conditional_appearance
+
+    static spec_$ = /* @__PURE__ */ registerType(this, {
+        staticFieldValues$: () => ({code$: -1351, description$: __IS_DEV__ ? "Chart" : ""} as const satisfies SpecStaticValues<Q_chart>),
+        instanceFields$: () => ({
+            id$: {role: attr_scalar, type: sys_string, code$: 1},
+            name$: {role: attr_scalar, type: sys_string, code$: 2},
+            use$: {role: attr_scalar, type: sys_bool, code$: 3},
+            user_setting_id$: {role: attr_scalar, type: sys_string, code$: 4},
+            user_setting_presentation$: {role: attr_scalar, type: sys_string, code$: 5},
+            view_mode$: {role: attr_ref, type: q_settings_item_view_mode, code$: 6},
+            chart_type$: {role: attr_ref, type: q_chart_type, code$: 7},
+            title$: {role: attr_scalar, type: sys_string, code$: 8},
+            show_legend$: {role: attr_scalar, type: sys_bool, code$: 9},
+            show_values$: {role: attr_scalar, type: sys_bool, code$: 10},
+            series_fields$: {role: attr_memory, type: q_group_fields, code$: 11},
+            points_fields$: {role: attr_memory, type: q_group_fields, code$: 12},
+            values_fields$: {role: attr_memory, type: q_selected_fields, code$: 13},
+            filter$: {role: attr_memory, type: q_filter, code$: 14},
+            order$: {role: attr_memory, type: q_order, code$: 15},
+            conditional_appearance$: {role: attr_memory, type: q_conditional_appearance, code$: 16},
+        } as const satisfies SpecFields<Q_chart>),
+    } as const satisfies MdModelClassSpec<Q_chart>)
 }
 
 export type Q_table_group = typeof q_table_group
@@ -1388,6 +1602,62 @@ export class q_settings extends md_memory_object {
     } as const satisfies MdModelClassSpec<Q_settings>)
 }
 
+export type Q_user_settings_item = typeof q_user_settings_item
+export class q_user_settings_item extends md_memory_object {
+    static readonly folder_$ = "sys/skd"
+    declare user_setting_id$: string
+    declare user_setting_presentation$: string
+    declare view_mode$: Ref<q_settings_item_view_mode>
+    declare state$: Ref<q_settings_item_state>
+    declare use$: boolean
+    declare filter_item$: q_filter_item | null
+    declare filter_item_group$: q_filter_item_group | null
+    declare filter$: q_filter | null
+    declare order$: q_order | null
+    declare selection$: q_selected_fields | null
+    declare data_parameter$: q_parameter_value | null
+    declare output_parameter$: q_parameter_value | null
+    declare conditional_appearance_item$: q_conditional_appearance_item | null
+    declare conditional_appearance$: q_conditional_appearance | null
+    declare structure$: q_setting_structure_item_collection | null
+
+    static spec_$ = /* @__PURE__ */ registerType(this, {
+        staticFieldValues$: () => ({code$: -1345, description$: "User Settings Item"} as const satisfies SpecStaticValues<Q_user_settings_item>),
+        instanceFields$: () => ({
+            user_setting_id$: {role: attr_scalar, type: sys_string, code$: 1},
+            user_setting_presentation$: {role: attr_scalar, type: sys_string, code$: 2},
+            view_mode$: {role: attr_ref, type: q_settings_item_view_mode, code$: 3},
+            state$: {role: attr_ref, type: q_settings_item_state, code$: 4},
+            use$: {role: attr_scalar, type: sys_bool, code$: 5},
+            filter_item$: {role: attr_memory, type: q_filter_item, code$: 6},
+            filter_item_group$: {role: attr_memory, type: q_filter_item_group, code$: 7},
+            filter$: {role: attr_memory, type: q_filter, code$: 8},
+            order$: {role: attr_memory, type: q_order, code$: 9},
+            selection$: {role: attr_memory, type: q_selected_fields, code$: 10},
+            data_parameter$: {role: attr_memory, type: q_parameter_value, code$: 11},
+            output_parameter$: {role: attr_memory, type: q_parameter_value, code$: 12},
+            conditional_appearance_item$: {role: attr_memory, type: q_conditional_appearance_item, code$: 13},
+            conditional_appearance$: {role: attr_memory, type: q_conditional_appearance, code$: 14},
+            structure$: {role: attr_memory, type: q_setting_structure_item_collection, code$: 15},
+        } as const satisfies SpecFields<Q_user_settings_item>),
+    } as const satisfies MdModelClassSpec<Q_user_settings_item>)
+}
+
+export type Q_user_settings = typeof q_user_settings
+export class q_user_settings extends md_memory_object {
+    static readonly folder_$ = "sys/skd"
+    declare items$: attr_table_wrapper<q_user_settings_item>
+    declare additional_settings$: q_settings
+
+    static spec_$ = /* @__PURE__ */ registerType(this, {
+        staticFieldValues$: () => ({code$: -1346, description$: "User Settings"} as const satisfies SpecStaticValues<Q_user_settings>),
+        instanceFields$: () => ({
+            items$: {role: attr_table, type: q_user_settings_item, code$: 1},
+            additional_settings$: {role: attr_memory, type: q_settings, code$: 2},
+        } as const satisfies SpecFields<Q_user_settings>),
+    } as const satisfies MdModelClassSpec<Q_user_settings>)
+}
+
 export type Q_schema = typeof q_schema
 export class q_schema extends md_memory_object {
     static readonly folder_$ = "sys/skd"
@@ -1404,9 +1674,10 @@ export class q_schema extends md_memory_object {
     declare parameters$: attr_table_wrapper<q_schema_parameter>
     declare total_fields$: attr_table_wrapper<q_schema_total_field>
     declare data_set_links$: attr_table_wrapper<q_schema_data_set_link>
+    declare calculated_fields$: attr_table_wrapper<q_schema_calculated_field>
 
     static spec_$ = /* @__PURE__ */ registerType(this, {
         staticFieldValues$: () => ({code$: -1323, description$: __IS_DEV__ ? "Data Composition Schema" : ""} as const satisfies SpecStaticValues<Q_schema>),
-        instanceFields$: () => ({setting_variants$: {role: attr_table, type: q_schema_settings_variant, code$: 1}, nested_data_composition_schemas$: {role: attr_tree, type: q_schema_nested_schema, code$: 2}, data_sources$: {role: attr_table, type: q_schema_data_source, code$: 4}, templates$: {role: attr_table, type: q_schema_template_description, code$: 5}, group_templates$: {role: attr_table, type: q_schema_group_template, code$: 6}, group_header_templates$: {role: attr_table, type: q_schema_group_template, code$: 7}, field_templates$: {role: attr_table, type: q_schema_field_template, code$: 8}, total_fields_templates$: {role: attr_table, type: q_schema_total_fields_template, code$: 9}, data_sets$: {role: attr_tree, type: q_schema_data_sets$items, code$: 10}, default_settings$: {role: attr_tree, type: q_settings, code$: 11}, parameters$: {role: attr_table, type: q_schema_parameter, code$: 12}, total_fields$: {role: attr_table, type: q_schema_total_field, code$: 13}, data_set_links$: {role: attr_table, type: q_schema_data_set_link, code$: 14}} as const satisfies SpecFields<Q_schema>),
+        instanceFields$: () => ({setting_variants$: {role: attr_table, type: q_schema_settings_variant, code$: 1}, nested_data_composition_schemas$: {role: attr_tree, type: q_schema_nested_schema, code$: 2}, data_sources$: {role: attr_table, type: q_schema_data_source, code$: 4}, templates$: {role: attr_table, type: q_schema_template_description, code$: 5}, group_templates$: {role: attr_table, type: q_schema_group_template, code$: 6}, group_header_templates$: {role: attr_table, type: q_schema_group_template, code$: 7}, field_templates$: {role: attr_table, type: q_schema_field_template, code$: 8}, total_fields_templates$: {role: attr_table, type: q_schema_total_fields_template, code$: 9}, data_sets$: {role: attr_tree, type: q_schema_data_sets$items, code$: 10}, default_settings$: {role: attr_tree, type: q_settings, code$: 11}, parameters$: {role: attr_table, type: q_schema_parameter, code$: 12}, total_fields$: {role: attr_table, type: q_schema_total_field, code$: 13}, data_set_links$: {role: attr_table, type: q_schema_data_set_link, code$: 14}, calculated_fields$: {role: attr_table, type: q_schema_calculated_field, code$: 15}} as const satisfies SpecFields<Q_schema>),
     } as const satisfies MdModelClassSpec<Q_schema>)
 }

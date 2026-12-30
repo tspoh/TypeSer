@@ -1,3 +1,4 @@
+import {checkDocumentRepost, checkDocumentWritesBrowser, checkPostingConfigurator, checkPostingRoundTrip} from "./check-document-writes-browser.mjs"
 import {checkHierarchyBrowser, checkHierarchyConfigurator} from "./check-hierarchy-browser.mjs"
 import {checkDemoLanding} from "../../demo/check-warehouse-portal-browser.mjs"
 import {checkAppearanceBrowser, checkStyleConfigurator} from "./check-appearance-browser.mjs"
@@ -36,7 +37,8 @@ const output = [result].flat().flatMap(chunk => chunk.output)
 const js = output.find(file => file.isEntry).code
 const chunks = new Map(output.filter(file => file.type === "chunk").map(file => ["/" + file.fileName, file.code]))
 const css = output.find(file => file.fileName.endsWith(".css")).source
-const html = '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/fixture.css"><style>body{font:16px Arial,sans-serif;--v-border:1px solid #888} .fls-window{box-sizing:border-box;width:391px;height:205px} #boundary{position:fixed;inset:16px} .authored-layout{display:grid;gap:3px} .fls-css{display:block;box-sizing:border-box;width:137px;height:41px;max-width:none;min-height:0} .custom-portal-theme{--ts-portal-accent:rgb(98, 76, 54);--v-border-color:rgb(98, 76, 54)}</style><div id="boundary"></div><div id="root"></div><script type="module" src="/fixture.js"></script>'
+const boundary = process.argv.includes("--spreadsheet-viewer") ? "" : '<div id="boundary"></div>'
+const html = '<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="/fixture.css"><style>body{font:16px Arial,sans-serif;--v-border:1px solid #888} .fls-window{box-sizing:border-box;width:391px;height:205px} #boundary{position:fixed;inset:16px} .authored-layout{display:grid;gap:3px} .fls-css{display:block;box-sizing:border-box;width:137px;height:41px;max-width:none;min-height:0} .custom-portal-theme{--ts-portal-accent:rgb(98, 76, 54);--v-border-color:rgb(98, 76, 54)}</style>' + boundary + '<div id="root"></div><script type="module" src="/fixture.js"></script>'
 const themeCss = await readFile(path.join(root, "src/platform/styles/common-preload.css"), "utf8")
 const server = createServer((req, res) => {
     const pathname = new URL(req.url, "http://127.0.0.1").pathname
@@ -73,9 +75,9 @@ async function checkBrowser() {
         let sequence = 0, observeNetwork
         ws.onmessage = ({data}) => {
             const msg = JSON.parse(data)
-            if (msg.method?.startsWith("Network.")) observeNetwork?.(msg.method,msg.params)
+            if (msg.method?.startsWith("Network.") || msg.method === "Fetch.requestPaused") observeNetwork?.(msg.method,msg.params)
             if (msg.method === "Page.javascriptDialogOpening" && (process.argv.includes("--hierarchy") ||
-                msg.params.type === "beforeunload" && (process.argv.includes("--reference-fields") || process.argv.includes("--feature-editors")))) {
+                msg.params.type === "beforeunload" && (process.argv.includes("--reference-fields") || process.argv.includes("--feature-editors") || process.argv.includes("--posting-roundtrip")))) {
                 dialogs.push(msg.params)
                 void send("Page.handleJavaScriptDialog",{accept:true})
             }
@@ -355,6 +357,19 @@ async function checkBrowser() {
         if (process.argv.includes("--reference-fields")) {
             assert.ok(demoOrigin, "Pass --demo-origin for the local Warehouse application")
             await checkDemoReferenceFields({send, evaluate, key, frames, until, viewport, errors}, demoOrigin, process.argv.includes("--write-reference-fixture"))
+            return
+        }
+        if (process.argv.includes("--posting-configurator")) {
+            await checkPostingConfigurator({send, evaluate, key, frames, until, errors}, demoOrigin)
+            return
+        }
+        if (process.argv.includes("--document-repost") || process.argv.includes("--posting-roundtrip")) {
+            const check = process.argv.includes("--document-repost") ? checkDocumentRepost : checkPostingRoundTrip
+            await check({send,evaluate,key,frames,until,errors,watch:listener=>{observeNetwork=listener}},demoOrigin)
+            return
+        }
+        if (process.argv.includes("--document-writes")) {
+            await checkDocumentWritesBrowser({send,evaluate,key,frames,errors,watch:listener=>{observeNetwork=listener}},demoOrigin)
             return
         }
         if (process.argv.includes("--shortcuts")) {

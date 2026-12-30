@@ -18,6 +18,19 @@ const params = [parameter("b","sys_register_boundary"),parameter("e","sys_regist
     parameter("list",wh.typeName,wh.typeId,true),parameter("x",wh.typeName,wh.typeId),parameter("y",wh.typeName,wh.typeId)]
 const sql = []
 const shapes = new Set()
+// Only a report consumes the second query with period boundaries omitted.
+if (!pg) {
+    const text = "SELECT r.* FROM rrw_stock.BalanceAndTurnovers(&b,&e,Day,RecordsAndPeriodBoundaries) AS r"
+    const view = compileRegisterQuery$(text, "fixture", params, types)
+    const report = compileRegisterQuery$(text, "fixture", params, types, false, "report")
+    assert.equal(view.functions.length, 1)
+    assert.equal(view.movementQuery, undefined)
+    assert.equal(report.query, view.query)
+    assert.deepEqual(report.functions[0], view.functions[0])
+    assert.equal(report.functions.length, 2)
+    assert.notEqual(report.functions[0].signature, report.functions[1].signature)
+    assert.ok(report.movementQuery.includes(report.functions[1].discriminatorName))
+}
 function compile(name, source, parameters = params, model = types) {
     const compiled = compileRegisterQuery$(source,process.env.TYPESER_VT_SCHEMA || "fixture",parameters,model)
     if (pg) {

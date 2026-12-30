@@ -59,10 +59,11 @@ async function main() {
     function install(archive, cwd = app, withMcp = false) {
         const {typeserHost, peerDependencies} = JSON.parse(run('tar', ['-xOf', archive, 'package/package.json']));
         const hosts = typeserHost ? [path.join(path.dirname(archive), 'typeser-java-host-' + typeserHost + '.tgz')] : [];
-        const sdk = withMcp ? Object.entries(peerDependencies).filter(([id]) => id.startsWith('@modelcontextprotocol/'))
+        const pins = Object.fromEntries(Object.entries(peerDependencies ?? {}).map(([id, spec]) => [id, spec.split(' || ')[0]]));
+        const sdk = withMcp ? Object.entries(pins).filter(([id]) => id.startsWith('@modelcontextprotocol/'))
             .map(([id, version]) => id + '@' + version) : [];
         run(process.execPath, [npm, 'install','--prefer-offline','--no-audit','--no-fund','--save-exact',archive, ...hosts, ...sdk], cwd);
-        return peerDependencies;
+        return pins;
     }
     const previousPeers = install(before);
     // Existing MCP applications pin the three SDK packages when scaffolded.

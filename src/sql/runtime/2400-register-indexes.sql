@@ -33,10 +33,60 @@ BEGIN
         FROM a_type_map
         WHERE t_typ = 't'
           AND id ~ '^1[0-9a-f]{4}$'
-          AND (typ IN ('md_info_register', 'md_accumulation_register', 'md_turnover_register')
+          AND (typ IN ('md_info_register', 'md_accumulation_register', 'md_turnover_register', 'md_accounting_register')
                OR typ = 'md_independent_info_register' AND register_periodicity IS NOT NULL)
         ORDER BY id
     LOOP
+        IF owner.typ = 'md_accounting_register' THEN
+            DECLARE
+                b record;
+                has_padj boolean := false;
+                key_tail text;
+            BEGIN
+                SELECT * INTO b FROM a_accounting_register_binding WHERE type_id = owner.id;
+                IF FOUND THEN
+                    has_padj := b.period_adjustment_length > 0;
+                    key_tail := CASE WHEN has_padj
+                        THEN '"period$", "period_adjustment$", "recorder$", "rn$"'
+                        ELSE '"period$", "recorder$", "rn$"' END;
+                    specs := specs || jsonb_build_object(
+                        'name', format('ri_%s_period_rec', right(owner.id, 4)),
+                        'table', owner.type_name,
+                        'keys', key_tail,
+                        'unique', true
+                    );
+                    IF b.correspondence THEN
+                        specs := specs || jsonb_build_object(
+                            'name', format('ri_%s_acc_dr', right(owner.id, 4)),
+                            'table', owner.type_name,
+                            'keys', '"account_dr$", ' || key_tail,
+                            'unique', true
+                        );
+                        specs := specs || jsonb_build_object(
+                            'name', format('ri_%s_acc_cr', right(owner.id, 4)),
+                            'table', owner.type_name,
+                            'keys', '"account_cr$", ' || key_tail,
+                            'unique', true
+                        );
+                    ELSE
+                        specs := specs || jsonb_build_object(
+                            'name', format('ri_%s_acc', right(owner.id, 4)),
+                            'table', owner.type_name,
+                            'keys', '"account$", ' || key_tail,
+                            'unique', true
+                        );
+                    END IF;
+                ELSE
+                    specs := specs || jsonb_build_object(
+                        'name', format('ri_%s_period_rec', right(owner.id, 4)),
+                        'table', owner.type_name,
+                        'keys', '"period$", "recorder$", "rn$"',
+                        'unique', true
+                    );
+                END IF;
+            END;
+            CONTINUE;
+        END IF;
         SELECT coalesce(array_agg(format('%I', field_name) ORDER BY attnum), '{}')
         INTO dimensions
         FROM a_type_field_map
@@ -113,15 +163,19 @@ BEGIN
         SELECT array_agg(format('%I',field_name) ORDER BY attnum) INTO dimensions
         FROM a_type_field_map WHERE owner_id=owner.id AND field_typ='d';
         specs := specs || jsonb_build_object('name','ri_'||owner.id||'_winner','table',owner.type_name,
-            'keys',coalesce(array_to_string(dimensions, ', '),'(true)'),'unique',true);
+            'keys',coalesce(array_to_string(dimensions, ', '),'(true)'),'unique',true,
+            'nulls_not_distinct',EXISTS (SELECT FROM a_type_field_map
+                WHERE owner_id=owner.id AND field_typ='d' AND field_type_t_typ IN ('u','s')
+                  AND owner_typ='md_info_register'));
     END LOOP;
     FOREACH spec IN ARRAY specs LOOP
         index_name := spec ->> 'name';
         expected_names := array_append(expected_names, index_name);
         create_sql := format(
-            'CREATE %sINDEX %I ON %I.%I (%s)',
+            'CREATE %sINDEX %I ON %I.%I (%s)%s',
             CASE WHEN (spec ->> 'unique')::boolean THEN 'UNIQUE ' ELSE '' END,
-            index_name, current_schema(), spec ->> 'table', spec ->> 'keys'
+            index_name, current_schema(), spec ->> 'table', spec ->> 'keys',
+            CASE WHEN (spec ->> 'nulls_not_distinct')::boolean THEN ' NULLS NOT DISTINCT' ELSE '' END
         );
         index_oid := to_regclass(format('%I.%I', current_schema(), index_name));
         IF index_oid IS NOT NULL THEN

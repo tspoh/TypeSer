@@ -1,0 +1,345 @@
+{
+  "version": 1,
+  "reportCode": "demo_sales_analysis",
+  "reportName": "Sales Margin",
+  "queryLanguage": "sql",
+  "queryText": "SELECT r.rn$, r.recorder$::uuid AS ref$, w.description$ AS warehouse$, c.description$ AS party$, s.description$ AS item$,\n       r.period$::date AS date$, d.code$ AS document_no$, r.quantity$, r.revenue$, r.cost$, r.revenue$ - r.cost$ AS margin$\nFROM demo_sales r\nINNER JOIN demo_warehouse w ON w.ref$ = r.warehouse$\nINNER JOIN demo_counterparty c ON c.ref$ = r.customer$\nINNER JOIN demo_sku s ON s.ref$ = r.sku$\nINNER JOIN demo_sales_invoice d ON d.ref$ = r.recorder$\nWHERE r.active$ AND r.period$ >= ($1::jsonb ->> 'begin')::date AND r.period$ < ($1::jsonb ->> 'end')::date + 1",
+  "autoFill": true,
+  "useQueryGroupIfPossible": false,
+  "recordKeyFields": [
+    "ref$",
+    "rn$"
+  ],
+  "hiddenFields": [
+    "ref$",
+    "rn$"
+  ],
+  "fields": [
+    {
+      "logicalId": 1,
+      "field": "party$",
+      "dataPath": "party$",
+      "title": "Name",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 1,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 2,
+      "field": "warehouse$",
+      "dataPath": "warehouse$",
+      "title": "Warehouse",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 2,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 3,
+      "field": "item$",
+      "dataPath": "item$",
+      "title": "Item",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 3,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 4,
+      "field": "date$",
+      "dataPath": "date$",
+      "title": "Date",
+      "valueType": "date",
+      "scalarKind": "date",
+      "ordinal": 4,
+      "origin": null,
+      "role": null,
+      "appearance": {
+        "dateOnly": true
+      }
+    },
+    {
+      "logicalId": 5,
+      "field": "document_no$",
+      "dataPath": "document_no$",
+      "title": "Document",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 5,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 6,
+      "field": "quantity$",
+      "dataPath": "quantity$",
+      "title": "Quantity",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 6,
+      "origin": null,
+      "role": null,
+      "appearance": {
+        "decimals": 3
+      }
+    },
+    {
+      "logicalId": 7,
+      "field": "revenue$",
+      "dataPath": "revenue$",
+      "title": "Sales",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 7,
+      "origin": null,
+      "role": null,
+      "appearance": {
+        "decimals": 2
+      }
+    },
+    {
+      "logicalId": 8,
+      "field": "cost$",
+      "dataPath": "cost$",
+      "title": "COGS",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 8,
+      "origin": null,
+      "role": null,
+      "appearance": {
+        "decimals": 2
+      }
+    },
+    {
+      "logicalId": 9,
+      "field": "margin$",
+      "dataPath": "margin$",
+      "title": "Gross profit (USD)",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 9,
+      "origin": null,
+      "role": null,
+      "appearance": {
+        "decimals": 2
+      }
+    },
+    {
+      "logicalId": 10,
+      "field": "ref$",
+      "dataPath": "ref$",
+      "title": "ref$",
+      "valueType": "ref",
+      "scalarKind": "ref",
+      "ordinal": 10,
+      "origin": null,
+      "role": null,
+      "isHiddenKey": true
+    },
+    {
+      "logicalId": 11,
+      "field": "rn$",
+      "dataPath": "rn$",
+      "title": "rn$",
+      "valueType": "integer",
+      "scalarKind": "integer",
+      "ordinal": 11,
+      "origin": null,
+      "role": null,
+      "isHiddenKey": true
+    }
+  ],
+  "parameters": [
+    {
+      "name": "begin",
+      "title": "From",
+      "scalarKind": "date",
+      "required": true,
+      "viewMode": "quick_access",
+      "defaultValue": {
+        "kind": "date",
+        "raw": "2025-01-01"
+      }
+    },
+    {
+      "name": "end",
+      "title": "Through",
+      "scalarKind": "date",
+      "required": true,
+      "viewMode": "quick_access",
+      "defaultValue": {
+        "kind": "date",
+        "raw": "2025-01-31"
+      }
+    }
+  ],
+  "totalFields": [
+    {
+      "name": "revenue$",
+      "dataPath": "revenue$",
+      "title": "Sales",
+      "expression": "Sum(revenue$)",
+      "scope": "*",
+      "scopeKind": "universal"
+    },
+    {
+      "name": "cost$",
+      "dataPath": "cost$",
+      "title": "COGS",
+      "expression": "Sum(cost$)",
+      "scope": "*",
+      "scopeKind": "universal"
+    },
+    {
+      "name": "margin$",
+      "dataPath": "margin$",
+      "title": "Gross profit (USD)",
+      "expression": "Sum(margin$)",
+      "scope": "*",
+      "scopeKind": "universal"
+    }
+  ],
+  "variants": [
+    {
+      "name": "Default",
+      "presentation": "Margin by customer",
+      "settings": {
+        "groupFields": [
+          "party$",
+          "warehouse$"
+        ],
+        "detailMode": "records",
+        "includeDetails": true,
+        "totalsPlacement": "begin",
+        "resources": [
+          "revenue$",
+          "cost$",
+          "margin$"
+        ],
+        "selection": [
+          "party$",
+          "warehouse$",
+          "item$",
+          "date$",
+          "document_no$",
+          "quantity$",
+          "revenue$",
+          "cost$",
+          "margin$"
+        ],
+        "order": [
+          {
+            "field": "party$",
+            "dir": "asc"
+          },
+          {
+            "field": "warehouse$",
+            "dir": "asc"
+          },
+          {
+            "field": "date$",
+            "dir": "asc"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ByItem",
+      "presentation": "Margin by item",
+      "settings": {
+        "groupFields": [
+          "item$",
+          "warehouse$"
+        ],
+        "detailMode": "records",
+        "includeDetails": true,
+        "totalsPlacement": "begin",
+        "resources": [
+          "revenue$",
+          "cost$",
+          "margin$"
+        ],
+        "selection": [
+          "party$",
+          "warehouse$",
+          "item$",
+          "date$",
+          "document_no$",
+          "quantity$",
+          "revenue$",
+          "cost$",
+          "margin$"
+        ],
+        "order": [
+          {
+            "field": "item$",
+            "dir": "asc"
+          },
+          {
+            "field": "warehouse$",
+            "dir": "asc"
+          },
+          {
+            "field": "date$",
+            "dir": "asc"
+          }
+        ]
+      }
+    },
+    {
+      "name": "WarehouseChart",
+      "presentation": "Chart · sales and gross profit by warehouse",
+      "settings": {
+        "chartConfig": {
+          "chartType": "bar",
+          "title": "Sales and gross profit by warehouse (USD)",
+          "pointField": "warehouse$",
+          "valueFields": ["revenue$", "margin$"],
+          "showLegend": true,
+          "showValues": true
+        },
+        "groupFields": ["warehouse$"],
+        "detailMode": "records",
+        "includeDetails": true,
+        "totalsPlacement": "begin",
+        "resources": ["revenue$", "cost$", "margin$"],
+        "selection": [
+          "warehouse$",
+          "date$",
+          "document_no$",
+          "party$",
+          "item$",
+          "quantity$",
+          "revenue$",
+          "cost$",
+          "margin$"
+        ],
+        "order": [
+          {"field": "warehouse$", "dir": "asc"},
+          {"field": "date$", "dir": "asc"}
+        ]
+      }
+    }
+  ],
+  "fixedSettings": {
+    "filter": [],
+    "parameters": [],
+    "order": [],
+    "selection": []
+  },
+  "rowLimit": 50000,
+  "ttlSeconds": 3600
+}

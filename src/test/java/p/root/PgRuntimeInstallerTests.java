@@ -17,6 +17,54 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class PgRuntimeInstallerTests {
+    @ParameterizedTest
+    @CsvSource({"true,true,0","false,false,1","true,false,2"})
+    void repeatSaveChecksTheInstalledCatalogAgainAfterHandlerCleanup(
+            boolean initial, boolean afterCleanup, int fullPass) throws Exception {
+        var catalog = new RuntimeCompatibilityTests.CatalogFixture(List.of("empty"));
+        var connection = catalog.connection();
+        var ddl = mock(Statement.class);
+        when(connection.createStatement()).thenReturn(ddl);
+        var tables = mock(ResultSet.class);
+        when(ddl.executeQuery(contains("count(*)=3"))).thenReturn(tables);
+        when(tables.next()).thenReturn(true);
+        when(tables.getBoolean(1)).thenReturn(true);
+        var check = mock(java.sql.PreparedStatement.class);
+        var evidence = mock(ResultSet.class);
+        doReturn(check).when(connection).prepareStatement(contains("i.scripts_hash=?"));
+        when(check.executeQuery()).thenReturn(evidence);
+        when(evidence.next()).thenReturn(true);
+        when(evidence.getBoolean(1)).thenReturn(initial, afterCleanup);
+        var record = mock(java.sql.PreparedStatement.class);
+        doReturn(record).when(connection).prepareStatement(contains("INSERT INTO a_runtime_installation"));
+        var scripts = List.of(new PgRuntimeInstaller.SqlScript("0400-storage-types.sql", "SELECT 9876"));
+        var hash = PgSnapshotText.hash(PgSnapshotText.platform(scripts));
+
+        PgRuntimeInstaller.install(connection, scripts);
+
+        verify(check,times(initial ? 2 : 1)).setString(1,hash);
+        verify(ddl,times(initial ? 1 : 0)).execute(contains("a_presentation_cache"));
+        verify(ddl,times(Math.max(fullPass,1))).execute(contains("DO $routines$"));
+        verify(ddl,times(fullPass == 0 ? 0 : 1)).execute("SELECT 9876");
+        verify(record,times(fullPass == 0 ? 0 : 1)).setString(1,hash);
+        verify(ddl,times(fullPass == 0 ? 1 : 0)).execute("CALL a_reset_publication_bindings()");
+        verify(ddl,times(fullPass == 0 ? 1 : 0)).execute("CALL a_reset_capability_hooks()");
+        verify(connection,never()).commit();
+        verify(connection,never()).rollback();
+        catalog.closed();
+    }
+
+    @Test void publicationCannotCommitWithoutItsInventory() throws Exception {
+        var connection = mock(Connection.class);
+        var statement = mock(Statement.class);
+        when(connection.createStatement()).thenReturn(statement);
+        when(statement.executeUpdate(contains("UPDATE a_runtime_installation"))).thenReturn(0);
+        assertThatThrownBy(() -> PgRuntimeInstaller.sealPublication(connection))
+                .isInstanceOf(SQLException.class).hasMessageContaining("inventory");
+        verify(statement).close();
+        verify(connection,never()).commit();
+    }
+
     @Test void solutionInitializerRunsOnceAfterItsStorageAndBeforeRuntimeTypes() throws Exception {
         var runtime = PgRuntimeInstaller.readScripts(Path.of("."));
         var solution = new PgRuntimeInstaller.SqlScript("solution-init.sql", "SELECT 1");
@@ -230,6 +278,27 @@ class PgRuntimeInstallerTests {
                 List.of(new PgRuntimeInstaller.SqlScript("0200-a.sql","A"),new PgRuntimeInstaller.SqlScript("0400-b.sql","B")),capturedScripts().administrator()))
                 .hasMessage("bootstrap_sql_order_invalid");
         verifyNoInteractions(source);
+    }
+
+    @Test void realRuntimeScriptsUseStrictHundredStepOrderAndSelectedSourceInputsAcceptsThem() throws Exception {
+        var runtime = PgRuntimeInstaller.readScripts(Path.of("."));
+        assertThat(runtime).isNotEmpty();
+        assertThat(runtime.stream().map(PgRuntimeInstaller.SqlScript::name)).endsWith(
+                "4300-exchange-plan.sql", "4400-accounting-register.sql", "4500-accounting-document.sql", "4600-accounting-integrity.sql",
+                "4700-skd-runtime.sql", "4800-skd-balance.sql", "4900-skd-describe.sql");
+        int previous = 0;
+        for (var script : runtime) {
+            int number = Integer.parseInt(script.name().substring(0, 4));
+            assertThat(number).isGreaterThanOrEqualTo(100);
+            assertThat(number % 100).isZero();
+            if (previous != 0) assertThat(number).isEqualTo(previous + 100);
+            previous = number;
+        }
+        var captured = new PgRuntimeInstaller.CapturedScripts(
+                new PgRuntimeInstaller.SqlScript("0300-configuration.sql", "SELECT 1"),
+                runtime,
+                new PgRuntimeInstaller.SqlScript("0400-configuration-admin.sql", "SELECT 2"));
+        assertThat(captured.runtime()).hasSameSizeAs(runtime);
     }
 
 }

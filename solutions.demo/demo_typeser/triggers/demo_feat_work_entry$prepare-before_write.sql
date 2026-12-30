@@ -4,12 +4,13 @@ DROP PROCEDURE IF EXISTS event_demo_feat_work_entry$prepare CASCADE;
 CREATE PROCEDURE event_demo_feat_work_entry$prepare(
     IN ctx a_ctx,
     INOUT result a_result,
-    IN write_ctx a_before_write_ctx
+    INOUT write_ctx a_before_write_ctx,
+    INOUT object_row anyelement
 ) AS
 --MD>>
 $body$
 DECLARE
-    entry demo_feat_work_entry := a_write_temp_row(write_ctx.candidate_data_rel, NULL::demo_feat_work_entry);
+    entry demo_feat_work_entry := object_row;
     previous demo_feat_work_entry;
     line demo_feat_work_line;
     lines demo_feat_work_line[] := '{}';
@@ -27,7 +28,7 @@ BEGIN
         CALL a_log_error(result.msg, result.failed, 'A workspace member is required to change work entries.'); RETURN;
     END IF;
     IF write_ctx.operation = 'update' THEN
-        previous := a_write_temp_row(write_ctx.old_data_rel, NULL::demo_feat_work_entry);
+        SELECT p.* INTO STRICT previous FROM demo_feat_work_entry AS p WHERE p.ref$ = write_ctx.ref;
         IF previous.author$ = demo_work_sample_author() OR previous.author$ IS DISTINCT FROM ctx.current_user_ref OR previous.warehouse$ IS DISTINCT FROM entry.warehouse$ THEN
             CALL a_log_error(result.msg, result.failed, 'An entry can only be changed by its author within its original warehouse.');
             RETURN;
@@ -70,7 +71,10 @@ BEGIN
         cost := cost + line.amount$;
         lines := array_append(lines, line);
     END LOOP;
-    EXECUTE format('UPDATE %s SET author$ = $1, lines$ = $2, total_hours$ = $3, total_amount$ = $4', write_ctx.candidate_data_rel)
-        USING ctx.current_user_ref, lines, hours, cost;
+    entry.author$ := ctx.current_user_ref;
+    entry.lines$ := lines;
+    entry.total_hours$ := hours;
+    entry.total_amount$ := cost;
+    object_row := entry;
 END;
 $body$ LANGUAGE plpgsql;

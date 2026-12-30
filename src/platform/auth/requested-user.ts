@@ -68,7 +68,7 @@ export function withNavigationContext$(target$: string | URL, source$: string | 
     const targetSpecifiesRequestedUser$ = targetParameters$.has("by_user")
     targetUrl$.search = sourceUrl$.search
     if (targetUrl$.pathname !== sourceUrl$.pathname) {
-        for (const key$ of ["row", "open", "tab"]) targetUrl$.searchParams.delete(key$)
+        for (const key$ of ["row", "open", "tab", "skdVariant"]) targetUrl$.searchParams.delete(key$)
     }
     for (const key$ of new Set(targetParameters$.keys())) targetUrl$.searchParams.delete(key$)
     for (const [key$, value$] of targetParameters$) targetUrl$.searchParams.append(key$, value$)

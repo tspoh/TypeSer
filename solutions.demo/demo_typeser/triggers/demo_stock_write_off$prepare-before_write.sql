@@ -4,12 +4,13 @@ DROP PROCEDURE IF EXISTS event_demo_stock_write_off$prepare CASCADE;
 CREATE PROCEDURE event_demo_stock_write_off$prepare(
     IN ctx a_ctx,
     INOUT result a_result,
-    IN write_ctx a_before_write_ctx
+    INOUT write_ctx a_before_write_ctx,
+    INOUT object_row anyelement
 ) AS
 --MD>>
 $body$
 DECLARE
-    doc demo_stock_write_off := a_write_temp_row(write_ctx.candidate_data_rel, NULL::demo_stock_write_off);
+    doc demo_stock_write_off := object_row;
     previous demo_stock_write_off;
     writable uuid[];
     warehouse_prefix text;
@@ -28,7 +29,9 @@ BEGIN
     END IF;
 
     IF write_ctx.operation = 'update' THEN
-        previous := a_write_temp_row(write_ctx.old_data_rel, NULL::demo_stock_write_off);
+        SELECT p.* INTO STRICT previous FROM demo_stock_write_off AS p WHERE p.ref$ = write_ctx.ref;
+        write_ctx.write_state := write_ctx.write_state || jsonb_build_object('stock_period',
+            jsonb_build_object('ref$', previous.ref$, 'date$', previous.date$, 'posted$', previous.posted$, 'warehouse$', previous.warehouse$));
     END IF;
 
     FOR wh IN
@@ -57,7 +60,8 @@ BEGIN
     doc_label := coalesce(nullif(btrim(doc.code$), ''), 'draft write-off');
 
     IF (previous.posted$ AND demo_stock_period_closed(previous.ref$, previous.date$, previous.warehouse$, NULL))
-       OR (doc.posted$ AND demo_stock_period_closed(doc.ref$, doc.date$, doc.warehouse$, NULL)) THEN
+       OR ((write_ctx.document_mode = 'post' OR (write_ctx.document_mode = 'save' AND doc.posted$))
+           AND demo_stock_period_closed(doc.ref$, doc.date$, doc.warehouse$, NULL)) THEN
         CALL a_log_error(result.msg, result.failed, format('Document %s: a later posted audit has closed this warehouse for that date.', doc_label)); RETURN;
     END IF;
 
@@ -89,7 +93,6 @@ BEGIN
 
     doc.comment$ := coalesce(doc.comment$, '');
 
-    EXECUTE format('UPDATE %s SET code$ = $1, posted$ = $2, comment$ = $3', write_ctx.candidate_data_rel)
-        USING doc.code$, doc.posted$, doc.comment$;
+    object_row := doc;
 END;
 $body$ LANGUAGE plpgsql;

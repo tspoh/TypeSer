@@ -29,6 +29,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.SimpleFileVisitor;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -552,7 +553,7 @@ public class ControllerDevFileReplacement {
             if (!sourceContent.equals(readProjectFile(sourceDir, sourceFilePath))) {
                 return new Recreated(Map.of("ok", 0, "msg", List.of("Source changed during projection")), List.copyOf(planned));
             }
-            if(apply)writeProjectFile(projectDir, targetFilePath, targetContent, false);
+            if (apply) writeProjection(projectDir, targetFilePath, targetContent);
             planned.add(new Recreation(sourceFilePath,targetFilePath,sourceContent,targetContent));
             return new Recreated(Map.of(
                     "ok", 1,
@@ -725,7 +726,8 @@ public class ControllerDevFileReplacement {
             for(var deletion:removal.deletions()){rejectPrivatePath(ApplicationRegistry.projectRoot(),deletion);requireUnlinkedProjectPath(ApplicationRegistry.projectRoot(),deletion);Files.delete(deletion);}
             for(var plan:plans){
                 if(!plan.baseline().equals(readProjectFile(ApplicationRegistry.projectRoot(),plan.source())))throw new IOException("Site template changed during first preparation");
-                createProjectDirectories(ApplicationRegistry.projectRoot(),plan.target().getParent());writeProjectFile(ApplicationRegistry.projectRoot(),plan.target(),plan.content(),false);
+                createProjectDirectories(ApplicationRegistry.projectRoot(), plan.target().getParent());
+                writeProjection(ApplicationRegistry.projectRoot(), plan.target(), plan.content());
             }
             var expected=new java.util.TreeMap<>(before);
             for(var deletion:removal.deletions()){
@@ -982,6 +984,20 @@ public class ControllerDevFileReplacement {
         Files.writeString(path, content, StandardCharsets.UTF_8, LinkOption.NOFOLLOW_LINKS,
                 create ? StandardOpenOption.CREATE_NEW : StandardOpenOption.CREATE,
                 StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE);
+    }
+
+    // Vite may open a projection as soon as its name appears in the watched site directory.
+    private void writeProjection(Path projectDir, Path path, String content) throws IOException {
+        requireUnlinkedProjectPath(projectDir, path);
+        Path temporary = Files.createFile(path.resolveSibling(".typeser-site-" + UUID.randomUUID() + ".tmp"));
+        try {
+            writeProjectFile(projectDir, temporary, content, false);
+            requireUnlinkedProjectPath(projectDir, temporary);
+            requireUnlinkedProjectPath(projectDir, path);
+            Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(temporary);
+        }
     }
 
     private void moveProjectFile(Path projectDir, Path source, Path target) throws IOException {

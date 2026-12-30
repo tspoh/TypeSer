@@ -457,10 +457,48 @@ function exchangeAuthoring$(source$: string, generated$: string, oldNames$: Read
     return {previous$: apply$(source$, edits$), generated$: apply$(generated$, added$), literals$}
 }
 
+const accountingHooks$ = new Set(["accounting_binding_$", "accounting_flags_$", "ext_dimension_accounting_flags_$"])
+
+// Only replace declarations the editor can round-trip. A hand-written computation
+// must stay in the source until the author converts it to a field list.
+function declarativeAccountingValue$(node$: Node$): boolean {
+    if (!node$ || node$.leadingComments || node$.trailingComments || node$.innerComments) return false
+    node$ = unwrap$(node$)
+    switch (node$.type) {
+        case "BooleanLiteral": case "StringLiteral": return true
+        case "ArrowFunctionExpression":
+            return !node$.params.length && !node$.async && declarativeAccountingValue$(node$.body)
+        case "ObjectExpression":
+            return node$.properties.every((p$: Node$) => p$.type === "ObjectProperty" && !p$.computed &&
+                !p$.leadingComments && !p$.trailingComments && declarativeAccountingValue$(p$.value))
+        case "ArrayExpression":
+            return node$.elements.every(declarativeAccountingValue$)
+        case "MemberExpression": {
+            const fields$ = unwrap$(node$.object)
+            return !node$.computed && fields$.type === "MemberExpression" && !fields$.computed &&
+                fields$.property.name === "fields_$" && fields$.object.type === "Identifier"
+        }
+        default: return false
+    }
+}
+
+function assertPostingDeclaration$(member$: Node$, owner$: string) {
+    const expression$ = member$.value && unwrap$(member$.value)
+    const method$ = member$.type === "ClassMethod" && member$.kind === "method"
+    const body$ = method$ ? member$.body : expression$?.body
+    const literal$ = body$?.type === "BlockStatement" && body$.body.length === 1 &&
+        body$.body[0].type === "ReturnStatement" ? body$.body[0].argument : body$
+    const list$ = literal$ && unwrap$(literal$)
+    if ((!method$ && expression$?.type !== "ArrowFunctionExpression") || (method$ ? member$ : expression$).params.length ||
+        list$?.type !== "ArrayExpression" || !list$.elements.every((e$: Node$) => e$?.type === "Identifier") ||
+        member$.leadingComments || member$.trailingComments || member$.computed)
+        throw new Error(owner$ + ".posting_registers_$ must be a literal list of register classes before it can be edited")
+}
+
 /** Preserve authored members and hooks while replacing the metadata-owned declarations. */
 export function preserveClassExtensions$(previous$: string, generated$: string, oldNames$ = new Map<string, string>(),
-    excludedStaticHooks$?: ReadonlySet<string>, generatedOnly$?: ReadonlySet<string>,
-    exchange$?: ReadonlyMap<string, ExchangeSourceBinding$>) {
+    excludedHooks$?: ReadonlySet<string>, generatedOnly$?: ReadonlySet<string>,
+    exchange$?: ReadonlyMap<string, ExchangeSourceBinding$>, managePosting$ = false) {
     let literals$: ReadonlySet<string> | undefined
     if (exchange$?.size) {
         const result$ = exchangeAuthoring$(previous$, generated$, oldNames$, exchange$)
@@ -478,6 +516,8 @@ export function preserveClassExtensions$(previous$: string, generated$: string, 
         if (generatedOnly$?.has(nextClass$.id.name)) continue
         const oldClass$ = previousClasses$.get(oldNames$.get(nextClass$.id.name) ?? nextClass$.id.name)
         if (!oldClass$) continue
+        const document$ = managePosting$ && nextClass$.superClass?.name === "md_document"
+        const excludedStaticHooks$ = document$ ? new Set(["posting_registers_$"]) : excludedHooks$
         const oldSpec$ = oldClass$.body.body.find((node$: Node$) => key$(node$) === "spec_$")
         const nextSpec$ = nextClass$.body.body.find((node$: Node$) => key$(node$) === "spec_$")
         if (!oldSpec$ || !nextSpec$) throw new Error(`${nextClass$.id.name}: spec_$ must be authored directly`)
@@ -492,9 +532,17 @@ export function preserveClassExtensions$(previous$: string, generated$: string, 
             owned$.add("parameter_usage_mode$")
         }
         const nextMembers$ = new Set(nextClass$.body.body.map(key$))
+        if (nextClass$.superClass?.name === "md_report" && nextMembers$.has("schema_json$")) {
+            owned$.add("schema_json$")
+        }
         for (const member$ of oldClass$.body.body) {
             if (key$(member$) === "templates_$" && member$.static && member$.kind === "get") continue
+            if (key$(member$) === "schema_json$" && nextClass$.superClass?.name === "md_report" && nextMembers$.has("schema_json$")) continue
             if (owned$.has(key$(member$)) && member$.type.includes("Method")) throw new Error(nextClass$.id.name + '.' + key$(member$) + ': authored method overrides metadata')
+        }
+        if (document$) {
+            const member$ = oldClass$.body.body.find((node$: Node$) => node$.static && key$(node$) === "posting_registers_$")
+            if (member$) assertPostingDeclaration$(member$, oldClass$.id.name)
         }
         const members$ = oldClass$.body.body.filter((node$: Node$) => !owned$.has(key$(node$)) &&
             !(node$.static && excludedStaticHooks$?.has(key$(node$))))
@@ -504,6 +552,7 @@ export function preserveClassExtensions$(previous$: string, generated$: string, 
         if (members$.length) edits$.push(appendBeforeClosingBrace$(generated$, nextClass$.body.end - 1,
             members$.map((node$: Node$) => authored$(node$).text$), ""))
         const missing$: string[] = []
+        let authoredStatic$ = oldParts$.has("static$")
         for (const name$ of ["static$", "instance$"]) {
             const oldPart$ = oldParts$.get(name$)
             if (!oldPart$) continue
@@ -512,6 +561,23 @@ export function preserveClassExtensions$(previous$: string, generated$: string, 
             if (nextPart$ || name$ === "static$" && excludedStaticHooks$?.size) {
                 const oldObject$ = object$(oldPart$.value)
                 const required$ = nextPart$ ? properties$(nextPart$.value) : new Map<string, Node$>()
+                if (name$ === "static$") {
+                    if (document$) {
+                        const posting$ = oldObject$.properties.find((p$: Node$) => key$(p$) === "posting_registers_$")
+                        if (posting$) {
+                            assertPostingDeclaration$(posting$, oldClass$.id.name)
+                            if (oldObject$.properties.length === 1) authoredStatic$ = false
+                        }
+                    }
+                    const bindings$ = oldObject$.properties.filter((p$: Node$) =>
+                        required$.has(key$(p$)) && accountingHooks$.has(key$(p$)))
+                    for (const p$ of bindings$) {
+                        if (p$.leadingComments || p$.trailingComments || !declarativeAccountingValue$(p$.value))
+                            throw new Error(nextClass$.id.name + "." + key$(p$) + " contains authored code or comments. Edit the binding in source.")
+                    }
+                    if (bindings$.length && bindings$.length === oldObject$.properties.length &&
+                        declarativeAccountingValue$(oldPart$.value)) authoredStatic$ = false
+                }
                 const retainedMembers$ = oldObject$.properties.filter((node$: Node$) =>
                     !required$.has(key$(node$)) && !(name$ === "static$" && excludedStaticHooks$?.has(key$(node$))))
                 if (!nextPart$ && retainedMembers$.length === oldObject$.properties.length) {
@@ -546,7 +612,7 @@ export function preserveClassExtensions$(previous$: string, generated$: string, 
         }
         const authoredMembers$ = members$.some((member$: Node$) =>
             !(literals$?.has(nextClass$.id.name) && member$.static && key$(member$) === "exchange_plan_binding_$"))
-        if (oldClass$.id.name !== nextClass$.id.name && (authoredMembers$ || oldParts$.has("static$") || oldParts$.has("instance$"))) {
+        if (oldClass$.id.name !== nextClass$.id.name && (authoredMembers$ || authoredStatic$ || oldParts$.has("instance$"))) {
             throw new Error(`${oldClass$.id.name}: rename with authored members requires explicit source repair`)
         }
     }
@@ -700,17 +766,25 @@ function isCompatibleWrapperTypeAlias$(canonical$: ReturnType<typeof binding$>, 
         moduleKey$(candidate$.module, file$) === "typeser/types"
 }
 
+// Dynamic View publicly re-exports this one query enum. The other exports belong to distinct modules.
+function formImportModule$(binding$: ImportBinding$, file$: string) {
+    return binding$.imported === "q_dynamic_query_language" &&
+        moduleKey$(binding$.module, file$) === "src/platform/query/query-metadata"
+        ? "src/platform/query/dynamic-view" : binding$.module
+}
+
 function sameManagedImport$(owner$: ReturnType<typeof binding$>, candidate$: ReturnType<typeof binding$>, file$: string) {
     return owner$.imported === candidate$.imported && owner$.namespace === candidate$.namespace && (
-        moduleKey$(owner$.module, file$) === moduleKey$(candidate$.module, file$) ||
+        moduleKey$(formImportModule$(owner$, file$), file$) === moduleKey$(formImportModule$(candidate$, file$), file$) ||
         isCompatibleWrapperTypeAlias$(owner$, candidate$, file$)
     )
 }
 
-function requiredImportBindings$(requiredImports$: string, file$: string) {
+function requiredImportBindings$(requiredImports$: string, file$: string, authoredOwner$?: (name$: string) => ImportBinding$ | undefined) {
     const required$ = new Map<string, ImportBinding$>()
     for (const declaration$ of imports$(requiredImports$)) for (const item$ of declaration$.specifiers) {
         const value$ = binding$(declaration$, item$), old$ = required$.get(value$.local)
+        value$.module = formImportModule$(value$, file$)
         if (old$) {
             if (isCompatibleWrapperTypeAlias$(old$, value$, file$)) {
                 required$.set(value$.local, {...old$, type: value$.type && old$.type})
@@ -721,6 +795,14 @@ function requiredImportBindings$(requiredImports$: string, file$: string) {
                 continue
             }
             if (!sameManagedImport$(old$, value$, file$)) {
+                // Name-based suggestions for handwritten code can include unrelated classes.
+                // Only the actual module binding may resolve that ambiguity.
+                const owner$ = authoredOwner$?.(value$.local)
+                if (owner$ && sameManagedImport$(old$, owner$, file$)) continue
+                if (owner$ && sameManagedImport$(value$, owner$, file$)) {
+                    required$.set(value$.local, value$)
+                    continue
+                }
                 throw new Error(`${file$}: incompatible generated import ${value$.local}`)
             }
         }
@@ -811,7 +893,6 @@ export function normalizeFormImports$(source$: string, requiredImports$: string,
     const syntax$ = ast$(source$, true)
     const block$ = formMetadataBlock$(source$, file$, syntax$)
     const declarations$ = (syntax$.program.body as Node$[]).filter(node$ => node$.type === "ImportDeclaration")
-    const required$ = requiredImportBindings$(requiredImports$, file$)
     const obsolete$ = requiredImportBindings$(obsoleteImports$, file$)
     const {values$, types$, topLevelValues$, declaredTypes$} = analyzeSourceReferences$([{syntax$}])
     let metadataRefs$: ReadonlySet<string> | undefined
@@ -819,6 +900,12 @@ export function normalizeFormImports$(source$: string, requiredImports$: string,
         metadataRefs$ ??= sourceReferences$(source$.slice(block$.contentStart$, block$.contentEnd$))
         return metadataRefs$.has(name$)
     }
+    const required$ = requiredImportBindings$(requiredImports$, file$, name$ => {
+        if (usedByMetadata$(name$)) return
+        for (const node$ of declarations$) for (const item$ of node$.specifiers) {
+            if (item$.local.name === name$) return binding$(node$, item$)
+        }
+    })
     const owners$ = new Map<string, {item$: Node$, type$: boolean}>()
     const movedFrom$ = new Map<string, Node$>()
     const firstRuntime$ = new Map<string, Node$>()
@@ -1377,7 +1464,7 @@ export function completeSourceIdentities$(sources$: ReadonlyMap<string, string>,
             " requires " + (expected$ || "<missing>") + ", document code$ has type " + (actual$ || "<missing>"))
     }
     const persistent$ = (record$: SourceClass$) => ancestry$(record$).some(owner$ =>
-        ["md_persistent", "md_catalog", "md_document", "md_enum", "md_characteristic_type_plan", "md_exchange_plan"].includes(owner$.base$))
+        ["md_persistent", "md_catalog", "md_document", "md_enum", "md_characteristic_type_plan", "md_exchange_plan", "md_chart_of_accounts"].includes(owner$.base$))
     const predefined$ = new Map<string, string>()
     for (const record$ of records$) {
         inspect$(record$)

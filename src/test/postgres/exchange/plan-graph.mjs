@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {transition} from './migration.mjs';
 import {randomUUID} from 'node:crypto';
 import {completeSourceIdentities$} from '../../../platform/configurator/source-authoring.ts';
 import {md,original,change,read} from './generation.mjs';
@@ -147,12 +148,22 @@ export async function releaseUpgrade(t) {
         const field=()=>a.value("(SELECT id FROM a_exchange_field WHERE owner_id=pg_temp.tid('test_partner') AND name='vat$')");
         const id=field();
         const upgrade=(e,model)=>{
+            const names=()=>JSON.parse(e.value(`(a_exchange_plan(${e.p})).local_names`));
+            const before=names();
             const old=shape(e,true);
+            transition(t,e.s,false,true);
             e.publish(model.payload(e.s.name));
             const now=shape(e,false);
             assert.deepEqual(now.history,old.history);
             assert.deepEqual(now.domains,old.domains);
-            assert.equal(now.dictionary,old.dictionary);
+            const after=names();
+            const added=Object.keys(after).filter(k=>!(k in before));
+            // New system fields invalidate the local filter dictionary. Existing names,
+            // wire mappings, contracts and pending packet bytes must survive.
+            assert(added.some(k=>after[k]==='sys_accounting_boundary'));
+            assert(added.some(k=>after[k]==='q_chart'));
+            for(const [key,value] of Object.entries(before))assert.equal(after[key],value,key);
+            assert.notEqual(now.dictionary,old.dictionary);
             e.publish(model.payload(e.s.name));
             assert.deepEqual(shape(e,false),now);
         };
@@ -188,6 +199,7 @@ export async function releaseUpgrade(t) {
     // A fresh channel must check the opposite proposal at agree. Do not
     // disturb the active channel or treat a local offer as an agreement.
     await pair(t,(a,b)=>{
+        transition(t,a.s,false,true);
         a.publish(main.payload(a.s.name));
         ids(a,b);
         offers(a,b,'agree',false);

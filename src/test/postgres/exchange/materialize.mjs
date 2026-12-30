@@ -91,7 +91,7 @@ export function payload(schema) {
                 const [file, raw] = id.split('?');
                 if (!path.isAbsolute(file)) return;
                 if(newPlan && rel(file)==='src/platform/configurator/root-layout.tsx') {
-                    const source=release?releasedFiles().get(rel(file)):readFileSync(file,'utf8');
+                    const source=release?releasedFiles(release).get(rel(file)):readFileSync(file,'utf8');
                     return source+`
 export function createPlan(rows,model,modes) {
     const root=model.configuration;
@@ -108,7 +108,7 @@ export function createPlan(rows,model,modes) {
                 }
                 if(release && (rel(file).startsWith('src/platform/') || rel(file).startsWith(directory+'/')) &&
                     /\.(tsx?|sql|css)$/.test(file) && !files.has(rel(file))) {
-                    const source=releasedFiles().get(rel(file));
+                    const source=releasedFiles(release).get(rel(file));
                     assert(source!==undefined,rel(file));
                     return raw==='raw'?'export default '+JSON.stringify(source):source;
                 }

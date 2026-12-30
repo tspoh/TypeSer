@@ -4,12 +4,13 @@ DROP PROCEDURE IF EXISTS event_demo_minimum_stock$prepare CASCADE;
 CREATE PROCEDURE event_demo_minimum_stock$prepare(
     IN ctx a_ctx,
     INOUT result a_result,
-    IN write_ctx a_before_write_ctx
+    INOUT write_ctx a_before_write_ctx,
+    INOUT object_row anyelement
 ) AS
 --MD>>
 $body$
 DECLARE
-    doc demo_minimum_stock := a_write_temp_row(write_ctx.candidate_data_rel, NULL::demo_minimum_stock);
+    doc demo_minimum_stock := object_row;
     previous demo_minimum_stock;
     writable uuid[];
     warehouse_prefix text;
@@ -26,7 +27,7 @@ BEGIN
     END IF;
 
     IF write_ctx.operation = 'update' THEN
-        previous := a_write_temp_row(write_ctx.old_data_rel, NULL::demo_minimum_stock);
+        SELECT p.* INTO STRICT previous FROM demo_minimum_stock AS p WHERE p.ref$ = write_ctx.ref;
     END IF;
 
     writable := demo_granted_warehouse_nodes(ctx.current_user_ref, true);
@@ -69,7 +70,6 @@ BEGIN
 
     doc.comment$ := coalesce(doc.comment$, '');
 
-    EXECUTE format('UPDATE %s SET code$ = $1, posted$ = $2, comment$ = $3', write_ctx.candidate_data_rel)
-        USING doc.code$, doc.posted$, doc.comment$;
+    object_row := doc;
 END;
 $body$ LANGUAGE plpgsql;

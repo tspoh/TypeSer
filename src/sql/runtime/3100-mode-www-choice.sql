@@ -316,8 +316,10 @@ BEGIN
     FOR term IN SELECT value FROM jsonb_array_elements(plan -> 'order_terms') LOOP
         term_name := '__o' || term_index;
         order_projection := order_projection || format(', (%s) AS %I', term ->> 'expr', term_name);
-        forward_sql := concat_ws(', ', nullif(forward_sql, ''), format('%I ASC NULLS FIRST', term_name));
-        reverse_sql := concat_ws(', ', nullif(reverse_sql, ''), format('%I DESC NULLS LAST', term_name));
+        IF term ->> 'redundant_rank' IS DISTINCT FROM 'true' THEN
+            forward_sql := concat_ws(', ', nullif(forward_sql, ''), format('%I ASC NULLS FIRST', term_name));
+            reverse_sql := concat_ws(', ', nullif(reverse_sql, ''), format('%I DESC NULLS LAST', term_name));
+        END IF;
         left_sql := format('b.%I', term_name);
         right_sql := format('a.%I', term_name);
         preceding_sql := preceding_sql || format(' OR (%s AND ((%s IS NULL AND %s IS NOT NULL) OR %s < %s))',

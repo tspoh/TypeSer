@@ -1,6 +1,6 @@
 import type {JSX} from "react"
 import {isSubtype$} from "src/platform/core/utils"
-import {attr_scalar, attr_table, md_accumulation_register, md_form, md_memory_object, registerType,
+import {attr_scalar, attr_table, md_accounting_register, md_accumulation_register, md_form, md_memory_object, registerType,
     sys_bool, sys_string} from "src/platform/metadata/metadata"
 import type {attr_table_wrapper} from "src/platform/metadata/tree-wrappers"
 import type {app_manager} from "src/platform/runtime/app-manager"
@@ -35,7 +35,7 @@ export class sys_ui_recalculate_totals extends md_form {
         const access$ = manager$.capabilities$
         return !!access$?.allows$({system$: SystemCapability.recalculateTotals}) &&
             Object.values(manager$.parameters$.classes$[0].children).some(type$ =>
-                isSubtype$(type$, md_accumulation_register) && access$.allows$({type$: type$.code$}))
+                (isSubtype$(type$, md_accumulation_register) || isSubtype$(type$, md_accounting_register)) && access$.allows$({type$: type$.code$}))
     }
 
     static async openFor_$(owner$: RuntimeForm<any>, manager$: FForm<typeof app_manager>) {

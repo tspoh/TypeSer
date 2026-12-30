@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "kind": "template",
+  "title": "SKD Summary Template",
+  "styles": {
+    "head": { "font": { "bold": true }, "back_color": "#DEF0EC", "border": { "all": "thin" } },
+    "custom": { "font": { "bold": true }, "back_color": "#FFF2CC", "border": { "all": "thin" } },
+    "money": { "h_align": "right", "format": { "decimals": 2 }, "border": { "all": "thin" } },
+    "grand": { "font": { "bold": true }, "back_color": "#E2EFDA", "border": { "all": "thin" } },
+    "cross": { "font": { "bold": true }, "back_color": "#D9E1F2", "border": { "all": "thin" } },
+    "highlight_a": { "back_color": "#FFDC00", "h_align": "right", "format": { "decimals": 2 }, "border": { "all": "thin" } }
+  },
+  "sections": {
+    "CustomHead": {
+      "col_widths_mm": [45, 25, 25, 25],
+      "rows": [{ "cells": [{ "c": 1, "text": "CUSTOM HEAD", "style": "head" }, { "c": 2, "text": "Qty", "style": "head" }, { "c": 3, "text": "", "style": "head" }, { "c": 4, "text": "Money", "style": "head" }] }]
+    },
+    "NamedHead": {
+      "col_widths_mm": [45, 25, 25, 25],
+      "rows": [{ "cells": [{ "c": 1, "text": "NAMED HEAD", "col_span": 3, "style": "head" }, { "c": 4, "parameter": "GroupLabel", "style": "head" }] }]
+    },
+    "CustomAmount": {
+      "col_widths_mm": [20, 25],
+      "rows": [{ "cells": [{ "c": 1, "text": "CUSTOM", "style": "custom" }, { "c": 2, "parameter": "SumValue", "details_parameter": "SumDetails", "style": "money" }] }]
+    },
+    "CustomFoot": {
+      "col_widths_mm": [45, 25, 25, 25],
+      "rows": [{ "cells": [{ "c": 1, "text": "CUSTOM FOOT", "style": "custom" }, { "c": 2, "parameter": "Quantity", "style": "money" }, { "c": 3, "parameter": "GroupLabel", "style": "custom" }, { "c": 4, "parameter": "Amount", "style": "money" }] }]
+    },
+    "CustomGrand": {
+      "col_widths_mm": [45, 25, 25, 25],
+      "rows": [{ "cells": [{ "c": 1, "text": "CUSTOM GRAND", "style": "grand" }, { "c": 2, "parameter": "Quantity", "style": "grand" }, { "c": 3, "parameter": "Amount", "style": "grand" }, { "c": 4, "text": "", "style": "grand" }] }]
+    },
+    "CrossCell": {
+      "col_widths_mm": [18, 22, 22],
+      "rows": [{ "cells": [{ "c": 1, "text": "CROSS", "style": "cross" }, { "c": 2, "parameter": "Quantity", "style": "cross" }, { "c": 3, "parameter": "Amount", "details_parameter": "D", "style": "cross" }] }]
+    }
+  }
+}

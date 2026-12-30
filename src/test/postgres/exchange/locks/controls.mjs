@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {lab,st,pub} from './probe.mjs';
+import {releasedSource} from '../released.mjs';
 import {materialize} from '../materialize.mjs';
 
 // Test-only metadata in memory. Keep the business catalogs as defined in the real fixture.
@@ -40,12 +41,12 @@ export async function controlModel(plans,free=false,remote=false,options={}){
     // Keep the real BeforeWrite/OnWrite and policies. Without exchange there is
     // no exchange diagnostic context. Preserve candidate edits, refusal and the event log.
     const hook=root+'/triggers/fixture-on_configuration_pre_policies.sql';
-    const logger=(variants.get(hook)??readFileSync(hook,'utf8')).replaceAll('\r\n','\n')
+    const logger=(variants.get(hook)??(options.release?releasedSource(hook,options.release):readFileSync(hook,'utf8'))).replaceAll('\r\n','\n')
         .replaceAll('a_exchange_write_context()','NULL::jsonb')
         .replaceAll('(a_exchange_current_scope()).depth','1')
         .replace('SELECT count(*) INTO affected FROM test_partner$chngr WHERE ref$=subject;','affected:=NULL;');
     const files=new Map([...variants,[hook,logger],[path,onlyCatalogs],[init,before.replace(/^CALL a_exchange_configure\(.*\n?/gm,'')]]);
-    return materialize(root,{files});
+    return materialize(root,{files,release:options.release});
 }
 
 export async function standalone(t,model,withPlans,callback){

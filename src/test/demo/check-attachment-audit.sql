@@ -5,6 +5,8 @@ DO $$ BEGIN
     IF current_database() <> 'attachment_verification' THEN RAISE EXCEPTION 'Use the isolated attachment_verification database'; END IF;
 END $$;
 SET LOCAL search_path = demo_typeser, pg_temp;
+SET LOCAL typeser.environment = 'dev';
+SET LOCAL plpgsql.check_asserts = on;
 CREATE TEMP TABLE sample_ids (creator uuid, editor uuid, attachment uuid, document uuid, type_id text);
 INSERT INTO sample_ids
 SELECT a.id, a_uuid_v7('0001'), a_uuid_v7(right(t.id, 4)), p.ref$, t.id
@@ -16,7 +18,6 @@ INSERT INTO app_user (ref$, description$, version$) SELECT editor, 'Attachment e
 INSERT INTO demo_stock_access(ref$,version$,description$,account$,catalogs$,documents$,group$,members$,all_warehouses$,warehouses$)
 SELECT a_uuid_v7(right(t.id,4)),0,'Audit fixture grant',i.editor,false,true,false,'{}',true,'{}'
 FROM sample_ids i, a_type_map t WHERE t.type_name='demo_stock_access' AND t.t_typ='t';
-CREATE TEMP TABLE candidate AS SELECT * FROM demo_attachment WITH NO DATA;
 CREATE TEMP TABLE a_blob_upload(field_id integer PRIMARY KEY, mime uuid, clear boolean, data bytea, candidate_rel regclass);
 
 CREATE PROCEDURE pg_temp.save_attachment(actor uuid, inserting boolean, bytes bytea) LANGUAGE plpgsql AS $$
@@ -24,7 +25,7 @@ DECLARE
     ids sample_ids%ROWTYPE;
     ctx a_ctx;
     result a_result;
-    version bigint;
+    candidate demo_attachment;
 BEGIN
     SELECT * INTO STRICT ids FROM sample_ids;
     ctx.current_user_ref := actor;
@@ -35,19 +36,24 @@ BEGIN
     result.failed := false;
     PERFORM set_config('r1.current_user_ref', actor::text, true);
     PERFORM set_config('r1.real_user_ref', actor::text, true);
-    TRUNCATE candidate;
     IF inserting THEN
-        INSERT INTO candidate(ref$, version$, owner$, file$, description$, file_name$, created_by$, created_at$, updated_by$, updated_at$)
-        VALUES (ids.attachment, 0, ids.document, 0, 'test', 'audit-test.bin', ids.editor, '2000-01-01', ids.editor, '2000-01-01');
+        candidate.ref$:=ids.attachment;
+        candidate.version$:=0;
+        candidate.owner$:=ids.document;
+        candidate.file$:=0;
+        candidate.description$:='test';
+        candidate.file_name$:='audit-test.bin';
     ELSE
-        INSERT INTO candidate SELECT * FROM demo_attachment WHERE ref$ = ids.attachment;
-        UPDATE candidate SET created_by$ = ids.editor, updated_by$ = ids.creator, created_at$ = '2000-01-01', updated_at$ = '2000-01-01';
+        SELECT * INTO STRICT candidate FROM demo_attachment WHERE ref$ = ids.attachment;
     END IF;
-    SELECT version$ INTO STRICT version FROM candidate;
+    candidate.created_by$:=ids.editor;
+    candidate.updated_by$:=CASE WHEN inserting THEN ids.editor ELSE ids.creator END;
+    candidate.created_at$:='2000-01-01';
+    candidate.updated_at$:='2000-01-01';
     IF bytes IS NOT NULL THEN
-        INSERT INTO a_blob_upload VALUES (1, NULL, false, bytes, 'pg_temp.candidate'::regclass);
+        INSERT INTO a_blob_upload VALUES (1, NULL, false, bytes, NULL);
     END IF;
-    CALL a_call_save_obj_rel(ctx, result, ids.type_id, inserting, ids.attachment, version, 'pg_temp.candidate'::regclass);
+    CALL a_write_object_candidate(ctx,result,ids.type_id,inserting,ids.attachment,candidate,false,true,NULL,NULL,false,NULL);
     IF result.failed THEN RAISE EXCEPTION 'Controlled attachment write failed: %', result.msg; END IF;
 END $$;
 

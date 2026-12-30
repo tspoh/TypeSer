@@ -1,4 +1,4 @@
-import {metadataTypeRoot$} from "src/platform/metadata/impl-attr"
+import {decodeAccountingEnum$, isAccountingEnumType$, metadataTypeRoot$} from "src/platform/metadata/impl-attr"
 import {unionReferenceTypeByCode$} from "src/platform/metadata/impl-metadata"
 import {fieldAppliesToObject$, objectIsFolder$} from "src/platform/metadata/hierarchy"
 import {objectCapabilities$} from "./live-capabilities"
@@ -29,7 +29,7 @@ import {
     q_persistent_delete_api_res,
     type attr_field,
     type Md_persistent,
-    type PersistentWriteOptions$,
+    type PersistentWriteOptions$, type PersistentWriteState$, sys_document_write_mode,
 } from "src/platform/metadata/metadata"
 import {
     hydrateVersionedRefPresentation$,
@@ -187,6 +187,12 @@ function strictWireValue$(field$: attr_field, value$: unknown, path$: string, ro
     if ((field$.value_type$ === md_scalar_ref_union || field$.value_type$?.prototype instanceof md_scalar_ref_union) &&
         Array.isArray(value$) && value$.length === 2 && value$[0] === 4) {
         return normalizeServerTemporalJson$(field$.value_type$, value$, path$)
+    }
+    // Accounting enumerations travel as member IDs, even though sys_enum derives from md_object.
+    const enumType$ = field$.value_type$
+    if (isAccountingEnumType$(enumType$)) {
+        decodeAccountingEnum$(enumType$, value$, path$)
+        return value$
     }
     const union$ = field$.value_type$
     if (union$?.prototype instanceof md_ref_union || union$?.prototype instanceof md_scalar_ref_union) {
@@ -447,16 +453,20 @@ function snapshotWriteParams$(value$: unknown, ancestors$ = new Set<object>()): 
 }
 
 export function persistentObjectWrite$(this: md_persistent,
-    state$: {pending_write$?: Promise<Sys_ui_operation_result>, creation_key$?: string},
+    state$: PersistentWriteState$,
     input$?: PersistentWriteOptions$ | PersistentCharacteristicWrite$, source$?: "form"): Promise<Sys_ui_operation_result> {
     if (isReadonlyPersistentReceiver$(this)) throw new Error("Writing requires an editable persistent object")
-    if (state$.pending_write$) return state$.pending_write$
     const options$: PersistentWriteOptions$ | undefined =
         input$ && (input$ as PersistentCharacteristicWrite$).changes$ !== undefined
             ? {characteristics$: input$ as PersistentCharacteristicWrite$}
             : input$ as PersistentWriteOptions$ | undefined
+    const mode$ = options$?.document_write_mode$
+    if (state$.pending_write$) {
+        if (mode$ !== state$.pending_write$.mode$) return Promise.reject(new Error("Another write command is in progress."))
+        return state$.pending_write$.request$
+    }
     const pending$ = performPersistentObjectWrite$.call(this, state$, options$, source$)
-    state$.pending_write$ = pending$
+    state$.pending_write$ = {request$: pending$, mode$}
     // Both branches release ownership; a rejected continuation must not become unhandled.
     void pending$.then(() => {delete state$.pending_write$}, () => {delete state$.pending_write$})
     return pending$
@@ -464,7 +474,14 @@ export function persistentObjectWrite$(this: md_persistent,
 
 async function performPersistentObjectWrite$(this: md_persistent, state$: {creation_key$?: string},
     options$?: PersistentWriteOptions$, source$?: "form"): Promise<Sys_ui_operation_result> {
-    const {params$, characteristics$} = options$ ?? {}
+    const {params$, characteristics$, document_write_mode$: mode$} = options$ ?? {}
+    let code$: string | undefined
+    if (mode$ !== undefined) {
+        if (mode$ === sys_document_write_mode.save$) code$ = "save"
+        else if (mode$ === sys_document_write_mode.post$) code$ = "post"
+        else if (mode$ === sys_document_write_mode.undo$) code$ = "undo"
+        else throw new TypeError("Invalid document write mode")
+    }
     const type$ = this.metadata_$ as unknown as PersistentMetadata$<md_persistent>
     const typeRef$ = type$.empty_value_$
     if (!isRef$(typeRef$)) throw new Error("Persistent object type has no empty reference")
@@ -484,6 +501,7 @@ async function performPersistentObjectWrite$(this: md_persistent, state$: {creat
         [String(q_persistent_save_api_req.fields_$.creation_key$.code$)]: isCreation$ ? state$.creation_key$ : null,
         ...(characteristics$ ? {[String(q_persistent_save_api_req.fields_$.characteristics$.code$)]: characteristics$.changes$} : {}),
         ...(params$ === undefined ? {} : {[String(q_persistent_save_api_req.fields_$.params$.code$)]: snapshotWriteParams$(params$)}),
+        ...(code$ === undefined ? {} : {[String(q_persistent_save_api_req.fields_$.document_write_mode$.code$)]: code$}),
     }
     const operations$: {field_id: number, clear: boolean, mime?: Guid}[] = []
     const multipart$ = new FormData()

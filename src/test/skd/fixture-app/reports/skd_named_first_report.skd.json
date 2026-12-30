@@ -1,0 +1,119 @@
+{
+  "version": 1,
+  "reportCode": "skd_named_first_report",
+  "reportName": "Primary Variant Report",
+  "queryLanguage": "sql",
+  "queryText": "SELECT warehouse$, product$, quantity$, amount$\nFROM skd_operation\nWHERE ($1::jsonb ->> 'StartDate' IS NULL OR date$ >= ($1::jsonb ->> 'StartDate')::date)\n  AND ($1::jsonb ->> 'EndDate' IS NULL OR date$ <= ($1::jsonb ->> 'EndDate')::date)",
+  "autoFill": true,
+  "useQueryGroupIfPossible": false,
+  "recordKeyFields": [],
+  "hiddenFields": [],
+  "fields": [
+    {
+      "logicalId": 1,
+      "field": "warehouse$",
+      "dataPath": "warehouse$",
+      "title": "Warehouse",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 1,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 2,
+      "field": "product$",
+      "dataPath": "product$",
+      "title": "Product",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 2,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 3,
+      "field": "quantity$",
+      "dataPath": "quantity$",
+      "title": "Quantity",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 3,
+      "origin": null,
+      "role": null
+    },
+    {
+      "logicalId": 4,
+      "field": "amount$",
+      "dataPath": "amount$",
+      "title": "Amount",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 4,
+      "origin": null,
+      "role": null
+    }
+  ],
+  "parameters": [
+    {
+      "name": "StartDate",
+      "title": "Start Date",
+      "scalarKind": "date",
+      "required": false
+    },
+    {
+      "name": "EndDate",
+      "title": "End Date",
+      "scalarKind": "date",
+      "required": false
+    }
+  ],
+  "totalFields": [
+    {
+      "name": "quantity$",
+      "dataPath": "quantity$",
+      "title": "Quantity",
+      "expression": "Sum(quantity$)",
+      "scope": "*",
+      "scopeKind": "universal"
+    },
+    {
+      "name": "amount$",
+      "dataPath": "amount$",
+      "title": "Amount",
+      "expression": "Sum(amount$)",
+      "scope": "*",
+      "scopeKind": "universal"
+    }
+  ],
+  "variants": [
+    {
+      "name": "Primary",
+      "presentation": "Primary",
+      "settings": {
+        "groupFields": [
+          "warehouse$"
+        ],
+        "detailMode": "aggregated",
+        "includeDetails": false,
+        "totalsPlacement": "begin",
+        "resources": [
+          "quantity$",
+          "amount$"
+        ]
+      }
+    }
+  ],
+  "fixedSettings": {
+    "filter": [],
+    "parameters": [],
+    "order": [],
+    "selection": []
+  },
+  "rowLimit": 50000,
+  "ttlSeconds": 3600
+}

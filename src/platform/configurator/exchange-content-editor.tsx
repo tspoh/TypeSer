@@ -45,7 +45,8 @@ export function ExchangeContentEditor$({draft$, candidates$, readSource$, readOn
     }, [draft$, readOnly$, issue$])
     const disabled$ = readOnly$ || !!issue$ || !!failure$ || !draft$.inspected$ || !!draft$.readOnly$
     const groups$ = ["All kinds", "Settings", "Characteristic type plan", "Catalog", "Document",
-        "Independent information register", "Information register", "Accumulation register", "Turnover register"]
+        "Independent information register", "Information register", "Accumulation register", "Turnover register",
+        "Accounting register", "Chart of accounts"]
     const columns$ = candidates$.flatMap(({token$, id$}) => {
         const typeKind$ = exchangeContentKind$(token$)
         const group$ = exchangeContentGroup$(token$)

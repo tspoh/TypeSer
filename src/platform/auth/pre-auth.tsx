@@ -2,7 +2,7 @@
 import {fetchPost, isNetworkError, rootReact, sessionStorage_getItem, sessionStorage_removeItem, sessionStorage_setItem, WINDOW, windowAddEventListener, windowLocation, windowOpen, windowOrigin} from "src/platform/auth/pre-helpers";
 import {ReactNode, useState} from "react";
 import styles from "src/platform/styles/no-auth.module.css";
-import {configurationVersionQuery$, readConfigurationVersion$} from "src/platform/auth/configuration-version";
+import {readConfigurationVersion$} from "src/platform/auth/configuration-version";
 import {decodeOperationMessages$} from "src/platform/runtime/operation-messages";
 import {requestedUserFromUrl$} from "src/platform/auth/requested-user";
 import {authPopupIntent$, normalizeDevelopmentAccount$} from "src/platform/auth/auth-intent";
@@ -32,7 +32,7 @@ async function requestApplicationInit$() {
     }
     return {...response$, requested_user$: requestedUser$, guest_request$: guestRequest$};
 }
-let {ok, jsUid, authOrigin, originMode, msg} = initResponse$;
+let {ok, authOrigin, originMode, msg} = initResponse$;
 
 
 var opener: Window | null;
@@ -185,19 +185,13 @@ function ConfigurationUpdating$() {
     </div>;
 }
 
-function configurationLoadFailed$(error$: unknown) {
+export function configurationLoadFailed$(error$: unknown) {
     console.error("Application bundle could not be loaded", error$);
     rootReact.render(<ConfigurationUpdating$/>);
 }
 
 // AI: Local dev/prod both run through the same Java host; Vite dev server is reached by Java proxy, deployed files by Java static runtime.
 if (!ok) rootReact.render(isNetworkError ? <NetworkError/> : initResponse$.code === "configuration_updating" ? <ConfigurationUpdating$/> : <AuthError/>);
-else if (import.meta.env.TYPESER_PROTECTED_MAIN) {
-    for (const link of document.getElementsByTagName("link"))
-        if (link.rel === "typeser-stylesheet") link.rel = "stylesheet";
-    const mainUrl$ = "/-main.mjs?uid=" + jsUid + "&" + configurationVersionQuery$(initResponse$.configuration_version);
-    void import(/* @vite-ignore */ mainUrl$).catch(configurationLoadFailed$);
-}
 export const authLaunchApp = (Root$:ReactNode | ((context$: ApplicationContext$) => ReactNode))=>{
     if (ok)  {
         // rootReact.render(<StrictMode>{Root$}</StrictMode>);

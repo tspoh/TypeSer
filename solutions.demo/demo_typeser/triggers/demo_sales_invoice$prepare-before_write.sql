@@ -4,12 +4,13 @@ DROP PROCEDURE IF EXISTS event_demo_sales_invoice$prepare CASCADE;
 CREATE PROCEDURE event_demo_sales_invoice$prepare(
     IN ctx a_ctx,
     INOUT result a_result,
-    IN write_ctx a_before_write_ctx
+    INOUT write_ctx a_before_write_ctx,
+    INOUT object_row anyelement
 ) AS
 --MD>>
 $body$
 DECLARE
-    doc demo_sales_invoice := a_write_temp_row(write_ctx.candidate_data_rel, NULL::demo_sales_invoice);
+    doc demo_sales_invoice := object_row;
     previous demo_sales_invoice;
     writable uuid[];
     unrestricted_docs boolean;
@@ -31,7 +32,9 @@ BEGIN
     END IF;
 
     IF write_ctx.operation = 'update' THEN
-        previous := a_write_temp_row(write_ctx.old_data_rel, NULL::demo_sales_invoice);
+        SELECT p.* INTO STRICT previous FROM demo_sales_invoice AS p WHERE p.ref$ = write_ctx.ref;
+        write_ctx.write_state := write_ctx.write_state || jsonb_build_object('stock_period',
+            jsonb_build_object('ref$', previous.ref$, 'date$', previous.date$, 'posted$', previous.posted$, 'warehouse$', previous.warehouse$));
     END IF;
 
     FOR wh IN
@@ -80,7 +83,8 @@ BEGIN
     doc_label := coalesce(nullif(btrim(doc.code$), ''), 'draft invoice');
 
     IF (previous.posted$ AND demo_stock_period_closed(previous.ref$, previous.date$, previous.warehouse$, NULL))
-       OR (doc.posted$ AND demo_stock_period_closed(doc.ref$, doc.date$, doc.warehouse$, NULL)) THEN
+       OR ((write_ctx.document_mode = 'post' OR (write_ctx.document_mode = 'save' AND doc.posted$))
+           AND demo_stock_period_closed(doc.ref$, doc.date$, doc.warehouse$, NULL)) THEN
         CALL a_log_error(result.msg, result.failed, format('Document %s: a later posted audit has closed this warehouse for that date.', doc_label)); RETURN;
     END IF;
 
@@ -111,7 +115,7 @@ BEGIN
     doc.total_amount$ := round(total_amt, 2);
     doc.comment$ := coalesce(doc.comment$, '');
 
-    EXECUTE format('UPDATE %s SET code$ = $1, posted$ = $2, lines$ = $3, total_amount$ = $4, comment$ = $5', write_ctx.candidate_data_rel)
-        USING doc.code$, doc.posted$, normalized_lines, doc.total_amount$, doc.comment$;
+    doc.lines$ := normalized_lines;
+    object_row := doc;
 END;
 $body$ LANGUAGE plpgsql;

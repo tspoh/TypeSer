@@ -1,0 +1,983 @@
+{
+  "version": 1,
+  "reportCode": "skd_stock_bt_report",
+  "reportName": "Stock Balance and Turnovers",
+  "queryLanguage": "onec",
+  "queryText": "SELECT t.period$, t.warehouse$, t.product$, t.quantity_opening_balance$, t.quantity_turnover$, t.quantity_closing_balance$, t.quantity_receipt$, t.quantity_expense$\nFROM AccumulationRegister.skd_stock_reg.BalanceAndTurnovers(&begin, &end, Day, MovementsAndPeriodBoundaries) AS t",
+  "autoFill": true,
+  "useQueryGroupIfPossible": false,
+  "recordKeyFields": [],
+  "hiddenFields": [],
+  "fields": [
+    {
+      "logicalId": 1,
+      "field": "period$",
+      "dataPath": "period$",
+      "title": "Period",
+      "valueType": "date",
+      "scalarKind": "date",
+      "ordinal": 1,
+      "origin": null,
+      "role": {
+        "periodNumber": 1,
+        "periodType": "main",
+        "required": true
+      },
+      "appearance": {
+        "dateOnly": true
+      }
+    },
+    {
+      "logicalId": 2,
+      "field": "warehouse$",
+      "dataPath": "warehouse$",
+      "title": "Warehouse",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 2,
+      "origin": null,
+      "role": {
+        "dimension": true,
+        "required": true
+      }
+    },
+    {
+      "logicalId": 3,
+      "field": "product$",
+      "dataPath": "product$",
+      "title": "Product",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 3,
+      "origin": null,
+      "role": {
+        "dimension": true,
+        "required": true
+      }
+    },
+    {
+      "logicalId": 4,
+      "field": "quantity_opening_balance$",
+      "dataPath": "quantity_opening_balance$",
+      "title": "Opening",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 4,
+      "origin": null,
+      "role": {
+        "balance": true,
+        "balanceType": "opening",
+        "balanceGroup": "Quantity"
+      }
+    },
+    {
+      "logicalId": 5,
+      "field": "quantity_turnover$",
+      "dataPath": "quantity_turnover$",
+      "title": "Turnover",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 5,
+      "origin": null,
+      "role": null
+    },
+    {
+      "logicalId": 6,
+      "field": "quantity_closing_balance$",
+      "dataPath": "quantity_closing_balance$",
+      "title": "Closing",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 6,
+      "origin": null,
+      "role": {
+        "balance": true,
+        "balanceType": "closing",
+        "balanceGroup": "Quantity"
+      }
+    },
+    {
+      "logicalId": 7,
+      "field": "quantity_receipt$",
+      "dataPath": "quantity_receipt$",
+      "title": "Receipt",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 7,
+      "origin": null,
+      "role": null
+    },
+    {
+      "logicalId": 8,
+      "field": "quantity_expense$",
+      "dataPath": "quantity_expense$",
+      "title": "Expense",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 8,
+      "origin": null,
+      "role": null
+    }
+  ],
+  "parameters": [
+    {
+      "name": "begin",
+      "title": "Begin",
+      "domain": "timestamp",
+      "typeName": "sys_timestamp",
+      "scalarKind": "timestamp",
+      "required": false
+    },
+    {
+      "name": "end",
+      "title": "End",
+      "domain": "timestamp",
+      "typeName": "sys_timestamp",
+      "scalarKind": "timestamp",
+      "required": false
+    }
+  ],
+  "totalFields": [
+    {
+      "name": "quantity_opening_balance$",
+      "dataPath": "quantity_opening_balance$",
+      "title": "Opening",
+      "expression": "Sum(quantity_opening_balance$)",
+      "scope": "*",
+      "scopeKind": "universal"
+    },
+    {
+      "name": "quantity_turnover$",
+      "dataPath": "quantity_turnover$",
+      "title": "Turnover",
+      "expression": "Sum(quantity_turnover$)",
+      "scope": "*",
+      "scopeKind": "universal"
+    },
+    {
+      "name": "quantity_closing_balance$",
+      "dataPath": "quantity_closing_balance$",
+      "title": "Closing",
+      "expression": "Sum(quantity_closing_balance$)",
+      "scope": "*",
+      "scopeKind": "universal"
+    }
+  ],
+  "variants": [
+    {
+      "name": "Default",
+      "presentation": "By Warehouse (Boundaries)",
+      "settings": {
+        "groupFields": [
+          "warehouse$"
+        ],
+        "detailMode": "records",
+        "includeDetails": false,
+        "totalsPlacement": "begin",
+        "resources": [
+          "quantity_opening_balance$",
+          "quantity_turnover$",
+          "quantity_closing_balance$"
+        ],
+        "balanceConfig": {
+          "sourceKind": "register_balance_and_turnovers",
+          "beginParameter": "begin",
+          "endParameter": "end",
+          "periodGrain": "day",
+          "boundaryMode": "movements_and_boundaries",
+          "validationOptions": {
+            "sourcePreAggregated": true,
+            "enforceContinuity": false,
+            "turnoverFieldMap": {
+              "Quantity": "quantity_turnover$"
+            }
+          },
+          "formulas": [
+            {
+              "dataPath": "quantity_opening_balance$",
+              "scopeKind": "universal",
+              "scope": "",
+              "expression": "Sum(quantity_opening_balance$)"
+            },
+            {
+              "dataPath": "quantity_turnover$",
+              "scopeKind": "universal",
+              "scope": "",
+              "expression": "Sum(quantity_turnover$)"
+            },
+            {
+              "dataPath": "quantity_closing_balance$",
+              "scopeKind": "universal",
+              "scope": "",
+              "expression": "Sum(quantity_closing_balance$)"
+            }
+          ],
+          "fields": [
+            {
+              "logicalId": 1,
+              "field": "period$",
+              "dataPath": "period$",
+              "title": "Period",
+              "valueType": "date",
+              "scalarKind": "date",
+              "ordinal": 1,
+              "role": {
+                "periodNumber": 1,
+                "periodType": "main",
+                "required": true
+              }
+            },
+            {
+              "logicalId": 2,
+              "field": "warehouse$",
+              "dataPath": "warehouse$",
+              "title": "Warehouse",
+              "valueType": "string",
+              "scalarKind": "string",
+              "ordinal": 2,
+              "role": {
+                "dimension": true,
+                "required": true
+              }
+            },
+            {
+              "logicalId": 3,
+              "field": "product$",
+              "dataPath": "product$",
+              "title": "Product",
+              "valueType": "string",
+              "scalarKind": "string",
+              "ordinal": 3,
+              "role": {
+                "dimension": true,
+                "required": true
+              }
+            },
+            {
+              "logicalId": 4,
+              "field": "quantity_opening_balance$",
+              "dataPath": "quantity_opening_balance$",
+              "title": "Opening",
+              "valueType": "decimal",
+              "scalarKind": "decimal",
+              "ordinal": 4,
+              "role": {
+                "balance": true,
+                "balanceType": "opening",
+                "balanceGroup": "Quantity"
+              }
+            },
+            {
+              "logicalId": 5,
+              "field": "quantity_turnover$",
+              "dataPath": "quantity_turnover$",
+              "title": "Turnover",
+              "valueType": "decimal",
+              "scalarKind": "decimal",
+              "ordinal": 5,
+              "role": null
+            },
+            {
+              "logicalId": 6,
+              "field": "quantity_closing_balance$",
+              "dataPath": "quantity_closing_balance$",
+              "title": "Closing",
+              "valueType": "decimal",
+              "scalarKind": "decimal",
+              "ordinal": 6,
+              "role": {
+                "balance": true,
+                "balanceType": "closing",
+                "balanceGroup": "Quantity"
+              }
+            }
+          ]
+        },
+        "selection": [
+          "period$",
+          "warehouse$",
+          "product$",
+          "quantity_opening_balance$",
+          "quantity_turnover$",
+          "quantity_closing_balance$"
+        ]
+      }
+    },
+    {
+      "name": "Daily",
+      "presentation": "Daily (Calendar Gap Fill)",
+      "settings": {
+        "groupFields": [
+          "period$"
+        ],
+        "detailMode": "records",
+        "includeDetails": true,
+        "totalsPlacement": "begin",
+        "resources": [
+          "quantity_opening_balance$",
+          "quantity_turnover$",
+          "quantity_closing_balance$"
+        ],
+        "balanceConfig": {
+          "sourceKind": "register_balance_and_turnovers",
+          "beginParameter": "begin",
+          "endParameter": "end",
+          "periodGrain": "day",
+          "boundaryMode": "movements_and_boundaries",
+          "calendarAddition": {
+            "grain": "day",
+            "preserveExactBoundaries": false
+          },
+          "validationOptions": {
+            "sourcePreAggregated": true,
+            "enforceContinuity": false,
+            "turnoverFieldMap": {
+              "Quantity": "quantity_turnover$"
+            }
+          },
+          "formulas": [
+            {
+              "dataPath": "quantity_opening_balance$",
+              "scopeKind": "universal",
+              "scope": "",
+              "expression": "Sum(quantity_opening_balance$)"
+            },
+            {
+              "dataPath": "quantity_turnover$",
+              "scopeKind": "universal",
+              "scope": "",
+              "expression": "Sum(quantity_turnover$)"
+            },
+            {
+              "dataPath": "quantity_closing_balance$",
+              "scopeKind": "universal",
+              "scope": "",
+              "expression": "Sum(quantity_closing_balance$)"
+            }
+          ],
+          "fields": [
+            {
+              "logicalId": 1,
+              "field": "period$",
+              "dataPath": "period$",
+              "title": "Period",
+              "valueType": "date",
+              "scalarKind": "date",
+              "ordinal": 1,
+              "role": {
+                "periodNumber": 1,
+                "periodType": "main",
+                "required": true
+              }
+            },
+            {
+              "logicalId": 2,
+              "field": "warehouse$",
+              "dataPath": "warehouse$",
+              "title": "Warehouse",
+              "valueType": "string",
+              "scalarKind": "string",
+              "ordinal": 2,
+              "role": {
+                "dimension": true,
+                "required": true
+              }
+            },
+            {
+              "logicalId": 3,
+              "field": "product$",
+              "dataPath": "product$",
+              "title": "Product",
+              "valueType": "string",
+              "scalarKind": "string",
+              "ordinal": 3,
+              "role": {
+                "dimension": true,
+                "required": true
+              }
+            },
+            {
+              "logicalId": 4,
+              "field": "quantity_opening_balance$",
+              "dataPath": "quantity_opening_balance$",
+              "title": "Opening",
+              "valueType": "decimal",
+              "scalarKind": "decimal",
+              "ordinal": 4,
+              "role": {
+                "balance": true,
+                "balanceType": "opening",
+                "balanceGroup": "Quantity"
+              }
+            },
+            {
+              "logicalId": 5,
+              "field": "quantity_turnover$",
+              "dataPath": "quantity_turnover$",
+              "title": "Turnover",
+              "valueType": "decimal",
+              "scalarKind": "decimal",
+              "ordinal": 5,
+              "role": null
+            },
+            {
+              "logicalId": 6,
+              "field": "quantity_closing_balance$",
+              "dataPath": "quantity_closing_balance$",
+              "title": "Closing",
+              "valueType": "decimal",
+              "scalarKind": "decimal",
+              "ordinal": 6,
+              "role": {
+                "balance": true,
+                "balanceType": "closing",
+                "balanceGroup": "Quantity"
+              }
+            }
+          ]
+        },
+        "selection": [
+          "period$",
+          "warehouse$",
+          "product$",
+          "quantity_opening_balance$",
+          "quantity_turnover$",
+          "quantity_closing_balance$"
+        ]
+      }
+    },
+    {
+      "name": "MovementsOnly",
+      "presentation": "Movements Only (No Boundaries)",
+      "settings": {
+        "queryLanguage": "onec",
+        "queryText": "SELECT t.period$, t.warehouse$, t.product$, t.quantity_opening_balance$, t.quantity_turnover$, t.quantity_closing_balance$\nFROM AccumulationRegister.skd_stock_reg.BalanceAndTurnovers(&begin, &end, Day, Movements) AS t",
+        "groupFields": [
+          "warehouse$"
+        ],
+        "detailMode": "records",
+        "includeDetails": false,
+        "totalsPlacement": "begin",
+        "resources": [
+          "quantity_opening_balance$",
+          "quantity_turnover$",
+          "quantity_closing_balance$"
+        ],
+        "balanceConfig": {
+          "sourceKind": "register_balance_and_turnovers",
+          "beginParameter": "begin",
+          "endParameter": "end",
+          "periodGrain": "day",
+          "boundaryMode": "movements",
+          "validationOptions": {
+            "sourcePreAggregated": true,
+            "enforceContinuity": false,
+            "turnoverFieldMap": {
+              "Quantity": "quantity_turnover$"
+            }
+          },
+          "formulas": [
+            {
+              "dataPath": "quantity_opening_balance$",
+              "scopeKind": "universal",
+              "scope": "",
+              "expression": "Sum(quantity_opening_balance$)"
+            },
+            {
+              "dataPath": "quantity_turnover$",
+              "scopeKind": "universal",
+              "scope": "",
+              "expression": "Sum(quantity_turnover$)"
+            },
+            {
+              "dataPath": "quantity_closing_balance$",
+              "scopeKind": "universal",
+              "scope": "",
+              "expression": "Sum(quantity_closing_balance$)"
+            }
+          ],
+          "fields": [
+            {
+              "logicalId": 1,
+              "field": "period$",
+              "dataPath": "period$",
+              "title": "Period",
+              "valueType": "date",
+              "scalarKind": "date",
+              "ordinal": 1,
+              "role": {
+                "periodNumber": 1,
+                "periodType": "main",
+                "required": true
+              }
+            },
+            {
+              "logicalId": 2,
+              "field": "warehouse$",
+              "dataPath": "warehouse$",
+              "title": "Warehouse",
+              "valueType": "string",
+              "scalarKind": "string",
+              "ordinal": 2,
+              "role": {
+                "dimension": true,
+                "required": true
+              }
+            },
+            {
+              "logicalId": 3,
+              "field": "product$",
+              "dataPath": "product$",
+              "title": "Product",
+              "valueType": "string",
+              "scalarKind": "string",
+              "ordinal": 3,
+              "role": {
+                "dimension": true,
+                "required": true
+              }
+            },
+            {
+              "logicalId": 4,
+              "field": "quantity_opening_balance$",
+              "dataPath": "quantity_opening_balance$",
+              "title": "Opening",
+              "valueType": "decimal",
+              "scalarKind": "decimal",
+              "ordinal": 4,
+              "role": {
+                "balance": true,
+                "balanceType": "opening",
+                "balanceGroup": "Quantity"
+              }
+            },
+            {
+              "logicalId": 5,
+              "field": "quantity_turnover$",
+              "dataPath": "quantity_turnover$",
+              "title": "Turnover",
+              "valueType": "decimal",
+              "scalarKind": "decimal",
+              "ordinal": 5,
+              "role": null
+            },
+            {
+              "logicalId": 6,
+              "field": "quantity_closing_balance$",
+              "dataPath": "quantity_closing_balance$",
+              "title": "Closing",
+              "valueType": "decimal",
+              "scalarKind": "decimal",
+              "ordinal": 6,
+              "role": {
+                "balance": true,
+                "balanceType": "closing",
+                "balanceGroup": "Quantity"
+              }
+            }
+          ]
+        },
+        "selection": [
+          "period$",
+          "warehouse$",
+          "product$",
+          "quantity_opening_balance$",
+          "quantity_turnover$",
+          "quantity_closing_balance$"
+        ]
+      }
+    },
+    {
+      "name": "StockFlows",
+      "presentation": "Receipt and Expense by Warehouse",
+      "settings": {
+        "groupFields": [
+          "period$"
+        ],
+        "detailMode": "aggregated",
+        "includeDetails": false,
+        "totalsPlacement": "begin",
+        "resources": [
+          "quantity_opening_balance$",
+          "quantity_receipt$",
+          "quantity_expense$",
+          "quantity_turnover$",
+          "quantity_closing_balance$"
+        ],
+        "balanceConfig": {
+          "sourceKind": "register_balance_and_turnovers",
+          "beginParameter": "begin",
+          "endParameter": "end",
+          "periodGrain": "day",
+          "boundaryMode": "movements_and_boundaries",
+          "calendarAddition": {
+            "grain": "day",
+            "preserveExactBoundaries": false
+          },
+          "validationOptions": {
+            "sourcePreAggregated": true,
+            "enforceContinuity": false,
+            "turnoverFieldMap": {
+              "Quantity": "quantity_turnover$"
+            }
+          },
+          "formulas": [
+            {
+              "dataPath": "quantity_opening_balance$",
+              "scopeKind": "universal",
+              "scope": "",
+              "expression": "Sum(quantity_opening_balance$)"
+            },
+            {
+              "dataPath": "quantity_turnover$",
+              "scopeKind": "universal",
+              "scope": "",
+              "expression": "Sum(quantity_turnover$)"
+            },
+            {
+              "dataPath": "quantity_closing_balance$",
+              "scopeKind": "universal",
+              "scope": "",
+              "expression": "Sum(quantity_closing_balance$)"
+            },
+            {
+              "dataPath": "quantity_receipt$",
+              "scopeKind": "universal",
+              "scope": "",
+              "expression": "Sum(quantity_receipt$)"
+            },
+            {
+              "dataPath": "quantity_expense$",
+              "scopeKind": "universal",
+              "scope": "",
+              "expression": "Sum(quantity_expense$)"
+            }
+          ],
+          "fields": [
+            {
+              "logicalId": 1,
+              "field": "period$",
+              "dataPath": "period$",
+              "title": "Period",
+              "valueType": "date",
+              "scalarKind": "date",
+              "ordinal": 1,
+              "origin": null,
+              "role": {
+                "periodNumber": 1,
+                "periodType": "main",
+                "required": true
+              },
+              "appearance": {
+                "dateOnly": true
+              }
+            },
+            {
+              "logicalId": 2,
+              "field": "warehouse$",
+              "dataPath": "warehouse$",
+              "title": "Warehouse",
+              "valueType": "string",
+              "scalarKind": "string",
+              "ordinal": 2,
+              "origin": null,
+              "role": {
+                "dimension": true,
+                "required": true
+              }
+            },
+            {
+              "logicalId": 3,
+              "field": "product$",
+              "dataPath": "product$",
+              "title": "Product",
+              "valueType": "string",
+              "scalarKind": "string",
+              "ordinal": 3,
+              "origin": null,
+              "role": {
+                "dimension": true,
+                "required": true
+              }
+            },
+            {
+              "logicalId": 4,
+              "field": "quantity_opening_balance$",
+              "dataPath": "quantity_opening_balance$",
+              "title": "Opening",
+              "valueType": "decimal",
+              "scalarKind": "decimal",
+              "ordinal": 4,
+              "origin": null,
+              "role": {
+                "balance": true,
+                "balanceType": "opening",
+                "balanceGroup": "Quantity"
+              }
+            },
+            {
+              "logicalId": 5,
+              "field": "quantity_turnover$",
+              "dataPath": "quantity_turnover$",
+              "title": "Turnover",
+              "valueType": "decimal",
+              "scalarKind": "decimal",
+              "ordinal": 5,
+              "origin": null,
+              "role": null
+            },
+            {
+              "logicalId": 6,
+              "field": "quantity_closing_balance$",
+              "dataPath": "quantity_closing_balance$",
+              "title": "Closing",
+              "valueType": "decimal",
+              "scalarKind": "decimal",
+              "ordinal": 6,
+              "origin": null,
+              "role": {
+                "balance": true,
+                "balanceType": "closing",
+                "balanceGroup": "Quantity"
+              }
+            },
+            {
+              "logicalId": 7,
+              "field": "quantity_receipt$",
+              "dataPath": "quantity_receipt$",
+              "title": "Receipt",
+              "valueType": "decimal",
+              "scalarKind": "decimal",
+              "ordinal": 7,
+              "origin": null,
+              "role": null
+            },
+            {
+              "logicalId": 8,
+              "field": "quantity_expense$",
+              "dataPath": "quantity_expense$",
+              "title": "Expense",
+              "valueType": "decimal",
+              "scalarKind": "decimal",
+              "ordinal": 8,
+              "origin": null,
+              "role": null
+            }
+          ]
+        },
+        "selection": [
+          "period$",
+          "warehouse$",
+          "product$",
+          "quantity_opening_balance$",
+          "quantity_turnover$",
+          "quantity_closing_balance$",
+          "quantity_receipt$",
+          "quantity_expense$"
+        ],
+        "pivot": {
+          "rowField": "product$",
+          "colField": "warehouse$"
+        }
+      }
+    },
+    {
+      "name": "DailyFlows",
+      "presentation": "Daily Receipt and Expense",
+      "settings": {
+        "groupFields": [
+          "period$"
+        ],
+        "detailMode": "records",
+        "includeDetails": true,
+        "totalsPlacement": "begin",
+        "resources": [
+          "quantity_opening_balance$",
+          "quantity_receipt$",
+          "quantity_expense$",
+          "quantity_turnover$",
+          "quantity_closing_balance$"
+        ],
+        "balanceConfig": {
+          "sourceKind": "register_balance_and_turnovers",
+          "beginParameter": "begin",
+          "endParameter": "end",
+          "periodGrain": "day",
+          "boundaryMode": "movements_and_boundaries",
+          "calendarAddition": {
+            "grain": "day",
+            "preserveExactBoundaries": false
+          },
+          "validationOptions": {
+            "sourcePreAggregated": true,
+            "enforceContinuity": false,
+            "turnoverFieldMap": {
+              "Quantity": "quantity_turnover$"
+            }
+          },
+          "formulas": [
+            {
+              "dataPath": "quantity_opening_balance$",
+              "scopeKind": "universal",
+              "scope": "",
+              "expression": "Sum(quantity_opening_balance$)"
+            },
+            {
+              "dataPath": "quantity_turnover$",
+              "scopeKind": "universal",
+              "scope": "",
+              "expression": "Sum(quantity_turnover$)"
+            },
+            {
+              "dataPath": "quantity_closing_balance$",
+              "scopeKind": "universal",
+              "scope": "",
+              "expression": "Sum(quantity_closing_balance$)"
+            },
+            {
+              "dataPath": "quantity_receipt$",
+              "scopeKind": "universal",
+              "scope": "",
+              "expression": "Sum(quantity_receipt$)"
+            },
+            {
+              "dataPath": "quantity_expense$",
+              "scopeKind": "universal",
+              "scope": "",
+              "expression": "Sum(quantity_expense$)"
+            }
+          ],
+          "fields": [
+            {
+              "logicalId": 1,
+              "field": "period$",
+              "dataPath": "period$",
+              "title": "Period",
+              "valueType": "date",
+              "scalarKind": "date",
+              "ordinal": 1,
+              "origin": null,
+              "role": {
+                "periodNumber": 1,
+                "periodType": "main",
+                "required": true
+              },
+              "appearance": {
+                "dateOnly": true
+              }
+            },
+            {
+              "logicalId": 2,
+              "field": "warehouse$",
+              "dataPath": "warehouse$",
+              "title": "Warehouse",
+              "valueType": "string",
+              "scalarKind": "string",
+              "ordinal": 2,
+              "origin": null,
+              "role": {
+                "dimension": true,
+                "required": true
+              }
+            },
+            {
+              "logicalId": 3,
+              "field": "product$",
+              "dataPath": "product$",
+              "title": "Product",
+              "valueType": "string",
+              "scalarKind": "string",
+              "ordinal": 3,
+              "origin": null,
+              "role": {
+                "dimension": true,
+                "required": true
+              }
+            },
+            {
+              "logicalId": 4,
+              "field": "quantity_opening_balance$",
+              "dataPath": "quantity_opening_balance$",
+              "title": "Opening",
+              "valueType": "decimal",
+              "scalarKind": "decimal",
+              "ordinal": 4,
+              "origin": null,
+              "role": {
+                "balance": true,
+                "balanceType": "opening",
+                "balanceGroup": "Quantity"
+              }
+            },
+            {
+              "logicalId": 5,
+              "field": "quantity_turnover$",
+              "dataPath": "quantity_turnover$",
+              "title": "Turnover",
+              "valueType": "decimal",
+              "scalarKind": "decimal",
+              "ordinal": 5,
+              "origin": null,
+              "role": null
+            },
+            {
+              "logicalId": 6,
+              "field": "quantity_closing_balance$",
+              "dataPath": "quantity_closing_balance$",
+              "title": "Closing",
+              "valueType": "decimal",
+              "scalarKind": "decimal",
+              "ordinal": 6,
+              "origin": null,
+              "role": {
+                "balance": true,
+                "balanceType": "closing",
+                "balanceGroup": "Quantity"
+              }
+            },
+            {
+              "logicalId": 7,
+              "field": "quantity_receipt$",
+              "dataPath": "quantity_receipt$",
+              "title": "Receipt",
+              "valueType": "decimal",
+              "scalarKind": "decimal",
+              "ordinal": 7,
+              "origin": null,
+              "role": null
+            },
+            {
+              "logicalId": 8,
+              "field": "quantity_expense$",
+              "dataPath": "quantity_expense$",
+              "title": "Expense",
+              "valueType": "decimal",
+              "scalarKind": "decimal",
+              "ordinal": 8,
+              "origin": null,
+              "role": null
+            }
+          ]
+        },
+        "selection": [
+          "period$",
+          "warehouse$",
+          "product$",
+          "quantity_opening_balance$",
+          "quantity_turnover$",
+          "quantity_closing_balance$",
+          "quantity_receipt$",
+          "quantity_expense$"
+        ]
+      }
+    }
+  ],
+  "fixedSettings": {
+    "filter": [],
+    "parameters": [],
+    "order": [],
+    "selection": []
+  },
+  "rowLimit": 50000,
+  "ttlSeconds": 3600
+}

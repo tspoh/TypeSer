@@ -7,7 +7,7 @@ import {shareableFormUrl$} from "src/platform/runtime/app-system-menu"
 import {findReferencesForm$} from "src/platform/ui/form/reference-tools"
 import {isRecorderRegister$, recorderDocumentMembers$} from "src/platform/metadata/recorder-register"
 import type {Sys_ui_default_list_parameters} from "src/platform/ui/form/system-forms"
-import {changeObjectStatus$, copyPersistentDraft$, createGroupSupported$, objectMarked$, postingField$, setCreationParent$, standardObjectType$} from "src/platform/runtime/persistent-standard-commands"
+import {writeObjectStatus$, copyPersistentDraft$, createGroupSupported$, objectMarked$, postingField$, setCreationParent$, standardObjectType$} from "src/platform/runtime/persistent-standard-commands"
 import {requireFilledForPosting$} from "src/platform/runtime/required-fields"
 import {confirmObjectAction$, persistentEditorParameters$, standardObjectCommand$, withObjectCommandErrors$} from "src/platform/ui/form/standard-object-actions"
 import {standardRowPictureIndex$, standardPictureFields$} from "src/platform/ui/tree/standard-row-picture"
@@ -97,6 +97,8 @@ import {
     md_persistent,
     sys_register_boundary,
     sys_register_document_position,
+    sys_accounting_boundary,
+    sys_accounting_position,
     registerType,
     metadataFieldId$,
 } from "src/platform/metadata/metadata"
@@ -289,8 +291,7 @@ function persistentObjectCommands$<DataPath$ extends md_dynamic_view>(
                 const title$ = marked$ ? "Unmark for deletion" : "Mark for deletion"
                 if (!await confirmObjectAction$(item$.form$, title$ + ' “' + String(object$) + '”?', title$) || !current$()) return
                 requireWritable$(TypeCapability.mark, object$)
-                changeObjectStatus$(object$, marked$ ? "unmark" : "mark")
-                return manager$().run_long_operation_$(() => object$.write_$())
+                return manager$().run_long_operation_$(() => writeObjectStatus$(object$, marked$ ? "unmark" : "mark"))
             }), "Delete", true)
             commands$.toggle_deletion_mark$.picture$ = sys_ui_picture.adjust_value$({icon$: rowMarked$ ? restoreMarkedIcon : markForDeletionIcon})
         }
@@ -308,8 +309,7 @@ function persistentObjectCommands$<DataPath$ extends md_dynamic_view>(
     if (posting$) {
         const post$ = (value$: boolean) => withRow$(value$ ? "Post" : "Cancel posting", value$ ? TypeCapability.post : TypeCapability.unpost, async object$ => {
             if (value$) requireFilledForPosting$(object$)
-            changeObjectStatus$(object$, value$ ? "post" : "unpost")
-            return manager$().run_long_operation_$(() => object$.write_$())
+            return manager$().run_long_operation_$(() => writeObjectStatus$(object$, value$ ? "post" : "unpost"))
         })
         commands$.post_object$ = command$("Post", row$?.[keyNames$.is_deleted$] ? undefined : post$(true), undefined, true)
         commands$.cancel_posting$ = command$("Cancel posting", row$ && Reflect.get(row$, posting$.name$) === false ? undefined : post$(false), undefined, true)
@@ -958,8 +958,8 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
         if (!refs$.length || refs$.length !== this.selected_rows$.length) return authored$
         const standard$ = !this.object_forms_read_only_$ && standardObjectType$(type$)
             ? bulkObjectCommands$(this.form$, type$ as Md_persistent, refs$,
-                () => !this.object_forms_read_only_$, operation$ => persistentObjectForm$(this, type$ as Md_persistent).manager$.run_long_operation_$(operation$), done$ => {
-                const ids$ = new Set(done$.map(r$ => r$.ref_guid_$))
+                () => !this.object_forms_read_only_$, operation$ => persistentObjectForm$(this, type$ as Md_persistent).manager$.run_long_operation_$(operation$), ({written$, skipped$}) => {
+                const ids$ = new Set([...written$, ...skipped$].map(r$ => r$.ref_guid_$))
                 this.selected_rows$ = this.selected_rows$.filter(key$ => typeof key$ !== "string" || !ids$.has(key$))
             }) : []
         const configured$ = configurationCommandGroups$(this.form$, type$, () => refs$,
@@ -968,7 +968,7 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
         const links$ = route$ ? [{key$: "copy-links", command$: standardObjectCommand$("Copy links", () =>
             withObjectCommandErrors$(this.form$, () => navigator.clipboard.writeText(
                 refs$.map(ref$ => shareableFormUrl$(route$, ref$.ref_guid_$, true, false)).join("\n"))))}] : []
-        return [...authored$, ...standard$.filter(option$ => this.change_row_set$ !== false || option$.key$ === "post" || option$.key$ === "unpost"), ...configured$, ...links$]
+        return [...authored$, ...standard$.filter(option$ => this.change_row_set$ !== false || option$.key$ === "post" || option$.key$ === "repost" || option$.key$ === "unpost"), ...configured$, ...links$]
     }
 
     declare load_promise_$?: Promise<void>
@@ -2863,9 +2863,13 @@ export class sys_ui_f_dynamic_view<DataPath$ extends md_dynamic_view = md_dynami
             const value$ = declaration$?.value_list_allowed$
                 ? {kind: "list", value: [...parameter$.value_list$].map(row => wireValue$(row.value$))}
                 : declaredType$ === sys_register_boundary
-                ? {kind: "boundary", value: q_parameter_value.fields_$.boundary_value$.valueToJSON$(parameter$.boundary_value$, "0")}
-                : declaredType$ === sys_register_document_position
-                    ? {kind: "position", value: q_parameter_value.fields_$.position_value$.valueToJSON$(parameter$.position_value$, "0")}
+                    ? {kind: "boundary", value: q_parameter_value.fields_$.boundary_value$.valueToJSON$(parameter$.boundary_value$, "0")}
+                    : declaredType$ === sys_accounting_boundary
+                        ? {kind: "boundary", value: q_parameter_value.fields_$.accounting_boundary_value$.valueToJSON$(parameter$.accounting_boundary_value$, "0")}
+                        : declaredType$ === sys_register_document_position
+                            ? {kind: "position", value: q_parameter_value.fields_$.position_value$.valueToJSON$(parameter$.position_value$, "0")}
+                            : declaredType$ === sys_accounting_position
+                                ? {kind: "position", value: q_parameter_value.fields_$.accounting_position_value$.valueToJSON$(parameter$.accounting_position_value$, "0")}
                     : declaredType$ === q_filter
                         ? {kind: "source_filter", value: q_parameter_value.fields_$.source_filter_value$.valueToJSON$(parameter$.source_filter_value$, "0")}
                         : declaredType$ === q_register_turnover_periodicity

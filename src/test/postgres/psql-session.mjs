@@ -2,8 +2,8 @@ import {spawn} from "node:child_process"
 import {createInterface} from "node:readline"
 import {once} from "node:events"
 
-export function connection(extraArgs = []) {
-    const child = spawn(process.env.PSQL ?? "psql",["-XwqAt","-v","ON_ERROR_STOP=1",...extraArgs],{windowsHide:true})
+export function connection(extraArgs = [], env = process.env) {
+    const child = spawn(process.env.PSQL ?? "psql",["-XwqAt","-v","ON_ERROR_STOP=1",...extraArgs],{windowsHide:true,env})
     const exit = once(child,"exit")
     const stream = createInterface({input:child.stdout})[Symbol.asyncIterator]()
     let error = ""

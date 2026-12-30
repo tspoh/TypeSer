@@ -1,4 +1,8 @@
 import {numberingCodeType$} from "src/platform/configurator/document-numbering";
+import {PostingDraft$, acceptsRecorder$, defaultPostingRegisters$} from "src/platform/configurator/posting-registers"
+import {postingField$} from "src/platform/runtime/persistent-standard-commands"
+import {isRecorderRegister$} from "src/platform/metadata/recorder-register"
+import {deletionModes$, writingModes$} from "src/platform/metadata/document-records"
 import {ui_enum_row_actions_show_type} from "src/platform/ui/model/ui-enums";
 import {folderCatalog$, referenceChoiceAttribute$} from "src/platform/metadata/hierarchy"
 import {formApplicationContext$} from "src/platform/runtime/application-context";
@@ -22,7 +26,7 @@ import saveToTsIcon from "@iconify-icons/mdi/language-typescript";
 import saveSitesIcon from "@iconify-icons/mdi/web-sync";
 import lockInterfaceIcon from "@iconify-icons/mdi/monitor-lock";
 import {Icon} from "@iconify/react/offline";
-import {type DragEvent, type ReactNode, useEffect} from "react";
+import {type DragEvent, type ReactNode, useEffect, useReducer} from "react";
 import type {MdJsonInstance, MdModelClassSpec, SpecChildren, SpecFields, SpecStatic} from "src/platform/types/types";
 import {valuesIncludingInherited} from "src/platform/core/helpers";
 import type {FForm, MaterializedRuntimeFormItem, RuntimeFormItem, RuntimeTreeCell} from "src/platform/ui/contracts/types-ui";
@@ -38,6 +42,7 @@ import {
     attr_dynamic_view,
     attr_field,
     supportsRequiredField$,
+    supportsDimensionCheck$,
     standardFieldRequiredByDefault$,
     type Attr_field,
     attr_memory,
@@ -59,6 +64,7 @@ import {
     attr_scalar_ref_union,
     attr_scalar_ref_union_list,
     attr_unknown,
+    md_accounting_register,
     md_accumulation_register,
     md_blob,
     md_boolean,
@@ -66,7 +72,9 @@ import {
     md_command,
     metadataFieldId$, md_command_group, md_document_numerator, sys_document_codes_periodicity, sys_codes_periodicity, md_template, md_style,
     sys_command_group, sys_command_group_category,
-    md_characteristic_type_plan, md_exchange_plan,
+    md_characteristic_type_plan,
+    md_chart_of_accounts,
+    md_exchange_plan,
     md_document,
     md_enum,
     md_form,
@@ -91,6 +99,8 @@ import {
     md_union,
     sys_bool,
     sys_bool_null,
+    sys_account_type,
+    sys_accounting_record_type,
     sys_data_time,
     sys_integer,
     sys_uuid,
@@ -145,6 +155,9 @@ import {
     setConfiguratorInstanceFieldActive,
     syncConfiguratorInstanceFields,
 } from "src/platform/configurator/metadata-projection";
+import {AccountingDesign$, type AccountingDesignHost$, accountingDefaults$} from "src/platform/configurator/accounting-design"
+import {AccountingEditor$} from "./accounting-editor"
+import {isAccountingRegister$, isChartOfAccounts$} from "src/platform/metadata/accounting-register"
 import {ExchangeContentDraft$} from "src/platform/configurator/exchange-content"
 import {ExchangeContentEditor$} from "src/platform/configurator/exchange-content-editor"
 import {readExchangeSource$, saveConfigurationToTs, saveSitesToTs} from "src/platform/configurator/save-to-ts";
@@ -159,6 +172,9 @@ import {fetchPost} from "src/platform/auth/pre-helpers";
 import {Div} from "src/platform/ui/common/DIv";
 import {openDynamicViewProperties$} from "src/platform/query/dynamic-view-form";
 import {md_dynamic_view} from "src/platform/query/dynamic-view";
+import {md_report} from "src/platform/query/report-metadata";
+import {openSkdReportDesigner$, applyReportDraft$, balanceOverrides$, type SkdReportDraftDto$} from "src/platform/configurator/skd-report-editor";
+import {normalizeReportSchema$} from "src/platform/skd/schema-compiler";
 import {independentInfoRegisterFieldError$, independentRegisterPeriodicity$} from "src/platform/metadata/independent-info-register";
 
 type MetadataSaveRow = Parameters<NonNullable<Parameters<typeof saveConfigurationToTs>[2]>>[0]
@@ -178,6 +194,7 @@ import {TemplateDebug} from "src/platform/spreadsheet/template-debug"
 type MetadataData = Md_root | md_root
 
 type MetadataPropertiesProps = {
+    accountingHost$: AccountingDesignHost$
     dataRow$: Row<dba_metadata_row>
     metadataGroupTokens: ReadonlySet<Md_root>
     onClassNameChange$: () => void
@@ -190,12 +207,56 @@ function isMetadataClassToken(dataPath$: MetadataData): dataPath$ is Md_root {
         typeof dataPath$ === "function" && dataPath$.prototype instanceof md_root
 }
 
+function PostingEditor$({draft$, types$, readOnly$, changed$}: {
+    draft$: PostingDraft$, types$: readonly Md_root[], readOnly$: boolean, changed$: () => void
+}) {
+    const [, refresh] = useReducer(n$ => n$ + 1, 0)
+    const candidates$ = types$.filter(isRecorderRegister$).filter(r$ => acceptsRecorder$(r$, draft$.document$))
+    const defaults$ = defaultPostingRegisters$(candidates$)
+    const previous$ = draft$.original$ ?? defaults$
+    const selected$ = draft$.registers$ ?? defaults$
+    const update$ = (list$?: typeof selected$) => {
+        draft$.registers$ = list$
+        refresh()
+        changed$()
+    }
+    const move$ = (index$: number, offset$: number) => {
+        const list$ = [...selected$]
+        list$.splice(index$ + offset$, 0, ...list$.splice(index$, 1))
+        update$(list$)
+    }
+    const removed$ = previous$.filter(r$ => !selected$.includes(r$))
+    return <fieldset disabled={readOnly$}>
+        <legend>Posting registers</legend>
+        <label><input type="checkbox" checked={!!draft$.registers$}
+            onChange={event$ => update$(event$.target.checked ? [...defaults$] : undefined)}/> Use an explicit list</label>
+        {!draft$.registers$ && <p>All eligible accounting registers are included automatically.</p>}
+        {draft$.registers$ && !selected$.length && <p>Posting events only. No automatic register writes or cleanup.</p>}
+        {[...selected$, ...candidates$.filter(r$ => !selected$.includes(r$))].map((register$, index$) => {
+            const chosen$ = index$ < selected$.length
+            const name$ = register$.name$ || register$.name
+            return <div key={name$}>
+                <label><input type="checkbox" checked={chosen$} disabled={!draft$.registers$}
+                    onChange={() => update$(chosen$ ? selected$.filter(r$ => r$ !== register$) : [...selected$, register$])}/>
+                    {name$}{chosen$ && !previous$.includes(register$) ? " (added)" : ""}
+                    {!candidates$.includes(register$) ? " (unavailable)" : ""}</label>
+                {chosen$ && draft$.registers$ && <>
+                    <button type="button" disabled={!index$} aria-label={"Move up " + name$} onClick={() => move$(index$, -1)}>↑</button>
+                    <button type="button" disabled={index$ === selected$.length - 1} aria-label={"Move down " + name$} onClick={() => move$(index$, 1)}>↓</button>
+                </>}
+            </div>
+        })}
+        {!!removed$.length && <p>Excluded registers retain existing records. Review cancellation of older documents for {removed$.map(r$ => r$.name$ || r$.name).join(", ")}.</p>}
+    </fieldset>
+}
+
 function MetadataProperties(this: RuntimeItem<any>, {
     dataRow$,
     metadataGroupTokens,
     onClassNameChange$,
     onTypeOpening$,
     onMetadataRowOpening$,
+    accountingHost$,
 }: MetadataPropertiesProps) {
     const dataPath$ = dataRow$.md$
     const form$ = this.form$ as FForm<Form>;
@@ -279,8 +340,10 @@ function MetadataProperties(this: RuntimeItem<any>, {
         dataPath$.trigger_type$ === sys_trigger_type.on_configuration_pre_policies$ ||
         dataPath$.trigger_type$ === sys_trigger_type.custom_trigger$ || dataPath$.trigger_type$ === sys_trigger_type.before_view$)
     const skipPropertyField$ = (field$: attr_field) => {
+        if (isClassToken && currentRow.accounting_design$ &&
+            field$.name$ in {chart_of_accounts$: 1, ext_dimension_types_plan$: 1}) return true
         if (field$.name$ in {navigation_text$: 1}) return isClassToken
-            ? ![md_form, md_command, md_catalog, md_document, md_characteristic_type_plan, md_exchange_plan, md_info_register, md_independent_info_register, md_accumulation_register, md_turnover_register].some(type$ => classToken.prototype instanceof type$)
+            ? ![md_form, md_command, md_catalog, md_document, md_report, md_characteristic_type_plan, md_chart_of_accounts, md_exchange_plan, md_info_register, md_independent_info_register, md_accumulation_register, md_turnover_register, md_accounting_register].some(type$ => classToken.prototype instanceof type$)
             : !(dataPath$ instanceof md_subsystem)
         if (isClassToken && classToken.prototype instanceof md_style && !(field$.name$ in {name$: 1, sites$: 1, css_text$: 1})) return true
         if ((dataPath$ instanceof md_api_operation || dataPath$ instanceof md_api_resource) && field$.name$ in {service$: 1}) return true
@@ -290,7 +353,7 @@ function MetadataProperties(this: RuntimeItem<any>, {
         if (isClassToken && (dataPath$ === md_enum || dataPath$.prototype instanceof md_enum) &&
             field$.name$ in {presentation_template$: true}) return true
         if (field$.name$ in {parent$: true} && !(isValueRow &&
-            (dataPath$ instanceof md_catalog || dataPath$ instanceof md_characteristic_type_plan))) return true
+            (dataPath$ instanceof md_catalog || dataPath$ instanceof md_characteristic_type_plan || dataPath$ instanceof md_chart_of_accounts))) return true
         if (field$.name$ in {stored_data$: true} && !isFormField$) return true
         if (field$.name$ in {required$: true} && dataPath$ instanceof attr_field &&
             !showRequiredSetting$(dataPath$, fieldOwnerCandidate$)) return true
@@ -299,6 +362,11 @@ function MetadataProperties(this: RuntimeItem<any>, {
             const owner$ = dataRow$.parentRow?.parentRow?.md$
             if (!isMetadataClassToken(owner$ as MetadataData) ||
                 !((owner$ as Md_root).prototype instanceof md_independent_info_register)) return true
+        }
+        if (field$.name$ in {deny_incomplete_values$: true}) {
+            const owner$ = dataRow$.parentRow?.parentRow?.md$
+            return !(dataPath$ instanceof attr_field) || !isMetadataClassToken(owner$ as MetadataData) ||
+                !supportsDimensionCheck$(dataPath$, owner$ as Md_root)
         }
         if (field$.name$ in {master$: true, main_filter$: true}) {
             if (!(dataPath$ instanceof attr_field) || dataPath$ instanceof attr_standard) return true
@@ -316,7 +384,7 @@ function MetadataProperties(this: RuntimeItem<any>, {
         const formOwner$ = isFormClass ? (classToken as typeof md_form).owner$ : undefined
         if (isClassToken && (!isFormClass || !(formOwner$?.prototype instanceof md_persistent)) &&
             field$.name$ in {main_list_form$: true, main_choice_form$: true}) return true
-        if (isClassToken && (!isFormClass || !(formOwner$?.prototype instanceof md_persistent || formOwner$?.prototype instanceof md_memory_object)) &&
+        if (isClassToken && (!isFormClass || !(formOwner$?.prototype instanceof md_persistent || formOwner$?.prototype instanceof md_memory_object || formOwner$?.prototype instanceof md_report)) &&
             field$.name$ in {main_object_form$: true}) return true
         if (isValueRow && field$.name$ in {ref$: true}) return true
         if (isCommandRow && field$.name$ in {associated_table$: true}) return true
@@ -387,6 +455,232 @@ function MetadataProperties(this: RuntimeItem<any>, {
     return <>
         {sourceLink}
         {isClassToken && dataPath$.prototype instanceof md_template && <TemplateDebug template={dataPath$ as typeof md_template}/>}
+        {isClassToken && classToken.prototype instanceof md_report && <div style={{margin: "6px 0"}}>
+            <button type="button" onClick={() => {
+                void (async () => {
+                    const rawSchema = (currentRow.skd_schema_draft$ ?? (classToken as typeof md_report).build_schema$?.() ?? {}) as Record<string, any>
+                    const rootRow$ = form$.metadata_tree$.firstRow
+                    const isTreeDirty = Boolean(rootRow$?.changed$)
+                    if (isTreeDirty) {
+                        void doQueryBox$("Save or discard pending metadata changes before editing the SKD schema.", ui_enum_question_dialog_mode.ok$, undefined, undefined, "SKD Report Designer")
+                        return
+                    }
+                    let pgVersion = Number((formApplicationContext$(form$)?.init$ as {pg_version?: number} | undefined)?.pg_version ?? rawSchema.pgVersion ?? 1)
+                    try {
+                        const probe = await fetch("/api/dba/skd-describe", {
+                            method: "POST",
+                            headers: {"Content-Type": "application/json"},
+                            body: JSON.stringify({
+                                draftId: "init-probe",
+                                seq: 0,
+                                language: "sql",
+                                queryText: "SELECT 1 AS _v",
+                                queryHash: "init",
+                            }),
+                        })
+                        if (probe.ok) {
+                            const probeJson = await probe.json() as {pgVersion?: number; currentPgVersion?: number}
+                            const serverVer = Number(probeJson.currentPgVersion ?? probeJson.pgVersion)
+                            if (Number.isFinite(serverVer) && serverVer > 0) pgVersion = serverVer
+                        }
+                    } catch {
+                        // Fall back to init metadata pg_version
+                    }
+                    const canonicalSchema = normalizeReportSchema$(rawSchema, classToken.name, classToken.description$ || classToken.name)
+                    const initialDto: SkdReportDraftDto$ = {
+                        reportCode: canonicalSchema.reportCode,
+                        reportName: canonicalSchema.reportName || classToken.description$ || classToken.name,
+                        pgVersion,
+                        queryLanguage: canonicalSchema.queryLanguage,
+                        queryText: canonicalSchema.queryText,
+                        autoFill: canonicalSchema.autoFill,
+                        useQueryGroupIfPossible: canonicalSchema.useQueryGroupIfPossible,
+                        recordKeyFields: [...canonicalSchema.recordKeyFields],
+                        fields: canonicalSchema.fields.map((f, idx) => ({
+                            ...f,
+                            logicalId: f.logicalId || idx + 1,
+                            ordinal: f.ordinal || idx + 1,
+                        })),
+                        folders: (canonicalSchema.folders ?? []).map(f => ({
+                            dataPath: f.name,
+                            title: f.title,
+                            parent: f.parent ?? null,
+                        })),
+                        parameters: canonicalSchema.parameters.map(p => ({
+                            name: p.name,
+                            title: p.title ?? p.name,
+                            valueType: p.valueType ?? p.typeName ?? p.domain ?? p.scalarKind,
+                            scalarKind: p.scalarKind,
+                            required: Boolean(p.required),
+                            defaultValue: p.defaultValue?.raw ?? null,
+                        })),
+                        totalFields: canonicalSchema.totalFields.map(tf => ({
+                            dataPath: tf.dataPath ?? tf.name,
+                            expression: tf.expression,
+                            groups: tf.scope && tf.scope !== "*" ? [tf.scope] : [],
+                        })),
+                        variants: canonicalSchema.variants.map(v => {
+                            const s = v.settings
+                            const struct = Array.isArray(s.structure) && s.structure.length > 0
+                                ? structuredClone(s.structure)
+                                : s.pivot && s.pivot.rowField && s.pivot.colField
+                                    ? [{
+                                        id: "pivot_1",
+                                        name: "Pivot",
+                                        kind: "table" as const,
+                                        groupFields: [],
+                                        detailMode: "aggregated" as const,
+                                        selection: s.selection ?? [],
+                                        order: s.order ?? [],
+                                        filter: [],
+                                        groupFilter: [],
+                                        outputParameters: [],
+                                        conditionalAppearance: [],
+                                        totalsPlacement: s.totalsPlacement ?? "begin",
+                                        rows: [{id: "r1", name: s.pivot.rowField, kind: "group" as const, groupFields: [s.pivot.rowField], detailMode: "aggregated" as const, selection: [s.pivot.rowField], order: [], filter: [], groupFilter: [], outputParameters: [], conditionalAppearance: []}],
+                                        columns: [{id: "c1", name: s.pivot.colField, kind: "group" as const, groupFields: [s.pivot.colField], detailMode: "aggregated" as const, selection: [s.pivot.colField], order: [], filter: [], groupFilter: [], outputParameters: [], conditionalAppearance: []}],
+                                    }]
+                                    : (s.groupFields ?? []).length > 0
+                                        ? [{
+                                            id: "grp_1",
+                                            name: s.groupFields![0],
+                                            kind: "group" as const,
+                                            groupFields: [...(s.groupFields ?? [])],
+                                            detailMode: s.detailMode ?? "records",
+                                            selection: s.selection ?? [],
+                                            order: s.order ?? [],
+                                            filter: [],
+                                            groupFilter: [],
+                                            outputParameters: [],
+                                            conditionalAppearance: [],
+                                            totalsPlacement: s.totalsPlacement ?? "begin",
+                                        }]
+                                        : [{
+                                            id: "details_1",
+                                            name: "Details",
+                                            kind: "details" as const,
+                                            groupFields: [],
+                                            detailMode: s.detailMode ?? "records",
+                                            selection: s.selection ?? [],
+                                            order: s.order ?? [],
+                                            filter: [],
+                                            groupFilter: [],
+                                            outputParameters: [],
+                                            conditionalAppearance: [],
+                                            totalsPlacement: s.totalsPlacement ?? "begin",
+                                        }]
+                            return {
+                                name: v.name,
+                                presentation: v.presentation ?? v.name,
+                                selection: [...(s.selection ?? [])],
+                                filter: [...(s.filter ?? []), ...(s.groupFilters ?? [])].map((fl: any) => ({
+                                    groupField: fl.groupField,
+                                    field: String(fl.field ?? ""),
+                                    comparison: String(fl.op ?? fl.comparison ?? "eq"),
+                                    value: fl.value,
+                                    use: fl.use !== false,
+                                })),
+                                order: (s.order ?? []).map(o => ({
+                                    field: o.field,
+                                    direction: o.dir,
+                                    use: true,
+                                })),
+                                outputParameters: [],
+                                resources: (s.resources ?? []).map(rName => {
+                                    const match = canonicalSchema.totalFields.find(t => (t.dataPath ?? t.name) === rName || t.name === rName)
+                                    return {
+                                        field: rName,
+                                        expression: match?.expression ?? `Sum(${rName})`,
+                                    }
+                                }),
+                                structure: struct as any,
+                                conditionalAppearance: Array.isArray(s.appearance) ? structuredClone(s.appearance as any) : [],
+                                groupFields: [...(s.groupFields ?? [])],
+                                pivot: s.pivot ?? null,
+                                detailMode: s.detailMode ?? "records",
+                                includeDetails: s.includeDetails ?? (s.detailMode !== "aggregated"),
+                                totalsPlacement: s.totalsPlacement ?? "begin",
+                                templateBindings: s.templateBindings ? structuredClone(s.templateBindings) : undefined,
+                                balanceConfig: s.balanceConfig ? balanceOverrides$(s.balanceConfig,canonicalSchema.totalFields) : undefined,
+                                queryLanguage: s.queryLanguage,
+                                queryText: s.queryText,
+                            } as any
+                        }),
+                        fixedSettings: {
+                            filter: (canonicalSchema.fixedSettings.filter ?? []).map((fl: any) => ({
+                                field: String(fl.field ?? ""),
+                                comparison: String(fl.op ?? fl.comparison ?? "eq"),
+                                value: fl.value,
+                                use: fl.use !== false,
+                            })),
+                            parameters: (canonicalSchema.fixedSettings.parameters ?? []).map((p: any) => typeof p === "string" ? p : String(p.name ?? "")),
+                            order: (canonicalSchema.fixedSettings.order ?? []).map((o: any) => ({
+                                field: String(o.field ?? ""),
+                                direction: (o.dir ?? o.direction ?? "asc") as "asc" | "desc",
+                                use: true,
+                            })),
+                            selection: [...(canonicalSchema.fixedSettings.selection ?? [])],
+                            outputParameters: [],
+                            conditionalAppearance: [],
+                        },
+                        templates: structuredClone(canonicalSchema.templates ?? []) as any,
+                        fieldTemplates: structuredClone(canonicalSchema.fieldTemplates ?? []) as any,
+                        groupTemplates: structuredClone(canonicalSchema.groupTemplates ?? []) as any,
+                        groupHeaderTemplates: structuredClone(canonicalSchema.groupHeaderTemplates ?? []) as any,
+                        totalFieldsTemplates: structuredClone(canonicalSchema.totalFieldsTemplates ?? []) as any,
+                    }
+                    const accepted = await openSkdReportDesigner$({
+                        initialDto,
+                        describeOptions: {
+                            inheritedBindings: [...canonicalSchema.fieldTemplates, ...canonicalSchema.groupTemplates,
+                                ...canonicalSchema.groupHeaderTemplates, ...canonicalSchema.totalFieldsTemplates],
+                            templateCatalog: Object.fromEntries(Object.values(form$.parameters$.configuration.children)
+                                .filter(owner => owner.prototype instanceof md_report)
+                                .flatMap(owner => Object.values(owner.children ?? {}))
+                                .filter(t => t.prototype instanceof md_template).map(t => {
+                                    const source = (t as typeof md_template).source$() as {sections:Record<string,{rows:{cells:{parameter?:string}[]}[]}>}
+                                    const sections = Object.fromEntries(Object.entries(source.sections).map(([name,section]) =>
+                                        [name, [...new Set(section.rows.flatMap(row => row.cells.flatMap(cell => cell.parameter ? [cell.parameter] : [])))] ]))
+                                    return [t.name, sections]
+                                })),
+                        },
+                        isTreeDirty,
+                        publishedPgVersion: pgVersion,
+                        resolutionRoot$: form$.parameters$.configuration,
+                        formParameters: {
+                            owner$: form$,
+                            view_mode$: ui_enum_form_view_mode.floating$,
+                        },
+                    })
+                    if (accepted && typeof accepted === "object") {
+                        currentRow.skd_schema_draft$ = applyReportDraft$(rawSchema, initialDto, accepted as SkdReportDraftDto$)
+                        currentRow.skd_schema_dirty$ = true
+                        markChangedUpward(currentRow)
+                        onClassNameChange$()
+                    }
+                })()
+            }}>Edit SKD Schema</button>
+        </div>}
+        {currentRow.posting_design$ && postingField$(currentRow.posting_design$.document$) && <PostingEditor$
+            draft$={currentRow.posting_design$} types$={accountingHost$.available$}
+            readOnly$={currentRow.marked_deleted$ || !form$.parameters$.source_authoring_allowed$ ||
+                import.meta.env?.TYPESER_CONFIG_IN_NODE_MODULES === true}
+            changed$={() => {
+                markChangedUpward(currentRow)
+                form$.items$.MetadataTree.refresh_request$ = String(form$.metadata_tree$.rVer)
+                onClassNameChange$()
+            }}
+        />}
+        {currentRow.accounting_design$ && <AccountingEditor$
+            key={currentRow.id} draft$={currentRow.accounting_design$} host$={accountingHost$}
+            readOnly$={currentRow.marked_deleted$ || !form$.parameters$.source_authoring_allowed$ ||
+                import.meta.env?.TYPESER_CONFIG_IN_NODE_MODULES === true}
+            onChange$={() => {
+                markChangedUpward(currentRow)
+                form$.items$.MetadataTree.refresh_request$ = String(form$.metadata_tree$.rVer)
+                onClassNameChange$()
+            }}
+        />}
         {currentRow.exchange_content$ && <ExchangeContentEditor$
             key={currentRow.id}
             draft$={currentRow.exchange_content$}
@@ -454,15 +748,21 @@ function SourceLink(this: RuntimeItem<any>, {dataPath$, actions$, title$, showCo
 function metadataTypeUsages(
     configuration$: Md_root,
     target$: Md_root,
-    rows$: Iterable<Row<dba_metadata_row>>,
+    rows$: RuntimeAttrTree<dba_metadata_row>,
 ) {
     const types$ = [...Object.values(configuration$.children)]
     for (let index$ = 0; index$ < types$.length; index$++) {
         types$.push(...Object.values(types$[index$].children ?? {}))
     }
+    // Preserve the first depth-first match, including attached types. Rebuild after edits.
+    const ownerRows$ = new Map<Md_root, Row<dba_metadata_row>>()
+    for (const row$ of rows$.iterate(true)) {
+        const token$ = row$.md$
+        if (isMetadataClassToken(token$) && !ownerRows$.has(token$)) ownerRows$.set(token$, row$)
+    }
     const usages$: {owner$: Md_root, fieldName$: string, fieldRow$: Row<dba_metadata_row>}[] = []
     for (const owner$ of types$) {
-        const ownerRow$ = findMetadataRow(rows$, row$ => row$.md$ === owner$)
+        const ownerRow$ = ownerRows$.get(owner$)
         if (!ownerRow$) {
             const baseType$ = Object.getPrototypeOf(owner$)
             if (baseType$ === md_site || baseType$ === md_subsystem || baseType$ === md_command_group || baseType$ === md_document_numerator || owner$.prototype instanceof md_trigger || owner$.prototype instanceof md_api_service || owner$.prototype instanceof md_api_operation || owner$.prototype instanceof md_api_resource) continue
@@ -470,7 +770,8 @@ function metadataTypeUsages(
         }
         if (!ownerRow$.marked_deleted$ && ownerRow$.exchange_content$?.entries$.some(entry$ => entry$.type$ === target$))
             usages$.push({owner$, fieldName$: "Content", fieldRow$: ownerRow$})
-        for (const field$ of valuesIncludingInherited(owner$.fields_$)) {
+        // Like fieldsAutoGroup, only declared fields have navigable rows on this owner.
+        for (const field$ of Object.values(owner$.fields_$)) {
             const storedType$ = field$.value_type$
             const valueType$ = field$ instanceof attr_collection_list &&
                 storedType$?.prototype instanceof value_list_item_any
@@ -592,8 +893,8 @@ const metadataFieldTypeGroups = new Map<Attr_field, readonly Md_root[] | null>([
 ])
 
 const standardAttributeRules: readonly MetadataStandardAttributeRule[] = [
-    {name$: "ref$", owners: [md_catalog, md_document, md_characteristic_type_plan, md_exchange_plan, md_enum], optional: false},
-    {name$: "description$", owners: [md_catalog, md_characteristic_type_plan, md_exchange_plan], allowedTypeGroups: [md_string], typeFilter$: type$ => type$ !== sys_uuid, optional: false},
+    {name$: "ref$", owners: [md_catalog, md_document, md_characteristic_type_plan, md_chart_of_accounts, md_exchange_plan, md_enum], optional: false},
+    {name$: "description$", owners: [md_catalog, md_characteristic_type_plan, md_chart_of_accounts, md_exchange_plan], allowedTypeGroups: [md_string], typeFilter$: type$ => type$ !== sys_uuid, optional: false},
     {name$: "description$", owners: [md_enum], fixedTypeGroups: sys_string100, optional: false},
     {name$: "code$", owners: [md_catalog, md_characteristic_type_plan], allowedTypeGroups: [md_number, md_string], defaultValueType$: sys_integer, typeFilter$: numberingCodeType$, optional: true},
     {name$: "code$", owners: [md_exchange_plan], allowedTypeGroups: [md_string], defaultValueType$: sys_string100, typeFilter$: type$ => type$ !== sys_uuid, optional: false},
@@ -601,20 +902,29 @@ const standardAttributeRules: readonly MetadataStandardAttributeRule[] = [
     {name$: "sent_no$", owners: [md_exchange_plan], fixedTypeGroups: sys_exchange_number, optional: false},
     {name$: "received_no$", owners: [md_exchange_plan], fixedTypeGroups: sys_exchange_number, optional: false},
     {name$: "exchange_date$", owners: [md_exchange_plan], fixedTypeGroups: sys_timestamp, optional: false},
+    {name$: "code$", owners: [md_chart_of_accounts], allowedTypeGroups: [md_string], typeFilter$: type$ => type$ !== sys_uuid, optional: false},
     {name$: "code$", owners: [md_document], allowedTypeGroups: [md_number, md_string], defaultValueType$: sys_integer, typeFilter$: numberingCodeType$, optional: false},
     {name$: "date$", owners: [md_document], fixedTypeGroups: sys_data_time, optional: false},
     {name$: "type$", owners: [md_characteristic_type_plan], allowedTypeGroups: [md_scalar_ref_union], defaultValueType$: null, typeFilter$: type$ => type$.prototype instanceof md_scalar_ref_union, optional: true},
-    {name$: "parent$", owners: [md_catalog, md_characteristic_type_plan], optional: true},
+    {name$: "parent$", owners: [md_catalog, md_characteristic_type_plan, md_chart_of_accounts], optional: true},
     {name$: "is_group$", owners: [md_catalog, md_characteristic_type_plan], fixedTypeGroups: sys_bool, optional: true},
     {name$: "owner$", owners: [md_catalog, md_characteristic_type_plan], allowedTypeGroups: [md_persistent, md_ref_union], defaultValueType$: null, optional: true},
-    {name$: "is_deleted$", owners: [md_catalog, md_document, md_characteristic_type_plan], allowedTypeGroups: [md_boolean], defaultValueType$: sys_bool, optional: true},
+    {name$: "order$", owners: [md_chart_of_accounts], allowedTypeGroups: [md_string], typeFilter$: type$ => type$ !== sys_uuid, optional: true},
+    {name$: "account_type$", owners: [md_chart_of_accounts], fixedTypeGroups: sys_account_type, optional: false},
+    {name$: "off_balance$", owners: [md_chart_of_accounts], fixedTypeGroups: sys_bool, optional: false},
+    {name$: "is_deleted$", owners: [md_catalog, md_document, md_characteristic_type_plan, md_chart_of_accounts], allowedTypeGroups: [md_boolean], defaultValueType$: sys_bool, optional: true},
     {name$: "posted$", owners: [md_document], allowedTypeGroups: [md_boolean], defaultValueType$: sys_bool, optional: true},
     {name$: "is_debit$", owners: [md_accumulation_register], allowedTypeGroups: [md_boolean], defaultValueType$: sys_bool, optional: false},
-    {name$: "active$", owners: [md_info_register, md_accumulation_register, md_turnover_register], fixedTypeGroups: sys_bool, optional: false},
-    {name$: "rn$", owners: [md_info_register, md_accumulation_register, md_turnover_register], fixedTypeGroups: sys_integer, optional: false},
+    {name$: "active$", owners: [md_info_register, md_accumulation_register, md_turnover_register, md_accounting_register], fixedTypeGroups: sys_bool, optional: false},
+    {name$: "rn$", owners: [md_info_register, md_accumulation_register, md_turnover_register, md_accounting_register], fixedTypeGroups: sys_integer, optional: false},
     {name$: "period$", owners: [md_info_register, md_independent_info_register], allowedTypeGroups: [md_temporal], optional: true},
-    {name$: "period$", owners: [md_accumulation_register, md_turnover_register], fixedTypeGroups: sys_timestamp, optional: true},
-    {name$: "recorder$", owners: [md_info_register, md_accumulation_register, md_turnover_register], allowedTypeGroups: [md_document, md_ref_union], typeFilter$: isValidRecorderType$, optional: false},
+    {name$: "period$", owners: [md_accumulation_register, md_turnover_register, md_accounting_register], fixedTypeGroups: sys_timestamp, optional: true},
+    {name$: "period_adjustment$", owners: [md_accounting_register], fixedTypeGroups: sys_integer, optional: true},
+    {name$: "account_dr$", owners: [md_accounting_register], allowedTypeGroups: [md_chart_of_accounts], optional: true},
+    {name$: "account_cr$", owners: [md_accounting_register], allowedTypeGroups: [md_chart_of_accounts], optional: true},
+    {name$: "account$", owners: [md_accounting_register], allowedTypeGroups: [md_chart_of_accounts], optional: true},
+    {name$: "record_type$", owners: [md_accounting_register], fixedTypeGroups: sys_accounting_record_type, optional: true},
+    {name$: "recorder$", owners: [md_info_register, md_accumulation_register, md_turnover_register, md_accounting_register], allowedTypeGroups: [md_document, md_ref_union], typeFilter$: isValidRecorderType$, optional: false},
 ]
 function reservedStandardAttributeName(owner: Md_root, name: string, existing?: attr_field) {
     if (name === "posted$" && existing && owner.fields_$.posted$ === existing && !(existing instanceof attr_standard) && existing.code$ > 0)
@@ -725,7 +1035,7 @@ function metadataTypeChoiceList(
 function allowsSharedRegisterValue$(owner$: Md_root, field$: attr_field) {
     return field$.info_register_kind$ === sys_info_register_field_kind.attribute$ ||
         !(owner$.prototype instanceof md_info_register || owner$.prototype instanceof md_independent_info_register ||
-          owner$.prototype instanceof md_accumulation_register || owner$.prototype instanceof md_turnover_register)
+          owner$.prototype instanceof md_accumulation_register || owner$.prototype instanceof md_turnover_register || owner$.prototype instanceof md_accounting_register)
 }
 
 export function showRequiredSetting$(field$: attr_field, owner$: MetadataData | undefined) {
@@ -796,11 +1106,11 @@ export function metadataFieldSaveError$(
     }
 }
 
-function isPredefinedValue(value: MetadataData): value is md_catalog | md_enum | md_characteristic_type_plan | md_settings | md_site | md_subsystem | md_command_group | md_document_numerator | md_trigger | md_api_service | md_api_operation | md_api_resource {
-    return value instanceof md_catalog || value instanceof md_enum || value instanceof md_characteristic_type_plan || value instanceof md_settings || value instanceof md_command_group || value instanceof md_document_numerator || value instanceof md_site || value instanceof md_subsystem || value instanceof md_trigger || value instanceof md_api_service || value instanceof md_api_operation || value instanceof md_api_resource
+function isPredefinedValue(value: MetadataData): value is md_catalog | md_enum | md_characteristic_type_plan | md_chart_of_accounts | md_settings | md_site | md_subsystem | md_command_group | md_document_numerator | md_trigger | md_api_service | md_api_operation | md_api_resource {
+    return value instanceof md_catalog || value instanceof md_enum || value instanceof md_characteristic_type_plan || value instanceof md_chart_of_accounts || value instanceof md_settings || value instanceof md_command_group || value instanceof md_document_numerator || value instanceof md_site || value instanceof md_subsystem || value instanceof md_trigger || value instanceof md_api_service || value instanceof md_api_operation || value instanceof md_api_resource
 }
 
-function predefinedValueText(value: md_catalog | md_enum | md_characteristic_type_plan | md_settings | md_site | md_subsystem | md_command_group | md_document_numerator | md_trigger | md_api_service | md_api_operation | md_api_resource) {
+function predefinedValueText(value: md_catalog | md_enum | md_characteristic_type_plan | md_chart_of_accounts | md_settings | md_site | md_subsystem | md_command_group | md_document_numerator | md_trigger | md_api_service | md_api_operation | md_api_resource) {
     if (value instanceof md_command_group || value instanceof md_document_numerator) return displayMetadataName(value.predefined_name$)
     if (value instanceof md_api_service || value instanceof md_api_operation || value instanceof md_api_resource)
         return `${displayMetadataName(value.predefined_name$)} (${value.description$})`
@@ -855,7 +1165,7 @@ function metadataRowCaption$(md: MetadataData, metadataGroupTokens: ReadonlySet<
     return !isMetadataClassToken(md) && typeof (md as sys_ui_form_command).title$ === "string"
         ? (md as sys_ui_form_command).title$
         : isMetadataClassToken(md)
-            ? md === standard ? "Standard Fields" : md === commands ? "Commands" : metadataGroupTokens.has(md) ? `${String(md)}s` : md.name$ || md.name
+            ? md === standard ? "Standard Fields" : md === commands ? "Commands" : metadataGroupTokens.has(md) ? (md === md_chart_of_accounts ? "Charts of Accounts" : `${String(md)}s`) : md.name$ || md.name
             : md instanceof attr_field ? `${displayMetadataName(md.name$)}: ${String(md.value_type$)}`
                 : isPredefinedValue(md) ? predefinedValueText(md) : String(md)
 }
@@ -1074,6 +1384,10 @@ function addMetadataRow(rows: { addLast(): Row<dba_metadata_row> }, md: Metadata
         const sourceName$ = md.predefined_name$.endsWith("$") ? md.predefined_name$.slice(0, -1) : md.predefined_name$
         row.local_predefined_name$ = `${sourceName$.slice(sourceName$.lastIndexOf("$") + 1)}$`
     }
+    if (isMetadataClassToken(md) && md.prototype instanceof md_document)
+        row.posting_design$ = new PostingDraft$(md as typeof md_document)
+    if (isMetadataClassToken(md) && (isChartOfAccounts$(md) || isAccountingRegister$(md)))
+        row.accounting_design$ = new AccountingDesign$(md)
     if (isMetadataClassToken(md) && md.prototype instanceof md_exchange_plan)
         row.exchange_content$ = new ExchangeContentDraft$(md as typeof md_exchange_plan, isNew)
     if (isMetadataClassToken(md) && (md === md_union || md.prototype instanceof md_union)) {
@@ -1502,6 +1816,33 @@ function metadataFieldNameConflict$(
     return false
 }
 
+function applyMetadataFieldRename$(
+    row$: Row<dba_metadata_row>, editedFieldOwner$: Md_root, editedField$: attr_field, committedFieldName$: string,
+) {
+    const nextName$ = editedField$.name$
+    const locations$ = storedFieldLocations$(row$, editedFieldOwner$, committedFieldName$)
+    for (const {store$: store$} of locations$) {
+        if (Object.hasOwn(store$, nextName$)) {
+            throw new Error(`Duplicate stored configurator field ${editedFieldOwner$.name}.${nextName$}`)
+        }
+    }
+    for (const {store$: store$} of locations$) {
+        store$[nextName$] = store$[committedFieldName$]
+        delete store$[committedFieldName$]
+    }
+    try {
+        renameConfiguratorInstanceField(editedFieldOwner$, editedField$, committedFieldName$)
+    } catch (error$) {
+        for (const {store$: store$} of locations$) {
+            store$[committedFieldName$] = store$[nextName$]
+            delete store$[nextName$]
+        }
+        editedField$.name$ = committedFieldName$
+        throw error$
+    }
+    return nextName$
+}
+
 function nextFieldName(groupRow: Row<dba_metadata_row>) {
     let suffix = 1
     for (const row of groupRow.children) {
@@ -1519,7 +1860,7 @@ function nextValueName(groupRow: Row<dba_metadata_row>) {
     for (const row of groupRow.children) {
         const md = row.md$
         if (isMetadataClassToken(md) ||
-            !(md instanceof md_catalog || md instanceof md_enum || md instanceof md_characteristic_type_plan)) continue
+            !(md instanceof md_catalog || md instanceof md_enum || md instanceof md_characteristic_type_plan || md instanceof md_chart_of_accounts)) continue
         const name = md.predefined_name$
         if (name.startsWith("value") && name.endsWith("$")) {
             suffix = Math.max(suffix, (parseInt(name.slice(5, -1)) || 0) + 1)
@@ -1549,7 +1890,10 @@ function createDynamicMetadataClass(baseType: Md_root, name: string, parent$: Md
     Object.defineProperty(DynamicMetadataClass, "spec_$", {
         configurable: true,
         writable: true,
-        value: {staticFieldValues$: () => ({code$: 0, description$: ""})},
+        value: {
+            staticFieldValues$: () => ({code$: 0, description$: "", ...accountingDefaults$(baseType)}),
+            ...(baseType.prototype instanceof md_union && {types$: () => []}),
+        },
     })
     initMetadata(DynamicMetadataClass, true, [], parent$)
     return DynamicMetadataClass
@@ -1647,7 +1991,7 @@ function metadataRowName(row: Row<dba_metadata_row>) {
     }
     if (md instanceof md_command_group || md instanceof md_document_numerator) return `${md.metadata_$.name}.${displayMetadataName(md.predefined_name$)}`
     if (md instanceof md_site || md instanceof md_subsystem) return displayMetadataName(md.predefined_name$)
-    if (md instanceof md_catalog || md instanceof md_enum || md instanceof md_characteristic_type_plan) {
+    if (md instanceof md_catalog || md instanceof md_enum || md instanceof md_characteristic_type_plan || md instanceof md_chart_of_accounts) {
         return displayMetadataName(md.predefined_name$)
     }
     if (md instanceof md_trigger || md instanceof md_api_service || md instanceof md_api_operation || md instanceof md_api_resource) return metadataRowNameValue(row)
@@ -1804,7 +2148,11 @@ type Dba_metadata_row = typeof dba_metadata_row
 class dba_metadata_row extends md_object {
     declare md$: MetadataData
     declare types$: attr_type_list_wrapper
+    declare posting_design$?: PostingDraft$
+    declare accounting_design$?: AccountingDesign$
     declare exchange_content$?: ExchangeContentDraft$
+    declare skd_schema_dirty$: boolean
+    declare skd_schema_draft$?: unknown
     declare other_changed$: boolean
     declare local_predefined_name$: string
     declare marked_deleted$: boolean
@@ -1821,7 +2169,11 @@ class dba_metadata_row extends md_object {
         instanceFields$: () => ({
             md$: {role: attr_unknown, type: null},
             types$: {role: attr_type_list, type: md_root},
+            posting_design$: {role: attr_unknown, type: null},
+            accounting_design$: {role: attr_unknown, type: null},
             exchange_content$: {role: attr_unknown, type: null},
+            skd_schema_dirty$: {role: attr_scalar, type: sys_bool},
+            skd_schema_draft$: {role: attr_unknown, type: null},
             other_changed$: {role: attr_scalar, type: sys_bool},
             local_predefined_name$: {role: attr_scalar, type: sys_pg_name_dollar},
             marked_deleted$: {role: attr_scalar, type: sys_bool},
@@ -2195,6 +2547,7 @@ function confField(
             three_state$={valueType$ === md_number || valueType$.prototype instanceof md_number}
             on_change$={() => {
                 markChangedUpward(row$)
+                row$.accounting_design$?.settingsChanged$()
                 onClassNameChange$()
             }}
         />
@@ -2370,6 +2723,11 @@ function confField(
                 }
             }),
         ]),
+    } : owner$ === md_document && field$.name$ in {register_records_deletion$: 1, register_records_writing_on_post$: 1} ? {
+        list_choice_mode$: true,
+        choice_list$: new RuntimeAttrTable<value_list_item_any>(
+            (field$.name$ === "register_records_deletion$" ? deletionModes$ : writingModes$)
+                .map(value$ => ({presentation$: value$, value$}))),
     } : owner$ === md_independent_info_register && valueType$ === sys_info_register_periodicity ? {
         list_choice_mode$: true,
         choice_list$: new RuntimeAttrTable<value_list_item_any>(Object.values(sys_info_register_periodicity.values_$)
@@ -2398,11 +2756,13 @@ function confField(
     if (triggerEventSource$ || commandTypes$) {
         if (!(fieldValue$ instanceof Tree)) throw new Error(`Invalid metadata type list: ${field$.name$}`)
         const configuration$ = form$.parameters$.configuration
-        const objectTypes$ = [md_catalog, md_document, md_characteristic_type_plan, md_exchange_plan, md_settings]
+        const objectTypes$ = [md_catalog, md_document, md_characteristic_type_plan, md_exchange_plan, md_chart_of_accounts, md_settings]
         const writeEvent$ = trigger$ instanceof md_trigger &&
             (trigger$.trigger_type$ === sys_trigger_type.before_write$ || trigger$.trigger_type$ === sys_trigger_type.on_write$)
-        const availableTypes$ = commandTypes$ ? [md_persistent, md_catalog, md_document, md_enum, md_characteristic_type_plan, md_exchange_plan] :
-            writeEvent$ ? [...objectTypes$, md_independent_info_register, md_info_register, md_accumulation_register, md_turnover_register] : objectTypes$
+        const availableTypes$ = commandTypes$ ? [md_persistent, md_catalog, md_document, md_enum, md_characteristic_type_plan, md_exchange_plan, md_chart_of_accounts] :
+            trigger$ instanceof md_trigger &&
+            (trigger$.trigger_type$ === sys_trigger_type.posting$ || trigger$.trigger_type$ === sys_trigger_type.undo_posting$) ? [md_document] :
+            writeEvent$ ? [...objectTypes$, md_independent_info_register, md_info_register, md_accumulation_register, md_turnover_register, md_accounting_register] : objectTypes$
         const candidateTypes$ = Object.values(configuration$.children).filter(type$ =>
             type$.parent_$ === configuration$ && availableTypes$.some(availableType$ =>
                 type$ === availableType$ || type$.prototype instanceof availableType$))
@@ -2603,28 +2963,7 @@ function confField(
             }
             if (editedField$ && editedFieldOwner$ && editsFieldName$ &&
                 committedFieldName$ && editedField$.name$ !== committedFieldName$) {
-                const nextName$ = editedField$.name$
-                const locations$ = storedFieldLocations$(row$, editedFieldOwner$, committedFieldName$)
-                for (const {store$: store$} of locations$) {
-                    if (Object.hasOwn(store$, nextName$)) {
-                        throw new Error(`Duplicate stored configurator field ${editedFieldOwner$.name}.${nextName$}`)
-                    }
-                }
-                for (const {store$: store$} of locations$) {
-                    store$[nextName$] = store$[committedFieldName$]
-                    delete store$[committedFieldName$]
-                }
-                try {
-                    renameConfiguratorInstanceField(editedFieldOwner$, editedField$, committedFieldName$)
-                } catch (error$) {
-                    for (const {store$: store$} of locations$) {
-                        store$[committedFieldName$] = store$[nextName$]
-                        delete store$[nextName$]
-                    }
-                    editedField$.name$ = committedFieldName$
-                    throw error$
-                }
-                committedFieldName$ = nextName$
+                committedFieldName$ = applyMetadataFieldRename$(row$, editedFieldOwner$, editedField$, committedFieldName$)
             }
             const currentEditedFieldType$ = editedListValueField$?.value_type$ ?? editedField$?.value_type$
             if (editedField$ && editedFieldOwner$ && isValueType$ &&
@@ -2646,6 +2985,7 @@ function confField(
                 committedFieldType$ = currentEditedFieldType$
             }
             markChangedUpward(row$)
+            row$.accounting_design$?.settingsChanged$()
             onClassNameChange$()
         },
     })
@@ -2731,6 +3071,7 @@ function configurationMetadataGroups$(configuration: Md_root) {
             {md: md_api_operation, childAutoGroups: []},
             {md: md_api_resource, childAutoGroups: []},
         ]},
+        {md: md_report, childAutoGroups: [md_template, md_form]},
         {md: md_catalog, childAutoGroups: [md_form, md_command, md_template, md_memory_object, triggerAutoGroup, fieldsAutoGroup, valuesAutoGroup], fieldRoles: persistentFieldRoles, standardAttributes: standardAttributesFor(md_catalog)},
         {md: md_document, childAutoGroups: [md_form, md_command, md_template, md_memory_object, triggerAutoGroup, fieldsAutoGroup], fieldRoles: persistentFieldRoles, standardAttributes: standardAttributesFor(md_document)},
         {md: md_enum, childAutoGroups: [md_form, md_command, md_template, md_memory_object, triggerAutoGroup, fieldsAutoGroup, valuesAutoGroup], fieldRoles: persistentFieldRoles, standardAttributes: standardAttributesFor(md_enum)},
@@ -2742,11 +3083,18 @@ function configurationMetadataGroups$(configuration: Md_root) {
         },
         {md: md_exchange_plan, childAutoGroups: [md_form, md_memory_object, triggerAutoGroup, fieldsAutoGroup],
             fieldRoles: [attr_scalar, attr_ref, attr_ref_union, attr_scalar_ref_union, attr_table], standardAttributes: standardAttributesFor(md_exchange_plan)},
+        {
+            md: md_chart_of_accounts,
+            childAutoGroups: [md_form, md_command, md_template, md_memory_object, triggerAutoGroup, fieldsAutoGroup, valuesAutoGroup],
+            fieldRoles: persistentFieldRoles,
+            standardAttributes: standardAttributesFor(md_chart_of_accounts)
+        },
         {md: md_settings, childAutoGroups: [md_form, md_memory_object, triggerAutoGroup, fieldsAutoGroup, valuesAutoGroup], fieldRoles: memoryObjectFieldRoles},
         {md: md_info_register, childAutoGroups: [md_form, md_memory_object, triggerAutoGroup, fieldsAutoGroup], fieldRoles: registerFieldRoles, standardAttributes: standardAttributesFor(md_info_register)},
         {md: md_independent_info_register, childAutoGroups: [md_form, md_memory_object, triggerAutoGroup, fieldsAutoGroup], fieldRoles: [attr_scalar, attr_ref, attr_ref_union, attr_scalar_ref_union, attr_memory], standardAttributes: standardAttributesFor(md_independent_info_register)},
         {md: md_accumulation_register, childAutoGroups: [md_form, md_memory_object, triggerAutoGroup, fieldsAutoGroup], fieldRoles: registerFieldRoles, standardAttributes: standardAttributesFor(md_accumulation_register)},
         {md: md_turnover_register, childAutoGroups: [md_form, md_memory_object, triggerAutoGroup, fieldsAutoGroup], fieldRoles: registerFieldRoles, standardAttributes: standardAttributesFor(md_turnover_register)},
+        {md: md_accounting_register, childAutoGroups: [md_form, md_memory_object, triggerAutoGroup, fieldsAutoGroup], fieldRoles: registerFieldRoles, standardAttributes: standardAttributesFor(md_accounting_register)},
     ]
     const configurationChildren$ = configuration.children as unknown as Md_root[]
     for (const md of Object.values(md_root.children)) {
@@ -3149,7 +3497,7 @@ export class dba_root_layout extends md_form {
                 }
                 const value$ = (owner as typeof md_persistent).getRef$(maxRef$ + 1)
                 if (!(value$ instanceof Ref)) throw new Error(`Persistent configurator value must be a Ref: ${owner.name}`)
-                const target$ = refTarget$(value$) as md_catalog | md_enum | md_characteristic_type_plan
+                const target$ = refTarget$(value$) as md_catalog | md_enum | md_characteristic_type_plan | md_chart_of_accounts
                 target$.predefined_name$ = nextValueName(valueGroup)
                 const newRow = addMetadataRow(valueGroup.children, value$, true)
                 if (owner === md_enum || owner.prototype instanceof md_enum) owner.invalidate_type_default_width_$()
@@ -3287,6 +3635,94 @@ export class dba_root_layout extends md_form {
                 syncFieldGroup(fieldGroupRow(row)!)
             }
             if (isConfigurationChildRow(row)) setConfiguratorChildActive(configuration, row.md$, !marked)
+        }
+
+        const accountingHost$: AccountingDesignHost$ = {
+            get available$() {
+                return [...form.metadata_tree$.iterate(true)].flatMap(row$ =>
+                    !row$.marked_deleted$ && isMetadataClassToken(row$.md$) &&
+                    row$.md$.parent_$ === configuration ? [row$.md$] : [])
+            },
+            create$<T extends Md_root>(base$: T, name$: string, members$?: readonly Md_root[], owner$?: Md_root): T {
+                const group$ = findMetadataGroup(groups$, base$)
+                const target$ = findMetadataRow(form.metadata_tree$, r$ =>
+                    r$.md$ === base$ && (!owner$ || r$.parentRow?.md$ === owner$))
+                if (!group$ || group$.children || !target$) throw new Error("Missing metadata group " + base$.name)
+                const existing$ = new Set(owner$ ? [...target$.children].flatMap(r$ =>
+                    isMetadataClassToken(r$.md$) ? [r$.md$.name$] : []) : this.available$.map(t$ => t$.name$ || t$.name))
+                const stem$ = name$
+                for (let i$ = 2; existing$.has(name$); i$++) name$ = stem$ + "_" + i$
+                const type$ = createDynamicMetadataClass(base$, owner$ ? owner$.name + "$" + name$ : name$, owner$ ?? configuration) as T
+                if (owner$) {
+                    Object.assign(type$, {name$})
+                    setConfiguratorClassOwner(type$, owner$)
+                }
+                Object.assign(type$, {description$: metadataDescription(name$)})
+                if (members$) projectConfiguratorUnionTypes(type$, members$)
+                projectConfiguratorChild(configuration, type$)
+                const row$ = addMetadataElement(target$.children, type$,
+                    owner$ ? group$.attachedChildAutoGroups ?? group$.childAutoGroups : group$.childAutoGroups,
+                    group$.standardAttributes, attachedTypesByOwner, groups$, true)
+                const triggers$ = [...row$.children].find(child$ => child$.md$ === md_trigger)
+                if (triggers$) addTriggerValue$(triggers$, type$, "select$", "", sys_trigger_type.rls_select_permissive$)
+                markChangedUpward(target$)
+                return type$
+            },
+            prepare$(owner$, key$, role$, type$, original$) {
+                const row$ = findMetadataRow(form.metadata_tree$, item$ => item$.md$ === owner$ && !item$.marked_deleted$)
+                const group$ = row$ && [...row$.children].find(item$ => item$.md$ === attr_field)
+                if (!group$) throw new Error("Missing field group for " + owner$.name)
+                const found$ = [...group$.children].find(item$ => original$ ? item$.md$ === original$ :
+                    item$.md$ instanceof attr_field && item$.md$.name$ === key$)
+                const existing$ = found$?.md$
+                if (original$ && (!found$ || found$.marked_deleted$)) throw new Error("Missing field " + original$.name$)
+                if (reservedStandardAttributeName(owner$, key$)) throw new Error("Reserved field " + key$)
+                if (existing$ && (!(existing$ instanceof attr_field) || existing$.metadata_$ !== role$ ||
+                    existing$.value_type$ !== type$)) throw new Error(owner$.name + "." + key$ + " has an incompatible role or type")
+                if (original$ && found$ && original$.name$ !== key$) {
+                    if (metadataFieldNameConflict$(found$, owner$, key$) || storedFieldLocations$(found$, owner$, key$).length)
+                        throw new Error("Duplicate field " + key$)
+                    const before$ = original$.name$
+                    return () => {
+                        original$.name$ = key$
+                        applyMetadataFieldRename$(found$, owner$, original$, before$)
+                        markChangedUpward(found$)
+                        return original$
+                    }
+                }
+                return () => this.field$(owner$, key$, role$, type$)
+            },
+            field$(owner$, name$, role$, type$) {
+                const row$ = findMetadataRow(form.metadata_tree$, r$ => r$.md$ === owner$ && !r$.marked_deleted$)
+                const group$ = row$ && [...row$.children].find(r$ => r$.md$ === (role$ === attr_standard ? standard : attr_field))
+                if (!group$) throw new Error("Missing field group for " + owner$.name)
+                const old$ = [...group$.children].find(r$ => r$.md$ instanceof attr_field && r$.md$.name$ === name$)
+                const field$ = old$?.md$ ?? role$.adjust_value$({name$, description$: metadataDescription(name$)})
+                if (!(field$ instanceof attr_field) || field$.metadata_$ !== role$ || !old$ && role$ === attr_standard)
+                    throw new Error(owner$.name + "." + name$ + " has an incompatible field role")
+                if (old$ && role$ !== attr_standard && field$.value_type$ !== type$)
+                    throw new Error(owner$.name + "." + name$ + " has a different value type. Change it in Fields first.")
+                if (!old$ || field$.value_type$ !== type$) {
+                    const stored$ = (field$ as attr_field & { [STORE_PATH]: {value_type$: Md_root} })[STORE_PATH]
+                    stored$.value_type$ = type$
+                    if (old$ && !old$.marked_deleted$) refreshConfiguratorInstanceFieldDescriptor(owner$, field$)
+                }
+                if (old$) {
+                    setRowMarkedDeleted(old$, false)
+                    markChangedUpward(old$)
+                } else {
+                    projectConfiguratorInstanceField(owner$, field$)
+                    addMetadataRow(group$.children, field$, true)
+                    markChangedUpward(group$)
+                }
+                return field$
+            },
+            disable$(owner$, name$) {
+                const row$ = findMetadataRow(form.metadata_tree$, r$ => r$.md$ === owner$)
+                const field$ = row$ && [...row$.children].flatMap(r$ => [...r$.children])
+                    .find(r$ => r$.md$ instanceof attr_field && r$.md$.name$ === name$)
+                if (field$) setRowMarkedDeleted(field$, true)
+            },
         }
 
         const physicallyDeleteMetadata = (row: Row<dba_metadata_row>): boolean => {
@@ -3706,14 +4142,16 @@ export class dba_root_layout extends md_form {
                                             }
                                             const result$ = await saveConfigurationToPg(configuration, publicationSchema$())
                                             const synchronizedViews$ = result$.synchronized_dynamic_views ?? 0
+                                            const warnings$ = result$.publication_outcome?.startsWith("committed_")
+                                                ? result$.msg?.filter(message$ => message$.startsWith("w:")).join("\n") : ""
                                             await doQueryBox$(
-                                                synchronizedViews$
+                                                (synchronizedViews$
                                                     ? `Configuration saved to PostgreSQL. Dynamic View fields synchronized to TS: ${synchronizedViews$}. Reload the configurator.`
-                                                    : "Configuration saved to PostgreSQL",
+                                                    : "Configuration saved to PostgreSQL") + (warnings$ ? "\n\n" + warnings$ : ""),
                                                 ui_enum_question_dialog_mode.ok$,
                                                 0,
                                                 undefined,
-                                                "Save to PG",
+                                                warnings$ ? "Save to PG completed with warnings" : "Save to PG",
                                             )
                                         } catch (error$) {
                                             await doQueryBox$(
@@ -3736,6 +4174,7 @@ export class dba_root_layout extends md_form {
                     </MetadataTree>
                     <FormDiv class_name$={`${styles.pagePanelBase} ${styles.metadataPropertiesPanel}`}>
                         <MetadataProperties$
+                            accountingHost$={accountingHost$}
                             dataRow$={MetadataTree.path$.current_data$!}
                             metadataGroupTokens={metadataGroupTokens}
                             onClassNameChange$={() => {

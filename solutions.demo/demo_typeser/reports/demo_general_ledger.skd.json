@@ -1,0 +1,345 @@
+{
+  "version": 1,
+  "reportCode": "demo_general_ledger",
+  "reportName": "General Ledger",
+  "queryLanguage": "sql",
+  "queryText": "SELECT g.debit$ > 0 AS debit_side$, g.rn$, g.ref$, g.account$, g.period$::date AS date$, g.document_no$, g.memo$, g.offset_account$,\n       g.debit$, g.credit$, g.party$, g.warehouse$, g.section$, CASE WHEN g.income_group$ IS NULL THEN g.account$ WHEN g.period$ < date_trunc('year', ($1::jsonb ->> 'end')::date::timestamp) THEN 'Retained earnings · prior years' ELSE 'Net income · year to date' END AS line$, g.income_group$\nFROM demo_gl_lines g\nWHERE g.period$ >= ($1::jsonb ->> 'begin')::date AND g.period$ < ($1::jsonb ->> 'end')::date + 1\nORDER BY g.account$, g.period$, g.ref$, g.rn$, g.debit$ DESC",
+  "autoFill": true,
+  "useQueryGroupIfPossible": false,
+  "recordKeyFields": [
+    "ref$",
+    "rn$",
+    "debit_side$"
+  ],
+  "hiddenFields": [
+    "ref$",
+    "rn$",
+    "debit_side$"
+  ],
+  "fields": [
+    {
+      "logicalId": 1,
+      "field": "account$",
+      "dataPath": "account$",
+      "title": "Account",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 1,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 2,
+      "field": "date$",
+      "dataPath": "date$",
+      "title": "Date",
+      "valueType": "date",
+      "scalarKind": "date",
+      "ordinal": 2,
+      "origin": null,
+      "role": null,
+      "appearance": {
+        "dateOnly": true
+      }
+    },
+    {
+      "logicalId": 3,
+      "field": "document_no$",
+      "dataPath": "document_no$",
+      "title": "Document",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 3,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 4,
+      "field": "memo$",
+      "dataPath": "memo$",
+      "title": "Memo",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 4,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 5,
+      "field": "offset_account$",
+      "dataPath": "offset_account$",
+      "title": "Offset account",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 5,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 6,
+      "field": "debit$",
+      "dataPath": "debit$",
+      "title": "Debit",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 6,
+      "origin": null,
+      "role": null,
+      "appearance": {
+        "decimals": 2
+      }
+    },
+    {
+      "logicalId": 7,
+      "field": "credit$",
+      "dataPath": "credit$",
+      "title": "Credit",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 7,
+      "origin": null,
+      "role": null,
+      "appearance": {
+        "decimals": 2
+      }
+    },
+    {
+      "logicalId": 8,
+      "field": "party$",
+      "dataPath": "party$",
+      "title": "Name",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 8,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 9,
+      "field": "warehouse$",
+      "dataPath": "warehouse$",
+      "title": "Warehouse",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 9,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 10,
+      "field": "section$",
+      "dataPath": "section$",
+      "title": "Section",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 10,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 11,
+      "field": "line$",
+      "dataPath": "line$",
+      "title": "Balance sheet item",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 11,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 12,
+      "field": "income_group$",
+      "dataPath": "income_group$",
+      "title": "Category",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 12,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 13,
+      "field": "ref$",
+      "dataPath": "ref$",
+      "title": "ref$",
+      "valueType": "ref",
+      "scalarKind": "ref",
+      "ordinal": 13,
+      "origin": null,
+      "role": null,
+      "isHiddenKey": true
+    },
+    {
+      "logicalId": 14,
+      "field": "rn$",
+      "dataPath": "rn$",
+      "title": "rn$",
+      "valueType": "integer",
+      "scalarKind": "integer",
+      "ordinal": 14,
+      "origin": null,
+      "role": null,
+      "isHiddenKey": true
+    },
+    {
+      "logicalId": 15,
+      "field": "debit_side$",
+      "dataPath": "debit_side$",
+      "title": "debit_side$",
+      "valueType": "boolean",
+      "scalarKind": "boolean",
+      "ordinal": 15,
+      "origin": null,
+      "role": null,
+      "isHiddenKey": true
+    }
+  ],
+  "parameters": [
+    {
+      "name": "begin",
+      "title": "From",
+      "scalarKind": "date",
+      "required": true,
+      "viewMode": "quick_access",
+      "defaultValue": {
+        "kind": "date",
+        "raw": "2025-01-01"
+      }
+    },
+    {
+      "name": "end",
+      "title": "Through",
+      "scalarKind": "date",
+      "required": true,
+      "viewMode": "quick_access",
+      "defaultValue": {
+        "kind": "date",
+        "raw": "2025-01-31"
+      }
+    }
+  ],
+  "totalFields": [
+    {
+      "name": "debit$",
+      "dataPath": "debit$",
+      "title": "Debit",
+      "expression": "Sum(debit$)",
+      "scope": "*",
+      "scopeKind": "universal"
+    },
+    {
+      "name": "credit$",
+      "dataPath": "credit$",
+      "title": "Credit",
+      "expression": "Sum(credit$)",
+      "scope": "*",
+      "scopeKind": "universal"
+    }
+  ],
+  "variants": [
+    {
+      "name": "Default",
+      "presentation": "Transactions by account",
+      "settings": {
+        "groupFields": [
+          "account$"
+        ],
+        "detailMode": "records",
+        "includeDetails": true,
+        "totalsPlacement": "begin",
+        "resources": [
+          "debit$",
+          "credit$"
+        ],
+        "selection": [
+          "account$",
+          "date$",
+          "document_no$",
+          "memo$",
+          "offset_account$",
+          "debit$",
+          "credit$",
+          "party$",
+          "warehouse$"
+        ],
+        "order": [
+          {
+            "field": "account$",
+            "dir": "asc"
+          },
+          {
+            "field": "date$",
+            "dir": "asc"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ByParty",
+      "presentation": "By customer or supplier",
+      "settings": {
+        "groupFields": [
+          "party$",
+          "account$"
+        ],
+        "detailMode": "records",
+        "includeDetails": true,
+        "totalsPlacement": "begin",
+        "resources": [
+          "debit$",
+          "credit$"
+        ],
+        "selection": [
+          "party$",
+          "account$",
+          "date$",
+          "document_no$",
+          "memo$",
+          "debit$",
+          "credit$"
+        ],
+        "order": [
+          {
+            "field": "party$",
+            "dir": "asc"
+          },
+          {
+            "field": "account$",
+            "dir": "asc"
+          },
+          {
+            "field": "date$",
+            "dir": "asc"
+          }
+        ]
+      }
+    }
+  ],
+  "fixedSettings": {
+    "filter": [],
+    "parameters": [],
+    "order": [],
+    "selection": []
+  },
+  "rowLimit": 50000,
+  "ttlSeconds": 3600
+}

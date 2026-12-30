@@ -400,7 +400,13 @@ try {
                                     ? kind.insertPayload(ownerA, "D1")
                                     : kind.updatePayload(existingSub, "v", ownerA, "D1")
                             }, saved);
-                            ASSERT r.failed AND r.msg::text LIKE '%Owner object does not exist%',
+                            -- Under READ COMMITTED the attachment's BeforeWrite may
+                            -- already see the deletion before the owner guard runs.
+                            ASSERT r.failed AND (r.msg::text LIKE '%Owner object does not exist%'
+                                OR ('${kind.subTable}'='demo_attachment'
+                                    AND current_setting('transaction_isolation')='read committed'
+                                    AND r.msg::text LIKE '%Choose an existing warehouse document or SKU.%'
+                                    AND NOT EXISTS (SELECT FROM ${kind.ownerTable} WHERE ref$='${ownerA}'))),
                                 'Write targeting deleted owner must fail cleanly: ' || coalesce(r.msg::text, '');
                         EXCEPTION WHEN serialization_failure THEN
                             IF current_setting('transaction_isolation') <> 'repeatable read' THEN RAISE; END IF;
@@ -654,10 +660,13 @@ try {
                     mv.recorder$ := '${docRef2}'; mv.warehouse$ := '${ids26.wh}'; mv.sku$ := '${ids26.sku}'; mv.quantity$ := 7;
                     mv_rows := ARRAY[mv]; r.failed := false;
                     CALL a_call_save_register_set(actor, r, '${docRef2}'::uuid, mv_rows, '${mode}');
-                    ASSERT r.failed AND r.msg::text LIKE '%recorder was deleted by another session%', format('Concurrent ${mode} must fail: %s', r.msg);
+                    -- The shared recorder identity lock precedes the row lookup.
+                    -- After the deleter commits, READ COMMITTED sees no recorder.
+                    ASSERT r.failed AND r.msg::text LIKE '%The recorder was deleted or does not exist%', format('Concurrent ${mode} must fail: %s', r.msg);
                 END $$;
             `)
             assert.ok(await waitForLock(pid2), `POST208-26 (${mode}): register writer must wait on deleting recorder`)
+            assert.equal(await observer.query(`SELECT ${pid1}=ANY(pg_blocking_pids(${pid2}));`), "t")
             await s1.query("COMMIT;")
             await writePromise
             await s2.query("COMMIT;")

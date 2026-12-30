@@ -187,6 +187,7 @@ DECLARE
     target_filter text[];
     pk text[];
     pk_match text[];
+    key_comparison text;
     assignments text[];
     changed text[];
     nonzero text[];
@@ -210,9 +211,16 @@ BEGIN
     IF in_keys = '[]'::jsonb THEN RETURN; END IF;
     SELECT * INTO STRICT register_type FROM a_type_map
     WHERE id = in_type_id AND t_typ = 't' AND id ~ '^1[0-9a-f]{4}$'
-      AND typ IN ('md_independent_info_register', 'md_info_register', 'md_accumulation_register', 'md_turnover_register');
+      AND typ IN ('md_independent_info_register', 'md_info_register', 'md_accumulation_register', 'md_turnover_register', 'md_accounting_register');
     IF in_keys IS NULL THEN
         EXECUTE format('LOCK TABLE %I.%I IN SHARE ROW EXCLUSIVE MODE', current_schema(), register_type.type_name);
+    END IF;
+
+    IF register_type.typ = 'md_accounting_register' THEN
+        -- Rebuild ED once, including when maintaining totals is disabled.
+        -- In-key refresh is unavailable for accounting auxiliaries.
+        CALL a_accounting_refresh_periods(in_type_id, NULL, NULL, 'metadata');
+        RETURN;
     END IF;
 
     FOR aux IN SELECT * FROM a_type_map
@@ -264,11 +272,15 @@ BEGIN
             IF field.field_typ = 'd' OR (kind IN ('5','6') AND field.field_name = 'period$') THEN
                 key_types := key_types || format('%I %I.%I', field.field_name, current_schema(), field.field_type_name);
             END IF;
+            -- Use identical key semantics when reading movements, combining
+            -- deltas with stored totals and removing an obsolete slice/turnover.
+            key_comparison := '=';
             IF in_keys IS NOT NULL AND field.field_typ = 'd' THEN
-                source_filter := source_filter || format('source.%1$I %2$s k.%1$I', field.field_name,
-                    CASE WHEN in_keys @> jsonb_build_array(jsonb_build_object(field.field_name, NULL))
-                         THEN 'IS NOT DISTINCT FROM' ELSE '=' END);
-                target_filter := target_filter || format('stored.%1$I = k.%1$I', field.field_name);
+                IF in_keys @> jsonb_build_array(jsonb_build_object(field.field_name, NULL)) THEN
+                    key_comparison := 'IS NOT DISTINCT FROM';
+                END IF;
+                source_filter := source_filter || format('source.%1$I %2$s k.%1$I', field.field_name,key_comparison);
+                target_filter := target_filter || format('stored.%1$I %2$s k.%1$I', field.field_name,key_comparison);
             END IF;
 
             IF is_slice OR field.field_typ = 'd' THEN
@@ -303,7 +315,7 @@ BEGIN
 
             IF field.field_typ = 'd' OR (NOT is_slice AND field.field_name = 'period$') THEN
                 pk := pk || format('%I', field.field_name);
-                pk_match := pk_match || format('d.%1$I = stored.%1$I', field.field_name);
+                pk_match := pk_match || format('d.%1$I %2$s stored.%1$I', field.field_name,key_comparison);
             ELSE
                 assignments := assignments || format('%1$I = EXCLUDED.%1$I', field.field_name);
                 changed := changed || format('stored.%1$I IS DISTINCT FROM EXCLUDED.%1$I', field.field_name);
@@ -421,42 +433,36 @@ $$;
 DROP PROCEDURE IF EXISTS a_call_json_register_set CASCADE;
 -- Complete each recorder set, including its OnWrite and registrations,
 -- before the configuration receives the next item.
+DROP PROCEDURE IF EXISTS a_finish_register_set CASCADE;
 CREATE PROCEDURE a_finish_register_set(
     IN ctx a_ctx, INOUT result a_result, IN in_type_id text, IN in_mode text,
     IN in_recorder uuid, IN in_params jsonb, IN in_load_mode boolean,
-    IN old_rel regclass, IN stored_rel regclass, IN old_snapshot jsonb,
-    IN original_keys jsonb, IN touched_keys jsonb
+    IN previous_rows anyarray, IN persisted_rows anyarray, IN original_keys jsonb, IN touched_keys jsonb,
+    INOUT memory_rows anyarray, IN in_partition integer, INOUT set_state jsonb
 ) LANGUAGE plpgsql AS $$
 DECLARE
-    snapshot_sql constant text := 'SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY r."rn$"), ''[]''::jsonb) FROM %s r';
-    stored_snapshot jsonb; current_snapshot jsonb; final_keys jsonb:='[]';
-    on_ctx a_register_on_write_ctx; trigger_name text; handlers text[];
+    final_keys jsonb:='[]';
+    on_ctx a_register_on_write_ctx; handlers text[]; accounting boolean;
 BEGIN
-    EXECUTE format(snapshot_sql, stored_rel) INTO stored_snapshot;
-    IF in_mode <> 'delete' THEN
-        SELECT coalesce(jsonb_agg(jsonb_build_object('-14', value->'recorder$', '-12', value->'rn$') ORDER BY ordinality), '[]')
-        INTO final_keys FROM jsonb_array_elements(stored_snapshot) WITH ORDINALITY;
+    SELECT on_write, typ='md_accounting_register' INTO STRICT handlers, accounting FROM a_type_map WHERE id=in_type_id;
+    IF accounting THEN
+        CALL a_accounting_apply_write(in_type_id,previous_rows,
+            CASE WHEN in_mode='delete' THEN NULL ELSE persisted_rows END,in_partition);
+    ELSE
+        CALL a_call_rebuild_register_auxiliary(in_type_id,touched_keys);
     END IF;
-    CALL a_call_rebuild_register_auxiliary(in_type_id, touched_keys);
-    SELECT on_write INTO STRICT handlers FROM a_type_map WHERE id=in_type_id;
-    on_ctx := (in_mode, in_type_id, old_rel, stored_rel, original_keys, final_keys,
-               in_recorder, in_params, coalesce(in_load_mode, false))::a_register_on_write_ctx;
-    FOREACH trigger_name IN ARRAY handlers LOOP
-        IF trigger_name !~ '^event_[a-z][a-z0-9_$]*$' THEN RAISE EXCEPTION 'Invalid register OnWrite handler'; END IF;
-        EXECUTE format('SELECT * FROM %I.a_register_on_write_trigger_dispatch($1,$2,$3,$4)', current_schema())
-            INTO STRICT result USING trigger_name, ctx, result, on_ctx;
-        EXECUTE format(snapshot_sql, old_rel) INTO current_snapshot;
-        IF current_snapshot IS DISTINCT FROM old_snapshot THEN
-            CALL a_log_error(result.msg, result.failed, 'OnWrite changed the old register snapshot');
-        END IF;
-        EXECUTE format(snapshot_sql, stored_rel) INTO current_snapshot;
-        IF current_snapshot IS DISTINCT FROM stored_snapshot THEN
-            CALL a_log_error(result.msg, result.failed, 'OnWrite changed the stored register snapshot');
-        END IF;
-        IF result.failed THEN RETURN; END IF;
-    END LOOP;
+    IF cardinality(handlers)=0 THEN RETURN; END IF;
+    IF in_mode<>'delete' THEN
+        SELECT coalesce(jsonb_agg(jsonb_build_object('-14',r."recorder$",'-12',r."rn$") ORDER BY r."rn$"),'[]')
+        INTO final_keys FROM unnest(persisted_rows) r;
+        -- Changes made by OnWrite affect only the caller's in-memory replacement.
+        IF in_mode='replace' OR accounting THEN memory_rows:=persisted_rows; END IF;
+    END IF;
+    on_ctx:=(in_mode,in_type_id,original_keys,final_keys,in_recorder,in_params,coalesce(in_load_mode,false),set_state);
+    CALL a_register_after_handlers(ctx,result,on_ctx,handlers,previous_rows,persisted_rows,memory_rows);
+    set_state:=on_ctx.write_state;
 END $$;
-REVOKE ALL ON PROCEDURE a_finish_register_set(a_ctx,a_result,text,text,uuid,jsonb,boolean,regclass,regclass,jsonb,jsonb,jsonb)
+REVOKE ALL ON PROCEDURE a_finish_register_set(a_ctx,a_result,text,text,uuid,jsonb,boolean,anyarray,anyarray,jsonb,jsonb,anyarray,integer,jsonb)
     FROM PUBLIC,r1_runtime;
 
 CREATE PROCEDURE a_call_json_register_set(
@@ -469,6 +475,64 @@ CREATE PROCEDURE a_call_json_register_set(
     INOUT out_data jsonb,
     IN in_params jsonb DEFAULT NULL,
     IN in_load_mode boolean DEFAULT false
+) AS
+$$
+DECLARE set_state jsonb:='{}';
+BEGIN
+    CALL a_write_register_set_with_state(ctx,result,in_type_id,in_mode,in_recorder,in_rows,out_data,in_params,in_load_mode,set_state);
+END;
+$$ LANGUAGE plpgsql;
+
+DROP PROCEDURE IF EXISTS a_write_register_set_with_state CASCADE;
+CREATE PROCEDURE a_write_register_set_with_state(
+    IN ctx a_ctx,
+    INOUT result a_result,
+    IN in_type_id text,
+    IN in_mode text,
+    IN in_recorder uuid,
+    IN in_rows jsonb,
+    INOUT out_data jsonb,
+    IN in_params jsonb,
+    IN in_load_mode boolean,
+    INOUT set_state jsonb
+) AS
+$$
+DECLARE tab regclass; reply record;
+BEGIN
+    out_data:='[]';
+    IF result.failed THEN RETURN; END IF;
+    SELECT class_oid INTO tab FROM a_type_map
+        WHERE id=in_type_id AND t_typ='t' AND left(id,1)='1' AND typ IN ('md_info_register','md_accumulation_register','md_turnover_register','md_accounting_register');
+    IF tab IS NULL THEN
+        CALL a_log_error(result.msg,result.failed,'Expected a published recorder-owned register');
+        RETURN;
+    END IF;
+    IF jsonb_typeof(set_state) IS DISTINCT FROM 'object' THEN
+        RAISE EXCEPTION 'Invalid register write state';
+    END IF;
+    -- Resolve the physical composite once. PL/pgSQL specializes the body per array type.
+    EXECUTE format('CALL %I.a_typed_register_set(ARRAY[]::%s[],$1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',current_schema(),tab)
+        INTO STRICT reply USING ctx,result,in_type_id,in_mode,in_recorder,in_rows,out_data,in_params,in_load_mode,set_state;
+    result:=reply.result;
+    out_data:=reply.out_data;
+    IF NOT result.failed THEN set_state:=reply.set_state; END IF;
+END;
+$$ LANGUAGE plpgsql;
+REVOKE ALL ON PROCEDURE a_write_register_set_with_state(a_ctx,a_result,text,text,uuid,jsonb,jsonb,jsonb,boolean,jsonb) FROM PUBLIC,r1_runtime;
+
+DROP PROCEDURE IF EXISTS a_typed_register_set CASCADE;
+CREATE PROCEDURE a_typed_register_set(
+    IN empty_rows anyarray,
+    IN ctx a_ctx,
+    INOUT result a_result,
+    IN in_type_id text,
+    IN in_mode text,
+    IN in_recorder uuid,
+    IN in_rows jsonb,
+    INOUT out_data jsonb,
+    IN in_params jsonb,
+    IN in_load_mode boolean,
+    INOUT set_state jsonb
 ) AS
 $$
 DECLARE
@@ -485,6 +549,7 @@ DECLARE
     logical_key_match_sql text[] := '{}';
     logical_ids bigint[];
     current_set_sql text;
+    set_visible boolean;
     statement text;
     recorder_field record;
     recorder_table name;
@@ -507,18 +572,26 @@ DECLARE
     delete_source text;
     with_events boolean;
     guard_stack text;
-    temp_token text;
-    old_rel regclass;
-    candidate_rel regclass;
-    stored_rel regclass;
-    snapshot_sql constant text := 'SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY r."rn$"), ''[]''::jsonb) FROM %s r';
+    previous_rows empty_rows%TYPE;
+    proposed_rows empty_rows%TYPE;
+    persisted_rows empty_rows%TYPE:=empty_rows;
+    accounting_set boolean;
+    unrestricted boolean := false;
+    partition_id integer := 0;
+    keep_positions boolean;
+    local_rows jsonb;
+    memory_rows empty_rows%TYPE;
+    adjustment_max integer;
+    slot_columns text[] := '{}';
+    mixed_activity boolean;
+    adjustment_value numeric;
     old_snapshot jsonb;
-    current_snapshot jsonb;
     original_keys jsonb;
     before_ctx a_register_before_write_ctx;
-    trigger_name text;
     write_refused boolean := false;
     invalid_field text;
+    dimension_checks text := '';
+    empty_dimension text;
     candidate_count bigint;
     touched_keys jsonb := '[]';
 BEGIN
@@ -530,7 +603,7 @@ BEGIN
     WHERE id = in_type_id
       AND t_typ = 't'
       AND id ~ '^1[0-9a-f]{4}$'
-      AND typ IN ('md_info_register', 'md_accumulation_register', 'md_turnover_register');
+      AND typ IN ('md_info_register', 'md_accumulation_register', 'md_turnover_register', 'md_accounting_register');
     IF NOT FOUND THEN RAISE EXCEPTION 'Expected a published recorder-owned register'; END IF;
     IF register_type.typ = 'md_info_register' AND register_type.register_periodicity IS NULL THEN
         RAISE EXCEPTION 'Published information register periodicity is absent';
@@ -554,7 +627,12 @@ BEGIN
     FOR field IN SELECT * FROM a_type_field_map WHERE owner_id = in_type_id ORDER BY attnum LOOP
         columns_sql := columns_sql || format('%I', field.field_name);
         field_ids := field_ids || field.field_id;
-        IF field.field_typ = 'd' OR (register_type.typ='md_accumulation_register' AND field.field_name='period$') THEN
+        IF field.deny_incomplete_values AND in_mode<>'delete' AND in_load_mode IS NOT TRUE THEN
+            dimension_checks := dimension_checks || a_register_dimension_clause(
+                field.field_type_typ,field.field_type_id,field.field_name);
+        END IF;
+        IF field.field_typ = 'd' OR (register_type.typ='md_accumulation_register' AND field.field_name='period$')
+           OR (register_type.typ='md_accounting_register' AND field.field_name IN ('account$','account_dr$','account_cr$')) THEN
             key_projection := key_projection || format('movement.%I', field.field_name);
         ELSIF field.field_name = 'period$' AND register_type.typ='md_turnover_register' THEN
             key_projection := key_projection || format('date_trunc(''month'', movement.%1$I) AS %1$I', field.field_name);
@@ -588,11 +666,50 @@ BEGIN
         'SELECT coalesce(jsonb_agg(%1$s ORDER BY target."rn$"), ''[]''::jsonb) FROM %2$I.%3$I AS target WHERE target."recorder$" = $1::%2$I.%4$I',
         a_conf_full_json_expr(in_type_id, 'target', false), current_schema(), register_type.type_name, recorder_field.field_type_name
     );
+    IF register_type.typ='md_accounting_register' THEN
+        SELECT unfiltered_totals IS NOT NULL INTO STRICT unrestricted
+        FROM a_accounting_register_options WHERE type_id=in_type_id;
+    END IF;
+    IF register_type.typ='md_accounting_register' AND in_params ? 'lock_for_update'
+        AND jsonb_typeof(in_params->'lock_for_update') <> 'boolean' THEN
+        RAISE EXCEPTION 'Accounting lock_for_update must be boolean';
+    END IF;
     IF in_mode = 'read' THEN
-        EXECUTE current_set_sql INTO out_data USING in_recorder;
+        IF register_type.typ='md_accounting_register' THEN
+            -- Two record-set readers are compatible. A replace on this
+            -- recorder (including an initial write) must be observed whole.
+            PERFORM a_tx_lock_pair(hashtext(current_schema() || ':recorder:' || in_type_id),
+                                   hashtext(in_recorder::text), true);
+        END IF;
+        IF register_type.typ='md_accounting_register' AND NOT unrestricted THEN
+            EXECUTE 'SELECT jsonb_array_length(q.items)=a_accounting_visible_count($2,$3,$1,NULL), '
+                || 'CASE WHEN $4 THEN a_accounting_with_keys($3,q.items,true) ELSE q.items END '
+                || 'FROM (' || current_set_sql || ') q(items)'
+                INTO set_visible,out_data
+                USING in_recorder,ctx,in_type_id,in_params->'include_accounting_keys'='true';
+            IF set_visible IS NOT TRUE THEN
+                RAISE EXCEPTION 'Accounting register access denied' USING ERRCODE='42501';
+            END IF;
+        ELSE
+            EXECUTE current_set_sql INTO out_data USING in_recorder;
+            IF unrestricted AND in_params->'include_accounting_keys'='true' THEN
+                out_data := a_accounting_with_keys(in_type_id,out_data,true);
+            END IF;
+        END IF;
         RETURN;
     END IF;
 
+    accounting_set := register_type.typ = 'md_accounting_register' AND in_mode IN ('replace', 'append');
+    keep_positions := accounting_set AND coalesce(cardinality(register_type.before_write),0)>0;
+    IF accounting_set THEN
+        CALL a_accounting_validate_input(in_type_id, in_rows);
+        SELECT a_accounting_sparse_columns(to_jsonb(b)) INTO STRICT slot_columns
+          FROM a_accounting_register_binding b WHERE b.type_id=in_type_id;
+    END IF;
+    IF register_type.typ='md_accounting_register' AND '-23'=ANY(field_ids) THEN
+        SELECT power(10,period_adjustment_length)::integer - 1 INTO STRICT adjustment_max
+        FROM a_accounting_register_binding WHERE type_id=in_type_id AND period_adjustment_length BETWEEN 1 AND 3;
+    END IF;
     FOR input_row IN SELECT value FROM jsonb_array_elements(in_rows) LOOP
         IF jsonb_typeof(input_row) IS DISTINCT FROM 'object' OR
             a_conf_ignored_json_field_count(in_type_id, NULL, input_row) > 0 THEN
@@ -606,15 +723,32 @@ BEGIN
             END IF;
         ELSIF NOT input_row ?& field_ids THEN
             RAISE EXCEPTION 'Register write requires every published field';
-        ELSIF in_mode='replace' AND in_load_mode IS NOT TRUE AND input_row->'-14'='null'::jsonb THEN
+        ELSIF (in_mode='replace' OR accounting_set) AND in_load_mode IS NOT TRUE AND input_row->'-14'='null'::jsonb THEN
             -- A typed empty UUID has a document type. A bare JSON null does not.
             RAISE EXCEPTION 'Register row recorder is outside the requested scope';
+        END IF;
+        -- Apply the record qualifier on assignment, before the candidate is visible to BeforeWrite.
+        -- The post-handler range check also covers direct SQL changes to the candidate.
+        IF adjustment_max IS NOT NULL AND jsonb_typeof(input_row->'-23')='number' THEN
+            adjustment_value := trunc((input_row->>'-23')::numeric);
+            IF adjustment_value NOT BETWEEN 0 AND adjustment_max THEN adjustment_value := adjustment_max; END IF;
+            input_row := jsonb_set(input_row,'{-23}',to_jsonb(adjustment_value::integer));
         END IF;
         values_sql := '{}';
         FOR field IN SELECT * FROM a_type_field_map WHERE owner_id = in_type_id ORDER BY attnum LOOP
             value_sql := a_conf_json_value_sql(
                 'field', field.field_type_id, field.field_typ, input_row -> field.field_id
             );
+            IF accounting_set AND NOT keep_positions AND field.field_name='rn$' THEN
+                -- A fresh record has LineNumber=0. Without a BeforeWrite
+                -- handler we can assign its ordinal while building the set.
+                value_sql := (cardinality(rows_sql)+1)::text;
+            END IF;
+            -- Keep a missing slot sparse even in the candidate array. The
+            -- kind and value are checked together after BeforeWrite.
+            IF field.field_name = ANY(slot_columns) AND input_row->field.field_id = 'null'::jsonb THEN
+                value_sql := format('NULL::%I.%I', current_schema(), field.field_type_name);
+            END IF;
             IF field.field_name = 'period$'
                AND register_type.typ = 'md_info_register'
                AND register_type.register_periodicity IN ('second', 'day', 'month', 'quarter', 'year')
@@ -637,20 +771,23 @@ BEGIN
             array_to_string(rows_sql, ', '), array_to_string(columns_sql, ', '), array_to_string(key_columns_sql, ', ')
         ) INTO recorder_matches, duplicate_keys USING in_recorder;
         IF NOT coalesce(recorder_matches, false) THEN
-            IF in_mode <> 'replace' AND (in_load_mode IS NOT TRUE OR in_mode <> 'append') THEN
+            IF in_mode <> 'replace' AND NOT accounting_set AND (in_load_mode IS NOT TRUE OR in_mode <> 'append') THEN
                 RAISE EXCEPTION 'Register row recorder is outside the requested scope';
             END IF;
-            -- Use the same candidate relation even without handlers or a plan.
+            -- Apply the recorder filter to the typed array even without handlers or a plan.
             with_events := true;
         END IF;
-        IF duplicate_keys THEN RAISE EXCEPTION 'Duplicate recorder and row number in register set'; END IF;
+        IF NOT accounting_set AND duplicate_keys THEN RAISE EXCEPTION 'Duplicate recorder and row number in register set'; END IF;
     END IF;
 
     -- Lock the set even when it is empty or outside a plan. Only ordinary
     -- writes take a shared lock on the document identity.
     CALL a_exchange_write_keys(in_type_id,ARRAY[jsonb_build_object('-14',in_recorder)],in_load_mode);
-    -- Ordinary writers pin the document before locking the physical set.
-    -- A trusted load needs only its typed recorder key and the set locks.
+    IF register_type.typ='md_accounting_register' THEN
+        CALL a_accounting_lock_dependencies(in_type_id,true);
+    END IF;
+    -- Pin existing documents. Accounting sets also accept a well-typed
+    -- reference to an absent document, including outside exchange loads.
     IF in_load_mode IS NOT TRUE AND in_mode IN ('append','replace')
        AND (in_rows <> '[]'::jsonb OR cardinality(register_type.before_write)>0) THEN
         SELECT type_name INTO STRICT recorder_table FROM a_type_map WHERE id='1'||right(in_recorder::text,4);
@@ -661,12 +798,38 @@ BEGIN
             CALL a_log_error(result.msg,result.failed,'The recorder was deleted by another session');
             RETURN;
         END IF;
-        IF in_rows <> '[]'::jsonb AND NOT recorder_locked THEN
+        IF NOT accounting_set AND in_rows <> '[]'::jsonb AND NOT recorder_locked THEN
             CALL a_log_error(result.msg,result.failed,'The recorder was deleted or does not exist');
             RETURN;
         END IF;
     END IF;
     CALL a_lock_register_recorder(in_type_id,register_type.type_name,in_recorder,true);
+    IF register_type.typ='md_accounting_register' AND NOT unrestricted THEN
+        -- A first write has no previous set to read. A replacement, append
+        -- or deletion must not consume hidden records, even during a load.
+        EXECUTE format('SELECT count(*)=a_accounting_visible_count($2,$3,$1,NULL)
+            FROM %I.%I WHERE "recorder$"=$1',current_schema(),register_type.type_name)
+            INTO set_visible USING in_recorder,ctx,in_type_id;
+        IF set_visible IS NOT TRUE THEN
+            IF in_mode='append' AND in_load_mode IS TRUE THEN
+                RAISE EXCEPTION 'This action cannot be performed during data loading: append (%)', register_type.type_name;
+            END IF;
+            RAISE EXCEPTION 'Accounting register access denied' USING ERRCODE='42501';
+        END IF;
+    ELSIF NOT accounting_set AND in_mode='replace' AND EXISTS (
+        SELECT FROM a_accounting_document_binding b
+        WHERE b.type_id='1'||right(in_recorder::text,4) AND (b.rules->'registers') ? in_type_id
+    ) THEN
+        -- The caller replaces the whole managed set, including inactive rows.
+        -- Compare under the recorder lock, before any row can be removed.
+        EXECUTE format('SELECT count(*) FROM %I.%I WHERE "recorder$"=$1',current_schema(),register_type.type_name)
+            INTO candidate_count USING in_recorder;
+        IF candidate_count>0 AND (SELECT row_count FROM a_execute_rls_list_query(
+            format('SELECT count(*)::integer,NULL::jsonb FROM %I.%I WHERE "recorder$"=$1',
+                   current_schema(),register_type.type_name),in_recorder,current_schema())) IS DISTINCT FROM candidate_count THEN
+            RAISE EXCEPTION 'Posting register access denied' USING ERRCODE='42501';
+        END IF;
+    END IF;
     -- A loading event may perform another write to this same register.
     IF with_events AND in_load_mode IS NOT TRUE THEN
         guard_stack := coalesce(current_setting('r1.recorder_register_write_stack', true), '');
@@ -694,53 +857,44 @@ BEGIN
         IF guard_stack IS NOT NULL THEN
             PERFORM set_config('r1.recorder_register_write_stack', guard_stack || '|' || in_type_id || '|', true);
         END IF;
-        temp_token := replace(gen_random_uuid()::text, '-', '');
-        EXECUTE format('CREATE TEMP TABLE %I ON COMMIT DROP AS TABLE %s WITH NO DATA', 'a_rreg_old_' || temp_token, main_rel);
-        EXECUTE format('CREATE TEMP TABLE %I ON COMMIT DROP AS TABLE %s WITH NO DATA', 'a_rreg_stored_' || temp_token, main_rel);
-        old_rel := format('pg_temp.a_rreg_old_%s', temp_token)::regclass;
-        stored_rel := format('pg_temp.a_rreg_stored_%s', temp_token)::regclass;
+        previous_rows:=empty_rows;
         IF old_rows_sql IS NOT NULL THEN
-            EXECUTE format('INSERT INTO %s %s ORDER BY "rn$"', old_rel, old_rows_sql) USING in_recorder;
+            EXECUTE format('SELECT ARRAY(SELECT o::%s FROM (%s) o ORDER BY o."rn$")',main_rel,old_rows_sql)
+                INTO previous_rows USING in_recorder;
         END IF;
-        EXECUTE format(snapshot_sql, old_rel) INTO old_snapshot;
-        IF in_mode <> 'delete' THEN
-            EXECUTE format('CREATE TEMP TABLE %I ON COMMIT DROP AS TABLE %s WITH NO DATA', 'a_rreg_candidate_' || temp_token, main_rel);
-            candidate_rel := format('pg_temp.a_rreg_candidate_%s', temp_token)::regclass;
+        IF in_mode<>'delete' THEN
+            proposed_rows:=empty_rows;
             IF input_source IS NOT NULL THEN
-                EXECUTE format('INSERT INTO %s SELECT source.* FROM %s', candidate_rel, input_source);
+                EXECUTE format('SELECT ARRAY(SELECT source::%s FROM %s)',main_rel,input_source) INTO proposed_rows;
             END IF;
         END IF;
         SELECT coalesce(jsonb_agg(jsonb_build_object('-14', value->'-14', '-12', value->'-12') ORDER BY ordinality), '[]')
         INTO original_keys FROM jsonb_array_elements(in_rows) WITH ORDINALITY;
-        before_ctx := (in_mode, in_type_id, old_rel, candidate_rel, original_keys,
-                       in_recorder, in_params, coalesce(in_load_mode, false))::a_register_before_write_ctx;
-        FOREACH trigger_name IN ARRAY register_type.before_write LOOP
-            IF trigger_name !~ '^event_[a-z][a-z0-9_$]*$' THEN RAISE EXCEPTION 'Invalid register BeforeWrite handler'; END IF;
-            EXECUTE format('SELECT * FROM %I.a_register_before_write_trigger_dispatch($1,$2,$3,$4)', current_schema())
-                INTO STRICT result USING trigger_name, ctx, result, before_ctx;
-            EXECUTE format(snapshot_sql, old_rel) INTO current_snapshot;
-            IF current_snapshot IS DISTINCT FROM old_snapshot THEN
-                CALL a_log_error(result.msg, result.failed, 'BeforeWrite changed the old register snapshot');
-            END IF;
-            IF result.failed THEN
-                write_refused := true;
-                RAISE EXCEPTION USING ERRCODE = 'R1001', MESSAGE = 'Recorder register write refused';
-            END IF;
-        END LOOP;
-        IF candidate_rel IS NOT NULL THEN
+        before_ctx := (in_mode, in_type_id, original_keys,
+                       in_recorder, in_params, coalesce(in_load_mode, false),set_state)::a_register_before_write_ctx;
+        CALL a_register_before_handlers(ctx,result,before_ctx,register_type.before_write,previous_rows,proposed_rows,in_mode='delete');
+        IF result.failed THEN
+            write_refused:=true;
+            RAISE EXCEPTION USING ERRCODE='R1001', MESSAGE='Recorder register write refused';
+        END IF;
+        IF proposed_rows IS NOT NULL THEN
             -- The filter wins only after BeforeWrite. Keep untyped NULL
             -- invalid on an ordinary write, including one set by a handler.
-            IF NOT recorder_matches OR cardinality(register_type.before_write)>0 THEN
-                IF in_load_mode IS TRUE THEN
-                    EXECUTE format('UPDATE %s SET "recorder$" = $1 WHERE "recorder$" IS DISTINCT FROM $1',
-                        candidate_rel) USING in_recorder;
-                ELSIF in_mode='replace' THEN
-                    EXECUTE format('UPDATE %s SET "recorder$" = $1 WHERE "recorder$" <> $1',
-                        candidate_rel) USING in_recorder;
-                END IF;
+            IF (NOT recorder_matches OR cardinality(register_type.before_write)>0)
+               AND (in_load_mode IS TRUE OR in_mode='replace' OR accounting_set) THEN
+                proposed_rows:=ARRAY(SELECT CASE WHEN r."recorder$" IS DISTINCT FROM in_recorder
+                    AND (in_load_mode IS TRUE OR r."recorder$" IS NOT NULL)
+                    THEN jsonb_populate_record(r,jsonb_build_object('recorder$',in_recorder)) ELSE r END
+                    FROM unnest(proposed_rows) r);
             END IF;
-            IF register_type.typ = 'md_info_register' AND register_type.register_periodicity IN ('second','day','month','quarter','year') THEN
-                EXECUTE format('UPDATE %s SET "period$" = date_trunc(%L, "period$")', candidate_rel, register_type.register_periodicity);
+            IF keep_positions THEN
+                -- The ordinal, independent of any incoming line numbers, is authoritative.
+                proposed_rows:=ARRAY(SELECT jsonb_populate_record(proposed_rows[i],jsonb_build_object('rn$',i))
+                    FROM generate_subscripts(proposed_rows,1) i ORDER BY i);
+            END IF;
+            IF register_type.typ='md_info_register' AND register_type.register_periodicity IN ('second','day','month','quarter','year') THEN
+                proposed_rows:=ARRAY(SELECT jsonb_populate_record(r,jsonb_build_object('period$',date_trunc(register_type.register_periodicity,r."period$")))
+                    FROM unnest(proposed_rows) r);
             END IF;
             EXECUTE format('SELECT count(*), CASE WHEN bool_or("recorder$" IS DISTINCT FROM $1) THEN %L '
                 'WHEN count(DISTINCT "rn$") <> count(*) THEN %L WHEN bool_or("active$" IS NULL) THEN %L %s %s END FROM %s',
@@ -748,25 +902,26 @@ BEGIN
                 'Register active$ cannot be null',
                 CASE WHEN '-13' = ANY(field_ids) THEN 'WHEN bool_or("period$" IS NULL) THEN ''Register period$ cannot be null''' ELSE '' END,
                 CASE WHEN register_type.typ = 'md_accumulation_register' THEN 'WHEN bool_or("is_debit$" IS NULL) THEN ''Register is_debit$ cannot be null''' ELSE '' END,
-                candidate_rel) INTO candidate_count, invalid_field USING in_recorder;
+                'unnest($2)') INTO candidate_count, invalid_field USING in_recorder,proposed_rows;
             IF invalid_field IS NOT NULL THEN RAISE EXCEPTION '%', invalid_field; END IF;
             IF candidate_count > 0 AND NOT coalesce(in_load_mode, false) THEN
-                -- Guard against BeforeWrite generating rows for an absent recorder or deleting the recorder.
+                -- BeforeWrite can create a row or change the recorder's existence.
                 IF recorder_table IS NULL THEN
                     SELECT type_name INTO STRICT recorder_table FROM a_type_map WHERE id='1'||right(in_recorder::text,4);
                 END IF;
                 EXECUTE format('SELECT EXISTS(SELECT FROM %1$I.%2$I WHERE "ref$"=$1 FOR KEY SHARE)', current_schema(), recorder_table)
                     INTO recorder_locked USING in_recorder;
-                IF NOT recorder_locked THEN
+                IF NOT recorder_locked AND NOT accounting_set THEN
                     CALL a_log_error(result.msg, result.failed, 'The recorder was deleted or does not exist');
                     write_refused := true;
                     RAISE EXCEPTION USING ERRCODE = 'R1001', MESSAGE = 'Recorder register write refused';
                 END IF;
             END IF;
-            IF candidate_count > 0 THEN candidate_source := format('%s AS source',candidate_rel); END IF;
-            IF in_mode = 'append' AND candidate_count > 0 AND in_load_mode IS NOT TRUE THEN
-                EXECUTE format('SELECT EXISTS(SELECT FROM %s AS target JOIN %s USING ("recorder$", "rn$"))', main_rel, candidate_rel)
-                    INTO duplicate_keys;
+            IF candidate_count>0 THEN candidate_source:='unnest($3) AS source'; END IF;
+            IF in_mode = 'append' AND candidate_count > 0 AND in_load_mode IS NOT TRUE
+               AND register_type.typ <> 'md_accounting_register' THEN
+                EXECUTE format('SELECT EXISTS(SELECT FROM %s AS target JOIN unnest($1) r USING ("recorder$", "rn$"))',main_rel)
+                    INTO duplicate_keys USING proposed_rows;
                 IF duplicate_keys THEN RAISE EXCEPTION 'Duplicate recorder and row number in register set'; END IF;
             END IF;
         END IF;
@@ -774,15 +929,29 @@ BEGIN
             IF in_load_mode AND cardinality(register_type.before_write)>0 THEN
                 -- A second set written in BeforeWrite may have touched
                 -- different dates or dimensions for this same recorder.
-                EXECUTE format('TRUNCATE %s',old_rel);
-                EXECUTE format('INSERT INTO %s %s ORDER BY "rn$"',old_rel,old_rows_sql) USING in_recorder;
-                EXECUTE format(snapshot_sql,old_rel) INTO old_snapshot;
+                EXECUTE format('SELECT ARRAY(SELECT o::%s FROM (%s) o ORDER BY o."rn$")',main_rel,old_rows_sql)
+                    INTO previous_rows USING in_recorder;
             END IF;
-            old_rows_sql := format('SELECT * FROM %s', old_rel);
+            old_rows_sql:='SELECT * FROM unnest($2)';
         END IF;
-        delete_source := format('%s AS source', old_rel);
+        delete_source:='unnest($2) AS source';
+        IF EXISTS(SELECT FROM a_exchange_plan_content WHERE target_type_id=in_type_id) THEN
+            old_snapshot:=to_jsonb(previous_rows);
+        END IF;
     ELSE
-        IF in_mode <> 'delete' THEN candidate_source := input_source; END IF;
+        IF register_type.typ = 'md_accounting_register' THEN
+            IF old_rows_sql IS NOT NULL THEN
+                EXECUTE format('SELECT ARRAY(SELECT o::%s FROM (%s) o ORDER BY o."rn$")',main_rel,old_rows_sql)
+                    INTO previous_rows USING in_recorder;
+                old_rows_sql:='SELECT * FROM unnest($2)';
+            END IF;
+            IF in_mode<>'delete' AND input_source IS NOT NULL THEN
+                EXECUTE format('SELECT ARRAY(SELECT source::%s FROM %s)',main_rel,input_source) INTO proposed_rows;
+                candidate_source:='unnest($3) AS source';
+            END IF;
+        ELSIF in_mode <> 'delete' THEN
+            candidate_source := input_source;
+        END IF;
         delete_source := input_source;
     END IF;
     -- Loading rejects an append after BeforeWrite, even for an empty set.
@@ -790,13 +959,45 @@ BEGIN
     IF in_load_mode IS TRUE AND in_mode = 'append' THEN
         RAISE EXCEPTION 'This action cannot be performed during data loading: append (%)', register_type.type_name;
     END IF;
+    -- One scan for all required dimensions, including the direct VALUES
+    -- path. A rejected replacement must not touch prior rows or totals.
+    IF candidate_source IS NOT NULL AND dimension_checks <> '' THEN
+        EXECUTE format('SELECT missing FROM (SELECT source."rn$", CASE %s END AS missing FROM %s) checked '
+            'WHERE missing IS NOT NULL ORDER BY "rn$" LIMIT 1',dimension_checks,candidate_source)
+            INTO empty_dimension USING in_recorder,previous_rows,proposed_rows;
+        IF empty_dimension IS NOT NULL THEN
+            RAISE EXCEPTION 'Register %.% cannot be empty', register_type.type_name,empty_dimension USING ERRCODE='23514';
+        END IF;
+    END IF;
     -- Blank periods can be loaded in periodic information registers.
     -- Accumulation registers (balances and turnovers) check the final rows.
     IF in_load_mode IS TRUE AND candidate_source IS NOT NULL
        AND register_type.typ IN ('md_accumulation_register','md_turnover_register') THEN
         EXECUTE format('SELECT EXISTS(SELECT FROM %s WHERE source."period$"=timestamp ''0001-01-01'')',
-            candidate_source) INTO blank_period;
+            candidate_source) INTO blank_period USING in_recorder,previous_rows,proposed_rows;
         IF blank_period THEN RAISE EXCEPTION 'Period cannot be empty: %',register_type.type_name; END IF;
+    END IF;
+    IF register_type.typ='md_accounting_register' THEN
+        IF NOT unrestricted AND proposed_rows IS NOT NULL THEN
+            PERFORM a_accounting_check_accounts(ctx,in_type_id,proposed_rows);
+        END IF;
+        CALL a_accounting_save_keys(in_type_id,CASE WHEN in_mode='append' THEN NULL ELSE previous_rows END,
+            proposed_rows,in_load_mode IS TRUE,in_params->'accounting_dimensions');
+        IF proposed_rows IS NOT NULL THEN
+            IF in_mode='append' THEN
+                EXECUTE format('SELECT ARRAY(SELECT jsonb_populate_record(r,jsonb_build_object(''rn$'',
+                    row_number() OVER (ORDER BY r."rn$") + (SELECT coalesce(max("rn$"),0) FROM %s WHERE "recorder$"=$1)))
+                    FROM unnest($2) r ORDER BY r."rn$")',main_rel) INTO proposed_rows USING in_recorder,proposed_rows;
+                EXECUTE format(
+                    'SELECT EXISTS (SELECT FROM %s r WHERE r."active$" IS DISTINCT FROM '
+                    '(SELECT "active$" FROM %s WHERE "recorder$"=$1 LIMIT 1) '
+                    'AND EXISTS (SELECT FROM %s WHERE "recorder$"=$1))',
+                    'unnest($2)', main_rel, main_rel)
+                    INTO mixed_activity USING in_recorder,proposed_rows;
+                IF mixed_activity THEN RAISE EXCEPTION 'The Active flags of the records do not match'; END IF;
+            END IF;
+            CALL a_accounting_validate_and_normalize_rows(in_type_id,proposed_rows,in_load_mode IS TRUE);
+        END IF;
     END IF;
     IF old_rows_sql IS NOT NULL THEN
         movement_sources := array_append(movement_sources, format('SELECT -1 AS _change, previous.* FROM (%s) previous', old_rows_sql));
@@ -821,16 +1022,20 @@ BEGIN
         EXECUTE format(
             'SELECT coalesce(jsonb_agg(to_jsonb(k)), ''[]''::jsonb) FROM (SELECT %s FROM (%s) AS movement GROUP BY %s) AS k',
             array_to_string(key_projection || delta_fields, ', '), array_to_string(movement_sources, ' UNION ALL '), group_positions)
-        INTO touched_keys USING in_recorder;
+        INTO touched_keys USING in_recorder,previous_rows,proposed_rows;
         IF register_type.typ='md_info_register' AND register_type.register_periodicity<>'recorder_position' THEN
-            EXECUTE format('SELECT array_agg(DISTINCT a_tx_key(38,$3,
-                a_exchange_logical_key($2,to_jsonb(movement)))) FROM (%s) movement',
+            EXECUTE format('SELECT array_agg(DISTINCT a_tx_key(38,$5,
+                a_exchange_logical_key($4,to_jsonb(movement)))) FROM (%s) movement',
                     array_to_string(movement_sources,' UNION ALL ')) INTO logical_ids
-                USING in_recorder,in_type_id,'logical:'||in_type_id;
+                USING in_recorder,previous_rows,proposed_rows,in_type_id,'logical:'||in_type_id;
             PERFORM a_tx_locks(logical_ids);
             PERFORM a_tx_mark(logical_ids);
         END IF;
-        CALL a_lock_written_dimensions(in_type_id,touched_keys);
+        IF register_type.typ='md_accounting_register' THEN
+            partition_id := a_accounting_lock_dimensions(in_type_id,touched_keys,in_params->'lock_for_update'='true');
+        ELSE
+            CALL a_lock_written_dimensions(in_type_id,touched_keys);
+        END IF;
     END IF;
 
     IF register_type.typ = 'md_info_register'
@@ -840,7 +1045,7 @@ BEGIN
         EXECUTE format('SELECT max(source."rn$")::text FROM %s %s HAVING count(*) > 1 ORDER BY min(source."rn$") LIMIT 1',
             candidate_source, CASE WHEN cardinality(logical_key_columns_sql) > 0
                 THEN 'GROUP BY ' || array_to_string(logical_key_columns_sql, ', ') ELSE '' END)
-            INTO conflicting_row_number;
+            INTO conflicting_row_number USING in_recorder,previous_rows,proposed_rows;
         IF conflicting_row_number IS NOT NULL THEN
             RAISE EXCEPTION 'Record with these key fields exists: % (Information register; Line number: %)',
                 register_type.type_name, conflicting_row_number;
@@ -861,11 +1066,7 @@ BEGIN
                     recorder_field.field_name, current_schema(), recorder_field.field_type_name
                 ) ELSE '' END
             );
-            IF in_mode = 'replace' THEN
-                EXECUTE statement INTO conflicting_row_number USING in_recorder;
-            ELSE
-                EXECUTE statement INTO conflicting_row_number;
-            END IF;
+            EXECUTE statement INTO conflicting_row_number USING in_recorder,previous_rows,proposed_rows;
             IF conflicting_row_number IS NOT NULL THEN
                 RAISE EXCEPTION 'Record with these key fields exists: % (Information register; Line number: %)',
                     register_type.type_name, conflicting_row_number;
@@ -888,23 +1089,32 @@ BEGIN
     END IF;
     IF statement IS NOT NULL THEN
         IF with_events THEN
-            statement := format('WITH written AS (%s RETURNING target.*) INSERT INTO %s SELECT * FROM written', statement, stored_rel);
+            statement:=format('WITH written AS (%s RETURNING target.*)
+                SELECT ARRAY(SELECT w::%s FROM written w ORDER BY w."rn$")',statement,main_rel);
+            EXECUTE statement INTO persisted_rows USING in_recorder,previous_rows,proposed_rows;
+        ELSE
+            EXECUTE statement USING in_recorder,previous_rows,proposed_rows;
         END IF;
-        EXECUTE statement;
     END IF;
 
     IF with_events THEN
         CALL a_finish_register_set(ctx,result,in_type_id,in_mode,in_recorder,in_params,in_load_mode,
-            old_rel,stored_rel,old_snapshot,original_keys,touched_keys);
+            previous_rows,persisted_rows,original_keys,touched_keys,memory_rows,partition_id,before_ctx.write_state);
         IF result.failed THEN
             write_refused := true;
             RAISE EXCEPTION USING ERRCODE = 'R1001', MESSAGE = 'Recorder register write refused';
         END IF;
+        set_state:=before_ctx.write_state;
         IF guard_stack IS NOT NULL THEN
             PERFORM set_config('r1.recorder_register_write_stack', guard_stack, true);
         END IF;
-        EXECUTE format('DROP TABLE %s, %s', old_rel, stored_rel);
-        IF candidate_rel IS NOT NULL THEN EXECUTE format('DROP TABLE %s', candidate_rel); END IF;
+
+        IF memory_rows IS NOT NULL AND memory_rows IS DISTINCT FROM persisted_rows AND in_mode='replace' THEN
+            EXECUTE format('SELECT coalesce(jsonb_agg(%s ORDER BY r."rn$"), ''[]''::jsonb) FROM unnest($1) r',
+                a_conf_full_json_expr(in_type_id,'r',false)) INTO local_rows USING memory_rows;
+        END IF;
+    ELSIF register_type.typ = 'md_accounting_register' THEN
+        CALL a_accounting_apply_write(in_type_id,previous_rows,proposed_rows,partition_id);
     ELSE
         CALL a_call_rebuild_register_auxiliary(in_type_id, touched_keys);
     END IF;
@@ -914,6 +1124,12 @@ BEGIN
         CALL a_exchange_changed(in_type_id,jsonb_build_object('-14',in_recorder),out_data='[]',old_snapshot);
     END IF;
     CALL a_exchange_end_scope(in_type_id);
+    -- Registration and delete detection above always use the database image.
+    IF in_mode='append' AND accounting_set THEN
+        out_data := '[]';
+    ELSIF local_rows IS NOT NULL THEN
+        out_data := local_rows;
+    END IF;
 EXCEPTION WHEN serialization_failure OR deadlock_detected THEN
     RAISE;
 WHEN SQLSTATE 'R1001' THEN
@@ -928,6 +1144,46 @@ WHEN others THEN
     IF result.failed IS NOT TRUE THEN CALL a_log_error(result.msg, result.failed, SQLERRM); END IF;
 END;
 $$ LANGUAGE plpgsql;
+REVOKE ALL ON PROCEDURE a_typed_register_set(anyarray,a_ctx,a_result,text,text,uuid,jsonb,jsonb,jsonb,boolean,jsonb) FROM PUBLIC,r1_runtime;
+
+-- Direct register writes and posting use the same typed array boundary.
+CREATE OR REPLACE FUNCTION a_recorder_array_type(data anyarray) RETURNS text LANGUAGE plpgsql STABLE AS $array$
+DECLARE register_id text;
+BEGIN
+    SELECT tm.id INTO register_id FROM pg_type a JOIN pg_type e ON e.oid=a.typelem
+    JOIN a_type_map tm ON tm.class_oid=e.typrelid
+    WHERE a.oid=pg_typeof(data)::oid AND tm.t_typ='t' AND tm.id ~ '^1[0-9a-f]{4}$'
+      AND tm.typ IN ('md_info_register','md_accumulation_register','md_turnover_register','md_accounting_register');
+    IF NOT FOUND THEN RAISE EXCEPTION 'Typed register-set write expects an array of a published recorder register composite'; END IF;
+    IF data IS NULL OR coalesce(array_ndims(data),1)<>1 THEN
+        RAISE EXCEPTION 'Register record set must be a one-dimensional non-null array';
+    END IF;
+    RETURN register_id;
+END $array$;
+
+CREATE OR REPLACE FUNCTION a_recorder_array_json(data anyarray, register_id text, in_mode text,
+    in_load_mode boolean, posting_type text) RETURNS jsonb LANGUAGE plpgsql AS $encode$
+DECLARE projection text; records jsonb; accounting boolean;
+BEGIN
+    SELECT typ='md_accounting_register' INTO STRICT accounting FROM a_type_map WHERE id=register_id;
+    IF in_mode='delete' THEN
+        SELECT 'jsonb_build_object(' || string_agg(format('%L, r.%I',field_id,field_name),', ' ORDER BY attnum) || ')'
+        INTO projection FROM a_type_field_map WHERE owner_id=register_id AND field_name IN ('recorder$','rn$');
+        IF projection IS NULL THEN RAISE EXCEPTION 'Typed register deletion requires recorder and row-number keys'; END IF;
+    ELSE
+        projection:=a_conf_full_json_expr(register_id,'r',false);
+        IF accounting AND posting_type IS NOT NULL THEN
+            -- New accounting rows prepared during Posting can omit the recorder and ordinal.
+            projection:=projection || ' || jsonb_build_object(''-14'',coalesce(r."recorder$"::uuid,$2),''-12'',coalesce(r."rn$",0))';
+        ELSIF (in_mode='replace' OR in_mode='append' AND accounting) AND in_load_mode IS NOT TRUE THEN
+            projection:=projection || ' || jsonb_build_object(''-14'',r."recorder$")';
+        END IF;
+    END IF;
+    EXECUTE format('SELECT coalesce(jsonb_agg(%s ORDER BY ordinality),''[]''::jsonb) FROM unnest($1) WITH ORDINALITY AS r',
+        projection) INTO records USING data,CASE WHEN posting_type IS NOT NULL THEN a_accounting_empty_uuid(posting_type) END;
+    RETURN records;
+END $encode$;
+REVOKE ALL ON FUNCTION a_recorder_array_type(anyarray),a_recorder_array_json(anyarray,text,text,boolean,text) FROM PUBLIC,r1_runtime;
 
 DROP PROCEDURE IF EXISTS a_call_save_register_set CASCADE;
 CREATE PROCEDURE a_call_save_register_set(
@@ -942,58 +1198,44 @@ CREATE PROCEDURE a_call_save_register_set(
 $$
 DECLARE
     register_type record;
+    array_type_id text;
     input_json jsonb;
     output_json jsonb;
-    output_expr text;
     field record;
     row_json jsonb;
     fields_sql text[];
     rows_sql text[] := '{}';
+    sparse text[] := '{}';
+    slot_kinds jsonb;
 BEGIN
     IF result.failed THEN RETURN; END IF;
     IF in_mode <> 'read' THEN CALL a_exchange_barrier(); END IF;
-    SELECT tm.* INTO register_type
-    FROM pg_type array_type
-    JOIN pg_type element_type ON element_type.oid = array_type.typelem
-    JOIN a_type_map tm ON tm.class_oid = element_type.typrelid
-    WHERE array_type.oid = pg_typeof(data)::oid
-      AND tm.t_typ = 't'
-      AND tm.id ~ '^1[0-9a-f]{4}$'
-      AND tm.typ IN ('md_info_register', 'md_accumulation_register', 'md_turnover_register');
-    IF NOT FOUND THEN RAISE EXCEPTION 'Typed register-set write expects an array of a published recorder register composite'; END IF;
-    IF data IS NULL OR coalesce(array_ndims(data), 1) <> 1 THEN
-        RAISE EXCEPTION 'Register record set must be a one-dimensional non-null array';
-    END IF;
-    IF in_mode = 'delete' THEN
-        SELECT 'jsonb_build_object(' || string_agg(
-            format('%L, r.%I', field_id, field_name), ', ' ORDER BY attnum
-        ) || ')'
-        INTO output_expr
-        FROM a_type_field_map
-        WHERE owner_id = register_type.id
-          AND field_name IN ('recorder$', 'rn$');
-        IF output_expr IS NULL THEN
-            RAISE EXCEPTION 'Typed register deletion requires recorder and row-number keys';
-        END IF;
-    ELSE
-        output_expr := a_conf_full_json_expr(register_type.id, 'r', false);
-        IF in_mode='replace' AND in_load_mode IS NOT TRUE THEN
-            -- Preserve the type suffix of an empty document reference.
-            output_expr := output_expr || ' || jsonb_build_object(''-14'', r."recorder$")';
-        END IF;
-    END IF;
-    EXECUTE format(
-        'SELECT coalesce(jsonb_agg(%s ORDER BY ordinality), ''[]''::jsonb) FROM unnest($1) WITH ORDINALITY AS r',
-        output_expr
-    ) INTO input_json USING data;
+    array_type_id:=a_recorder_array_type(data);
+    SELECT * INTO STRICT register_type FROM a_type_map WHERE id=array_type_id;
+    input_json:=a_recorder_array_json(data,register_type.id,in_mode,in_load_mode,NULL);
     CALL a_call_json_register_set(ctx, result, register_type.id, in_mode, in_recorder, input_json, output_json, in_params, in_load_mode);
     IF result.failed THEN RETURN; END IF;
+    IF register_type.typ='md_accounting_register' THEN
+        SELECT a_accounting_sparse_columns(to_jsonb(b)), (
+            SELECT jsonb_object_agg(s->>'val_col',k.field_id)
+              FROM jsonb_array_elements(b.ext_slots_dr||b.ext_slots_cr||b.ext_slots_single) s
+              JOIN a_type_field_map k ON k.owner_id=b.type_id AND k.field_name=s->>'kind_col'
+        ) INTO STRICT sparse,slot_kinds FROM a_accounting_register_binding b WHERE b.type_id=register_type.id;
+    END IF;
     FOR row_json IN SELECT value FROM jsonb_array_elements(output_json) LOOP
         fields_sql := '{}';
         FOR field IN SELECT * FROM a_type_field_map WHERE owner_id = register_type.id ORDER BY attnum LOOP
-            fields_sql := fields_sql || a_conf_json_value_sql(
-                'field', field.field_type_id, field.field_typ, row_json -> field.field_id
-            );
+            IF field.field_name=ANY(sparse) AND row_json->field.field_id='null'::jsonb THEN
+                IF row_json->(slot_kinds->>field.field_name) IS DISTINCT FROM 'null'::jsonb AND slot_kinds ? field.field_name THEN
+                    fields_sql := fields_sql || format('jsonb_populate_record(NULL::%I.%I,''{}'')',current_schema(),field.field_type_name);
+                ELSE
+                    fields_sql := fields_sql || format('NULL::%I.%I',current_schema(),field.field_type_name);
+                END IF;
+            ELSE
+                fields_sql := fields_sql || a_conf_json_value_sql(
+                    'field', field.field_type_id, field.field_typ, row_json -> field.field_id
+                );
+            END IF;
         END LOOP;
         rows_sql := rows_sql || format(
             'ROW(%s)::%I.%I', array_to_string(fields_sql, ', '), current_schema(), register_type.type_name
@@ -1009,8 +1251,10 @@ REVOKE ALL ON PROCEDURE a_call_json_register_set(a_ctx,a_result,text,text,uuid,j
 
 -- All writers and explicit data locks use the same typed keys and ordering.
 DROP FUNCTION IF EXISTS a_data_lock_pairs(text,jsonb,text[],boolean,boolean,boolean,boolean);
+DROP FUNCTION IF EXISTS a_data_lock_pairs(text,jsonb,text[],boolean,boolean,boolean,boolean,boolean);
 CREATE OR REPLACE FUNCTION a_data_lock_pairs(in_type_id text, in_rows jsonb, selected text[],
-    full_key boolean, wide boolean, exclusive_mode boolean, monthly boolean DEFAULT false)
+    full_key boolean, wide boolean, exclusive_mode boolean, monthly boolean DEFAULT false,
+    split_writer boolean DEFAULT false)
 RETURNS TABLE(ns integer, k integer, ex boolean, partial_reader boolean, full_writer boolean) LANGUAGE plpgsql STABLE AS $pairs$
 DECLARE
     t record;
@@ -1030,9 +1274,17 @@ BEGIN
         RETURN QUERY SELECT hashtext(prefix || 'space:' || in_type_id),0,exclusive_mode,false,false;
         RETURN;
     END IF;
-    FOR f IN SELECT m.*,format_type(a.atttypid,a.atttypmod) AS sql_type
+    FOR f IN SELECT m.owner_id, m.field_id,
+            CASE WHEN m.field_name = 'account_dr$' AND t.typ = 'md_accounting_register' AND 'account$' = ANY(selected)
+                THEN 'account$'::name ELSE m.field_name END AS field_name,
+            m.attnum,
+            format_type(a.atttypid,a.atttypmod) AS sql_type
         FROM a_type_field_map m JOIN pg_attribute a ON a.attrelid=t.class_oid AND a.attnum=m.attnum
-        WHERE m.owner_id=in_type_id AND (m.field_name=ANY(selected) OR monthly AND m.field_id='-13') ORDER BY m.attnum LOOP
+        WHERE m.owner_id=in_type_id
+          AND (m.field_name=ANY(selected)
+               OR (t.typ='md_accounting_register' AND 'account$'=ANY(selected) AND m.field_name='account_dr$')
+               OR (monthly AND m.field_id='-13'))
+        ORDER BY m.attnum LOOP
         columns_sql := array_append(columns_sql,format('%I %s',f.field_name,f.sql_type));
         IF monthly AND f.field_id='-13' THEN month_fields := array_append(month_fields,format('date_trunc(''month'',r.%I)',f.field_name)); END IF;
         IF NOT f.field_name=ANY(selected) THEN CONTINUE; END IF;
@@ -1043,13 +1295,14 @@ BEGIN
             month_fields := array_append(month_fields,format('r.%I',f.field_name));
             pairs := array_append(pairs,format('(%s,pg_catalog.hash_record(ROW(r.%I)),%L::boolean,%L::boolean,%L::boolean)',
                 hashtext(prefix || 'dimension:' || in_type_id || ':' || f.field_id),f.field_name,NOT full_key AND exclusive_mode,
-                NOT full_key AND NOT exclusive_mode,full_key AND exclusive_mode));
+                NOT full_key AND NOT exclusive_mode,full_key AND (exclusive_mode OR split_writer)));
             IF NOT full_key THEN
                 -- Single predicates on different dimensions intersect for every value.
                 -- Each direction distinguishes its own exclusive requests from all
                 -- requests on the other axis; shared/shared stays compatible.
                 FOR other IN SELECT field_id,attnum FROM a_type_field_map WHERE owner_id=in_type_id
-                    AND field_typ='d' AND field_id<>f.field_id LOOP
+                    AND (field_typ='d' OR (t.typ='md_accounting_register' AND field_name IN ('account$','account_dr$')))
+                    AND field_id<>f.field_id LOOP
                     first_axis := f.attnum<other.attnum;
                     axis_ns := hashtext(prefix || 'partial:' || in_type_id || ':' ||
                         least(f.attnum,other.attnum) || ':' || greatest(f.attnum,other.attnum));
@@ -1062,8 +1315,11 @@ BEGIN
         END IF;
     END LOOP;
     IF full_key AND NOT 'ref$'=ANY(selected) THEN
-        pairs := array_append(pairs,format('(%s,pg_catalog.hash_record(ROW(%s)),%L::boolean,false,false)',
-            hashtext(prefix || 'dimensions:' || in_type_id),coalesce(nullif(array_to_string(fields,', '),''),'true'),exclusive_mode));
+        pairs := array_append(pairs,format('(%s,pg_catalog.hash_record(ROW(%s)),%L::boolean,%L::boolean,%L::boolean)',
+            hashtext(prefix || 'dimensions:' || in_type_id),coalesce(nullif(array_to_string(fields,', '),''),'true'),
+            exclusive_mode AND NOT split_writer,
+            t.typ='md_accounting_register' AND NOT exclusive_mode AND NOT split_writer,
+            split_writer));
         IF monthly THEN
             pairs := array_append(pairs,format('(%s,pg_catalog.hash_record(ROW(%s)),%L::boolean,false,false)',
                 hashtext(prefix || 'dimensions:' || in_type_id),array_to_string(month_fields,', '),exclusive_mode));
@@ -1133,7 +1389,7 @@ BEGIN
         SELECT s.id,s.rows_in FROM jsonb_each(batch) s(id,rows_in) JOIN a_type_map t ON t.id=s.id
         WHERE t.typ='md_independent_info_register'
     ) SELECT array_agg(k) INTO ids FROM groups_in s
-        CROSS JOIN LATERAL unnest(a_info_resources(s.id,NULL,NULL,s.rows_in)) k;
+        CROSS JOIN LATERAL unnest(a_info_resources(s.id,NULL::uuid[],NULL::uuid[],s.rows_in)) k;
     IF ids IS NOT NULL THEN
         PERFORM a_tx_locks(ids);
         PERFORM a_tx_check(ids);
@@ -1155,12 +1411,21 @@ REVOKE ALL ON PROCEDURE a_reserve_storage_writes(jsonb) FROM PUBLIC,r1_runtime;
 
 CREATE OR REPLACE PROCEDURE a_lock_written_dimensions(in_type_id text, in_keys jsonb)
 LANGUAGE plpgsql AS $writer$
-DECLARE dims text[]; monthly boolean; pair record;
+DECLARE
+    dims text[];
+    monthly boolean;
+    reg_typ a_type_typ;
+    pair record;
 BEGIN
     IF in_keys IS NULL OR in_keys='[]'::jsonb THEN RETURN; END IF;
+    SELECT typ INTO STRICT reg_typ FROM a_type_map WHERE id=in_type_id;
+    IF reg_typ = 'md_accounting_register' THEN
+        PERFORM a_accounting_lock_dimensions(in_type_id,in_keys,false);
+        RETURN;
+    END IF;
     SELECT coalesce(array_agg(field_name::text ORDER BY attnum),'{}') INTO dims
         FROM a_type_field_map WHERE owner_id=in_type_id AND field_typ='d';
-    SELECT typ='md_turnover_register' INTO STRICT monthly FROM a_type_map WHERE id=in_type_id;
+    monthly := reg_typ = 'md_turnover_register';
     FOR pair IN SELECT ns,k,bool_or(ex) AS exclusive_mode,bool_or(partial_reader) AS pr,bool_or(full_writer) AS fw
         FROM a_data_lock_pairs(in_type_id,in_keys,dims,true,false,true,monthly)
         GROUP BY ns,k ORDER BY ns,k LOOP
@@ -1191,18 +1456,25 @@ BEGIN
             RAISE EXCEPTION 'Invalid data lock specification';
         END IF;
         SELECT * INTO t FROM a_type_map WHERE id=item->>'type_id' AND t_typ='t' AND pg_object_kind='table'
-            AND typ IN ('md_document','md_catalog','md_settings','md_characteristic_type_plan','md_exchange_plan','md_independent_info_register',
-                        'md_info_register','md_accumulation_register','md_turnover_register');
+            AND typ IN ('md_document','md_catalog','md_settings','md_characteristic_type_plan','md_chart_of_accounts','md_exchange_plan','md_independent_info_register',
+                        'md_info_register','md_accumulation_register','md_turnover_register','md_accounting_register');
         IF NOT FOUND THEN RAISE EXCEPTION 'Unpublished data lock namespace'; END IF;
         exclusive_mode := item->>'mode'='exclusive';
-        is_object := t.typ IN ('md_document','md_catalog','md_settings','md_characteristic_type_plan','md_exchange_plan');
-        SELECT count(*) INTO dim_count FROM a_type_field_map WHERE owner_id=t.id AND field_typ='d';
+        is_object := t.typ IN ('md_document','md_catalog','md_settings','md_characteristic_type_plan','md_chart_of_accounts','md_exchange_plan');
+        IF t.typ = 'md_accounting_register' THEN
+            EXECUTE 'SELECT 1 + coalesce(count(*), 0) FROM a_accounting_register_binding b CROSS JOIN LATERAL jsonb_array_elements(b.dimensions) d WHERE b.type_id = $1 AND (d->>''balance'')::boolean'
+                INTO dim_count USING t.id;
+        ELSE
+            SELECT count(*) INTO dim_count FROM a_type_field_map WHERE owner_id=t.id AND field_typ='d';
+        END IF;
         FOR row_value IN SELECT value FROM jsonb_array_elements(coalesce(item->'rows',jsonb_build_array(coalesce(item->'values','{}')))) LOOP
             IF jsonb_typeof(row_value) IS DISTINCT FROM 'object' THEN RAISE EXCEPTION 'Lock row must be a field-id object'; END IF;
             names := '{}'; expressions := '{}'; ranged := false;
             FOR entry IN SELECT * FROM jsonb_each(row_value) LOOP
                 SELECT * INTO f FROM a_type_field_map WHERE owner_id=t.id AND field_id=entry.key
-                    AND CASE WHEN is_object THEN field_id='-1' ELSE field_typ='d' OR field_id='-13' END;
+                    AND CASE WHEN is_object THEN field_id='-1'
+                             WHEN t.typ='md_accounting_register' THEN field_typ='d' OR field_id='-13' OR field_name IN ('account$','account_dr$','account_cr$')
+                             ELSE field_typ='d' OR field_id='-13' END;
                 IF NOT FOUND THEN RAISE EXCEPTION 'Field % is outside the lock namespace of %',entry.key,t.type_name; END IF;
                 IF jsonb_typeof(entry.value)='object' AND entry.value ?| ARRAY['from','to'] THEN
                     IF NOT entry.value ?& ARRAY['from','to'] OR entry.value - ARRAY['from','to'] <> '{}' THEN RAISE EXCEPTION 'Invalid lock range'; END IF;
@@ -1217,15 +1489,40 @@ BEGIN
                 names := array_append(names,f.field_name::text);
             END LOOP;
             EXECUTE format('SELECT jsonb_build_object(%s)',array_to_string(expressions,',')) INTO typed_row;
-            full_key := NOT ranged AND CASE WHEN is_object THEN names=ARRAY['ref$'] ELSE
-                dim_count>0 AND cardinality(array_remove(names,'period$'))=dim_count END;
-            wide := ranged OR names='{}' OR 'period$'=ANY(names) AND (NOT full_key OR t.typ='md_turnover_register')
-                    OR NOT full_key AND cardinality(names)>1;
-            names := array_remove(names,'period$');
-            table_requests := table_requests || jsonb_build_object('id',t.id,'rel',t.type_name,'writes',exclusive_mode,'broad',wide);
-            SELECT coalesce(jsonb_agg(to_jsonb(p)), '[]') INTO keys FROM a_data_lock_pairs(t.id,jsonb_build_array(typed_row),
-                names,full_key,wide,exclusive_mode) p;
-            key_requests := key_requests || keys;
+            IF t.typ = 'md_accounting_register' AND (typed_row ? 'account_dr$' OR typed_row ? 'account_cr$') THEN
+                DECLARE
+                    side_rows jsonb := '[]'::jsonb;
+                    norm_names text[];
+                BEGIN
+                    IF typed_row->>'account_dr$' IS NOT NULL AND (typed_row->>'account_dr$')::uuid > '00000000-0000-0000-0000-00000000ffff'::uuid THEN
+                        side_rows := side_rows || jsonb_build_array((typed_row - ARRAY['account_dr$','account_cr$']) || jsonb_build_object('account$', typed_row->'account_dr$'));
+                    END IF;
+                    IF typed_row->>'account_cr$' IS NOT NULL AND (typed_row->>'account_cr$')::uuid > '00000000-0000-0000-0000-00000000ffff'::uuid THEN
+                        side_rows := side_rows || jsonb_build_array((typed_row - ARRAY['account_dr$','account_cr$']) || jsonb_build_object('account$', typed_row->'account_cr$'));
+                    END IF;
+                    SELECT array_agg(DISTINCT CASE WHEN n IN ('account_dr$','account_cr$') THEN 'account$' ELSE n END)
+                      INTO norm_names FROM unnest(names) n;
+                    names := coalesce(norm_names, '{}');
+                    full_key := NOT ranged AND dim_count>0 AND cardinality(array_remove(names,'period$'))=dim_count;
+                    wide := ranged OR names='{}' OR 'period$'=ANY(names) AND NOT full_key OR NOT full_key AND cardinality(names)>1;
+                    names := array_remove(names,'period$');
+                    table_requests := table_requests || jsonb_build_object('id',t.id,'rel',t.type_name,'writes',exclusive_mode,'broad',wide);
+                    IF jsonb_array_length(side_rows) > 0 THEN
+                        SELECT coalesce(jsonb_agg(to_jsonb(p)), '[]') INTO keys FROM a_data_lock_pairs(t.id,side_rows,names,full_key,wide,exclusive_mode) p;
+                        key_requests := key_requests || keys;
+                    END IF;
+                END;
+            ELSE
+                full_key := NOT ranged AND CASE WHEN is_object THEN names=ARRAY['ref$'] ELSE
+                    dim_count>0 AND cardinality(array_remove(names,'period$'))=dim_count END;
+                wide := ranged OR names='{}' OR 'period$'=ANY(names) AND (NOT full_key OR t.typ='md_turnover_register')
+                        OR NOT full_key AND cardinality(names)>1;
+                names := array_remove(names,'period$');
+                table_requests := table_requests || jsonb_build_object('id',t.id,'rel',t.type_name,'writes',exclusive_mode,'broad',wide);
+                SELECT coalesce(jsonb_agg(to_jsonb(p)), '[]') INTO keys FROM a_data_lock_pairs(t.id,jsonb_build_array(typed_row),
+                    names,full_key,wide,exclusive_mode) p;
+                key_requests := key_requests || keys;
+            END IF;
         END LOOP;
     END LOOP;
     IF in_timeout_ms IS NOT NULL THEN PERFORM set_config('lock_timeout',in_timeout_ms::text,true); END IF;
@@ -1256,15 +1553,20 @@ BEGIN
     CALL a_exchange_barrier();
     SELECT tm.* INTO STRICT t FROM a_type_map tm JOIN pg_class c ON c.oid=tm.class_oid
         JOIN pg_type a ON a.typelem=c.reltype WHERE a.oid=pg_typeof(in_rows) AND tm.id ~ '^1[0-9a-f]{4}$'
-        AND tm.typ IN ('md_info_register','md_independent_info_register','md_turnover_register','md_accumulation_register');
+        AND tm.typ IN ('md_info_register','md_independent_info_register','md_turnover_register','md_accumulation_register','md_accounting_register');
     SELECT string_agg(format('%L,(%s)->%L',f.field_id,a_conf_full_json_expr(t.id,'r',false),f.field_id),', ' ORDER BY f.attnum)
-        INTO pairs FROM a_type_field_map f WHERE owner_id=t.id AND field_typ='d';
-    EXECUTE format('SELECT coalesce(jsonb_agg(jsonb_build_object(%s)),''[]'') FROM unnest($1) r',pairs) INTO rows USING in_rows;
+        INTO pairs FROM a_type_field_map f
+       WHERE owner_id=t.id AND (field_typ='d' OR t.typ='md_accounting_register' AND f.field_name IN ('account$','account_dr$','account_cr$'));
+    IF pairs IS NULL THEN
+        rows := '[]'::jsonb;
+    ELSE
+        EXECUTE format('SELECT coalesce(jsonb_agg(jsonb_build_object(%s)),''[]'') FROM unnest($1) r',pairs) INTO rows USING in_rows;
+    END IF;
     CALL a_call_data_lock(ctx,result,jsonb_build_array(jsonb_build_object('type_id',t.id,'mode',in_mode,'rows',rows)),in_timeout_ms);
 EXCEPTION WHEN deadlock_detected OR serialization_failure THEN RAISE;
 WHEN OTHERS THEN CALL a_log_error(result.msg,result.failed,SQLERRM);
 END $typed$;
-REVOKE ALL ON FUNCTION a_data_lock_pairs(text,jsonb,text[],boolean,boolean,boolean,boolean) FROM PUBLIC,r1_runtime;
+REVOKE ALL ON FUNCTION a_data_lock_pairs(text,jsonb,text[],boolean,boolean,boolean,boolean,boolean) FROM PUBLIC,r1_runtime;
 REVOKE ALL ON PROCEDURE a_lock_written_dimensions(text,jsonb), a_call_data_lock(a_ctx,a_result,jsonb,integer),
     a_call_lock_register_dimensions(a_ctx,a_result,text,anyarray,integer) FROM PUBLIC,r1_runtime;
 
@@ -1312,7 +1614,7 @@ LANGUAGE plpgsql AS $target$
 DECLARE t record; visible record; reply jsonb; statement text;
 BEGIN
     SELECT * INTO t FROM a_type_map WHERE id=in_type_id AND id ~ '^1[0-9a-f]{4}$' AND t_typ='t'
-        AND ctx.site=ANY(sites) AND pg_object_kind='table' AND typ IN ('md_document','md_catalog','md_settings','md_characteristic_type_plan','md_exchange_plan','md_independent_info_register');
+        AND ctx.site=ANY(sites) AND pg_object_kind='table' AND typ IN ('md_document','md_catalog','md_settings','md_characteristic_type_plan','md_chart_of_accounts','md_exchange_plan','md_independent_info_register');
     IF NOT FOUND THEN RAISE EXCEPTION 'Edit lock type unavailable for this site'; END IF;
     IF (coalesce((in_types->>(('x'||right(t.id,4))::bit(16)::int)::text)::int,0) & 4) = 0 THEN
         RAISE EXCEPTION 'Editing this record is not permitted';

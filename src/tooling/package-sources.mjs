@@ -117,26 +117,75 @@ export function runtimeBuild() {
     };
 }
 
-/** Filter the offline palette by the metadata imported by this site, including generated site projections. */
-export function subsystemIcons() {
+function parseModule(code) {
+    return parse(code, {sourceType: 'module', plugins: ['typescript', 'jsx']}).program;
+}
+
+async function siteMetadata(context, entry) {
+    async function readModule(file) {
+        context.addWatchFile(file);
+        return parseModule(await readFile(file, 'utf8'));
+    }
+    // Only a statically bound site can prove what it needs. Never execute metadata in the builder.
+    if (!existsSync(entry)) return;
+    const imports = (await readModule(entry)).body.filter(node => node.type === 'ImportDeclaration' &&
+        (node.source.value === '#typeser/configuration' || /\/md(?:\.tsx)?$/.test(node.source.value)));
+    if (imports.length !== 1) return;
+    const metadata = await context.resolve(imports[0].source.value, entry);
+    if (metadata && !metadata.external) return readModule(metadata.id);
+}
+
+// Restrict the optimization to a closed list of local metadata classes with known platform bases.
+// Imported children, custom base classes and computed specs may provide reports.
+function excludesReports(program) {
+    if (!program) return false;
+    function unwrap(node) {
+        while (node?.type === 'TSAsExpression' || node?.type === 'TSSatisfiesExpression') node = node.expression;
+        return node;
+    }
+    const bases = new Map();
+    const classes = new Map();
+    for (const node of program.body) {
+        if (node.type === 'ImportDeclaration' && ['typeser', 'src/platform/metadata/metadata'].includes(node.source.value)) {
+            for (const item of node.specifiers) if (item.type === 'ImportSpecifier') bases.set(item.local.name, item.imported.name);
+        }
+        const declaration = node.type === 'ExportNamedDeclaration' ? node.declaration : node;
+        if (declaration?.type === 'ClassDeclaration' && declaration.id) classes.set(declaration.id.name, declaration);
+    }
+    const base = name => bases.get(classes.get(name)?.superClass?.name);
+    if (base('configuration') !== 'md_metadata') return false;
+    const fields = classes.get('configuration').body.body.filter(field => field.static);
+    if (fields.length !== 1 || fields[0].computed || fields[0].key?.name !== 'spec_$') return false;
+    const spec = unwrap(fields[0].value);
+    if (spec?.type !== 'ObjectExpression' || !spec.properties.every(item => item.type === 'ObjectProperty' && !item.computed)) return false;
+    const children = spec.properties.filter(item => (item.key.name ?? item.key.value) === 'children$');
+    if (children.length !== 1 || children[0].value.type !== 'ArrowFunctionExpression') return false;
+    const list = unwrap(children[0].value.body);
+    return list.type === 'ArrayExpression' && list.elements.every(child => {
+        const type = child?.type === 'Identifier' && base(child.name);
+        return type && type.startsWith('md_') && type !== 'md_report';
+    });
+}
+
+/** Limit the default report form and the offline palette to the metadata imported by this site. */
+export function siteFeatures() {
+    const noReportForm = '\0typeser-no-default-report-form';
     let entry;
     return {
-        name: 'typeser-subsystem-icons', apply: 'build', enforce: 'pre',
+        name: 'typeser-site-features', apply: 'build', enforce: 'pre',
         configResolved(config) {entry = path.join(config.root, 'main.tsx');},
+        async resolveId(id, importer) {
+            // Explicit imports by forms and configuration code always keep the full report API.
+            if (id === '../skd/report-form' && /[\\/]platform[\\/]runtime[\\/]app-manager\.tsx$/.test(importer)
+                && excludesReports(await siteMetadata(this, entry))) return noReportForm;
+        },
+        load(id) {
+            if (id === noReportForm) return 'export default undefined;';
+        },
         async transform(source, id) {
             if (!/[\\/]platform[\\/]metadata[\\/]subsystem-pictures\.ts$/.test(id)) return;
-            const parseModule = code => parse(code, {sourceType: 'module', plugins: ['typescript', 'jsx']}).program;
-            const readModule = async file => {
-                this.addWatchFile(file);
-                return parseModule(await readFile(file, 'utf8'));
-            };
-            // Only a statically bound site can prove which icons it needs. Never execute metadata in the builder.
-            if (!existsSync(entry)) return;
-            const imports = (await readModule(entry)).body.filter(node => node.type === 'ImportDeclaration' &&
-                (node.source.value === '#typeser/configuration' || /\/md(?:\.tsx)?$/.test(node.source.value)));
-            if (imports.length !== 1) return;
-            const metadata = await this.resolve(imports[0].source.value, entry);
-            if (!metadata || metadata.external) return;
+            const metadata = await siteMetadata(this, entry);
+            if (!metadata) return;
             const names = new Set();
             function collect(node) {
                 if (node.type === 'ObjectProperty' && (node.key.name ?? node.key.value) === 'picture$') {
@@ -150,7 +199,7 @@ export function subsystemIcons() {
                 }
                 return true;
             }
-            if (!collect(await readModule(metadata.id))) return;
+            if (!collect(metadata)) return;
             const factory = parseModule(source).body.find(node => node.type === 'ExportNamedDeclaration' &&
                 node.declaration?.id?.name === 'subsystemPictures$')?.declaration;
             const palette = factory?.body.body.find(node => node.type === 'ReturnStatement')?.argument;
@@ -369,7 +418,7 @@ export function typeSerSources({configurator = false, projectRoot, mcpEnabled, m
     return {
         define: {__IS_DEV__: 0, __DEV_TOKEN__: '""'},
         build: runtimeBuild(),
-        plugins: [runtimePropertyNames(), configurationSqlBoundary(configurator), ...(configurator ? [] : [subsystemIcons()]),
+        plugins: [runtimePropertyNames(), configurationSqlBoundary(configurator), ...(configurator ? [] : [siteFeatures()]),
             optionalQr(), optionalMcp({projectRoot, mcpEnabled, mcpSite, profile})],
         resolve: {
             alias: {

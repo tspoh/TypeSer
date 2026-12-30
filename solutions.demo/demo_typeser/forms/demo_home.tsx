@@ -25,11 +25,7 @@ export class demo_home extends md_form {
     static spec_$: any = {
         static$: () => ({render_form_$: FormJSX} as const satisfies SpecStatic<Form>),
         staticFieldValues$: () => ({route_path$: "home", sites$: [app_site.app$], main_home_form$: true, navigation_text$: "Warehouse & trading ERP, profit breakdown, developer examples, Warehouse Portal and MCP", code$: 204, description$: "Home"} as const satisfies SpecStaticValues<Form>),
-        instanceFields$: () => ({
-            walkthrough$: {role: attr_memory, type: demo_walkthrough_result, stored_data$: false, code$: 1},
-            ready$: {role: attr_scalar, type: sys_bool, stored_data$: false, code$: 2},
-            failed$: {role: attr_scalar, type: sys_bool, stored_data$: false, code$: 3},
-        } as const satisfies SpecFields<Form>),
+        instanceFields$: () => ({walkthrough$: {role: attr_memory, type: demo_walkthrough_result, code$: 1}, ready$: {role: attr_scalar, type: sys_bool, code$: 2}, failed$: {role: attr_scalar, type: sys_bool, code$: 3}} as const satisfies SpecFields<Form>),
     } as const satisfies MdModelClassSpec<Form>
 }
 /*MD>>*/
@@ -105,6 +101,37 @@ function HomeHero$({form$, report$, ready$, failed$, retry$, pending$}: {
             </div>
         </div>
 
+        <section className={styles.storyCard} aria-label="Balance sheet">
+            <div className={styles.header}>
+                <h2>{reportLink$("Balance Sheet", "/balance-sheet")}</h2>
+                <span className={styles.subtitle}>January 31, 2025 · Accrual basis · USD</span>
+            </div>
+            {data$ && (data$.journal_count$ > 0 ? <div className={styles.balance}>
+                <dl>
+                    <dt>Cash</dt><dd>{formatUsd$(data$.gl_cash$)}</dd>
+                    <dt>{reportLink$("Accounts receivable", "/ar-ap-activity")}</dt><dd>{formatUsd$(data$.gl_receivable$)}</dd>
+                    <dt>{reportLink$("Merchandise inventory", "/inventory-activity")}</dt><dd>{formatUsd$(data$.gl_inventory$)}</dd>
+                    <dt>Total assets</dt><dd>{formatUsd$(data$.gl_assets$)}</dd>
+                </dl>
+                <dl>
+                    <dt>{reportLink$("Accounts payable", "/ar-ap-activity")}</dt><dd>{formatUsd$(data$.gl_payable$)}</dd>
+                    <dt>Owner contributions</dt><dd>{formatUsd$(data$.gl_capital$)}</dd>
+                    <dt>{reportLink$("Earnings to date", "/income-statement")}</dt><dd>{formatUsd$(data$.gl_earnings$)}</dd>
+                    <dt>Total liabilities &amp; equity</dt><dd>{formatUsd$(data$.gl_claims$)}</dd>
+                </dl>
+            </div> : <p>No journal entries are visible as of January 31, 2025.</p>)}
+            <div className={styles.storyFooter}>
+                {reportLink$("Trial Balance", "/trial-balance")}
+                <span>·</span>
+                {reportLink$("General Ledger", "/general-ledger")}
+                <span>·</span>
+                {reportLink$(data$ && data$.journal_count$ > 0 ? `General Journal (${data$.journal_count$})` : "General Journal", "/general-journal")}
+                <span>·</span>
+                {reportLink$("Reconcile accounts", "/account-reconciliation")}
+            </div>
+            <p className={styles.subtitle}>Open the Balance Sheet, double-click an amount and choose <strong>View ledger entries</strong>. Double-click a transaction and choose <strong>Open value</strong> to see its source document.</p>
+        </section>
+
         <section className={styles.storyCard} aria-label="Net profit breakdown">
             <h2>{data$ ? `Where did the ${netLabel$} come from?` : "Net profit by document"}</h2>
             <div className={styles.tableWrap}>
@@ -148,6 +175,7 @@ function HomeHero$({form$, report$, ready$, failed$, retry$, pending$}: {
                     January 2025 · Inventory <strong>{formatUsd$(data$.inventory_value$)}</strong> · Receivable <strong>{formatUsd$(data$.receivable$)}</strong> · Payable <strong>{formatUsd$(data$.payable$)}</strong> · Gross profit <strong>{formatUsd$(data$.gross_profit$)}</strong> · Net profit <strong>{formatUsd$(data$.net_profit$)}</strong>
                 </p>}
                 <ol className={styles.historyList}>
+                    <li>Find the owner contribution in {reportLink$("General Journal", "/general-journal")}. It funds the bank account and increases equity.</li>
                     <li>
                         Open {docLink$("Purchase receipt NTH000001", "/goods-receipts", d$ => d$.receipt1$)} and check {reportLink$("Supplier balances", "/supplier-balances?period=2025-01")}.
                     </li>
@@ -209,6 +237,8 @@ function FormJSX(form: FForm<Form>) {
                 "- **Warehouse reports:** [SKU stock](/sku-stock) · [Inventory valuation](/inventory-valuation) · [Inventory movements](/inventory-movements)",
                 "- **Catalogs:** [Warehouses](/warehouses) · [Items (SKUs)](/items) · [Suppliers](/suppliers) · [Customers](/customers) · [Expense categories](/expense-categories)",
                 "- **Finance:** [Sales and gross profit](/sales-profit) · [Customer balances](/customer-balances) · [Supplier balances](/supplier-balances) · [Expenses by category](/expenses-by-category) · [Profit and loss](/profit-and-loss)",
+                "- **Accounting:** [Chart of Accounts](/chart-of-accounts) · [General Journal](/general-journal) · [General Ledger](/general-ledger) · [Trial Balance](/trial-balance) · [Balance Sheet](/balance-sheet) · [Income Statement](/income-statement)",
+                "- **Register reports:** [Inventory Activity](/inventory-activity) · [Sales Margin](/sales-margin) · [Inventory Expenses](/inventory-expenses) · [Receivables and Payables](/ar-ap-activity) · [Account Reconciliation](/account-reconciliation)",
             ].join("\n")}/>
             <Features$ class_name$={styles.section} markdown$ title$={[
                 "## Interactive platform examples",
@@ -219,7 +249,8 @@ function FormJSX(form: FForm<Form>) {
                 "- [Grouping, filters and appearance](/feature-grouping)",
                 "- [Text-to-View](/feature-text-view)",
                 "- [One model, three sites](/feature-sites)",
-                "- [Browse all 17 examples](/demo-features)",
+                "- [Interactive charts](/sales-margin?skdVariant=WarehouseChart)",
+                "- [Browse all examples](/demo-features)",
             ].join("\n")}/>
             <Sites$ class_name$={styles.section}>
                 <SitesGuide$ markdown$ title$={[
@@ -233,7 +264,7 @@ function FormJSX(form: FForm<Form>) {
                 <Local$ markdown$ title$={[
                     "## Try editing locally",
                     "The public demo is read-only. To post sales and payments from this walkthrough, use TypeSer 2.0.10 or later. The 2.0.9 demo covers stock only. Check [Initial setup](/warehouse-setup) for the data loaded here.",
-                    "[Restaurant demo](https://restaurant.typeser.com/) · [Showroom](https://okhin.typeser.com/)",
+                    "[Restaurant demo](https://restaurant.typeser.com/) · [Showroom](https://okhin.typeser.com/home?demo=orders)",
                 ].join("\n\n")}/>
                 <LocalSetup$ class_name$={styles.localSetup} title$="Run the demo locally ↗" link$="/#local-setup" target$="_blank" rel$="noopener"/>
             </LocalSection$>

@@ -309,6 +309,46 @@
     color: light-dark(#991b1b, #fecaca);
 }
 
+.accountingPanel {
+    min-width: 0;
+    padding: .65rem .8rem;
+    margin-block: .35rem;
+    border: 1px solid color-mix(in oklab, currentColor 20%, transparent);
+    border-radius: .45rem;
+    font-weight: 400;
+}
+.accountingPanel summary { cursor: pointer; font-weight: 500; }
+.accountingPanel fieldset {
+    display: grid;
+    gap: .65rem;
+    min-width: 0;
+    margin: 0;
+    padding: .55rem;
+    border: 1px solid color-mix(in oklab, currentColor 16%, transparent);
+}
+.accountingPanel .accountingForm { border: 0; padding: .85rem 0 .2rem; }
+.accountingPanel .accountingLine { border-radius: .35rem; }
+.accountingPanel legend { padding-inline: .3rem; font-weight: 500; }
+.accountingPanel label { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; min-width: 0; }
+.accountingGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr)); gap: .55rem; }
+.accountingPanel :is(input:not([type=checkbox]), select, button) {
+    min-width: 0;
+    max-width: 100%;
+    color: inherit;
+    font: inherit;
+    background: var(--v-bg-base);
+    border: 1px solid color-mix(in oklab, currentColor 32%, transparent);
+    border-radius: .3rem;
+    padding: .4rem .55rem;
+}
+.accountingPanel :is(input:not([type=checkbox]), select) { flex: 1 1 8rem; }
+.accountingPanel :is(button, select):enabled { cursor: pointer; }
+.accountingPanel button:enabled:hover { background: var(--v-bg-active); }
+.accountingPanel :focus-visible { outline: 2px solid light-dark(#085eae, #6bbaff); outline-offset: 1px; }
+.accountingPanel [role=alert] { color: light-dark(#ac250d, #ffae9e); overflow-wrap: anywhere; }
+.accountingTools, .accountingRefs { display: flex; flex-wrap: wrap; gap: .5rem; }
+.accountingRefs { max-height: 8rem; overflow: auto; }
+
 .exchangeContent {
     font-weight: 400;
     display: grid;

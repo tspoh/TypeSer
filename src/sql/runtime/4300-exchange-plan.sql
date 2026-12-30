@@ -298,8 +298,10 @@ BEGIN
         INSERT INTO tmp_exchange_plan VALUES(p,t->>'new_name');
         FOR c,content_pos IN SELECT value,ordinality FROM jsonb_array_elements(b->'content') WITH ORDINALITY LOOP
             target := c->>'target_type_id'; t := types->target;
-            dep := array_position(ARRAY['md_settings','md_characteristic_type_plan','md_catalog','md_document',
-                'md_independent_info_register','md_info_register','md_accumulation_register','md_turnover_register'],t->>'typ')*10;
+            dep := CASE WHEN t->>'typ'='md_chart_of_accounts' THEN 35
+                ELSE array_position(ARRAY['md_settings','md_characteristic_type_plan','md_catalog','md_document',
+                    'md_independent_info_register','md_info_register','md_accumulation_register','md_turnover_register',
+                    'md_accounting_register'],t->>'typ')*10 END;
             IF (dep IS NOT NULL AND dep = (c->>'dependency_order')::int AND apps ? target
                 -- f830 is the bootstrap event journal, not a configuration table.
                 AND target ~ '^1[0-9a-f]{4}$' AND target<>'1f830' AND right(target,4) BETWEEN '0001' AND 'feff'
@@ -697,6 +699,27 @@ BEGIN
         CROSS JOIN LATERAL jsonb_array_elements(t->'attributes') WITH ORDINALITY a(f,ordinality)
         JOIN a_type_field_map m ON m.owner_id=t->>'id' AND m.field_id=f->>'id' AND m.field_type_id=f->>'new_type'
             AND m.field_name=f->>'new_name';
+
+        -- A sparse position is absent only when both columns are null.
+        -- Keep the local link by field id so renaming either column is safe.
+        WITH slots AS (
+            SELECT r.id,s.slot FROM jsonb_each(payload#>'{accounting_bindings,register}') r(id,b)
+            JOIN a_exchange_type t ON t.id=r.id AND t.kind='md_accounting_register'
+            CROSS JOIN LATERAL jsonb_array_elements(r.b->'ext_slots_dr'||(r.b->'ext_slots_cr')||
+                (r.b->'ext_slots_single')) s(slot)
+        )
+        UPDATE a_exchange_field k SET spec=k.spec||jsonb_build_object('accounting_value_id',v.id)
+        FROM slots s JOIN a_exchange_field v ON v.owner_id=s.id AND v.name=s.slot->>'val_col'
+        WHERE k.owner_id=s.id AND k.name=s.slot->>'kind_col';
+
+        -- Preserve NULL for unavailable accounting fields across a full
+        -- set transfer. This attribute is derived locally, never from wire data.
+        UPDATE a_exchange_field f SET spec=spec||'{"accounting_nullable":true}'::jsonb
+        FROM jsonb_each(payload#>'{accounting_bindings,register}') r(id,b)
+        WHERE f.owner_id=r.id AND f.name=ANY(a_accounting_sparse_columns(r.b))
+          AND NOT f.spec ? 'accounting_value_id'
+          AND NOT EXISTS (SELECT FROM a_exchange_field k WHERE k.owner_id=f.owner_id
+                          AND k.spec->>'accounting_value_id'=f.id);
     END IF;
     CALL a_exchange_publish_operations(payload);
 END $$;
@@ -742,6 +765,73 @@ LANGUAGE sql IMMUTABLE STRICT AS $$
                 FROM jsonb_each(t.value->'fields') f),'{}'),false)),'{}'),false)
     FROM jsonb_each(d->'types') t
 $$;
+
+-- Publish accounting semantics in wire names. Storage names, allocation
+-- order, physical splitters and the local totals window are not part of a file.
+CREATE FUNCTION a_exchange_column(p text,owner_id text,col text) RETURNS text
+LANGUAGE plpgsql STABLE STRICT AS $$
+DECLARE wire text;
+BEGIN
+    SELECT wire_name INTO STRICT wire FROM a_exchange_name
+    WHERE plan_id=p AND scope='field:'||owner_id AND local_name=col;
+    RETURN wire;
+END $$;
+
+CREATE FUNCTION a_exchange_accounting_contract(p text,target text,kind a_type_typ) RETURNS jsonb
+LANGUAGE plpgsql STABLE AS $$
+DECLARE
+    model jsonb; chart jsonb; binding jsonb; chart_id text; row_id text; shape jsonb;
+    category text; part jsonb; fields jsonb; first_col text; credit_col text;
+BEGIN
+    IF kind NOT IN ('md_chart_of_accounts','md_accounting_register') THEN RETURN NULL; END IF;
+    SELECT bindings INTO STRICT model FROM a_accounting_binding_store WHERE id=1;
+    binding:=model->'register'->target;
+    chart_id:=CASE WHEN kind='md_chart_of_accounts' THEN target ELSE binding->>'coa_type_id' END;
+    chart:=model->'coa'->chart_id;
+    IF chart IS NULL THEN RAISE EXCEPTION 'exchange_accounting_binding'; END IF;
+    IF chart->>'ext_dim_field' IS NOT NULL THEN
+        SELECT f.type_id INTO STRICT row_id FROM a_exchange_field f
+        WHERE f.owner_id=chart_id AND f.name=chart->>'ext_dim_field';
+    END IF;
+    IF kind='md_chart_of_accounts' THEN
+        RETURN jsonb_build_object(
+            'mask',chart->'code_mask','auto_order',chart->'auto_order_by_code','order_length',chart->'order_length',
+            'width',chart->'max_ext_dimension_count','plan',a_exchange_name_for(p,'type',chart->>'plan_type_id'),
+            'assignments',a_exchange_column(p,chart_id,chart->>'ext_dim_field'),
+            'kind',a_exchange_column(p,row_id,chart->>'ext_dim_kind_field'),
+            'turnovers_only',a_exchange_column(p,row_id,chart->>'ext_dim_to_field'),
+            'flags',(SELECT jsonb_object_agg(a_exchange_column(p,chart_id,f->>'col'),true)
+                     FROM jsonb_array_elements(chart->'accounting_flags') f),
+            'assignment_flags',(SELECT jsonb_object_agg(a_exchange_column(p,row_id,f->>'col'),true)
+                     FROM jsonb_array_elements(chart->'ext_dimension_accounting_flags') f));
+    END IF;
+
+    shape:=jsonb_build_object('extra_keys',1,'chart',a_exchange_name_for(p,'type',chart_id),
+        'plan',a_exchange_name_for(p,'type',binding->>'plan_type_id'),
+        'correspondence',binding->'correspondence','adjustment',binding->'period_adjustment_length',
+        'width',binding->'max_ext_dimension_count');
+    FOREACH category IN ARRAY ARRAY['dimensions','resources'] LOOP
+        fields:='{}';
+        FOR part IN SELECT value FROM jsonb_array_elements(binding->category) LOOP
+            first_col:=a_exchange_column(p,target,coalesce(part->>'dr_col',part->>'col'));
+            credit_col:=a_exchange_column(p,target,part->>'cr_col');
+            IF fields ? first_col THEN RAISE EXCEPTION 'exchange_accounting_binding'; END IF;
+            fields:=fields||jsonb_build_object(first_col,jsonb_build_object(
+                'credit',credit_col,'balance',part->'balance','precision',part->'precision',
+                'deny_incomplete',part->'deny_incomplete_values',
+                'flag',a_exchange_column(p,chart_id,part->>'accounting_flag'),
+                'assignment_flag',a_exchange_column(p,row_id,part->>'ext_dim_flag')));
+        END LOOP;
+        shape:=shape||jsonb_build_object(category,fields);
+    END LOOP;
+    FOREACH category IN ARRAY ARRAY['ext_slots_dr','ext_slots_cr','ext_slots_single'] LOOP
+        SELECT jsonb_agg(jsonb_build_array(a_exchange_column(p,target,s->>'kind_col'),
+            a_exchange_column(p,target,s->>'val_col')) ORDER BY (s->>'slot')::integer)
+        INTO fields FROM jsonb_array_elements(binding->category) s;
+        shape:=shape||jsonb_build_object(category,fields);
+    END LOOP;
+    RETURN shape;
+END $$;
 
 CREATE PROCEDURE a_exchange_compile_contract(p text) LANGUAGE plpgsql AS $$
 <<calc>>
@@ -819,11 +909,12 @@ BEGIN
     -- those needed only for an outstanding packet or a later re-inclusion.
     WITH shape AS MATERIALIZED (
         SELECT m.wire_name,x.id IS NOT NULL AS reachable,c.target_type_id IS NOT NULL AS member,
-            CASE WHEN t.storage='t' AND t.kind IN ('md_catalog','md_document','md_characteristic_type_plan')
+            CASE WHEN t.storage='t' AND t.kind IN ('md_catalog','md_document','md_characteristic_type_plan','md_chart_of_accounts')
                  THEN right(t.id,4) END AS suffix,
             jsonb_strip_nulls(jsonb_build_object('kind',t.kind,'storage',t.storage,
                 'content',coalesce(c.key_kind,h.spec->>'content'),
            'period',t.spec->'register_periodicity',
+           'accounting',a_exchange_accounting_contract(id_plan,t.id,t.kind),
            'base',CASE WHEN t.storage='d' THEN t.spec->'new_base' END,
            'constraints',CASE WHEN t.storage='d' THEN t.spec->'new_checks' END,
            'predefined',(SELECT jsonb_agg(n.wire_name ORDER BY n.wire_name COLLATE "C") FROM a_exchange_name n
@@ -883,13 +974,16 @@ $$;
 
 CREATE FUNCTION a_exchange_field_contract(p text, owner text) RETURNS jsonb LANGUAGE sql STABLE AS $$
     SELECT jsonb_object_agg(coalesce(a_exchange_name_for(p,'field:'||owner,f.id),f.name),
-        (f.spec - ARRAY['choices','values']) ||
+        (f.spec - ARRAY['choices','values','accounting_value_id']) ||
+        CASE WHEN f.spec ? 'accounting_value_id' THEN jsonb_build_object('accounting_value',
+            a_exchange_name_for(p,'field:'||owner,f.spec->>'accounting_value_id')) ELSE '{}'::jsonb END ||
         CASE WHEN f.spec ? 'system_enum' THEN jsonb_build_object('system_enum',
             coalesce(a_exchange_name_for(p,'type','enum:'||(f.spec->>'system_enum')),f.spec->>'system_enum'))
             ELSE '{}'::jsonb END ||
         -- Public field aliases cannot turn an owner into a parent, a
         -- recorder into an ordinary reference, or a folder flag into data.
-        CASE WHEN f.id IN ('-4','-5','-6','-7','-8','-10','-11','-12','-13','-14','-19')
+        CASE WHEN f.id IN ('-4','-5','-6','-7','-8','-10','-11','-12','-13','-14','-19',
+                           '-23','-24','-25','-26','-27','-28','-29','-30')
             THEN jsonb_build_object('semantic',CASE f.id WHEN '-10' THEN 'posted$' ELSE f.name END)
             ELSE '{}'::jsonb END ||
         jsonb_build_object('kind',f.kind,
@@ -1072,7 +1166,13 @@ BEGIN
             END IF;
         END LOOP;
     END IF;
-    PERFORM a_tx_locks(ids||pending_ids,addresses||ranges||docs);
+    -- Only an ordinary recorder set outside all plans can use the schema
+    -- fence in place of its set and document locks. Keep snapshot checks
+    -- and change witnesses, including for a previously absent set.
+    IF plans IS NOT NULL OR loading IS NOT FALSE OR preliminary IS NOT FALSE
+       OR cardinality(keys)<>1 OR docs IS NULL OR NOT a_tx_publication_exclusive() THEN
+        PERFORM a_tx_locks(ids||pending_ids,addresses||ranges||docs);
+    END IF;
     PERFORM a_tx_check(addresses||docs||pending_ids||CASE WHEN preliminary THEN ids END);
     IF NOT preliminary THEN
         PERFORM a_tx_mark(ids);
@@ -1148,34 +1248,57 @@ END $$;
 
 -- Nodes are managed objects. JSON writes never set predefined_name$. Restore
 -- the one protected name on the typed candidate before handing it to handlers.
-CREATE PROCEDURE a_exchange_check_node(p text, node uuid, old_row jsonb, candidate regclass, stage text)
+CREATE PROCEDURE a_exchange_check_node(p text, node uuid, old_row jsonb, candidate regclass, stage text,
+    INOUT fields jsonb)
 LANGUAGE plpgsql AS $$
-DECLARE b a_exchange_plan_binding; v jsonb; original jsonb; addr text; mine boolean;
+DECLARE b a_exchange_plan_binding; v jsonb; original jsonb; addr text; mine boolean; restoring boolean:=false;
 BEGIN
     SELECT * INTO STRICT b FROM a_exchange_plan_binding WHERE plan_type_id=p;
     mine := node=b.this_node;
     IF old_row IS NOT NULL THEN
         CALL a_exchange_lock_node(p,node);
     END IF;
-    EXECUTE format('SELECT to_jsonb(c) FROM %s c',candidate) INTO STRICT v;
+    IF candidate IS NULL THEN v:=fields;
+    ELSE EXECUTE format('SELECT to_jsonb(c) FROM %s c',candidate) INTO STRICT v;
+    END IF;
     IF stage<>'stored' AND NOT mine AND
         ((v->>'sent_no$')::bigint>4294967295 OR (v->>'received_no$')::bigint>4294967295) THEN
         -- The typed server path and BeforeWrite can supply a value
         -- directly in the wider transport domain.
-        EXECUTE format('UPDATE %s AS c SET sent_no$=$1,received_no$=$2 RETURNING to_jsonb(c)',candidate)
-            INTO STRICT v USING a_exchange_node_number(p,node,v->'sent_no$')::bigint,
-                a_exchange_node_number(p,node,v->'received_no$')::bigint;
+        v:=v||jsonb_build_object('sent_no$',a_exchange_node_number(p,node,v->'sent_no$')::bigint,
+            'received_no$',a_exchange_node_number(p,node,v->'received_no$')::bigint);
+        IF candidate IS NOT NULL THEN
+            EXECUTE format('UPDATE %s SET sent_no$=$1,received_no$=$2',candidate)
+                USING (v->>'sent_no$')::bigint,(v->>'received_no$')::bigint;
+        END IF;
     END IF;
     IF stage='start' AND mine AND v->>'predefined_name$' IS NULL THEN
-        EXECUTE format('UPDATE %s SET predefined_name$=''this_node$''',candidate);
+        IF candidate IS NOT NULL THEN
+            EXECUTE format('UPDATE %s SET predefined_name$=''this_node$''',candidate);
+        END IF;
         v := v||'{"predefined_name$":"this_node$"}'::jsonb;
     END IF;
+    IF candidate IS NULL THEN fields:=v; END IF;
     addr := v->>'code$';
+    -- A trusted reload may recreate the same local-only peer after clearing
+    -- a dataset. Keep the tombstone through validation. Only the existing
+    -- stored transition below may replace it, under the membership lock.
+    IF old_row IS NULL AND NOT mine AND b.contract_id IS NULL AND EXISTS (
+        SELECT FROM a_exchange_peer WHERE plan_type_id=p AND node_ref=node
+            AND address=addr AND state='retired' AND channel_id IS NULL
+    ) THEN
+        restoring := (a_exchange_current_scope()).load_mode IS TRUE
+            AND NOT EXISTS (SELECT FROM a_exchange_plan_content WHERE plan_type_id=p)
+            AND NOT EXISTS (SELECT FROM a_exchange_contract WHERE plan_type_id=p)
+            AND NOT EXISTS (SELECT FROM a_exchange_channel WHERE plan_type_id=p)
+            AND NOT EXISTS (SELECT FROM a_exchange_node_map WHERE plan_type_id=p)
+            AND NOT EXISTS (SELECT FROM a_exchange_acl WHERE plan_type_id=p);
+    END IF;
     original := coalesce(old_row,'{"sent_no$":0,"received_no$":0,"exchange_date$":"0001-01-01T00:00:00"}'::jsonb);
     IF (v->>'ref$')::uuid IS DISTINCT FROM node OR
        (v->>'predefined_name$') IS DISTINCT FROM (CASE WHEN mine THEN 'this_node$' END)
        OR (mine OR EXISTS (SELECT FROM a_exchange_peer WHERE plan_type_id=p AND node_ref=node
-            AND state NOT IN ('local','closed'))) AND
+            AND state NOT IN ('local','closed'))) AND NOT restoring AND
           (v->'sent_no$',v->'received_no$',v->'exchange_date$') IS DISTINCT FROM
           (original->'sent_no$',original->'received_no$',original->'exchange_date$')
        OR mine AND (old_row IS NULL OR (v->>'is_deleted$')::boolean IS DISTINCT FROM false
@@ -1184,7 +1307,8 @@ BEGIN
        OR addr IS NULL OR mine AND addr IS DISTINCT FROM b.address AND a_exchange_open(p)
        OR EXISTS (SELECT FROM a_exchange_peer WHERE plan_type_id=p AND
            (address=addr AND node_ref<>node AND state<>'retired'
-             OR node_ref=node AND (state='retired' OR address<>addr AND state NOT IN ('local','closed'))))
+             OR node_ref=node AND (state='retired' AND NOT restoring
+                OR address<>addr AND state NOT IN ('local','closed'))))
        OR NOT mine AND old_row IS NOT NULL AND NOT EXISTS (
            SELECT FROM a_exchange_peer WHERE plan_type_id=p AND node_ref=node)
        OR old_row->>'code$' IS DISTINCT FROM addr AND old_row IS NOT NULL AND EXISTS (
@@ -1203,6 +1327,13 @@ BEGIN
             UPDATE a_exchange_peer SET address=addr WHERE plan_type_id=p AND node_ref=node;
         END IF;
     END IF;
+END $$;
+
+CREATE PROCEDURE a_exchange_check_node(p text, node uuid, old_row jsonb, candidate regclass, stage text)
+LANGUAGE plpgsql AS $$
+DECLARE fields jsonb;
+BEGIN
+    CALL a_exchange_check_node(p,node,old_row,candidate,stage,fields);
 END $$;
 
 CREATE FUNCTION a_exchange_deletable(p text, node uuid, loading boolean DEFAULT false)
@@ -1537,6 +1668,9 @@ BEGIN
     ELSE
         EXECUTE 'SELECT x.records FROM ('||statement||') x' INTO records USING k;
     END IF;
+    IF EXISTS (SELECT FROM a_type_map WHERE id=target AND typ='md_accounting_register') THEN
+        RETURN a_accounting_with_keys(target,records,false);
+    END IF;
     RETURN records;
 END $$;
 
@@ -1551,15 +1685,15 @@ CREATE FUNCTION a_exchange_replacement(target text) RETURNS jsonb LANGUAGE sql A
     SELECT val FROM a_exchange_key WHERE key_id=a_exchange_top_key() AND target_type_id=target;
 $$;
 
-CREATE PROCEDURE a_exchange_guard_group(target text, candidate regclass)
+CREATE PROCEDURE a_exchange_guard_group(target text, candidate anyarray)
 LANGUAGE plpgsql AS $$
 DECLARE wanted jsonb; outside_group boolean;
 BEGIN
     SELECT expected INTO wanted FROM a_exchange_scope
         WHERE pid=pg_backend_pid() AND xid=pg_current_xact_id() ORDER BY depth DESC LIMIT 1;
     IF wanted IS NULL THEN RETURN; END IF;
-    EXECUTE format('SELECT EXISTS(SELECT FROM %s c WHERE a_exchange_key_of($1,to_jsonb(c))<>$2)',
-        candidate) INTO outside_group USING target,wanted;
+    SELECT EXISTS(SELECT FROM unnest(candidate) c WHERE a_exchange_key_of(target,to_jsonb(c))<>wanted)
+        INTO outside_group;
     IF outside_group THEN RAISE EXCEPTION 'exchange_wrong_group'; END IF;
 END $$;
 
@@ -1992,7 +2126,7 @@ CREATE FUNCTION a_exchange_normalize_ref(in_ref uuid, in_target_type_id text)
 RETURNS uuid LANGUAGE plpgsql STABLE AS $$
 BEGIN
     IF in_ref IS NULL OR NOT EXISTS (SELECT FROM a_exchange_type WHERE id=in_target_type_id AND application
-        AND storage='t' AND kind IN ('md_catalog','md_document','md_characteristic_type_plan'))
+        AND storage='t' AND kind IN ('md_catalog','md_document','md_characteristic_type_plan','md_chart_of_accounts'))
         THEN RAISE EXCEPTION 'exchange_reference_type'; END IF;
     RETURN (left(in_ref::text,32)||right(in_target_type_id,4))::uuid;
 END $$;
@@ -2067,7 +2201,7 @@ BEGIN
         PERFORM a_exchange_bound_name(p,target,value);
         RETURN to_jsonb(value);
     END IF;
-    IF special OR t.kind NOT IN ('md_catalog','md_document','md_characteristic_type_plan') THEN
+    IF special OR t.kind NOT IN ('md_catalog','md_document','md_characteristic_type_plan','md_chart_of_accounts') THEN
         RAISE EXCEPTION 'exchange_reference_type';
     END IF;
     IF encode_value THEN
@@ -2261,7 +2395,7 @@ BEGIN
         RETURN a_exchange_union(c,t,v,mode);
     END IF;
     IF v='null' THEN
-        IF t.storage='s' THEN RETURN 'null'; END IF;
+        IF t.storage='s' OR f.spec ? 'accounting_nullable' THEN RETURN 'null'; END IF;
         RAISE EXCEPTION 'exchange_null_field';
     END IF;
     IF f.spec ? 'system_enum' THEN
@@ -2291,12 +2425,44 @@ BEGIN
     RAISE EXCEPTION 'exchange_unsupported_field';
 END $$;
 
+-- An extra key uses the same kind domain and typed union as an assigned
+-- position, including reference and predefined mapping in both directions.
+CREATE FUNCTION a_exchange_accounting_dimensions(c a_exchange_channel,target text,items jsonb,mode text)
+RETURNS jsonb LANGUAGE plpgsql AS $$
+DECLARE
+    k a_exchange_field;
+    v a_exchange_field;
+    item jsonb;
+    pair jsonb;
+    result jsonb:='[]';
+    paired boolean;
+BEGIN
+    IF jsonb_typeof(items)<>'array' OR items='[]' THEN RAISE EXCEPTION 'exchange_accounting_dimensions'; END IF;
+    SELECT (b.ext_slots_dr||b.ext_slots_single)->0,b.correspondence INTO pair,paired
+      FROM a_accounting_register_binding b WHERE b.type_id=target;
+    IF pair IS NULL THEN RAISE EXCEPTION 'exchange_accounting_dimensions'; END IF;
+    SELECT * INTO STRICT k FROM a_exchange_field WHERE owner_id=target AND name=pair->>'kind_col';
+    SELECT * INTO STRICT v FROM a_exchange_field WHERE owner_id=target AND name=pair->>'val_col';
+    FOR item IN SELECT value FROM jsonb_array_elements(items) LOOP
+        IF NOT a_exchange_shape(item,ARRAY['side','kind','value'])
+           OR NOT (item->'side'='0' OR paired AND item->'side'='1') THEN
+            RAISE EXCEPTION 'exchange_accounting_dimensions';
+        END IF;
+        result:=result||jsonb_build_array(jsonb_build_object(
+            'side',item->'side',
+            'kind',a_exchange_value(c,k,item->'kind',mode),
+            'value',a_exchange_value(c,v,item->'value',mode)));
+    END LOOP;
+    RETURN result;
+END $$;
+
 CREATE FUNCTION a_exchange_row(c a_exchange_channel,target text,v jsonb,mode text,
     only_key boolean DEFAULT false,partial boolean DEFAULT false) RETURNS jsonb LANGUAGE plpgsql AS $$
 DECLARE
     result jsonb:='{}'; f a_exchange_field; cols jsonb; wire text; from_key text; to_key text;
     rest jsonb:=v; item jsonb; is_group boolean; applicability text; kind_name text; active boolean;
     ordering boolean:=mode='order';
+    value_key text;
 BEGIN
     -- Both images of a replaced group use the wire order. An unrelated
     -- local attribute can refer to a node outside this channel's map.
@@ -2331,6 +2497,11 @@ BEGIN
         applicability:=f.spec->>'use_for';
         IF applicability=(CASE WHEN is_group THEN 'for_item' ELSE 'for_folder' END) THEN
             IF item IS DISTINCT FROM 'null' THEN RAISE EXCEPTION 'exchange_inapplicable_field'; END IF;
+        ELSIF item='null' AND f.spec ? 'accounting_value_id' THEN
+            SELECT CASE WHEN mode='decode' THEN a_exchange_name_for(c.plan_type_id,'field:'||target,part.id)
+                        ELSE part.name END INTO STRICT value_key
+            FROM a_exchange_field part WHERE part.owner_id=target AND part.id=f.spec->>'accounting_value_id';
+            IF v->value_key IS DISTINCT FROM 'null' THEN RAISE EXCEPTION 'exchange_unbound_accounting_value'; END IF;
         ELSE
             item:=a_exchange_value(c,f,item,mode,false);
             IF (only_key OR f.kind='d' OR f.id='-13') AND item='null' THEN
@@ -2339,13 +2510,21 @@ BEGIN
         END IF;
         result:=result||jsonb_build_object(to_key,item);
     END LOOP;
+    IF rest ? '@dimensions' AND NOT only_key AND EXISTS (
+        SELECT FROM a_type_map WHERE id=target AND typ='md_accounting_register'
+    ) THEN
+        IF result ? '@dimensions' THEN RAISE EXCEPTION 'exchange_duplicate_field'; END IF;
+        result:=result||jsonb_build_object('@dimensions',
+            a_exchange_accounting_dimensions(c,target,rest->'@dimensions',mode));
+        rest:=rest-'@dimensions';
+    END IF;
     IF mode<>'encode' AND rest<>'{}' THEN RAISE EXCEPTION 'exchange_extra_field'; END IF;
     RETURN result;
 END $$;
 
 CREATE FUNCTION a_exchange_writer_value(f a_exchange_field,v jsonb, element boolean DEFAULT false)
 RETURNS jsonb LANGUAGE plpgsql STABLE AS $$
-DECLARE t a_exchange_type; result jsonb; arm a_exchange_field; tag integer; members integer;
+DECLARE t a_exchange_type; result jsonb;
 BEGIN
     IF v IS NULL OR v='null' THEN RETURN 'null'; END IF;
     SELECT * INTO STRICT t FROM a_exchange_type WHERE id=f.type_id;
@@ -2355,10 +2534,9 @@ BEGIN
         RETURN result;
     END IF;
     IF t.storage='c' AND t.kind='md_scalar_ref_union' THEN
-        SELECT * INTO arm FROM a_exchange_field a WHERE a.owner_id=t.id AND (v->a.name)<>'null';
-        IF NOT FOUND THEN RETURN 'null'; END IF;
-        tag:=array_position(ARRAY['r','b','n','s','t'],arm.name)-1;
-        RETURN jsonb_build_array(tag,CASE WHEN tag=0 THEN v->arm.name ELSE a_exchange_writer_value(arm,v->arm.name) END);
+        -- Decoded fields are physical values. The ordinary writer expects
+        -- tagged values, including 0/1 for the Boolean arm.
+        RETURN coalesce(a_conf_union_json(t.id,v),'null'::jsonb);
     END IF;
     IF t.storage IN ('c','s','r') THEN
         RETURN a_exchange_writer_row(CASE WHEN t.storage='s' THEN '2'||right(t.id,4) ELSE t.id END,v);
@@ -2469,7 +2647,7 @@ CREATE FUNCTION a_exchange_recorder(target text,doc text) RETURNS boolean LANGUA
     -- register writer and cannot independently own a movement or an intent.
     SELECT EXISTS (SELECT FROM a_exchange_field f JOIN a_exchange_type t ON f.type_id=t.id
          JOIN a_exchange_type r ON r.id=f.owner_id AND r.storage='t' AND r.application
-            AND r.kind IN ('md_info_register','md_accumulation_register','md_turnover_register')
+            AND r.kind IN ('md_info_register','md_accumulation_register','md_turnover_register','md_accounting_register')
          JOIN a_exchange_type d ON d.id=doc AND d.kind='md_document' AND d.application
          WHERE f.owner_id=target AND f.id='-14' AND t.spec->'reference_type_ids' ? doc)
 $$;
@@ -4130,6 +4308,7 @@ CREATE PROCEDURE a_exchange_execute(ctx a_ctx,INOUT result a_result,p text,c a_e
     handler regprocedure,source_role text) LANGUAGE plpgsql AS $$
 DECLARE x a_exchange_context:=a_exchange_phase('applying'); r record; w a_exchange_work; fields jsonb;
     saved jsonb; did_remove boolean; audit jsonb;
+    params jsonb;
 BEGIN
     IF source_role IS NULL OR source_role NOT IN ('universal','master','slave')
     THEN RAISE EXCEPTION 'exchange_invalid_role'; END IF;
@@ -4162,7 +4341,17 @@ BEGIN
             IF w.tag='info_register_set' THEN
                 CALL a_call_json_info_register(ctx,result,w.target_type_id,'write',fields,'{}',saved,NULL,true);
             ELSE
-                CALL a_call_json_register_set(ctx,result,w.target_type_id,'replace',w.document,fields,saved,NULL,true);
+                params:=NULL;
+                IF EXISTS (SELECT FROM a_type_map WHERE id=w.target_type_id AND typ='md_accounting_register') THEN
+                    SELECT jsonb_build_object('accounting_dimensions',jsonb_agg(jsonb_build_object(
+                        'line',pos,'side',part->'side','kind',part->'kind','value',a_conf_union_json(
+                        b.ext_dim_union_type_id,part->'value')) ORDER BY pos,n))
+                    INTO params FROM jsonb_array_elements(w.proposed) WITH ORDINALITY u(v,pos)
+                    CROSS JOIN LATERAL jsonb_array_elements(v->'@dimensions') WITH ORDINALITY entries(part,n)
+                    JOIN a_accounting_register_binding b ON b.type_id=w.target_type_id
+                    HAVING count(*)>0;
+                END IF;
+                CALL a_call_json_register_set(ctx,result,w.target_type_id,'replace',w.document,fields,saved,params,true);
             END IF;
             PERFORM a_exchange_phase('applying');
         END IF;
@@ -4217,6 +4406,8 @@ BEGIN
     CALL a_exchange_check_read_mode(ctx,c,x.allowed_mode,x.read_mode);
     UPDATE a_exchange_context SET phase='applying' WHERE pid=x.pid AND xid=x.xid;
     CALL a_exchange_execute(ctx,result,p,c,handler,source_role);
+    -- Validate the complete package before reporting acceptance or advancing ACK.
+    CALL a_accounting_finish_removals();
     x:=a_exchange_phase('applying');
     SELECT x.summary||jsonb_build_object('status','accepted','number',x.number,'ack',ack,
         'applied',count(*) FILTER (WHERE outcome='applied'),'deleted',count(*) FILTER (WHERE outcome='deleted'),
@@ -4620,7 +4811,7 @@ LANGUAGE plpgsql STABLE AS $$
 DECLARE path record; types text[];
 BEGIN
     SELECT array_agg(id) INTO types FROM a_exchange_type WHERE storage='t' AND application
-        AND kind IN ('md_catalog','md_characteristic_type_plan','md_document');
+        AND kind IN ('md_catalog','md_characteristic_type_plan','md_document','md_chart_of_accounts');
     FOR path IN SELECT p.*,c.target_table_name FROM a_reference_paths(types) p
         JOIN a_exchange_plan_content c ON c.plan_type_id=plan_id AND c.target_type_id=p.root_id LOOP
         RETURN QUERY EXECUTE format('SELECT %1$s::uuid FROM %2$I.%3$I t%4$s
@@ -4638,7 +4829,7 @@ BEGIN
             AND f.name='predefined_name$') AS has_name
         FROM a_exchange_type a JOIN a_exchange_name n ON n.plan_id=b.plan_type_id AND n.scope='type' AND n.local_id=a.id
         WHERE a.storage='t' AND a.application AND b.descriptor->'types' ? n.wire_name
-            AND a.kind IN ('md_catalog','md_characteristic_type_plan','md_document','md_enum') LOOP
+            AND a.kind IN ('md_catalog','md_characteristic_type_plan','md_document','md_chart_of_accounts','md_enum') LOOP
         EXECUTE format('SELECT EXISTS(
             SELECT FROM (SELECT ref$::uuid AS value,%s AS label FROM %I.%I WHERE ref$::uuid<$1 %s) live
             FULL JOIN jsonb_each_text($2) expected ON live.value=expected.value::uuid
@@ -4661,7 +4852,7 @@ BEGIN
                 CROSS JOIN LATERAL (SELECT CASE WHEN v.kind='md_scalar_ref_union' THEN k.val->f.id->>'r'
                     WHEN v.storage IN ('f','u') OR f.id='-1' THEN k.val->>f.id END AS value) key
                 JOIN a_exchange_type obj ON obj.id='1'||right(key.value,4)
-                WHERE q.plan_type_id$=$1 AND obj.kind IN ('md_catalog','md_document','md_characteristic_type_plan','md_enum')
+                WHERE q.plan_type_id$=$1 AND obj.kind IN ('md_catalog','md_document','md_characteristic_type_plan','md_chart_of_accounts','md_enum')
                     AND key.value::uuid>'00000000-0000-0000-0000-00000000ffff' AND key.value::uuid<$2
                     AND NOT EXISTS(SELECT FROM a_exchange_name n WHERE n.plan_id=$1
                         AND n.scope='predefined:'||obj.id AND n.local_id=key.value))

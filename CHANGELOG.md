@@ -6,6 +6,44 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [2.0.19] · 2026-12-29
+
+### Core
+
+- This release requires `@typeser/java-host` 2.0.6. Before starting the new host, [check and migrate every existing PostgreSQL configuration](docs/operations.md#add-accounting-register-support), including those without accounting registers. On older installations, apply the exchange migration first.
+- Update [register handlers](docs/sql-triggers-and-rls.md#register-write-handlers) for in-memory rows and movement sets. In [object handlers](docs/sql-triggers-and-rls.md#lifetime-of-an-object-candidate), use the typed `object_row` and keep previous values needed later in `write_ctx.write_state`.
+- Change deletion marks before the last `BeforeWrite` handler. Check `write_ctx.is_last` for final permission checks and locks. Changing the mark in the last handler rejects the write.
+- Regenerate SQL headers and run Save to PG for each configuration before deploying clients. Older servers reject explicit document write commands.
+
+#### Added
+
+- Define [charts of accounts and accounting registers](docs/registers-and-queries.md#accounting-registers) with analytical dimensions. Post paired entries or separate debit and credit lines, then query balances and turnovers.
+- [Exchange plans](docs/exchange-plans.md#model-and-units-of-change) transfer a document’s complete set of accounting entries, including an empty set after removal. Entries can arrive before the document.
+- Save a posted document without reposting it, or explicitly repost or cancel posting. Configure the order of [register writes](docs/sql-triggers-and-rls.md#document-register-sets). Removing a register from the list leaves existing records in place.
+- Configure [required register dimensions](docs/registers-and-queries.md#required-register-dimensions). The server checks them after `BeforeWrite`. Deletion and data loading skip this check.
+- Design query-based reports with saved variants, hierarchical groups, register balances and spreadsheet templates. Export grouped rows and subtotals to Excel.
+- [Drill into cells and charts](docs/spreadsheet-documents.md#read-data-and-preview) under the same site and user access rules as the original report. Saving variants requires write access.
+
+#### Changed
+
+- Save to PG reuses unchanged SQL and appends compatible columns without copying rows. Use explicit column names in custom SQL that depends on column order.
+- Save to PG builds search and ordering indexes in batches after commit to reduce lock usage. [Resume interrupted builds](docs/operations.md#resume-search-and-ordering-indexes).
+- New MCP projects use the updated SDK. Upgrades from 2.0.18 keep the installed SDK versions.
+
+#### Fixed
+
+- Register totals and slices accept composite dimensions with unused reference fields. Republish affected configurations to rebuild their auxiliary tables.
+- Objects with more than 100 fields and wide lists open without exceeding PostgreSQL’s function argument limit.
+
+### Demo solution
+
+- After migration, the first Save to PG fills missing journal entries for posted Warehouse documents and adds a $5,000 owner deposit.
+
+#### Added
+
+- Ten interactive reports cover the Warehouse ledger and supporting registers. Follow a [balance sheet amount](docs/warehouse-commerce.md#double-entry-accounting) to journal entries and source documents.
+- Select a bar in [Sales Margin](docs/demo-features.md#documents-registers--print) to see the invoices behind each warehouse’s sales and gross profit. Guests and read-only warehouse managers can open reports and documents within their access rights.
+
 ## [2.0.18] · 2026-12-21
 
 ### Core

@@ -4,12 +4,13 @@ DROP PROCEDURE IF EXISTS event_demo_payment$post CASCADE;
 CREATE PROCEDURE event_demo_payment$post(
     IN ctx a_ctx,
     INOUT result a_result,
-    IN write_ctx a_on_write_ctx
+    INOUT write_ctx a_on_write_ctx,
+    IN object_row anyelement
 ) AS
 --MD>>
 $body$
 DECLARE
-    pay demo_payment := a_write_temp_row(write_ctx.stored_data_rel, NULL::demo_payment);
+    pay demo_payment := object_row;
     debt_kind uuid;
     settlement_row demo_settlement;
     movements demo_settlement[] := '{}';
@@ -19,9 +20,11 @@ DECLARE
     err text;
 BEGIN
     IF result.failed THEN RETURN; END IF;
-    debt_kind := CASE WHEN pay.operation$ = predefined_value_$('demo_payment_kind.customer_payment$')
-                      THEN predefined_value_$('demo_debt_kind.receivable$')
-                      ELSE predefined_value_$('demo_debt_kind.payable$') END;
+    -- A capital deposit affects cash and equity only. Still lock and remove any old settlement.
+    debt_kind := CASE pay.operation$
+        WHEN predefined_value_$('demo_payment_kind.customer_payment$') THEN predefined_value_$('demo_debt_kind.receivable$')
+        WHEN predefined_value_$('demo_payment_kind.supplier_payment$') THEN predefined_value_$('demo_debt_kind.payable$')
+    END;
 
     -- Lock every old and new (counterparty, debt_kind) pair in deterministic order before reading balances.
     FOR k IN
@@ -29,7 +32,7 @@ BEGIN
         FROM (
             SELECT counterparty$, debt_kind$ FROM demo_settlement WHERE recorder$ = pay.ref$::uuid AND active$
             UNION ALL
-            SELECT pay.counterparty$, debt_kind WHERE pay.posted$
+            SELECT pay.counterparty$, debt_kind WHERE pay.posted$ AND debt_kind IS NOT NULL
         ) touched
         ORDER BY 1, 2
     LOOP
@@ -44,7 +47,7 @@ BEGIN
         IF result.failed THEN RETURN; END IF;
     END IF;
 
-    IF pay.posted$ THEN
+    IF pay.posted$ AND debt_kind IS NOT NULL THEN
         settlement_row := NULL;
         settlement_row.active$ := true;
         settlement_row.is_debit$ := false;
@@ -64,5 +67,7 @@ BEGIN
     END IF;
 
     CALL a_call_save_register_set(ctx, result, pay.ref$::uuid, movements, 'replace');
+    IF result.failed THEN RETURN; END IF;
+    CALL demo_replace_journal(ctx, result, pay.ref$);
 END;
 $body$ LANGUAGE plpgsql;

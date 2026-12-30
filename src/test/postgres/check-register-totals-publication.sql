@@ -50,7 +50,8 @@ BEGIN
 END $prepare$;
 
 \i :reinstall_file
--- Multiple constrained domains in a shadow table must share one physical rewrite.
+-- These registers have no forward row-type dependencies. Their replacement
+-- tables must be created with all columns, without an ALTER TABLE rewrite.
 CREATE TEMP TABLE shadow_rewrites (table_oid oid);
 CREATE FUNCTION pg_temp.observe_shadow_rewrite() RETURNS event_trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -88,9 +89,13 @@ BEGIN
                        UNION ALL (TABLE demo_stock_pack_progress EXCEPT ALL TABLE saved_progress));
     ASSERT (SELECT count(*)=3 FROM pg_temp.tmp_conf_restructure_plan WHERE action='SHADOW_REBUILD'
         AND final_name IN ('demo_sku_stock','demo_sku_cost','demo_settlement'));
-    ASSERT (SELECT count(*)=3 AND count(DISTINCT table_oid)=3 FROM pg_temp.shadow_rewrites
+    ASSERT (SELECT count(*)=3 FROM pg_attribute
+        WHERE attrelid IN ('demo_sku_stock'::regclass,'demo_sku_cost'::regclass,'demo_settlement'::regclass)
+          AND attname='probe_quantity$' AND NOT attisdropped),
+        'Each replacement register must contain the new domain column';
+    ASSERT NOT EXISTS (SELECT FROM pg_temp.shadow_rewrites
         WHERE table_oid IN ('demo_sku_stock'::regclass,'demo_sku_cost'::regclass,'demo_settlement'::regclass)),
-        'Each affected register should be rewritten once when adding domain columns';
+        'Creating replacement registers with domain columns must not rewrite their heaps';
     ASSERT (SELECT count(*)=2 FROM a_register_balance_options WHERE type_id IN (stock,cost)
         AND NOT use_totals AND needs_full_rebuild);
     ASSERT NOT EXISTS (TABLE demo_sku_stock$balance);
@@ -105,5 +110,60 @@ BEGIN
     ASSERT (SELECT count(*)=2 FROM a_register_balance_options WHERE type_id IN (stock,cost)
         AND use_totals AND NOT needs_full_rebuild AND changed_from IS NULL);
 END $publication$;
+ROLLBACK;
+
+-- An upgrade can post thousands of missing recorder sets in one transaction.
+-- Exercise the same entry point as OnConfigurationSaved, then write outside it.
+BEGIN;
+SET LOCAL search_path=demo_typeser,pg_temp;
+SET LOCAL typeser.environment='dev';
+SET LOCAL plpgsql.check_asserts=on;
+DO $publication_locks$
+DECLARE
+    ctx a_ctx;
+    res a_result;
+    reply jsonb;
+    target text;
+    ref uuid := gen_random_uuid();
+    n integer;
+BEGIN
+    SELECT id INTO STRICT ctx.current_user_ref FROM a_auth_user WHERE email='1@localhost' AND dba;
+    ctx.real_user_ref:=ctx.current_user_ref;
+    ctx.site:=a_runtime_site_ref(0::smallint);
+    ctx.request_mode:='dba';
+    ctx.proc:='conf-save-finalize';
+    res.failed:=false;
+    CALL a_set_user_context(ctx);
+    CALL a_call_conf_finalize(ctx,res,jsonb_build_object('configuration_saved',jsonb_build_array(jsonb_build_object(
+        'file_name','test-on_configuration_saved.sql',
+        'sql',$script$DO $seed$
+        DECLARE
+            target text;
+            ref uuid;
+            n integer;
+        BEGIN
+            SELECT id INTO STRICT target FROM a_type_map WHERE class_oid='demo_ledger'::regclass AND t_typ='t';
+            ASSERT a_tx_publication_exclusive();
+            SELECT count(*) INTO n FROM pg_locks WHERE pid=pg_backend_pid() AND locktype='advisory';
+            FOR i IN 1..128 LOOP
+                ref:=gen_random_uuid();
+                CALL a_exchange_write_keys(target,ARRAY[jsonb_build_object('-14',ref)]);
+                CALL a_lock_register_recorder(target,'demo_ledger',ref,true);
+            END LOOP;
+            ASSERT (SELECT count(*)=n FROM pg_locks WHERE pid=pg_backend_pid() AND locktype='advisory');
+            ASSERT EXISTS(SELECT FROM pg_locks WHERE pid=pg_backend_pid() AND granted
+                AND relation='demo_ledger'::regclass AND mode='AccessExclusiveLock');
+            ASSERT EXISTS(SELECT FROM a_register_recorder_guard WHERE register_id=target AND recorder=ref);
+            ASSERT EXISTS(SELECT FROM a_change_witness
+                WHERE resource=a_exchange_data_key(target,jsonb_build_object('-14',ref)) AND writer=pg_current_xact_id());
+        END $seed$;$script$))),reply);
+    IF res.failed THEN RAISE EXCEPTION 'Recorder publication: %',res.msg; END IF;
+    ASSERT NOT a_tx_publication_exclusive();
+    SELECT id INTO STRICT target FROM a_type_map WHERE class_oid='demo_ledger'::regclass AND t_typ='t';
+    SELECT count(*) INTO n FROM pg_locks WHERE pid=pg_backend_pid() AND locktype='advisory';
+    CALL a_exchange_write_keys(target,ARRAY[jsonb_build_object('-14',ref)]);
+    CALL a_lock_register_recorder(target,'demo_ledger',ref,true);
+    ASSERT (SELECT count(*)=n+3 FROM pg_locks WHERE pid=pg_backend_pid() AND locktype='advisory');
+END $publication_locks$;
 ROLLBACK;
 \echo PASS suspended stock and cost registers after shadow publication and full reactivation

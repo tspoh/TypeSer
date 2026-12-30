@@ -31,7 +31,7 @@ export function FormRender({form$}: {form$: RuntimeForm<any>}) {
     const rowAccess$ = write$?.object$?.object_capabilities_$
     const reason$ = rowAccess$ && write$?.mask$ && (rowAccess$.mask & write$.mask$) !== write$.mask$ ? rowAccess$.reason : undefined
     return <OverlayThemeScope$ class_name$={item$.theme_class_name$}>
-        <div className={mergeThemeClassNames$(styles.formViewport, item$.theme_class_name$, item$.class_name$)} data-form-host={independent$ ? rootForm$ ? "root" : "child" : undefined} style={style$}>
+        <div ref={form$.viewport_ref_$} className={mergeThemeClassNames$(styles.formViewport, item$.theme_class_name$, item$.class_name$)} data-form-host={independent$ ? rootForm$ ? "root" : "child" : undefined} style={style$}>
             {readOnly$ && <div className={styles.readOnlyNotice} role="status"><strong>Read only</strong>{reason$ && <span>{reason$}</span>}</div>}
             <Context$.Provider value={item$.class_name$ ? {axis$: "vertical"} : layout$}>{getItemsJSX$(item$)}</Context$.Provider>
             {form$.fill_check_state_$.pane_visible$ && <FillCheckMessages$ form$={form$}/>}

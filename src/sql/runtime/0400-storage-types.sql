@@ -6,6 +6,37 @@ CREATE TABLE IF NOT EXISTS a_runtime_publication (
     pg_version bigint NOT NULL CHECK (pg_version > 0)
 );
 
+-- A confirmed publication may still need optional search/order indexes.
+-- Store identities and fingerprints only, never executable SQL.
+CREATE TABLE IF NOT EXISTS a_pending_representation_index (
+    index_name text PRIMARY KEY,
+    pg_version bigint NOT NULL CHECK (pg_version > 0),
+    table_name text NOT NULL,
+    table_oid oid NOT NULL,
+    request_hash bytea NOT NULL
+);
+REVOKE ALL ON TABLE a_pending_representation_index FROM PUBLIC, r1_runtime;
+
+-- Disposable evidence for repeat publication. A full installation never
+-- inherits evidence from an earlier set of routines or a restored database.
+DROP TABLE IF EXISTS a_runtime_installation;
+CREATE TABLE a_runtime_installation (
+    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+    scripts_hash text NOT NULL,
+    routine_versions jsonb NOT NULL,
+    catalog_hash text,
+    published_version bigint
+);
+DROP TABLE IF EXISTS a_presentation_cache;
+CREATE TABLE a_presentation_cache (
+    argument_type oid PRIMARY KEY,
+    function_oid oid NOT NULL UNIQUE,
+    function_version xid NOT NULL,
+    function_tuple tid NOT NULL,
+    definition_sql text NOT NULL
+);
+REVOKE ALL ON a_runtime_installation, a_presentation_cache FROM PUBLIC, r1_runtime;
+
 -- Entry points publish independently. Both tables survive Save to PG routine replacement.
 CREATE TABLE IF NOT EXISTS a_runtime_site_publication (
     entry_point_id integer PRIMARY KEY,
@@ -30,7 +61,7 @@ BEGIN
     FOR item IN SELECT * FROM (VALUES
         ('a_request_mode_enum', ARRAY['www','auth','dba','dev','corp']),
         ('a_auth_vendor_enum', ARRAY['google','apple','microsoft','debug']),
-        ('a_type_typ', ARRAY['md_boolean','md_number','md_string','md_temporal','md_ref_union','md_scalar_ref_union','md_memory_object','md_site','md_catalog','md_document','md_enum','md_characteristic_type_plan','md_settings','md_info_register','md_accumulation_register','md_turnover_register','md_blob','md_independent_info_register','md_exchange_plan']),
+        ('a_type_typ', ARRAY['md_boolean','md_number','md_string','md_temporal','md_ref_union','md_scalar_ref_union','md_memory_object','md_site','md_catalog','md_document','md_enum','md_characteristic_type_plan','md_settings','md_info_register','md_accumulation_register','md_turnover_register','md_blob','md_independent_info_register','md_exchange_plan','md_chart_of_accounts','md_accounting_register']),
         ('a_t_typ', ARRAY['d','f','u','s','c','r','t']),
         ('a_attr_typ', ARRAY['s','a','e','t','d','i','r','q'])
     ) AS definitions(type_name, labels)
@@ -47,6 +78,10 @@ BEGIN
             SELECT array_agg(enumlabel::text ORDER BY enumsortorder) INTO actual_labels
             FROM pg_enum WHERE enumtypid = type_oid;
             IF actual_labels IS DISTINCT FROM item.labels THEN
+                IF item.type_name = 'a_type_typ' THEN
+                    RAISE EXCEPTION 'Runtime enum a_type_typ is incompatible'
+                        USING HINT = 'Check the ordered labels and scalar declarations. See docs/operations.md for explicit exchange and accounting migrations.';
+                END IF;
                 RAISE EXCEPTION 'Runtime enum % requires configuration schema recreation', item.type_name;
             END IF;
         END IF;

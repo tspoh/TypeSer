@@ -5,6 +5,8 @@ export type MenuLevel$ = {
     closers$: Set<(closed$: boolean) => void>
     buttons$: Set<HTMLButtonElement>
     menu$: RefObject<HTMLDivElement | null>
+    /** Menus where the anchor counts as an outside click share their portaled surfaces. */
+    dismissRegions$?: Set<HTMLDivElement>
     portal_host$?: RefObject<HTMLElement | null>
     parent$: MenuLevel$ | null
 }

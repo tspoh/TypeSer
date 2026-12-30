@@ -185,11 +185,16 @@ export function devClassSourcePlugin({sourceRoot, ideaProject, platformRoot}: De
             addMaterializedSource(sourceFile.program)
             if (!insertions.length) return
 
-            let transformed = code
-            for (const insertion of insertions.sort((a, b) => b.position - a.position)) {
-                transformed = transformed.slice(0, insertion.position) + insertion.text + transformed.slice(insertion.position)
+            // Slice the original once. Repeated splicing copies large generated
+            // metadata modules for every class and JSX source location.
+            const parts: string[] = []
+            let end = code.length
+            for (const {position, text} of insertions.sort((a, b) => b.position - a.position)) {
+                parts.push(code.slice(position, end), text)
+                end = position
             }
-            return {code: transformed, map: null}
+            parts.push(code.slice(0, end))
+            return {code: parts.reverse().join(""), map: null}
         },
     }
     return {plugin, generateScopedName}

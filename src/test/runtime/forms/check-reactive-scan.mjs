@@ -33,7 +33,31 @@ async function check$() {
     const hierarchy$ = functions$("src/platform/metadata/hierarchy.ts", ["folderCatalog$", "objectIsFolder$", "fieldAppliesToObject$"])
     vm.runInNewContext(stripTypeScriptTypes(hierarchy$ + "\nexports.checked = {objectIsFolder$, fieldAppliesToObject$}"), hierarchyHost$)
     const sys_uuid = {empty_value_$: "00000000-0000-0000-0000-000000000000", format_value_$: String}
-    const representations$ = module$("src/platform/metadata/metadata-representations.ts", {exports: {}, ...hierarchyHost$.exports.checked, sys_uuid, STORE_PATH: store$, STR_conf_mode_$: "conf_mode_$", __IS_DEV__: true}, "persistentRepresentation$, presentationTemplateRepresentation$, preparePresentationPlan$")
+    class md_document {}
+    const representations$ = module$("src/platform/metadata/metadata-representations.ts", {exports: {}, md_document, ...hierarchyHost$.exports.checked, sys_uuid, STORE_PATH: store$, STR_conf_mode_$: "conf_mode_$", __IS_DEV__: true}, "persistentRepresentation$, presentationTemplateRepresentation$, preparePresentationPlan$, implicitPresentationPartSettings$, orderDocumentPresentation$")
+
+    // Imported UNF documents declare date before code. A default reference
+    // is also used by recorders in the currency difference report.
+    class Payment extends md_document {}
+    class attr_standard {}
+    class md_string {static format_value_$(value$) {return String(value$)}}
+    Payment.description$ = "Payment"
+    Payment[store$] = {presentation_runtime_$: {}}
+    const standard$ = name$ => Object.assign(new attr_standard(), {name$, value_type$: md_string})
+    Payment.fields_$ = {date$: standard$("date$"), code$: standard$("code$")}
+    const policy$ = module$("src/platform/runtime/reference-presentation-policy.ts", {
+        exports: {}, ...representations$, md_document, md_settings: class {}, md_enum: class {}, md_catalog: class {},
+        md_exchange_plan: class {}, md_string, attr_standard, attr_scalar: class {}, valuesIncludingInherited: Object.values,
+    }, "effectivePresentationTemplate$")
+    const payment$ = {metadata_$: Payment, date$: "2026-01-31", code$: "AB-42"}
+    representations$.preparePresentationPlan$(Payment)
+    assert.equal(representations$.persistentRepresentation$(payment$), "Payment AB-42 dated 2026-01-31")
+    const sequence$ = () => Array.from(policy$.effectivePresentationTemplate$(Payment), p$ => p$.field$.name$)
+    assert.deepEqual(sequence$(), ["code$", "date$"], "Database default has the same order as the in-memory plan")
+    Payment.presentation_template$ = {date$: {suffix$: " / "}, code$: {}}
+    representations$.preparePresentationPlan$(Payment)
+    assert.equal(representations$.persistentRepresentation$(payment$), "2026-01-31 / AB-42")
+    assert.deepEqual(sequence$(), ["date$", "code$"], "Explicit order takes precedence")
     let enumerations$ = 0, formatted$ = 0
     const field$ = name$ => ({name$: name$, value_type$: {format_value_$(value$) {formatted$++; return value$ == null ? "" : String(value$)}}})
     const fields$ = {description$: field$("description$"), second$: field$("second$")}

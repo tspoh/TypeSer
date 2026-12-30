@@ -159,32 +159,28 @@ returns text[]
 language plpgsql
 as $$
 declare
-    v_name        text := '__tmp_domain_norm';
     v_base_type   text;
     v_checks      text[];
+    v_complete    boolean := false;
 begin
     if p_base_type is null then return '{}'::text[];  end if;
-    execute format('drop domain if exists %I cascade', v_name);
-
-    execute format('create domain %I as %s %s', v_name, p_base_type, array_to_string(p_checks, E'\n'));
-
-    select
-        format_type(t.typbasetype, t.typtypmod),
-        coalesce(
-            (
-                select array_agg(pg_get_constraintdef(c.oid, true) order by c.conname)
-                from pg_constraint c
-                where c.contypid = t.oid and c.contype = 'c'
-            ),
-            '{}'::text[]
-        )
-    into v_base_type, v_checks
-    from pg_type t
-    join pg_namespace n
-      on n.oid = t.typnamespace
-    where n.nspname = current_schema()
-      and t.typname = v_name;
-    execute format('drop domain if exists %I cascade', v_name);
+    -- DROP would retain locks on every probe domain, array and constraint
+    -- until publication commits. Roll back just the probe. PL/pgSQL retains
+    -- the normalized values in local variables across this subtransaction.
+    begin
+        execute format('create domain pg_temp.__tmp_domain_norm as %s %s',
+            p_base_type, array_to_string(p_checks, E'\n'));
+        select format_type(t.typbasetype, t.typtypmod),
+               coalesce((select array_agg(pg_get_constraintdef(c.oid, true) order by c.conname)
+                         from pg_constraint c where c.contypid = t.oid and c.contype = 'c'), '{}'::text[])
+          into strict v_base_type, v_checks
+          from pg_type t
+         where t.typnamespace = pg_my_temp_schema() and t.typname = '__tmp_domain_norm';
+        v_complete := true;
+        raise sqlstate 'P0D01';
+    exception when sqlstate 'P0D01' then
+        if not v_complete then raise; end if;
+    end;
     return array[v_base_type] || v_checks;
 
 end;

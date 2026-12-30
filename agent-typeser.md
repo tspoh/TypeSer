@@ -20,9 +20,9 @@ Write each technical page for a business owner and their AI coding agent. The ow
 
 ## Communication and authority
 
-Never open Question cards, input fields or choices through request_user_input, request_user_input_async or an equivalent tool. Explain a blocker and the required decision in ordinary final chat, then wait for the user's normal reply.
+If a decision is needed, explain what is blocked and what needs approval. Use the user’s preferred communication channel.
 
-Do not use Computer Use unless directly requested. Do not send messages to other chats or people without explicit user authorization. Do not create additional chats or agents unless requested.
+Obtain explicit permission before controlling the user’s desktop or sending messages to other people or chats. Create additional chats or delegate work only when requested.
 
 Do not commit, push, add a remote, publish a package, deploy, run a migration or reset/delete data without explicit authorization for that operation. There are no inherited standing permissions for external applications or databases.
 
@@ -34,7 +34,7 @@ Keep secrets under ignored /secrets. Keep generated local toolchains/configurati
 
 When adding an import for a new file, create and save the target file first. Verify its exact path and filename, then add the import. Vite can reprocess the importing module as soon as it is saved and report an unresolved import if the target file is missing.
 
-Preserve unrelated changes. Never overwrite an existing different file simply because its target appears in a transfer manifest. Review hash drift and report the affected source map.
+Preserve unrelated changes. When copying or moving files, compare the source with any existing destination. If they differ, report both paths and resolve the conflict before overwriting the destination.
 
 ## Architecture
 
@@ -52,7 +52,7 @@ Bundled templates live under `solutions.demo/<template>` and can be copied uncha
 
 ## Dependencies and builds
 
-Do not independently add libraries to package.json or pom.xml, including development dependencies, or install them elsewhere to bypass this rule. If needed, provide the exact proposed XML/JSON, version, file and reason to the owner in ordinary chat. Wait for the owner to make the change. Do not upgrade existing dependencies as incidental transfer work.
+Obtain explicit approval before adding a runtime or development dependency. Specify the package, version, target manifest and reason. Do not bypass approval by installing the package elsewhere. Keep unrelated dependency upgrades out of the change.
 
 Before each public TypeSer release, check and update dependencies across the project, then audit the release archive in a clean application. [Release dependency checks](CONTRIBUTING.md#review-and-update-project-dependencies)
 
@@ -66,10 +66,10 @@ Use proportionate checks and report actual commands/results. A layout or documen
 
 Reserve the full generator suite for changes to shared generation rules or the suite itself, a suspected generation defect, or an explicit request. For routine application or UI edits, run the focused checks for the affected site. [When to run the full generator checks](CONTRIBUTING.md#when-to-run-the-full-generator-checks)
 
-On a confirmed type/storage/runtime invariant failure, stop dependent changes, diagnose read-only, and report expected behavior, observed failure, cause and concrete repair choices. Do not make required values optional, swallow exceptions, add defaults/retries or weaken tests to bypass it. Correct a demonstrably defective test when it contradicts the accepted contract.
+When a type, storage or runtime invariant fails, identify the cause and compare the observed behavior with the documented contract. For a review, report the discrepancy and propose a fix. If edits are authorized and the expected behavior is clear, fix the cause within scope and rerun the permitted checks. If the contract is unclear or the fix would change it, explain the options and seek clarification before proceeding. Follow the project’s approval requirements. Do not hide a failure by making required values optional, suppressing errors, adding defaults or retries, or weakening tests. Change a failing test only when evidence shows that it contradicts the contract.
 
 Fresh bootstrap, ordinary publication and migration are distinct operations. No implicit migration/reset is allowed. Successful first configuration publication must preserve the real DBA1 admission gate and atomic initialization.
 
-Agents run configuration saves and site deployments from the command line without opening a browser. From the checkout, use `node scripts/typeser.mjs <command> <environment> <schema>` with the registered schema. `save-to-ts` regenerates canonical sources, `save-sites` regenerates site projections, and `save-to-pg` publishes through the local DBA API. Each invocation reads the saved sources. A change confined to a SQL trigger body goes directly to `save-to-pg`. To publish site bundles, use the environment's documented publisher or `node scripts/typeser.mjs publish <environment> --configuration <schema>` with the matching registry and running authoring host. Inspect the target with the CLI's `--dry-run`, check exit statuses and retain the reported PG outcome before retrying any step. [Configuration saves](docs/source-authoring.md#run-from-node) · [Site publication revisions](docs/operations.md#git-revisions-for-a-site-publication)
+The checkout CLI can save configurations and deploy sites without a browser. From the checkout, use `node scripts/typeser.mjs <command> <environment> <schema>` with the registered schema. `save-to-ts` regenerates canonical sources, `save-sites` regenerates site projections, and `save-to-pg` publishes through the local DBA API. Each invocation reads the saved sources. If the only change is to the saved SQL body after a trigger’s `--MD>>` marker, you can skip `save-to-ts` and `save-sites`. Run `save-to-pg` only with explicit approval to publish to the selected environment and schema. To publish site bundles, use the environment's documented publisher or `node scripts/typeser.mjs publish <environment> --configuration <schema>` with the matching registry and running authoring host. Use `--dry-run` to confirm the target. It does not validate or publish the change. Check each exit status and the reported PostgreSQL outcome. Stop on failure and never retry publication automatically. [Configuration saves](docs/source-authoring.md#run-from-node) · [Site publication revisions](docs/operations.md#git-revisions-for-a-site-publication)
 
-Store working plans and chat attachments in the owner's private workspace. Public docs must describe verified behavior and distinguish planned features. License selection and actual release publication remain owner decisions.
+Keep private working notes and chat attachments out of public contributions. Describe verified behavior in public documentation and label planned features clearly. Changes to the TypeSer license and publication of a release require the project owner’s approval.

@@ -20,6 +20,7 @@ END $$;
 
 DO $t09_t10$
 DECLARE
+    prior_definition jsonb;
     actor a_ctx := pg_temp.ch_actor();
     r a_result;
     sku_id text := (SELECT id FROM a_type_map WHERE type_name='demo_sku');
@@ -46,6 +47,7 @@ DECLARE
     all_bindings jsonb;
     res jsonb;
     saved jsonb;
+    candidate_rows record;
     failed_ok boolean;
     doc_type_ref uuid := ('00000000-0000-0000-0000-00000000' || right(doc_id, 4))::uuid;
     sku_type_ref uuid := ('00000000-0000-0000-0000-00000000' || right(sku_id, 4))::uuid;
@@ -154,7 +156,8 @@ BEGIN
     INSERT INTO ch_cand VALUES
         (sku_ref, prop_num_ref, ROW(125.50, NULL)::ch_dec_union),
         (doc_ref, prop_num_ref, ROW(999.99, NULL)::ch_dec_union);
-    CALL a_validate_characteristic_assignments(shared_reg_id, actor.site, 'ch_cand');
+    SELECT array_agg(c) AS items INTO candidate_rows FROM ch_cand c;
+    CALL a_validate_characteristic_assignments(shared_reg_id, actor.site, candidate_rows.items);
     INSERT INTO ch_shared_values SELECT * FROM ch_cand;
 
     -- Test 3: T-10 reject excess fractional digits WITHOUT silent rounding (12.345 for numeric(6,2))
@@ -162,7 +165,8 @@ BEGIN
     INSERT INTO ch_cand VALUES (doc_ref, prop_num_ref, ROW(12.345, NULL)::ch_dec_union);
     failed_ok := false;
     BEGIN
-        CALL a_validate_characteristic_assignments(shared_reg_id, actor.site, 'ch_cand');
+        SELECT array_agg(c) AS items INTO candidate_rows FROM ch_cand c;
+        CALL a_validate_characteristic_assignments(shared_reg_id, actor.site, candidate_rows.items);
     EXCEPTION WHEN raise_exception THEN
         failed_ok := SQLERRM LIKE '%fractional digits%';
     END;
@@ -173,7 +177,8 @@ BEGIN
     INSERT INTO ch_cand VALUES (doc_ref, prop_num_ref, ROW(1000.01, NULL)::ch_dec_union);
     failed_ok := false;
     BEGIN
-        CALL a_validate_characteristic_assignments(shared_reg_id, actor.site, 'ch_cand');
+        SELECT array_agg(c) AS items INTO candidate_rows FROM ch_cand c;
+        CALL a_validate_characteristic_assignments(shared_reg_id, actor.site, candidate_rows.items);
     EXCEPTION WHEN raise_exception THEN
         failed_ok := SQLERRM LIKE '%out of allowed range%' OR SQLERRM LIKE '%digit count%';
     END;
@@ -183,7 +188,8 @@ BEGIN
     INSERT INTO ch_cand VALUES (doc_ref, prop_num_ref, ROW(-1, NULL)::ch_dec_union);
     failed_ok := false;
     BEGIN
-        CALL a_validate_characteristic_assignments(shared_reg_id, actor.site, 'ch_cand');
+        SELECT array_agg(c) AS items INTO candidate_rows FROM ch_cand c;
+        CALL a_validate_characteristic_assignments(shared_reg_id, actor.site, candidate_rows.items);
     EXCEPTION WHEN raise_exception THEN
         failed_ok := SQLERRM LIKE '%out of allowed range%';
     END;
@@ -194,7 +200,8 @@ BEGIN
     INSERT INTO ch_cand VALUES (wh_ref, prop_num_ref, ROW(10, NULL)::ch_dec_union);
     failed_ok := false;
     BEGIN
-        CALL a_validate_characteristic_assignments(shared_reg_id, actor.site, 'ch_cand');
+        SELECT array_agg(c) AS items INTO candidate_rows FROM ch_cand c;
+        CALL a_validate_characteristic_assignments(shared_reg_id, actor.site, candidate_rows.items);
     EXCEPTION WHEN raise_exception THEN
         failed_ok := SQLERRM LIKE '%not bound to this register%';
     END;
@@ -202,12 +209,12 @@ BEGIN
 
     -- Test 6: T-09 a_validate_characteristic_definition checks ALL registers sharing the plan (including dedicated doc register!)
     INSERT INTO ch_doc_dedicated VALUES (doc_ref, prop_text_ref, ROW(NULL, 'doc-only')::ch_dec_union);
-    CREATE TEMP TABLE ch_plan_prev ON COMMIT DROP AS SELECT * FROM demo_sku_property WHERE ref$ = prop_text_ref;
     CREATE TEMP TABLE ch_plan_cand ON COMMIT DROP AS SELECT * FROM demo_sku_property WHERE ref$ = prop_text_ref;
     UPDATE ch_plan_cand SET type$ = narrow_num_id;
     failed_ok := false;
     BEGIN
-        CALL a_validate_characteristic_definition(plan_id, prop_text_ref, 'ch_plan_cand', 'ch_plan_prev');
+        SELECT jsonb_build_object('type$',p.type$) INTO STRICT prior_definition FROM demo_sku_property p WHERE p.ref$=prop_text_ref;
+        CALL a_validate_characteristic_definition(plan_id, prop_text_ref, 'ch_plan_cand', prior_definition);
     EXCEPTION WHEN raise_exception THEN
         failed_ok := SQLERRM LIKE '%while assignments exist%';
     END;

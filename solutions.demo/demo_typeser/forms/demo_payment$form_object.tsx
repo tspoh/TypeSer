@@ -48,7 +48,15 @@ function FormJSX(form$: FForm<Form>) {
     const isSupplier$ = () => sameRef$(form$.operation$, demo_payment_kind.supplier_payment$)
 
     const syncRoleFilter$ = () => {
-        if (isCustomer$()) {
+        const contribution$ = sameRef$(form$.operation$, demo_payment_kind.owner_contribution$)
+        Counterparty$.read_only$ = readOnly$ || contribution$
+        if (contribution$) {
+            Counterparty$.title$ = "Owner"
+            Counterparty$.choice_parameters$ = []
+            if (!readOnly$ && !sameRef$(form$.counterparty$, demo_counterparty.owner$)) {
+                form$.counterparty$ = demo_counterparty.getRef$(refGuid$(demo_counterparty.owner$))
+            }
+        } else if (isCustomer$()) {
             Counterparty$.title$ = "Customer"
             Counterparty$.choice_parameters$ = [{parameter$: {field$: {root_type$: demo_counterparty, path$: path<typeof demo_counterparty>().is_customer$}}, value$: true}]
         } else if (isSupplier$()) {
@@ -106,7 +114,12 @@ function FormJSX(form$: FForm<Form>) {
     syncRoleFilter$()
     void loadBalance$()
 
-    use$(path_$.operation$)(syncRoleFilter$)
+    use$(path_$.operation$)(() => {
+        if ((isCustomer$() || isSupplier$()) && sameRef$(form$.counterparty$, demo_counterparty.owner$)) {
+            form$.counterparty$ = demo_counterparty.getRef$()
+        }
+        syncRoleFilter$()
+    })
     use$(path_$.operation$, path_$.counterparty$, path_$.date$, path_$.ref$, path_$.version$)(() => {
         void loadBalance$()
     })
@@ -125,6 +138,6 @@ function FormJSX(form$: FForm<Form>) {
             <FillBalance$ command$={formCommand$("Fill remaining balance", fillRemaining$, {modifies_stored_data$: true})}/>
         </BalanceBar$>
         <Comment$ title$="Comment" data_path$={path_$.comment$} horizontal_stretch$ auto_max_width$={false}/>
-        {!readOnly$ && <Guide$ markdown$ title$="**Settlement payment.** Choose **Customer payment** to reduce receivable or **Supplier payment** to reduce payable. Overpayment above the open balance at the payment date is rejected by PostgreSQL."/>}
+        {!readOnly$ && <Guide$ markdown$ title$="**Customer payment** reduces accounts receivable. **Supplier payment** reduces accounts payable. Neither can exceed the open balance on the payment date. **Owner contribution** increases cash and equity without affecting profit."/>}
     </Form$>
 }

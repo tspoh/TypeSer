@@ -72,7 +72,7 @@ async function main() {
         document.defaultView=window;const storage={getItem(){return null;},setItem(){},removeItem(){}};
         const fixtureConsole=options.captureErrors?{...console,error(...args){errors.push(args);}}:console;
         return {opened,errors,sandbox:vm.createContext({window,self:window,document,navigator:window.navigator,sessionStorage:storage,localStorage:storage,
-            console:fixtureConsole,URL,URLSearchParams,TextEncoder,TextDecoder,AbortController,Blob,performance,crypto:globalThis.crypto,
+            console:fixtureConsole,URL,URLSearchParams,TextEncoder,TextDecoder,AbortController,Blob,performance,structuredClone,crypto:globalThis.crypto,
             setTimeout,clearTimeout,queueMicrotask,requestAnimationFrame:requestFrame,Response,fetch:fetchAdapter})};
     }
 
@@ -113,8 +113,9 @@ async function main() {
         await writeNew(entry, `
 import * as md from '${prefix}/md';
 import {forms} from '${prefix}/md-forms';
-import {initMetadata} from 'src/platform/metadata/metadata-init';
-import {md_catalog,md_characteristic_type_plan,md_settings,sys_mime_type} from 'src/platform/metadata/metadata';
+import {initMetadata,initSiteMetadata$} from 'src/platform/metadata/metadata-init';
+import {sys_accounting_register_record_set} from 'src/platform/runtime/accounting-register-runtime';
+import {md_catalog,md_chart_of_accounts,md_characteristic_type_plan,md_settings,sys_mime_type} from 'src/platform/metadata/metadata';
 import {LiveCapabilities$} from 'src/platform/runtime/live-capabilities';
 import {connectPredefinedPresentations$} from 'src/platform/runtime/reference-choice-runtime';
 import {hydrateVersionedRefPresentation$, refKnownVersion$} from 'src/platform/runtime/impl-ref';
@@ -123,6 +124,17 @@ import {ui_enum_form_field_type} from 'src/platform/ui/model/ui-enums';
 export function checkTemplates() {
     return md.configuration.templates_$.sku_stock_template$ === md.sku_stock_template &&
         md.demo_purchase_receipt.templates_$.receipt$ === md.demo_purchase_receipt$receipt;
+}
+export function checkMinifiedSite() {
+    initSiteMetadata$(md.configuration, forms);
+    const set = new sys_accounting_register_record_set(md.demo_ledger);
+    const row = set.add_$({amount$: 17});
+    let rejected = false;
+    try { row.rn$ = 9; } catch (error) { rejected = /read-only/.test(error.message); }
+    const snapshot = set.unload_$();
+    if (!rejected || !snapshot.rows$[0].point_in_time$) throw Error('Broken accounting row or position');
+    set.load_$(snapshot);
+    return checkTemplates() && set.get_$(0).amount$ === 17;
 }
 export function run$() {
     if (!${projected}) {
@@ -133,12 +145,12 @@ export function run$() {
             return {...descriptors,description$};
         };
     }
-    initMetadata(md.configuration,false,forms);
+    ${projected ? 'initSiteMetadata$(md.configuration,forms)' : 'initMetadata(md.configuration,false,forms)'};
     if (!checkTemplates()) throw Error('Production template lookup must preserve root and document identities');
     const {demo_sku:project,demo_sku_property:property,demo_request_state:kind,demo_practice_settings:settings} = md;
     let identityRows = 0;
     if (${projected}) for (const type of Object.values(md.configuration.children)) {
-        if (![md_catalog,md_characteristic_type_plan,md_settings].some(base=>type.prototype instanceof base)) continue;
+        if (![md_catalog,md_chart_of_accounts,md_characteristic_type_plan,md_settings].some(base=>type.prototype instanceof base)) continue;
         for (const spec of Object.values(type.spec_$.values$?.() ?? {})) {
             if (Object.keys(spec).join() !== 'ref$') throw Error(type.name+' exposes predefined fields: '+Object.keys(spec));
             identityRows++;
@@ -166,7 +178,7 @@ export function run$() {
         switchPrincipal:()=>{principal='next'},refresh:()=>{epoch++;return access.refresh$()},repaints:()=>repaints,errors,dispose};
 }`);
         const built = await bundle(inside(fixture,entry));
-        const mangled = await minify(built.code + '\nDemoSitesCheck.checkTemplates()', {
+        const mangled = await minify(built.code + (projected ? '\nDemoSitesCheck.checkMinifiedSite()' : '\nDemoSitesCheck.checkTemplates()'), {
             compress: false, mangle: {properties: {regex: /\$$/}},
         });
         assert.equal(vm.runInContext(mangled.code, context().sandbox, {timeout:20000}), true,
@@ -249,15 +261,22 @@ export function run$() {
         visit(parse(managerSource,{sourceType:'module',plugins:['typescript','jsx']}));assert.equal(routeNodes.length,1);
         const returned=routeNodes[0].init.body.body.filter(node=>node.type==='ReturnStatement');assert.equal(returned.length,1);
         const formProperty=returned[0].argument.properties.filter(node=>node.type==='ObjectProperty' && node.key.name==='form$');assert.equal(formProperty.length,1);
-        const listExpression=managerSource.slice(formProperty[0].value.start,formProperty[0].value.end);
+        const selection = formProperty[0].value;
+        assert.equal(selection.type, 'Identifier');
+        const bindings = routeNodes[0].init.body.body.filter(node => node.type === 'VariableDeclaration')
+            .flatMap(node => node.declarations).filter(node => node.id.name === selection.name);
+        assert.equal(bindings.length, 1);
+        const {start, end} = bindings[0].init;
+        const listExpression = managerSource.slice(start, end);
         const entry=site+'-interface.tsx';
         await writeNew(entry,`
-import {initMetadata} from 'src/platform/metadata/metadata-init';
+import {initSiteMetadata$} from 'src/platform/metadata/metadata-init';
 import * as md$ from '${prefix}/md';
 import {forms} from '${prefix}/md-forms';
 import {commandCategory$, commandGroup$, commandTitle$, configurationCommands$, serviceCommand$} from 'src/platform/metadata/configuration-commands';
-import {md_command,md_command_group,sys_command_group_category,md_form,md_catalog,md_exchange_plan,md_characteristic_type_plan,md_document,md_persistent,md_subsystem,sys_include_in_interface} from 'src/platform/metadata/metadata';
+import {md_command,md_command_group,sys_command_group_category,md_form,md_catalog,md_exchange_plan,md_characteristic_type_plan,md_chart_of_accounts,md_document,md_persistent,md_subsystem,sys_include_in_interface} from 'src/platform/metadata/metadata';
 import {isRegisterClass$,isSubtype$} from 'typeser/utils';
+import {md_report} from 'src/platform/query/report-metadata';
 import {commandRequirement$,formCommandContext$} from 'src/platform/runtime/configuration-commands';
 import {typeAllows$,TypeCapability} from 'src/platform/runtime/live-capabilities';
 import {metadataPresentation$,listPresentation$} from 'src/platform/metadata/metadata-representations';
@@ -269,9 +288,33 @@ import {subsystemPicture$} from 'src/platform/metadata/subsystem-pictures';
 import {compareNavigationOrder$, isEmptySubsystem$, includeInNavigation$} from 'src/platform/runtime/navigation-visibility';
 ${declarations(managerSource,['navigationCommands$','fillNavigation$'])}
 ${declarations(dynamicSource,['persistentObjectForm$'])}
-function actualListSelection$(isForm$,resolvedClass$,mainListForm$,app_manager) {return ${listExpression};}
+function actualListSelection$(isForm$,resolvedClass$,mainListForm$,app_manager,reportForm$) {return ${listExpression};}
+export async function ledgerDetail$(source, field, keys) {
+    const form = md$.configuration.default_report_form$;
+    if (form !== forms.find(f => f.name === 'demo_report_form')) throw Error('Missing projected report form');
+    const action$ = {skd_action$: 'cell'};
+    const plan$ = {reportTypeCode:md$[source].code$,reportCode:source};
+    const choice$ = form.additional_detail_actions$({reportCode$: source,plan$,action$}).find(c => c.id === 'demo_open_ledger');
+    if (!choice$) throw Error('Missing ledger drill-down for ' + source);
+    const date = raw => ({kind:'date',raw});
+    let result;
+    const ctx = {
+        action$, choice$, plan$, standard_processing$: true, resultId$: 'report-result',
+        client$: {detailsRead: async ({actionToken,sourceResultId}) => {
+            if (actionToken !== 'cell' || sourceResultId !== 'report-result') throw Error('Wrong report result');
+            return {sourceReportCode:source, resourceField:field, activeFilters:[],
+                groupKeys:Object.entries(keys).map(([field,raw]) => ({field, value:{kind:'string',raw}})),
+                activeParameters:{begin:date('2025-01-01'),end:date('2025-01-31')}};
+        }},
+        openReportTab$: async (target,options) => {result={name:target.name,...options}},
+    };
+    await form.on_detail_processing$(ctx);
+    if (ctx.standard_processing$ || !result?.autoExecute$ || result.name !== 'demo_general_ledger')
+        throw Error('Expected a single ledger tab');
+    return result;
+}
 export function run$() {
-    initMetadata(md$.configuration,false,forms);
+    initSiteMetadata$(md$.configuration,forms);
     const homes$=Object.values(md$.configuration.children).filter(type$=>type$.prototype instanceof md_form && type$.main_home_form$);
     if(homes$.length!==1)throw new Error('Each site must supply its own Home');
     const tree$=new Tree();
@@ -305,7 +348,25 @@ export function run$() {
             assert.ok(routes('Warehouse').includes('/sku-stock') && routes('Warehouse').includes('/stock-movements'));
             assert.ok(routes('Warehouse').includes('/inventory-valuation') && routes('Warehouse').includes('/inventory-movements'));
             assert.ok(routes('Warehouse').includes('/warehouse-setup'));
-            assert.deepEqual(routes('Finance'), ['/customer-balances', '/expenses-by-category', '/profit-and-loss', '/sales-profit', '/supplier-balances']);
+            assert.ok(routes('Warehouse').includes('/inventory-activity'));
+            assert.deepEqual(routes('Finance'), [
+                '/customer-balances', '/expenses-by-category', '/profit-and-loss', '/sales-profit', '/supplier-balances',
+                '/chart-of-accounts', '/balance-sheet', '/income-statement', '/trial-balance', '/general-journal',
+                '/general-ledger', '/account-reconciliation', '/ar-ap-activity', '/sales-margin', '/inventory-expenses',
+            ].sort());
+            const detail = sandbox.DemoSitesCheck.ledgerDetail$;
+            const sheet = await detail('demo_balance_sheet', 'assets$', {line$: '1200  Merchandise inventory'});
+            assert.equal(sheet.fixedParameters$.begin.raw, '0001-01-01');
+            assert.equal(sheet.fixedParameters$.end.raw, '2025-01-31');
+            assert.equal(sheet.fixedFilters$.find(f => f.field === 'line$')?.value.raw, '1200  Merchandise inventory');
+            assert.equal(sheet.fixedFilters$.find(f => f.field === 'section$')?.value.raw, 'Current assets');
+            const income = await detail('demo_income_statement', 'income$', {account$: '4000  Sales revenue'});
+            assert.equal(income.fixedParameters$.begin.raw, '2025-01-01');
+            assert.equal(income.fixedFilters$.find(f => f.field === 'account$')?.value.raw, '4000  Sales revenue');
+            const opening = await detail('demo_trial_balance', 'opening_dr$', {});
+            assert.equal(opening.fixedParameters$.end.raw, '2024-12-31');
+            const turnover = await detail('demo_trial_balance', 'credit$', {});
+            assert.equal(turnover.fixedFilters$.find(f => f.field === 'credit$')?.op, 'gt');
         }
         assert.deepEqual(result.navigation.filter(row => row.parent === 'Integrations').map(row => row.path), ['/requests']);
         assert.ok(!result.navigation.some(row => ['/issues','/projects','/epics'].includes(row.path)));
@@ -322,11 +383,11 @@ export function run$() {
         const target = site === 'app' ? {site_id: 3, request_mode: 'www'} : {site_id: 2, request_mode: 'corp'};
         const entry = 'home-manager-' + site + '.tsx';
         await writeNew(entry, `
-import {initMetadata} from 'src/platform/metadata/metadata-init';
+import {initSiteMetadata$} from 'src/platform/metadata/metadata-init';
 import {configuration, app_user} from '__PREFIX__/md';
 import {forms} from '__PREFIX__/md-forms';
 import {__HOME__} from '__PREFIX__/forms/__HOME__';
-import {app_manager} from 'src/platform/runtime/app-manager';
+import {app_manager,rowRoute$} from 'src/platform/runtime/app-manager';
 import {RuntimeForm} from 'src/platform/ui/form/runtime-form';
 import {RuntimeRenderError} from 'src/platform/ui/form/RuntimeRenderError';
 import {gAllOpenForms} from 'src/platform/runtime/globals';
@@ -335,7 +396,7 @@ import {sys_ui_do_query_box} from 'src/platform/ui/form/system-forms';
 import {ui_enum_form_view_mode,ui_enum_form_window_open_lock_mode,ui_enum_question_dialog_mode} from 'src/platform/ui/model/ui-enums';
 import {md_form,attr_standard,sys_string100} from 'src/platform/metadata/metadata';
 export async function run$(mode$) {
-    initMetadata(configuration,false,forms);
+    initSiteMetadata$(configuration,forms);
     const homes$=Object.values(configuration.children).filter(type$=>type$.prototype instanceof md_form&&type$.main_home_form$);
     if(homes$.length!==1||homes$[0]!==__HOME__||homes$[0].code$!==__CODE__)throw new Error('Each site requires exactly its own Home');
     if(app_user.code$!==1||!Object.hasOwn(app_user.fields_$,'description$')||app_user.fields_$.description$.metadata_$!==attr_standard||app_user.fields_$.description$.value_type$!==sys_string100)throw new Error('Full user type required');
@@ -381,6 +442,15 @@ export async function run$(mode$) {
     function execute$(form$,item$){return form$.execute_command_$(item$.command$,{item$:item$,command_source$:item$.command_source$,current_source$:item$.current_source$});}
     try {
         await manager$.when_initialized_$();healthy$(manager$);
+        if('__SITE__'==='app' && mode$==='available-null'){
+            const shared$=configuration.default_report_form$;
+            if(!shared$)throw new Error('Missing shared Warehouse report form');
+            for(const [name$,path$] of [['demo_balance_sheet','/balance-sheet'],['demo_general_ledger','/general-ledger']]){
+                const reportClass$=Object.values(configuration.children).find(c$=>c$.name===name$);
+                const tab$={form_class_$:shared$,parameters$:{reportClass$}};
+                if(!reportClass$||rowRoute$(manager$,tab$)!==path$)throw new Error('Wrong route for '+name$);
+            }
+        }
         await Promise.resolve();await Promise.resolve();
         const children$=[...gAllOpenForms].filter(form$=>form$.layout_states_$.manager$===manager$&&form$.form_class_$===__HOME__);
         if(children$.length!==1)throw new Error('Real retained manager must own exactly one eager Home');
@@ -500,14 +570,16 @@ export async function run$(mode$) {
     return {plain:plain$,contextReadForbidden:forbidden$,routes:routes$,unrelatedForms:unrelated$.length,requestsContextAbsent:true};
 `;
         await writeNew(entry,`
-import {initMetadata} from 'src/platform/metadata/metadata-init';
+import {initMetadata,initSiteMetadata$} from 'src/platform/metadata/metadata-init';
 import * as md$ from '__PREFIX__/md';
 import {forms} from '__PREFIX__/md-forms';
 import {__HOME__} from '__PREFIX__/forms/__HOME__';
 import {RuntimeForm} from 'src/platform/ui/form/runtime-form';
 import {RuntimeRenderError} from 'src/platform/ui/form/RuntimeRenderError';
 import {gAllOpenForms} from 'src/platform/runtime/globals';
-import {md_form,md_persistent} from 'src/platform/metadata/metadata';
+import {md_form,md_persistent,md_template} from 'src/platform/metadata/metadata';
+import {md_report} from 'src/platform/query/report-metadata';
+import {collectReportTemplates$,skdReportCode$,sys_ui_skd_report} from 'src/platform/skd/report-form';
 import {isRegisterClass$,isSubtype$} from 'typeser/utils';
 import {materializedRoutePath$} from 'src/platform/metadata/metadata-routes';
 import {formTabIndex$,withNavigationContext$} from 'src/platform/auth/requested-user';
@@ -516,7 +588,7 @@ import {ui_enum_form_view_mode} from 'src/platform/ui/model/ui-enums';
 import {sys_ui_default_list,sys_ui_memory_object_properties} from 'src/platform/ui/form/system-forms';
 __NAVIGATION__
 export async function run$(){
-    initMetadata(md$.configuration,false,forms);
+    ${canonical ? 'initMetadata(md$.configuration,false,forms)' : 'initSiteMetadata$(md$.configuration,forms)'};
     async function construct$(parameters$){
         const previous$=gAllOpenForms.size,form$=new RuntimeForm(__HOME__,parameters$);
         try{

@@ -200,7 +200,7 @@ BEGIN
     IF version_before IS NULL THEN RAISE EXCEPTION 'upgrade_invalid_publication'; END IF;
     IF version_before=0 THEN
         EXECUTE format('SELECT count(*)=1 AND bool_and(dba IS TRUE AND right(id::text,4)=''0001''
-            AND id::uuid<>''00000000-0000-0000-0000-000000000001''::uuid)
+            AND id::uuid<>''00000000-0000-0000-0001-000000000001''::uuid)
             FROM ONLY %I.a_auth_user WHERE email=''1@localhost''',s) INTO valid;
         IF valid IS NOT TRUE THEN RAISE EXCEPTION 'upgrade_incomplete_bootstrap'; END IF;
     END IF;

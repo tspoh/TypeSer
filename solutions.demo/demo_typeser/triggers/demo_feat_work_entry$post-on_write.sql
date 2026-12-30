@@ -4,12 +4,13 @@ DROP PROCEDURE IF EXISTS event_demo_feat_work_entry$post CASCADE;
 CREATE PROCEDURE event_demo_feat_work_entry$post(
     IN ctx a_ctx,
     INOUT result a_result,
-    IN write_ctx a_on_write_ctx
+    INOUT write_ctx a_on_write_ctx,
+    IN object_row anyelement
 ) AS
 --MD>>
 $body$
 DECLARE
-    entry demo_feat_work_entry := a_write_temp_row(write_ctx.stored_data_rel, NULL::demo_feat_work_entry);
+    entry demo_feat_work_entry := object_row;
     allocation uuid := predefined_value_$('demo_feat_entry_kind.allocation$');
     work uuid := predefined_value_$('demo_feat_entry_kind.work$');
     policy uuid := predefined_value_$('demo_feat_entry_kind.policy$');

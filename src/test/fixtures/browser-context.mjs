@@ -32,7 +32,7 @@ export function createFixtureBrowserContext() {
     return vm.createContext({
         window, self: window, document, navigator: window.navigator, sessionStorage: storage, localStorage: storage,
         console, URL, URLSearchParams, TextEncoder, TextDecoder, AbortController, Blob, FormData, Response, Headers,
-        performance, Event, EventTarget, crypto: globalThis.crypto, setTimeout, clearTimeout, queueMicrotask,
+        performance, Event, EventTarget, structuredClone, crypto: globalThis.crypto, setTimeout, clearTimeout, queueMicrotask,
         fetch: (...args) => window.fetch(...args),
     });
 }

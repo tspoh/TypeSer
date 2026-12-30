@@ -6,7 +6,7 @@ import type {Sys_ui_form_parameters} from "src/platform/ui/model/ui-forms";
 import {sys_ui_f_button, sys_ui_f_field, sys_ui_f_field_input, sys_ui_f_field_label, sys_ui_f_group_command_bar, sys_ui_f_group_page, sys_ui_f_group_pages, sys_ui_f_group_usual, sys_ui_f_table_view} from "typeser/ui-items";
 import {Decoration} from "typeser/ui/decoration";
 import {ui_enum_column_edit_mode} from "typeser/ui-enums";
-import {isEmptyRef$, refGuid$} from "typeser/ref";
+import {isEmptyRef$, refGuid$, type Ref} from "typeser/ref";
 import {formCommand$} from "typeser/commands";
 
 import {attachmentFilesTab$} from "../shared-ui/attachments";

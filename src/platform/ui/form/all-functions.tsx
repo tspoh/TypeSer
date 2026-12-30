@@ -1,10 +1,11 @@
 import {ui_enum_folders_and_items} from "src/platform/metadata/metadata"
 import {SystemCapability, typeAllows$} from "src/platform/runtime/live-capabilities"
-import {attr_scalar, attr_tree, attr_unknown, md_accumulation_register, md_catalog, md_exchange_plan, md_characteristic_type_plan,
+import {attr_scalar, attr_tree, attr_unknown, md_accounting_register, md_accumulation_register, md_catalog, md_exchange_plan, md_characteristic_type_plan, md_chart_of_accounts,
     md_document, md_form, md_independent_info_register, md_info_register, md_memory_object, md_persistent,
     md_settings, md_turnover_register, registerType, sys_string, type Md_form, type Md_root} from "src/platform/metadata/metadata"
 import type {attr_tree_wrapper} from "src/platform/metadata/tree-wrappers"
 import {listPresentation$, metadataPresentation$} from "src/platform/metadata/metadata-representations"
+import {md_report} from "src/platform/query/report-metadata"
 import {predefinedGuid$} from "src/platform/core/guid"
 import {persistentGuid$} from "src/platform/runtime/impl-ref"
 import type {FForm} from "src/platform/ui/contracts/types-ui"
@@ -38,8 +39,10 @@ export class sys_ui_all_functions extends md_form {
             ["Catalogs", [md_catalog]],
             ["Documents", [md_document]],
             ["Characteristic plans", [md_characteristic_type_plan]],
+            ["Charts of accounts", [md_chart_of_accounts]],
             ["Exchange plans", [md_exchange_plan]],
-            ["Registers", [md_info_register, md_independent_info_register, md_accumulation_register, md_turnover_register]],
+            ["Registers", [md_info_register, md_independent_info_register, md_accumulation_register, md_turnover_register, md_accounting_register]],
+            ["Reports", [md_report]],
             ["Settings", [md_settings]],
             ["Forms", [md_form]],
         ] as const
@@ -82,7 +85,7 @@ export class sys_ui_all_functions extends md_form {
                     if (!visible$(type$) || category$(type$) !== category) return false
                     const sites$ = (type$ as typeof md_form).sites$
                     return !sites$?.length || Array.from(sites$).some(row$ => persistentGuid$(row$.value$) === init$.site_ref)
-                }).map(type$ => ({type$, caption$: category === "Forms" || category === "Settings"
+                }).map(type$ => ({type$, caption$: category === "Forms" || category === "Settings" || category === "Reports"
                     ? metadataPresentation$(type$) : listPresentation$(type$)})).sort((a,b) => a.caption$.localeCompare(b.caption$))
                 if (!entries$.length) continue
                 const group$ = form$.entries$.addLast({caption$: category, search_text$: category})

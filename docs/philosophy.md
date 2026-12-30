@@ -54,9 +54,13 @@ If the totals match but the reminders differ, check how each system allocates pa
 
 ## Why a platform when agents write code?
 
-You choose how to apply a payment. A coding agent can draft the SQL. What should happen if the payment saves but one of its ledger entries fails?
+You choose how to apply a payment. A coding agent can draft the SQL. What should happen if the payment saves but one of its ledger entries fails, or a later change renames a column on live data?
 
-TypeSer is an open-source platform for building custom business applications and internal tools. It gives documents a common way to update a ledger. PostgreSQL commits the document and its entries in one transaction. If a step fails, the previous values stand. [Follow a correction through the SQL and its tests](https://typeser.com/under-the-hood.html#receipt-posting)
+When a coding agent builds a 3D scene or a small game, it does not write a renderer or a physics engine from scratch. It defines objects and rules on top of an engine that already handles the underlying mechanics. Business applications have their own mechanics: live schema migrations, transactional document posting, inventory and settlement registers, access boundaries across interfaces, and default lists and forms.
+
+TypeSer is an open-source platform for building custom business applications and internal tools with TypeScript and PostgreSQL. It separates that engine layer from your business layer. Your team and coding agent define entities, business rules, access policies and custom screens against one typed model instead of rebuilding database and ledger plumbing for every workflow.
+
+Documents share one write path to update a ledger. PostgreSQL commits the document and its entries in one transaction. If a step fails, the previous values stand. [Follow a correction through the SQL and its tests](https://typeser.com/under-the-hood.html#receipt-posting)
 
 <a id="ledger"></a>
 <a id="more-than-crud"></a>

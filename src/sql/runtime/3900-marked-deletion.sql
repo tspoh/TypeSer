@@ -16,7 +16,7 @@ DECLARE
     candidates jsonb := '[]';
 BEGIN
     FOR rel IN SELECT * FROM a_reference_tables() t WHERE t.marked AND ctx.site = ANY(t.sites)
-        AND t.kind IN ('md_catalog','md_document','md_characteristic_type_plan','md_exchange_plan')
+        AND t.kind IN ('md_catalog','md_document','md_characteristic_type_plan','md_chart_of_accounts','md_exchange_plan')
         AND (selected IS NULL OR EXISTS (SELECT FROM unnest(selected) v WHERE right(v::text,4) = right(t.id,4)))
         ORDER BY t.table_name
     LOOP
@@ -423,7 +423,7 @@ BEGIN
                         'SELECT $1, tm.type_name, tm.class_oid FROM a_type_map tm '
                         'JOIN a_type_field_map fm ON fm.owner_id = tm.id AND fm.field_name = ''recorder$'' '
                         'JOIN a_type_map rt ON rt.id = fm.field_type_id '
-                        'WHERE tm.typ IN (''md_info_register'', ''md_accumulation_register'', ''md_turnover_register'') '
+                        'WHERE tm.typ IN (''md_info_register'', ''md_accumulation_register'', ''md_turnover_register'', ''md_accounting_register'') '
                         '  AND tm.t_typ = ''t'' AND tm.id ~ ''^1[0-9a-f]{4}$'' AND tm.class_oid IS NOT NULL '
                         '  AND (rt.id = $1 OR $1 = ANY(rt.reference_type_ids)) ON CONFLICT DO NOTHING',
                         done_regs_rel) USING new_type_id;

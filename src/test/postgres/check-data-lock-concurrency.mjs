@@ -6,6 +6,7 @@ const connections = [session(), session(), session()];
 const [first, second, observer] = connections;
 const setup = `
     SET search_path=demo_typeser,pg_temp;
+    SET typeser.environment='dev';
     SET statement_timeout='15s';
     CREATE FUNCTION pg_temp.actor(s uuid DEFAULT NULL) RETURNS a_ctx LANGUAGE plpgsql AS $$
     DECLARE ctx a_ctx;
@@ -149,11 +150,11 @@ async function checkLocks() {
     // destination key in the first session while the writer starts on a different SKU.
     const carton = await observer.sql("SELECT ref$ FROM demo_sku WHERE predefined_name$='carton$';");
     await second.sql(`BEGIN;
-        ALTER PROCEDURE event_rrw_validate(a_ctx,a_result,a_register_before_write_ctx) RENAME TO dlk_original_validate;
-        CREATE PROCEDURE event_rrw_validate(IN ctx a_ctx, INOUT result a_result, IN w a_register_before_write_ctx)
+        ALTER PROCEDURE event_rrw_validate(a_ctx,a_result,a_register_before_write_ctx,anyarray,anyarray) RENAME TO dlk_original_validate;
+        CREATE PROCEDURE event_rrw_validate(IN ctx a_ctx, INOUT result a_result, INOUT w a_register_before_write_ctx, IN old_rows anyarray, INOUT new_rows anyarray)
         LANGUAGE plpgsql AS $$ BEGIN
-            CALL dlk_original_validate(ctx,result,w);
-            EXECUTE format('UPDATE %s SET sku$=%L',w.candidate_data_rel,'${sku}');
+            CALL dlk_original_validate(ctx,result,w,old_rows,new_rows);
+            new_rows:=ARRAY(SELECT jsonb_populate_record(r,jsonb_build_object('sku$','${sku}')) FROM unnest(new_rows) r);
         END $$;
         UPDATE a_type_map SET before_write=ARRAY['event_rrw_validate'] WHERE id=pg_temp.tid('demo_sku_value');
         DELETE FROM demo_sku_value WHERE sku$='${sku}' AND property$='${origin}';`);

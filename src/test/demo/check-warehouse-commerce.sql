@@ -52,7 +52,7 @@ RETURNS numeric LANGUAGE sql STABLE AS $$
 $$;
 
 -- =============================================================================
--- 1. CONTROL SCENARIO (9 operations, Jan 2025) + REPORTS + PRINT + MIXED UNITS
+-- 1. CONTROL SCENARIO (owner deposit and 9 operations, Jan 2025) + REPORTS + PRINT + MIXED UNITS
 -- =============================================================================
 DO $control$
 DECLARE
@@ -276,6 +276,23 @@ BEGIN
        AND wl_out.inventory_value$ = 1550 AND wl_out.receivable$ = 100 AND wl_out.payable$ = 760
        AND wl_out.gross_profit$ = 136 AND wl_out.net_profit$ = 90,
        format('Walkthrough summary mismatch: %s', to_jsonb(wl_out));
+    ASSERT wl_out.journal_count$ = 14 AND wl_out.gl_cash$ = 4200
+       AND wl_out.gl_receivable$ = wl_out.receivable$ AND wl_out.gl_inventory$ = wl_out.inventory_value$
+       AND wl_out.gl_payable$ = wl_out.payable$ AND wl_out.gl_capital$ = 5000
+       AND wl_out.gl_earnings$ = pl_out.net_profit$ AND wl_out.gl_assets$ = 5850
+       AND wl_out.gl_assets$ = wl_out.gl_claims$, format('Balance sheet mismatch: %s', to_jsonb(wl_out));
+    ASSERT (SELECT count(*) = 14 AND count(DISTINCT recorder$) = 10 AND sum(amount$) = 8670
+            FROM demo_ledger WHERE active$ AND period$ <= t_end)
+       AND (SELECT count(*) = 28 AND sum(debit$) = 8670 AND sum(credit$) = 8670
+            FROM demo_gl_lines WHERE period$ <= t_end), 'Journal pairs and general ledger legs differ';
+    ASSERT (SELECT sum(greatest(balance, 0)) = 6060 AND sum(greatest(-balance, 0)) = 6060
+            FROM (SELECT sum(net$) AS balance FROM demo_gl_lines WHERE period$ <= t_end GROUP BY number$) a),
+       'Closing trial balance must be $6,060 on each side';
+    ASSERT (SELECT count(DISTINCT control$) = 6 AND bool_and(gl$ = subledger$)
+            FROM demo_control_totals WHERE period$ <= t_end), 'Journal does not reconcile by source document';
+    ASSERT (SELECT count(*) = 1 AND sum(amount$) = 200 FROM demo_ledger
+            WHERE active$ AND recorder$ = wl_out.transfer1$ AND account_dr$ = account_cr$
+              AND warehouse_dr$ = south AND warehouse_cr$ = north), 'Warehouse transfer must be one inventory pair';
     ASSERT wl_out.revenue$ = pl_out.revenue$ AND wl_out.expenses$ = pl_out.total_expenses$
        AND wl_out.pnl_docs$ = pl_out.documents$ AND wl_out.net_profit$ = (SELECT sum(net_effect$) FROM unnest(wl_out.pnl_docs$)),
        'Home and the January profit and loss report must agree down to the source documents';
@@ -769,10 +786,13 @@ BEGIN
     res.failed := false; res.msg := '{}'; CALL a_call_save_obj(ctx, res, pay);
     ASSERT NOT res.failed AND pg_temp.debt_bal(cp_dual.ref$, rec_kind) = 0 AND pg_temp.debt_bal(cp_dual.ref$, pay_kind) = 170,
        'Full customer payment must clear Receivable while leaving Payable intact';
+    ASSERT (SELECT count(*) = 1 AND sum(amount$) = 100 FROM demo_ledger WHERE recorder$ = pay.ref$ AND active$),
+       'Payment must produce a single journal entry';
 
     -- Unposting payment restores debt ($100.00)
     pay.posted$ := false; res.failed := false; res.msg := '{}'; CALL a_call_save_obj(ctx, res, pay);
     ASSERT NOT res.failed AND pg_temp.debt_bal(cp_dual.ref$, rec_kind) = 100, 'Unposting payment must restore debt';
+    ASSERT NOT EXISTS (SELECT FROM demo_ledger WHERE recorder$ = pay.ref$), 'Unposted payment still in the journal';
 
     -- 2F. Revision (8 -> 6 kg), idempotency, cancellation, backdated history protection, closed period, same timestamp, atomicity
     rec := NULL; rec.date$ := timestamp '2025-08-01 09:00';
@@ -812,6 +832,7 @@ BEGIN
     res.failed := false; res.msg := '{}'; CALL a_call_save_obj(ctx, res, sale);
     ASSERT NOT res.failed
        AND (SELECT count(*) FROM demo_sales WHERE recorder$ = sale.ref$) = cnt_before
+       AND (SELECT count(*) = 2 AND sum(amount$) = 180 FROM demo_ledger WHERE recorder$ = sale.ref$ AND active$)
        AND pg_temp.stock_qty(wh_a.ref$, sku_f.ref$) = 94,
        'Idempotent repost doubled movements';
 
@@ -822,6 +843,7 @@ BEGIN
     ASSERT res.failed
        AND pg_temp.stock_qty(wh_a.ref$, sku_f.ref$) = 94
        AND pg_temp.stock_cost(wh_a.ref$, sku_f.ref$) = 940
+       AND (SELECT array_agg(amount$ ORDER BY rn$) = ARRAY[120,60]::demo_money[] FROM demo_ledger WHERE recorder$ = sale.ref$ AND active$)
        AND (SELECT revenue$ = 120 AND cost$ = 60 FROM demo_sales WHERE recorder$ = sale.ref$ AND active$),
        'Failed repost must rollback atomically and preserve prior state';
 
@@ -833,6 +855,7 @@ BEGIN
        AND pg_temp.stock_qty(wh_a.ref$, sku_f.ref$) = 100
        AND pg_temp.stock_cost(wh_a.ref$, sku_f.ref$) = 1000
        AND NOT EXISTS (SELECT FROM demo_sales WHERE recorder$ = sale.ref$)
+       AND NOT EXISTS (SELECT FROM demo_ledger WHERE recorder$ = sale.ref$)
        AND NOT EXISTS (SELECT FROM demo_settlement WHERE recorder$::uuid = sale.ref$::uuid),
        'Unposting sale must restore Step 1 state';
 
@@ -945,6 +968,8 @@ DECLARE
     visible_sales integer;
     visible_settlement integer;
     visible_stock integer;
+    visible_journal integer;
+    visible_legs integer;
     hidden_valuation jsonb;
     hidden_request jsonb;
 BEGIN
@@ -1041,12 +1066,22 @@ BEGIN
         res := NULL; res.failed := false;
         CALL a_call_www_view(user_ctx, res, hidden_request, hidden_valuation);
         ASSERT NOT res.failed, res.msg::text;
+        visible_journal := a_execute_rls_register_array_query(
+            'SELECT count(*) FROM demo_ledger WHERE recorder$ = $1::uuid AND active$',
+            current_schema(), ARRAY[west_sale_ref::text])::integer;
+        visible_legs := a_execute_rls_register_array_query(
+            'SELECT count(*) FROM demo_gl_lines WHERE ref$ = $1::uuid',
+            current_schema(), ARRAY[west_sale_ref::text])::integer;
         IF step = 2 THEN
+            ASSERT visible_journal > 0 AND visible_legs = 2 * visible_journal,
+                'A West finance grant must expose both legs of each West sale entry';
             ASSERT (hidden_valuation#>>'{14,0}')::int > 0
                 AND EXISTS (SELECT FROM jsonb_array_elements(hidden_valuation->'1') item
                     WHERE (item->>2)::uuid = west_sale_ref AND (item->>4)::numeric = round((item->>5)::numeric * 100 / (item->>6)::numeric, 2)),
                 'Financial grant must expose the West invoice and its actual margin';
         ELSE
+            ASSERT visible_journal = 0 AND visible_legs = 0,
+                'The West journal and ledger must both be hidden without financial access';
             ASSERT hidden_valuation->'1' = '[]'::jsonb AND hidden_valuation->'14' = '[0,[0,0]]'::jsonb,
                 'West invoice details and totals must be hidden without financial access';
         END IF;
@@ -1097,6 +1132,54 @@ BEGIN
 END $rls$;
 
 ROLLBACK TO SAVEPOINT before_rls;
+ROLLBACK;
+
+-- A report reads through its usual capability and RLS checks. Its settings and
+-- saved variants are separate operations, even though they use the same RPC.
+BEGIN;
+DO $report_access$
+DECLARE
+    ctx a_ctx;
+    res a_result;
+    actor record;
+    op text;
+    input jsonb;
+    reply jsonb;
+BEGIN
+    ctx.site := a_runtime_site_ref(2::smallint);
+    ctx.request_mode := 'www';
+    ctx.proc := 'skd_report';
+    ctx.is_debug := false;
+    FOR actor IN SELECT * FROM (VALUES
+        ('qa', '<undefined>'), ('prod', '<undefined>'),
+        ('dev', 'warehouse.west@demo.typeser.com'), ('dev', 'warehouse.east@demo.typeser.com')
+    ) AS actors(deployment, email) LOOP
+        PERFORM set_config('typeser.environment', actor.deployment, true);
+        SELECT id, email INTO STRICT ctx.current_user_ref, ctx.email FROM a_auth_user WHERE email = actor.email;
+        ctx.real_user_ref := ctx.current_user_ref;
+        CALL a_set_user_context(ctx);
+        FOREACH op IN ARRAY ARRAY['settings_read','settings_list','variant_list','variant_read','execute',
+                                  'details_read','drilldown','close_result','close_window','fields_expand'] LOOP
+            input := jsonb_build_object('action', op, 'reportCode', 'demo_balance_sheet');
+            res := ROW(false,ARRAY[]::text[],false)::a_result;
+            CALL a_prepare_request_dispatch(ctx, res, input);
+            CALL a_run_on_user_request_triggers(ctx, res);
+            ASSERT NOT res.failed, format('Read refused for %s in %s: %s %s', actor.email, actor.deployment, op, res.msg);
+            IF op = 'execute' THEN
+                CALL a_call_skd_report(ctx, res, input, reply);
+                ASSERT NOT res.failed AND (reply #>> '{meta,rowCount}')::int = 28,
+                    format('Expected the public January journal for %s: %s %s', actor.email, res.msg, reply->'meta');
+            END IF;
+        END LOOP;
+        FOREACH op IN ARRAY ARRAY['settings_save','settings_delete','settings_reset','variant_save','variant_delete','unknown',NULL] LOOP
+            input := jsonb_build_object('action', op, 'reportCode', 'demo_balance_sheet');
+            res := ROW(false,ARRAY[]::text[],false)::a_result;
+            CALL a_prepare_request_dispatch(ctx, res, input);
+            CALL a_run_on_user_request_triggers(ctx, res);
+            ASSERT res.failed, format('Unexpected report write access for %s: %s', actor.email, op);
+        END LOOP;
+    END LOOP;
+END $report_access$;
 ROLLBACK;
 
 -- =============================================================================
@@ -1183,4 +1266,4 @@ BEGIN
 END $pack_test$;
 ROLLBACK;
 
-\echo PASS warehouse commerce (7 separate document classes, 9 control ops, P&L, mixed units, rounding 6.1, audit 4 cases, dual-role CP, revision/cancellation, RLS, pack resumability)
+\echo PASS warehouse commerce (7 separate document classes, owner deposit and 9 control ops, journal, trial balance, P&L, mixed units, rounding 6.1, audit 4 cases, dual-role CP, revision/cancellation, RLS, pack resumability)

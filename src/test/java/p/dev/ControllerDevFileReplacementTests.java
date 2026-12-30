@@ -207,8 +207,23 @@ class ControllerDevFileReplacementTests {
             assertEquals(0, controller.recreateFromMD(copy, null, "fixture").get("ok"));
             assertTrue(Files.readString(app.resolve(copy.getTargetFilePath())).contains("projected"));
             copy.setExpectedContent(form);
+            var target = app.resolve(copy.getTargetFilePath());
+            var before = Files.readString(target);
+            // Retain the old file identity without holding an open Windows handle that would deny replacement.
+            var previous = Files.createLink(app.resolve("previous.tsx"), target);
             assertEquals(1, controller.recreateFromMD(copy, null, "fixture").get("ok"));
-            assertEquals(copy.getReplacementContent(), Files.readString(app.resolve(copy.getTargetFilePath())));
+            assertEquals(before, Files.readString(previous));
+            assertEquals(copy.getReplacementContent(), Files.readString(target));
+            // A failed move must preserve the directory and leave no staging file.
+            copy.setTargetFilePath("sites/app$/forms");
+            assertEquals(0, controller.recreateFromMD(copy, null, "fixture").get("ok"));
+            assertEquals(copy.getReplacementContent(), Files.readString(target));
+            try (var files = Files.list(target.getParent().getParent())) {
+                assertEquals(List.of(target.getParent()), files.toList());
+            }
+            try (var files = Files.list(target.getParent())) {
+                assertEquals(List.of(target), files.toList());
+            }
             copy.setTargetFilePath("node_modules/typeser/" + source);
             assertEquals(0, controller.recreateFromMD(copy, null, "fixture").get("ok"));
             assertEquals(form, Files.readString(platform.resolve(source)));
@@ -238,6 +253,47 @@ class ControllerDevFileReplacementTests {
             assertEquals(1, controller.saveFiles(List.of(req), null, "secret").get("ok"));
             assertEquals("normalized", Files.readString(projectDirectory.resolve("source.ts")));
         } finally { System.setProperty("typeser.project-root", previous); }
+    }
+
+    @Test void clearSiteFormsRequiresCatalogMembershipForBothLaunchModes() throws Exception {
+        Path project = p.root.ApplicationRegistryTests.prepareSourceRoot(projectDirectory.resolve("proj"));
+        Path standaloneManifest = projectDirectory.resolve("standalone-apps.json");
+        Files.writeString(standaloneManifest,
+                p.root.ApplicationRegistryTests.registryFixture().replace("\"src/test/fixtures/source\"", "\"solutions/sol_acc\""));
+        Files.createDirectories(project.resolve("solutions/sol_acc/sites/site1$/forms"));
+        Files.writeString(project.resolve("solutions/sol_acc/md.tsx"), "export class md {}");
+        Path staleForm = project.resolve("solutions/sol_acc/sites/site1$/forms/stale.tsx");
+        Files.writeString(staleForm, "stale");
+        String previous = System.setProperty("typeser.project-root", project.toString());
+        try {
+            var controller = new ControllerDevFileReplacement();
+            controller.deploySecret = "secret";
+            var managedEnv = new MockEnvironment()
+                    .withProperty("r1.apps.file", standaloneManifest.toString())
+                    .withProperty("typeser.launcher.managed", "true");
+            managedEnv.setActiveProfiles("dev");
+            controller.environment = managedEnv;
+            var clear = new ControllerDevFileReplacement.ClearSiteFormsReq();
+            clear.setSourceFilePath("solutions/sol_acc/md.tsx");
+            clear.setSiteNames(List.of("site1$"));
+            assertThrows(IllegalStateException.class, () -> controller.clearSiteForms(clear, null, "secret"));
+            assertTrue(Files.exists(staleForm));
+
+            var unmanagedEnv = new MockEnvironment().withProperty("r1.apps.file", standaloneManifest.toString());
+            unmanagedEnv.setActiveProfiles("dev");
+            controller.environment = unmanagedEnv;
+            assertThrows(IllegalStateException.class, () -> controller.clearSiteForms(clear, null, "secret"));
+            assertEquals("stale", Files.readString(staleForm));
+
+            Path registered = project.resolve("common-resources/typeser-demo-apps.json");
+            Files.writeString(registered, Files.readString(standaloneManifest));
+            controller.environment = new MockEnvironment().withProperty("r1.apps.file", registered.toString());
+            assertEquals(1, controller.clearSiteForms(clear, null, "secret").get("ok"));
+            assertFalse(Files.exists(staleForm));
+        } finally {
+            if (previous == null) System.clearProperty("typeser.project-root");
+            else System.setProperty("typeser.project-root", previous);
+        }
     }
 
     private ControllerDevFileReplacement.Req request(String filePath, String replacement) {

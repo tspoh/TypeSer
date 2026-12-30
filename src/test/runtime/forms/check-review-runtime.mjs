@@ -298,7 +298,8 @@ async function check$() {
             exports: {}, STORE_PATH: storage$, FormData, Blob, crypto, console, md_blob: class {},
             isReadonlyPersistentReceiver$: () => false, isRef$: value$ => value$ === savedRef$,
             metadataFieldId$: field$ => field$.code$, sys_mime_type: {values_$: {}},
-            q_persistent_save_api_req: {fields_$: {object_type$: {code$: 1}, data$: {code$: 2}, views$: {code$: 3}, creation_key$: {code$: 4}, characteristics$: {code$: 5}, params$: {code$: 6}}},
+            q_persistent_save_api_req: {fields_$: {object_type$: {code$: 1}, data$: {code$: 2}, views$: {code$: 3}, creation_key$: {code$: 4}, characteristics$: {code$: 5}, params$: {code$: 6}, document_write_mode$: {code$: 7}}},
+            sys_document_write_mode: {post$: {}, save$: {}, undo$: {}},
             configurationRequestContext$: () => ({}), md_catalog: class {}, md_document: class {}, objectIsFolder$: () => false, fieldAppliesToObject$: () => true,
             ui_enum_form_window_open_lock_mode: {lock_owner$: 1}, ui_enum_form_view_mode: {floating$: 1},
             fetchPost: (url$, request$) => receive$(url$, structuredClone(request$)),
@@ -333,13 +334,18 @@ async function check$() {
             race$.parameters$.main$ = main$
             const writeState$ = {}
             main$.write_$ = writeHost$.exports.write$.bind(main$, writeState$)
-            race$.parameters$.before_accept$ = writeHost$.exports.editor$(main$, race$).before_accept$
+            const accept$ = writeHost$.exports.editor$(main$, race$).before_accept$
+            const mode$ = writeHost$.sys_document_write_mode.post$
+            race$.parameters$.before_accept$ = (value$,form$,options$) => accept$(value$,form$,{...options$, document_write_mode$: mode$})
             const params$ = scenario$ === "normal" ? undefined : close$ ? null : {source: "save", scenario: scenario$}
             const request$ = close$ ? race$.accept_$(undefined, {params$}) : race$.save_$(undefined, {params$})
             await Promise.resolve()
             assert.equal(endpoint$, scenario$ === "scalar" ? "runtime/save_obj" : "runtime/save_obj_with_blobs")
             assert.equal(Object.hasOwn(requestWire$, "6"), params$ !== undefined)
             assert.deepEqual(requestWire$[6], params$)
+            assert.equal(requestWire$[7],"post")
+            assert.equal(main$.write_$({document_write_mode$:mode$}),writeState$.pending_write$.request$)
+            await assert.rejects(main$.write_$({document_write_mode$:writeHost$.sys_document_write_mode.save$}), /in progress/)
             assert.equal(sent$[1], "sent", "Write captures the earlier value")
             const own$ = main$[storage$]
             switch (scenario$) {

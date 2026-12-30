@@ -7,7 +7,7 @@ import {controlModel} from './locks/controls.mjs';
 import {Endpoint,lab} from './lab.mjs';
 import {createUser} from './checks.mjs';
 import {balance,docFields} from './sets.mjs';
-import {at,bootstrap,legacySource,scripts} from './publication.mjs';
+import {at,bootstrap,runtimeSource,scripts} from './publication.mjs';
 
 export function digest(value) {
     return createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -24,10 +24,14 @@ export function params(t,s) {
     return facts;
 }
 
+export function migrationFile(settings) {
+    return settings.profile===undefined?'src/sql/migrations/add-exchange-plan.sql':'src/sql/migrations/add-accounting-register.sql';
+}
+
 export function command(t,settings,extra=[]) {
     return ['-X','-w','-qAt','-h',t.host,'-p',String(t.pgport),'-U',t.user,'-d',t.database,
         '-v','ON_ERROR_STOP=1',...Object.entries(settings).flatMap(([k,v])=>['-v',k+'='+v]),
-        ...extra,'-f','src/sql/migrations/add-exchange-plan.sql'];
+        ...(settings.profile===undefined?[]:['-c',"SET typeser.environment='dev'"]),...extra,'-f',migrationFile(settings)];
 }
 
 export function runUpgrade(t,settings,expected,extra=[]) {
@@ -47,6 +51,7 @@ export function runUpgrade(t,settings,expected,extra=[]) {
     assert.equal(result.read_only,result.mode==='check'?'on':'off');
     assert.equal(result.type_oid,String(settings.type_oid));
     assert.equal(result.schema,settings.schema_name);
+    assert.equal(result.profile,settings.profile);
     console.log('Upgrade result',res.status,JSON.stringify(result));
     return result;
 }
@@ -55,7 +60,7 @@ export async function usingSchema(t,old,task,shared=false) {
     let s;
     if (!shared) s=bootstrap(t,old);
     else {
-        const read=name=>old?legacySource(name):readFileSync(name,'utf8').replaceAll('\r\n','\n');
+        const read=runtimeSource(old);
         const runtime=scripts(t,old),prefix=read('src/sql/runtime/0100-solution-storage.sql');
         const declare=`INSERT INTO a_solution_scalar(type_id,domain_name,empty_value,wire_pattern)
             VALUES('1fffe','test_optional_scalar','','.*');`;
@@ -69,8 +74,8 @@ export async function usingSchema(t,old,task,shared=false) {
 
 // Keep exchange_nodes as the same plain catalog on both sides of this
 // publication. Add only the previously absent other_nodes plan.
-export function upgradeModel(withPlan=false,remote=false) {
-    return controlModel(withPlan,false,remote,{transform(source,files){
+export function upgradeModel(withPlan=false,remote=false,release=false) {
+    return controlModel(withPlan,false,remote,{release,transform(source,files){
         if(!withPlan)return source
             .replace(/export type Other_nodes =[\s\S]*?(?=export type Exch_export_in =)/,'')
             .replace(/^.*other_nodes\$read.*\n/gm,'')
@@ -207,6 +212,12 @@ export function changes(pre,post) {
 
 export function added(pre,post) {
     const labels=post.labels.a_type_typ;
+    if(pre.labels.a_type_typ[18]?.[0]==='md_exchange_plan'){
+        const without=structuredClone(post);
+        assert.deepEqual(without.labels.a_type_typ.splice(19,2).map(([name])=>name),['md_chart_of_accounts','md_accounting_register']);
+        exact(pre,without);
+        return;
+    }
     assert.equal(labels[18][0],'md_exchange_plan');
     assert.equal(labels.length,pre.labels.a_type_typ.length+1);
     const without=structuredClone(post);

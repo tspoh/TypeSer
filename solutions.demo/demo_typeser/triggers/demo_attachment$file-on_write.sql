@@ -4,7 +4,8 @@ DROP PROCEDURE IF EXISTS event_demo_attachment$file CASCADE;
 CREATE PROCEDURE event_demo_attachment$file(
     IN ctx a_ctx,
     INOUT result a_result,
-    IN write_ctx a_on_write_ctx
+    INOUT write_ctx a_on_write_ctx,
+    IN object_row anyelement
 ) AS
 --MD>>
 $body$

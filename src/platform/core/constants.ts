@@ -26,6 +26,14 @@ export const standardAttributeIds = {
     sent_no$: -20,
     received_no$: -21,
     exchange_date$: -22,
+    period_adjustment$: -23,
+    account_dr$: -24,
+    account_cr$: -25,
+    account$: -26,
+    record_type$: -27,
+    order$: -28,
+    account_type$: -29,
+    off_balance$: -30,
 } as const
 
 /** The wire id belongs to the descriptor on this owner, including legacy posting fields. */

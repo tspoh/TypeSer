@@ -1,8 +1,4 @@
--- The combined publication replaces this body with the validated configuration binding.
-CREATE OR REPLACE FUNCTION a_characteristic_binding(in_kind text, in_type text) RETURNS jsonb
-LANGUAGE sql IMMUTABLE AS $$ SELECT NULL::jsonb $$;
-REVOKE ALL ON FUNCTION a_characteristic_binding(text,text) FROM PUBLIC,r1_runtime;
-
+-- a_reset_publication_bindings installs the default until the validated binding is published.
 CREATE OR REPLACE FUNCTION a_characteristic_bindings(in_kind text, in_type text) RETURNS jsonb
 LANGUAGE sql IMMUTABLE AS $$
     SELECT CASE jsonb_typeof(b)
@@ -282,7 +278,7 @@ END;
 $$;
 
 CREATE OR REPLACE PROCEDURE a_validate_characteristic_definition(IN in_type text, IN in_ref uuid,
-    IN in_candidate regclass, IN in_previous regclass)
+    IN in_candidate regclass, IN in_previous jsonb, IN in_fields jsonb DEFAULT NULL)
 LANGUAGE plpgsql AS $$
 DECLARE
     bindings jsonb := a_characteristic_bindings('definition', in_type);
@@ -295,15 +291,19 @@ BEGIN
     IF jsonb_array_length(bindings) = 0 THEN RETURN; END IF;
     binding := bindings -> 0;
     IF EXISTS (SELECT FROM a_type_field_map WHERE owner_id = in_type AND field_id = '-7') THEN
-        EXECUTE format('SELECT "is_group$" FROM %s', in_candidate) INTO assignments;
+        IF in_candidate IS NULL THEN assignments:=(in_fields->>'is_group$')::boolean;
+        ELSE EXECUTE format('SELECT "is_group$" FROM %s', in_candidate) INTO assignments;
+        END IF;
         IF assignments THEN RETURN; END IF;
     END IF;
-    EXECUTE format('SELECT %I::text FROM %s', binding ->> 'plan_type_field', in_candidate) INTO STRICT candidate_type;
+    IF in_candidate IS NULL THEN candidate_type:=in_fields->>(binding->>'plan_type_field');
+    ELSE EXECUTE format('SELECT %I::text FROM %s', binding ->> 'plan_type_field', in_candidate) INTO STRICT candidate_type;
+    END IF;
     IF candidate_type IS NULL OR NOT (binding -> 'members' ? candidate_type) THEN
         RAISE EXCEPTION 'Characteristic value type is not a member of the plan';
     END IF;
     PERFORM pg_advisory_xact_lock(hashtextextended(current_schema() || ':' || in_ref::text, 0));
-    EXECUTE format('SELECT %I::text FROM %s', binding ->> 'plan_type_field', in_previous) INTO previous_type;
+    previous_type := in_previous ->> (binding ->> 'plan_type_field');
     IF previous_type IS DISTINCT FROM candidate_type THEN
         FOR reg IN
             SELECT DISTINCT b ->> 'register_table' AS register_table, b ->> 'register_property' AS register_property
@@ -370,7 +370,7 @@ $$;
 -- absent definition or a changed ValueType does not constrain stored facts.
 -- Preserve site and row access to existing references, including the actual
 -- reference branch when it differs from the current definition.
-CREATE OR REPLACE PROCEDURE a_check_loaded_characteristic_access(IN in_type text, IN in_site uuid, IN in_candidate regclass)
+CREATE OR REPLACE PROCEDURE a_check_loaded_characteristic_access(IN in_type text, IN in_site uuid, IN in_candidate anyarray)
 LANGUAGE plpgsql AS $$
 DECLARE
     binding jsonb := a_characteristic_bindings('register', in_type) -> 0;
@@ -385,7 +385,7 @@ BEGIN
         SELECT DISTINCT r FROM %s c CROSS JOIN LATERAL (VALUES
             (c.%I::uuid), (c.%I::uuid), ((to_jsonb(c.%I) ->> 'r')::uuid)) v(r)
         WHERE r IS NOT NULL AND r > '00000000-0000-0000-0000-00000000ffff'::uuid
-    $refs$, in_candidate, binding ->> 'register_object', binding ->> 'register_property', binding ->> 'register_value')
+    $refs$, 'unnest($1)', binding ->> 'register_object', binding ->> 'register_property', binding ->> 'register_value') USING in_candidate
     LOOP
         target := a_www_persistent_type_id(ref);
         SELECT type_name INTO relation FROM a_type_map WHERE id = target AND in_site = ANY(sites);
@@ -399,7 +399,7 @@ BEGIN
 END;
 $$;
 
-CREATE OR REPLACE PROCEDURE a_validate_characteristic_assignments(IN in_type text, IN in_site uuid, IN in_candidate regclass)
+CREATE OR REPLACE PROCEDURE a_validate_characteristic_assignments(IN in_type text, IN in_site uuid, IN in_candidate anyarray)
 LANGUAGE plpgsql AS $$
 DECLARE
     bindings jsonb := a_characteristic_bindings('register', in_type);
@@ -430,7 +430,7 @@ BEGIN
     IF jsonb_array_length(bindings) = 0 THEN RETURN; END IF;
     first_binding := bindings -> 0;
     FOR object_ref IN EXECUTE format('SELECT DISTINCT %I::uuid FROM %s ORDER BY 1',
-        first_binding ->> 'register_object', in_candidate)
+        first_binding ->> 'register_object', 'unnest($1)') USING in_candidate
     LOOP
         IF object_ref IS NULL OR object_ref <= '00000000-0000-0000-0000-00000000ffff'::uuid THEN
             RAISE EXCEPTION 'Characteristic object is unavailable';
@@ -452,11 +452,11 @@ BEGIN
             PERFORM pg_advisory_xact_lock(hashtextextended(current_schema() || ':characteristics:' || object_ref::text, 0));
         END IF;
     END LOOP;
-    FOR property IN EXECUTE format('SELECT DISTINCT %I::uuid FROM %s ORDER BY 1', first_binding ->> 'register_property', in_candidate)
+    FOR property IN EXECUTE format('SELECT DISTINCT %I::uuid FROM %s ORDER BY 1', first_binding ->> 'register_property', 'unnest($1)') USING in_candidate
     LOOP
         PERFORM pg_advisory_xact_lock(hashtextextended(current_schema() || ':' || property::text, 0));
     END LOOP;
-    FOR assignment IN EXECUTE format('SELECT to_jsonb(candidate) FROM %s AS candidate', in_candidate)
+    FOR assignment IN EXECUTE format('SELECT to_jsonb(candidate) FROM %s AS candidate', 'unnest($1)') USING in_candidate
     LOOP
         property := (assignment ->> (first_binding ->> 'register_property'))::uuid;
         object_ref := (assignment ->> (first_binding ->> 'register_object'))::uuid;
@@ -653,10 +653,10 @@ REVOKE ALL ON FUNCTION a_characteristic_type_at_site(text,uuid), a_characteristi
     a_characteristic_membership_predicate(jsonb,text,text,text), a_characteristic_form_filter_values(jsonb,jsonb),
     a_characteristic_definitions(jsonb,uuid), a_characteristic_definitions(jsonb,uuid,uuid),
     a_characteristic_definitions(jsonb,uuid,uuid,jsonb) FROM PUBLIC,r1_runtime;
-REVOKE ALL ON PROCEDURE a_validate_characteristic_definition(text,uuid,regclass,regclass),
+REVOKE ALL ON PROCEDURE a_validate_characteristic_definition(text,uuid,regclass,jsonb,jsonb),
     a_validate_characteristic_raw_rows(text,uuid,jsonb),
-    a_check_loaded_characteristic_access(text,uuid,regclass),
-    a_validate_characteristic_assignments(text,uuid,regclass) FROM PUBLIC,r1_runtime;
+    a_check_loaded_characteristic_access(text,uuid,anyarray),
+    a_validate_characteristic_assignments(text,uuid,anyarray) FROM PUBLIC,r1_runtime;
 REVOKE ALL ON FUNCTION a_characteristic_form_binding(text,uuid), a_characteristic_require_visible_object(jsonb,uuid),
     a_characteristic_form_rows(jsonb,uuid,jsonb), a_characteristic_form_token(jsonb),
     a_characteristic_saved_changes(jsonb,uuid,jsonb) FROM PUBLIC,r1_runtime;

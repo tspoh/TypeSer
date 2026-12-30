@@ -13,6 +13,11 @@ BEGIN
     IF result.failed THEN RETURN; END IF;
     IF ctx.proc IN ('init', 'capabilities', 'view', 'choice', 'get_obj', 'characteristics', 'blob-read')
         OR (ctx.proc = 'print_template' AND ctx.dispatch_target = 'print_template.read')
+        OR (ctx.proc = 'skd_report' AND ctx.dispatch_target IN (
+            'skd_report.execute', 'skd_report.details_read', 'skd_report.drilldown',
+            'skd_report.close_result', 'skd_report.close_window', 'skd_report.fields_expand',
+            'skd_report.settings_list', 'skd_report.settings_read', 'skd_report.variant_list', 'skd_report.variant_read'
+        ))
         OR (ctx.proc = 'info_register' AND ctx.dispatch_target IN ('info_register.read', 'info_register.load', 'info_register.read_set', 'info_register.slice_first', 'info_register.slice_last'))
         OR (ctx.proc = 'web_socket' AND ctx.dispatch_target IN ('web_socket.open', 'web_socket.poll'))
         OR (ctx.proc = 'custom_trigger' AND ctx.dispatch_target IN (

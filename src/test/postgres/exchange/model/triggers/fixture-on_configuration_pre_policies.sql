@@ -134,7 +134,7 @@ $body$;
 -- Ordinary configured handlers run through the published dispatcher. Flags
 -- are private to a disposable database. Limit nested actions to one level,
 -- while always observing the public operation context in child handlers.
-CREATE OR REPLACE PROCEDURE fixture_event(ctx a_ctx, INOUT result a_result, event_name text, event_data jsonb)
+CREATE OR REPLACE PROCEDURE fixture_event(ctx a_ctx, INOUT result a_result, event_name text, event_data jsonb, INOUT object_row anyelement)
 LANGUAGE plpgsql AS $body$
 DECLARE
     target text := event_data->>'type_id';
@@ -146,11 +146,12 @@ DECLARE
     cmd jsonb;
     node uuid;
     table_name text;
-    rel regclass;
+    item jsonb;
     rows jsonb;
     nested_ctx jsonb;
     part text;
     snapshots jsonb:='{}';
+    patch jsonb;
 BEGIN
     SELECT type_name INTO STRICT table_name FROM a_type_map WHERE id=target;
     IF table_name='test_partner' AND to_regclass('test_partner$chngr') IS NOT NULL THEN
@@ -166,8 +167,7 @@ BEGIN
             event_data:=event_data||jsonb_build_object('found',node);
         END IF;
         IF opt ? 'observe_version' THEN
-            rel:=coalesce(event_data->>'candidate_data_rel',event_data->>'stored_data_rel')::regclass;
-            EXECUTE format('SELECT version$ FROM %s',rel) INTO STRICT affected;
+            affected:=(to_jsonb(object_row)->>'version$')::integer;
             event_data:=event_data||jsonb_build_object('seen_version',affected);
         END IF;
         IF opt ? 'observe_receipt' THEN
@@ -210,50 +210,60 @@ BEGIN
             UPDATE app_user SET description$=opt->>'permission' WHERE ref$=ctx.current_user_ref;
         END IF;
         IF event_name='before_write' AND opt->'strict_parent'='true' AND table_name='test_folder' THEN
-            rel:=(event_data->>'candidate_data_rel')::regclass;
-            EXECUTE format('SELECT parent$ FROM %s',rel) INTO STRICT node;
+            node:=(to_jsonb(object_row)->>'parent$')::uuid;
             IF a_parent_hierarchy_error(table_name,subject,node,true) IS NOT NULL THEN
                 CALL a_log_error(result.msg,result.failed,'Cycle forbidden by this configuration');
             END IF;
         END IF;
         IF event_name='before_write' AND opt->'strict_code'='true' AND table_name='test_partner' THEN
-            rel:=(event_data->>'candidate_data_rel')::regclass;
-            EXECUTE format('SELECT count(*) FROM %s c JOIN test_partner p USING(code$) WHERE p.ref$<>$1',rel)
-                INTO affected USING subject;
+            SELECT count(*) INTO affected FROM test_partner WHERE code$=to_jsonb(object_row)->>'code$' AND ref$<>subject;
             IF affected>0 THEN CALL a_log_error(result.msg,result.failed,'Duplicate forbidden by this configuration'); END IF;
         END IF;
-        IF opt ? 'rewrite' THEN
-            rel:=(event_data->>'candidate_data_rel')::regclass;
-            CASE opt->>'rewrite'
-                WHEN 'version' THEN EXECUTE format('UPDATE %s SET version$=$1',rel) USING (opt->>'version')::integer;
-            WHEN 'new_stock' THEN
-                    EXECUTE format('INSERT INTO %s (recorder$,rn$,active$,period$,is_debit$,article$,value$)
-                        VALUES($1,1,true,timestamp ''2026-12-19'',true,''added'',7)',rel) USING subject;
-                WHEN 'dimension' THEN EXECUTE format('UPDATE %s SET key_code$=$1 WHERE key_code$=$2',rel)
-                    USING opt->>'key',opt->>'old';
-                WHEN 'repair_code' THEN EXECUTE format('UPDATE %s SET key_code$=$1 WHERE value$=$2',rel)
-                    USING opt->>'code',(opt->>'value')::numeric;
-                WHEN 'row_recorder' THEN EXECUTE format('UPDATE %s SET recorder$=$1 WHERE rn$=2',rel)
-                    USING (opt->>'recorder')::uuid;
-                WHEN 'period' THEN EXECUTE format('UPDATE %s SET period$=$1',rel) USING (opt->>'date')::timestamp;
-                WHEN 'key' THEN EXECUTE format('UPDATE %s SET org$=$1',rel) USING opt->>'org';
-                WHEN 'value' THEN EXECUTE format('UPDATE %s SET value$=$1',rel) USING (opt->>'value')::numeric;
-                WHEN 'line' THEN EXECUTE format('UPDATE %s SET lines$[1].text$=$1',rel) USING opt->>'value';
-                WHEN 'order' THEN EXECUTE format('UPDATE %s SET lines$=ARRAY[lines$[2],lines$[1]]',rel);
-                WHEN 'extra_rate' THEN
-                    EXECUTE format('INSERT INTO %s(org$,key_code$,value$) VALUES($1,$2,$3)',rel)
-                        USING opt->>'org',opt->>'key',(opt->>'value')::numeric;
-                WHEN 'one_row' THEN EXECUTE format('DELETE FROM %s WHERE key_code$=$1',rel) USING opt->>'key';
-                WHEN 'description' THEN EXECUTE format('UPDATE %s SET description$=$1',rel) USING opt->>'value';
-                WHEN 'drop' THEN EXECUTE format('DELETE FROM %s',rel);
-                WHEN 'duplicate' THEN EXECUTE format('INSERT INTO %s SELECT * FROM %s',rel,rel);
-                WHEN 'sent' THEN EXECUTE format('UPDATE %s SET sent_no$=5',rel);
-                WHEN 'mark' THEN EXECUTE format('UPDATE %s SET is_deleted$=true',rel);
-                WHEN 'unpost' THEN EXECUTE format('UPDATE %s SET posted$=false',rel);
-                WHEN 'date' THEN EXECUTE format('UPDATE %s SET date$=timestamp ''2026-12-19''',rel);
-                WHEN 'identity' THEN EXECUTE format('UPDATE %s SET predefined_name$=''forged$''',rel);
-                ELSE RAISE EXCEPTION 'Unknown rewrite';
-            END CASE;
+        IF opt ? 'rewrite' AND NOT (event_data ? 'original_keys') THEN
+            patch:=CASE opt->>'rewrite'
+                WHEN 'version' THEN jsonb_build_object('version$',(opt->>'version')::bigint)
+                WHEN 'description' THEN jsonb_build_object('description$',opt->>'value')
+                WHEN 'sent' THEN '{"sent_no$":5}'::jsonb
+                WHEN 'mark' THEN '{"is_deleted$":true}'::jsonb
+                WHEN 'unpost' THEN '{"posted$":false}'::jsonb
+                WHEN 'date' THEN '{"date$":"2026-12-19T00:00:00"}'::jsonb
+                WHEN 'identity' THEN '{"predefined_name$":"forged$"}'::jsonb
+                WHEN 'line' THEN jsonb_build_object('lines$',jsonb_set(to_jsonb(object_row)->'lines$','{0,text$}',opt->'value'))
+                WHEN 'order' THEN jsonb_build_object('lines$',jsonb_build_array(
+                    to_jsonb(object_row)#>'{lines$,1}',to_jsonb(object_row)#>'{lines$,0}'))
+            END;
+            IF patch IS NULL THEN RAISE EXCEPTION 'Unknown object rewrite'; END IF;
+            object_row:=jsonb_populate_record(object_row,patch);
+        ELSIF opt ? 'rewrite' THEN
+            rows:='[]';
+            FOR item IN SELECT value FROM jsonb_array_elements(to_jsonb(object_row)) LOOP
+                patch:='{}';
+                CASE opt->>'rewrite'
+                    WHEN 'dimension' THEN
+                        IF item->>'key_code$'=opt->>'old' THEN patch:=jsonb_build_object('key_code$',opt->>'key'); END IF;
+                    WHEN 'repair_code' THEN
+                        IF (item->>'value$')::numeric=(opt->>'value')::numeric THEN patch:=jsonb_build_object('key_code$',opt->>'code'); END IF;
+                    WHEN 'row_recorder' THEN
+                        IF item->>'rn$'='2' THEN patch:=jsonb_build_object('recorder$',opt->>'recorder'); END IF;
+                    WHEN 'period' THEN patch:=jsonb_build_object('period$',(opt->>'date')::timestamp);
+                    WHEN 'key' THEN patch:=jsonb_build_object('org$',opt->>'org');
+                    WHEN 'value' THEN patch:=jsonb_build_object('value$',(opt->>'value')::numeric);
+                    WHEN 'one_row' THEN CONTINUE WHEN item->>'key_code$'=opt->>'key';
+                    WHEN 'drop' THEN CONTINUE;
+                    WHEN 'duplicate','extra_rate','new_stock' THEN NULL;
+                    ELSE RAISE EXCEPTION 'Unknown rewrite';
+                END CASE;
+                rows:=rows||jsonb_build_array(item||patch);
+            END LOOP;
+            IF opt->>'rewrite'='new_stock' THEN
+                rows:=rows||jsonb_build_object('recorder$',subject,'rn$',1,'active$',true,'period$',timestamp '2026-12-19',
+                    'is_debit$',true,'article$','added','value$',7);
+            ELSIF opt->>'rewrite'='extra_rate' THEN
+                rows:=rows||jsonb_build_object('org$',opt->>'org','key_code$',opt->>'key','value$',(opt->>'value')::numeric);
+            ELSIF opt->>'rewrite'='duplicate' THEN
+                rows:=rows||rows;
+            END IF;
+            EXECUTE format('SELECT ARRAY(SELECT r FROM jsonb_populate_recordset(NULL::%I,$1) r)',table_name) INTO object_row USING rows;
         END IF;
         FOR cmd IN SELECT value FROM jsonb_array_elements(opt->'nested') LOOP
             nested_ctx:=a_exchange_write_context();
@@ -268,19 +278,25 @@ BEGIN
         IF opt ? 'deny' THEN CALL a_log_error(result.msg,result.failed,'Fixture refused change'); END IF;
     END IF;
     IF event_data ? 'original_keys' THEN
-        FOREACH part IN ARRAY ARRAY['old_data_rel','candidate_data_rel','stored_data_rel'] LOOP
-            IF NOT event_data ? part THEN CONTINUE; END IF;
-            rel:=(event_data->>part)::regclass;
-            rows:=NULL;
-            IF rel IS NOT NULL THEN
-                EXECUTE format('SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r)),''[]'') FROM %s r',rel)
-                    INTO rows;
+        FOREACH part IN ARRAY ARRAY['old_rows', CASE event_name WHEN 'before_write' THEN 'new_rows' ELSE 'stored_rows' END] LOOP
+            rows:=CASE part WHEN 'old_rows' THEN event_data->part ELSE to_jsonb(object_row) END;
+            IF jsonb_typeof(rows)='array' THEN
+                SELECT coalesce(jsonb_agg(value ORDER BY value),'[]') INTO rows FROM jsonb_array_elements(rows);
             END IF;
             snapshots:=snapshots||jsonb_build_object(part,rows);
         END LOOP;
-        event_data:=event_data||jsonb_build_object('snapshots',snapshots);
+        event_data:=(event_data-'old_rows')||jsonb_build_object('snapshots',snapshots);
     END IF;
     INSERT INTO fixture_events VALUES (event_name,event_data||jsonb_build_object(
         'table',table_name,'initial',initial,'current',a_exchange_write_context(),'pending',affected));
+END;
+$body$;
+
+-- Delete events retain their own relation context.
+CREATE OR REPLACE PROCEDURE fixture_event(ctx a_ctx, INOUT result a_result, event_name text, event_data jsonb)
+LANGUAGE plpgsql AS $body$
+DECLARE unused jsonb;
+BEGIN
+    CALL fixture_event(ctx,result,event_name,event_data,unused);
 END;
 $body$;

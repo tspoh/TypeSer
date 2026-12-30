@@ -475,10 +475,11 @@ export class demo_counterparty extends md_catalog {
     declare static readonly west_customer$: demo_counterparty
     declare static readonly east_supplier$: demo_counterparty
     declare static readonly east_customer$: demo_counterparty
+    declare static readonly owner$: demo_counterparty
     static spec_$: any = {
         staticFieldValues$: () => ({object_presentation$: "Counterparty", list_presentation$: "Counterparties", include_in_interface$: sys_include_in_interface.route_only$, route_path$: "counterparties", navigation_text$: "Suppliers and customers for purchases, sales, and settlements", code$: 3516, description$: "Counterparties"} as const satisfies SpecStaticValues<Demo_counterparty>),
         instanceFields$: () => ({description$: {role: attr_standard, type: sys_string100, description$: "Counterparty name", included_in_representation$: true}, code$: {role: attr_standard, type: sys_string100, description$: "Code", indexing$: sys_field_indexing.yes$, included_in_search_representation$: true}, is_deleted$: {role: attr_standard, type: sys_bool, description$: "Marked for deletion"}, is_supplier$: {role: attr_scalar, type: sys_bool, code$: 1, description$: "Supplier"}, is_customer$: {role: attr_scalar, type: sys_bool, code$: 2, description$: "Customer"}, public$: {role: attr_scalar, type: sys_bool, code$: 3, description$: "Public demo counterparty"}, scope_warehouse$: {role: attr_ref, type: demo_warehouse, code$: 4, description$: "Scope warehouse"}} as const satisfies SpecFields<Demo_counterparty>),
-        values$: () => ({meadow_foods$: {ref$: 1}, northside_bakery$: {ref$: 2}, packworks_supply$: {ref$: 3}, west_supplier$: {ref$: 4}, west_customer$: {ref$: 5}, east_supplier$: {ref$: 6}, east_customer$: {ref$: 7}} as const satisfies SpecValues<Demo_counterparty>),
+        values$: () => ({meadow_foods$: {ref$: 1}, northside_bakery$: {ref$: 2}, packworks_supply$: {ref$: 3}, west_supplier$: {ref$: 4}, west_customer$: {ref$: 5}, east_supplier$: {ref$: 6}, east_customer$: {ref$: 7}, owner$: {ref$: 8}} as const satisfies SpecValues<Demo_counterparty>),
     } as const satisfies MdModelClassSpec<Demo_counterparty>
 }
 

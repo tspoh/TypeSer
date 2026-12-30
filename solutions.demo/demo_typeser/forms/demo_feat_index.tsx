@@ -61,6 +61,10 @@ function FormJSX(form$: FForm<Form>) {
                             <Summary$ title$={page$.navigation_text$}/>
                         </Card$>
                     })}
+                    {group$ === demo_subsystems.ledger$ && <groups$.ChartCard$ class_name$={styles.card}>
+                        {link$("WarehouseChart", "Interactive charts", "/sales-margin?skdVariant=WarehouseChart")}
+                        <labels$.ChartSummary$ title$="Compare sales and gross profit by warehouse. Choose a bar to see the invoices behind it."/>
+                    </groups$.ChartCard$>}
                 </Cards$>
                 <Related$ class_name$={styles.related}>{related$.map(([title$, path$], at$) => link$(`Related${index$}_${at$}`, title$, path$))}</Related$>
             </Section$>

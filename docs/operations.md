@@ -65,7 +65,34 @@ For an existing database, check the constraint on `app.entity_schema.local_numbe
 
 An application with the npm dependency receives platform updates by installing the next version of `typeser` in its own repository. It retains its configuration and Java modules. For a private application linked to the platform checkout, Vite reads edits through the local dependency. [Package updates](source-authoring.md#install-the-platform-and-its-matching-java-host)
 
-Before upgrading an existing database, check whether you need to [add exchange plan support](#add-exchange-plan-support). After the required storage updates, restart the Java host. Regenerate sites when the form projections change. Apply changes to the model, SQL handlers or runtime SQL with an explicit Save to PG. Plan a migration before applying an incompatible storage change to data you need. Reopen a saved record to verify the result. [Publication steps](source-authoring.md#publish-a-model-change) · [Storage changes](limitations.md)
+Before upgrading an existing database, check the [ordered storage upgrades](#add-accounting-register-support), including the exchange step for older installations. After the required storage updates, restart the Java host. Regenerate sites when the form projections change. Apply changes to the model, SQL handlers or runtime SQL with an explicit Save to PG. Plan a migration before applying an incompatible storage change to data you need. Reopen a saved record to verify the result. [Publication steps](source-authoring.md#publish-a-model-change) · [Storage changes](limitations.md)
+
+On a repeat Save to PG, the Java host checks the ordered runtime SQL files and the installed database objects. When they match the last successful publication, the host keeps the runtime in place. It replaces configuration handlers and checks each generated `presentation(...)` function against its current definition and PostgreSQL catalog entry. Removing a handler from the configuration retires its previous implementation.
+
+The first save after upgrading to a host with this check installs the full SQL runtime. A change to the runtime SQL set, a missing installation record or a mismatch in the checked runtime objects also requires a full installation. Keep the host and runtime SQL files together when upgrading. The runtime installation, configuration changes and publication revision commit together.
+
+### Resume search and ordering indexes
+
+On an update with more than 32 new, nonunique search or ordering indexes for catalogs, documents and enumerations, Save to PG commits the configuration and a work list together. The host then builds up to 32 indexes per transaction before returning. First publication, primary keys, unique indexes and replacements under an existing index name stay in the main transaction.
+
+A reader can use the published configuration while these indexes are missing. Some queries may run more slowly. Each batch uses ordinary [CREATE INDEX](https://www.postgresql.org/docs/18/sql-createindex.html), so writes to the affected tables can wait until that batch commits. Schedule large updates to populated tables during a quiet period.
+
+If the host reports `committed_indexes_pending` or loses its connection after commit, check the publication revision and the outstanding work. Repeating Save to PG would rerun the publication handlers. Connect as the schema owner in a fresh `psql` session with autocommit enabled. Select the configuration schema first on `search_path`. Replace `my_schema` with the actual schema.
+
+```sql
+SET search_path = my_schema, pg_temp;
+SELECT pg_version FROM a_runtime_publication WHERE singleton;
+SELECT pg_version, count(*) AS remaining
+FROM a_pending_representation_index GROUP BY pg_version;
+```
+
+If there are no pending rows, no index work remains. When the revision differs from the reported one or the outcome is `committed_superseded`, inspect the newer publication before continuing. Otherwise, resolve the reported cause, then run one statement at a time. Substitute the verified revision for `42`.
+
+```sql
+SELECT a_build_representation_index_batch(42);
+```
+
+A positive result counts the indexes built by that call. Repeat the statement until it returns `0` and verify the queue is empty. Stop on `-1` or an error. Do not wrap these calls in one transaction. Each successful commit releases that batch's locks and saves its progress. If the original commit is uncertain, check the publication revision and snapshot separately. The queue alone cannot confirm publication.
 
 ### Check obsolete Warehouse assets
 
@@ -75,7 +102,7 @@ Before cleaning up an installation already built with 2.0.9, verify that each fi
 
 ## Add exchange plan support
 
-If you have an existing PostgreSQL 18 installation, ask your database administrator to check **every configuration**, including those without plans. A shared metadata type changed. The previous runtime ends its 18 standard labels with `md_independent_info_register`. The new runtime requires `md_exchange_plan` immediately after that label. An optional, declared `md_shared_scalar` stays last. Two different layouts have 19 labels. Save to PG refuses the old layout before updating your model. A new installation already has the required order.
+If you have an existing PostgreSQL 18 installation, ask your database administrator to check **every configuration**, including those without plans. A shared metadata type changed. The previous runtime ends its 18 standard labels with `md_independent_info_register`. The exchange step adds `md_exchange_plan` immediately after that label. Skip this step when exchange support is already present and follow the [accounting upgrade](#add-accounting-register-support). An optional, declared `md_shared_scalar` stays last. Two different layouts have 19 labels. Save to PG refuses the old layout before updating your model. A new installation already has the required order.
 
 ### Prepare a maintenance window
 
@@ -144,6 +171,47 @@ For any other layout, missing prerequisite or wrong target, expect an error and 
 
 Apply takes the schema's publication lock, checks the live state again and adds only the missing value. A lock wait times out after five seconds. Expect `applied` followed by `already_updated`, the same type OID, the same publication version and the same ordered target. A repeat apply on the target layout returns `already_updated`. The [new enum value becomes usable after commit](https://www.postgresql.org/docs/18/sql-altertype.html). A fresh transaction verifies it. The lock ends at commit, so keep the maintenance window in force.
 
+### Add accounting register support
+
+Check every configuration before starting the new host, even if the application has no accounting registers. Use the [maintenance window and target inventory](#prepare-a-maintenance-window) above. Keep the previous configuration, host, application bundles, exchange files, grants and backup as one recovery set. Stop all writers, publishers and exchange deliveries on both sides. Budget time for the slowest rehearsal of the full sequence, verification and restoration. The five-second lock timeout only bounds an individual lock wait.
+
+The [accounting migration](../src/sql/migrations/add-accounting-register.sql) changes only the ordered labels of `a_type_typ`. Startup, runtime installation and Save to PG leave this step to the administrator.
+
+| Starting layout | Required steps | Result |
+| --- | --- | --- |
+| 18 standard labels through `md_independent_info_register`, optionally followed by a declared shared scalar | Complete the [exchange step](#check-then-apply-once), verify it and keep the host stopped. Then follow the matching row below. | 19 or 20 intermediate labels |
+| 19 standard labels through `md_exchange_plan`, including versions 2.0.17 and 2.0.18 | `append_accounting_register` | 21 labels |
+| Same 19 labels followed by `md_shared_scalar` and a matching declaration | `insert_before_shared_scalar` | 22 labels |
+| Exact 21 or 22 label target with consistent declarations, including a fresh install | `already_updated` | Unchanged |
+| Missing exchange label with accounting types present, partial pair, reordered or unknown labels, inconsistent scalar declarations or incomplete installation | Stop and investigate the source version and backup. | Refused |
+
+The required suffix after `md_exchange_plan` is `md_chart_of_accounts`, then `md_accounting_register`, then `md_shared_scalar` only for the extended layout. The script checks the complete sequence. A count alone is ambiguous.
+
+Use the `client` and `target` arrays defined above with independently verified values for this configuration. Use a dedicated PostgreSQL 18 client session with autocommit and a direct TCP connection. Select just one profile from the deployment inventory. Set `PGOPTIONS` from the corresponding connection profile, for example `-c typeser.environment=dev`, `-c typeser.environment=qa` or `-c typeser.environment=prod`. This session setting is a cross-check. The server address, system identifier, database, schema, owners and catalog OIDs still have to match the approved target.
+
+```bash
+file=src/sql/migrations/add-accounting-register.sql
+profile=dev  # use qa or prod only for that deployment
+export PGOPTIONS="-c typeser.environment=dev"  # from the selected connection settings
+accounting=("${client[@]}" "${target[@]}" -v profile="$profile")
+"${accounting[@]}" -f "$file"
+```
+
+Review the read-only result and its `publication`, `target_labels`, `profile`, `schema` and `type_oid`. For either approved addition, run each command in its own session.
+
+```bash
+"${accounting[@]}" -v mode=apply -f "$file"
+"${accounting[@]}" -f "$file"
+```
+
+Expect `applied` followed by `already_updated`. Apply takes the publication lock and shared table locks, checks the live state again and adds both labels in one transaction. A fresh transaction verifies the committed order, the old OIDs and both new values. Expect unchanged publication and site versions. On a timeout, disconnect or missing result, [recheck before retrying](#recover-an-interrupted-update). The previous installer rejects the new enum. Keep it offline.
+
+For the standard layout, proceed to the first controlled publication. A declared shared scalar requires the matching solution initializer through `PgRuntimeInstaller.withInitializer`. The standard Java preflight has a bounded catalog check and rejects this extension. Validate the initializer and the intended host separately before the maintenance window.
+
+After publication, compare the original references, application rows, document totals, exchange channels, sent and received numbers, pending queue, archived packets and acknowledgements. Refresh the local dictionary before submitting a filtered export. New system types can change its identifier. Verify a pending packet by its original request ID and confirm receipt before resuming regular delivery.
+
+In a source checkout with the release history, run `node src/test/postgres/check-accounting-upgrade.mjs` with PostgreSQL 18 tools, JDK 21 and Maven available. The suite provisions disposable clusters. It restores a physical backup of both peers on another port, compares the tables, sequences and catalog identities and replays a pending packet through acknowledgement. It separately exercises a logical restore of a pre-exchange configuration and refreshes the restored type map. Rehearse the actual recovery set for your installation.
+
 ### Publish and verify
 
 Check all schemas first. Install matching platform sources and Java host, restart under restricted access and retain each existing application model for its first publication. For a standard development project run the following from its application directory, inspecting the dry run before publishing once.
@@ -153,7 +221,7 @@ npm exec -- typeser save-to-pg dev "$SCHEMA" --dry-run
 npm exec -- typeser save-to-pg dev "$SCHEMA"
 ```
 
-For other deployments follow the [publication procedure](source-authoring.md#publish-a-model-change) for the intended environment. The standard Java compatibility check accepts the new standard layout only. It rejects the extended layout, including a valid 20-label enum. Configurations with declared shared scalars require their matching custom installer and initializer. Confirm that path separately before scheduling the change. Do not remove a declaration or override the diagnostic.
+For other deployments follow the [publication procedure](source-authoring.md#publish-a-model-change) for the intended environment. The standard Java compatibility check accepts the new standard layout only. It rejects the extended layout, including a valid 22-label enum. Configurations with declared shared scalars require their matching custom installer and initializer. Confirm that path separately before scheduling the change. Do not remove a declaration or override the diagnostic.
 
 ```bash
 "${client[@]}" -v schema_name="$SCHEMA" <<'SQL'

@@ -80,14 +80,14 @@ async function checkRecorderTriggers(commitWhileBlocked) {
         // Both connections keep using the published dispatcher. Restore the original
         // handler before committing so no other session ever sees the test procedure.
         await first.sql(`BEGIN;
-            ALTER PROCEDURE event_rrw_stock$balance(a_ctx,a_result,a_register_on_write_ctx) RENAME TO rrw_commit_balance;
-            CREATE PROCEDURE event_rrw_stock$balance(ctx a_ctx, INOUT result a_result, w a_register_on_write_ctx)
+            ALTER PROCEDURE event_rrw_stock$balance(a_ctx,a_result,a_register_on_write_ctx,anyarray,anyarray,anyarray) RENAME TO rrw_commit_balance;
+            CREATE PROCEDURE event_rrw_stock$balance(ctx a_ctx, INOUT result a_result, INOUT w a_register_on_write_ctx, IN old_rows anyarray, IN stored_rows anyarray, INOUT memory_rows anyarray)
             LANGUAGE plpgsql AS $hook$
             DECLARE movements rrw_turnover[];
             BEGIN
-                CALL rrw_commit_balance(ctx,result,w);
+                CALL rrw_commit_balance(ctx,result,w,old_rows,stored_rows,memory_rows);
                 IF result.failed THEN RETURN; END IF;
-                EXECUTE format('SELECT array_agg(jsonb_populate_record(NULL::rrw_turnover,to_jsonb(s))) FROM %s s',w.stored_data_rel)
+                SELECT array_agg(jsonb_populate_record(NULL::rrw_turnover,to_jsonb(s))) FROM unnest(stored_rows) s
                     INTO movements;
                 CALL a_call_save_register_set(ctx,result,w.recorder,movements,'replace');
             END $hook$;
@@ -95,8 +95,8 @@ async function checkRecorderTriggers(commitWhileBlocked) {
         const nestedState = `SELECT (SELECT count(*) FROM rrw_stock WHERE recorder$='${loser}'),
             (SELECT count(*) FROM rrw_turnover WHERE recorder$='${loser}');`;
         assert.equal(await observer.sql(nestedState),'0|0');
-        await first.sql(`DROP PROCEDURE event_rrw_stock$balance(a_ctx,a_result,a_register_on_write_ctx);
-            ALTER PROCEDURE rrw_commit_balance(a_ctx,a_result,a_register_on_write_ctx) RENAME TO event_rrw_stock$balance;
+        await first.sql(`DROP PROCEDURE event_rrw_stock$balance(a_ctx,a_result,a_register_on_write_ctx,anyarray,anyarray,anyarray);
+            ALTER PROCEDURE rrw_commit_balance(a_ctx,a_result,a_register_on_write_ctx,anyarray,anyarray,anyarray) RENAME TO event_rrw_stock$balance;
             COMMIT;`);
         assert.equal(await observer.sql(nestedState),'1|1');
         assert.equal(await observer.sql(`SELECT quantity$ FROM rrw_turnover$turnover WHERE warehouse$='${a}';`),'2');
@@ -153,7 +153,15 @@ try {
     ]);
     assert.deepEqual((await observer.sql(balances)).split(',').map(Number), initial.map((n,i) => n+(i%2 ? 7 : 16)));
     if (process.argv.includes('--recorder-triggers')) {
-        await checkRecorderTriggers(commitWhileSecondWaits);
+        // The recorder fixture can also be published separately from the stock demo.
+        const schema = process.argv.find(arg => arg.startsWith('--recorder-schema='))?.slice('--recorder-schema='.length) ?? 'demo_typeser';
+        assert.match(schema, /^[a-z][a-z0-9_]*$/);
+        try {
+            await Promise.all(connections.map(c => c.sql(`SET search_path="${schema}",pg_temp;`)));
+            await checkRecorderTriggers(commitWhileSecondWaits);
+        } finally {
+            await Promise.all(connections.map(c => c.sql('SET search_path=demo_typeser,pg_temp;')));
+        }
         console.log('PASS redirected dimensions, serialized spending, losing transaction rolled back, opposite warehouse transfers and atomic visibility of nested writes');
     }
     console.log('PASS overlapping keys, independent warehouse, opposite key order, rollback and concurrent replacements of one recorder');

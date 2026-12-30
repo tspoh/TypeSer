@@ -12,7 +12,7 @@ import {localHttpFetch, openHttpRequest} from "./application/local-http.mjs"
 import {isMcpApplication, isProjectMcpEnabled} from "./application/mcp.mjs"
 import {devClassSourcePlugin} from "./vite-dev-class-source.ts"
 import {configurationSqlBoundary} from "./configuration-sql-boundary.mjs"
-import {configuratorSourceDefines, optionalMcp, runtimeBuild, runtimePropertyNames, staticFrontPage, subsystemIcons} from "./package-sources.mjs"
+import {configuratorSourceDefines, optionalMcp, runtimeBuild, runtimePropertyNames, staticFrontPage, siteFeatures} from "./package-sources.mjs"
 import {assertDeploymentTarget} from "./app-registry.ts"
 import {AppCatalog} from "./app-catalog.ts"
 import {LauncherPaths} from "./launcher-paths.ts"
@@ -27,6 +27,14 @@ export interface TypeSerViteOptions {
     environment?: string;
     application?: string;
     selected?: {policy: SelectedVitePolicy; deployToken: string};
+}
+
+// The versioned application loader belongs only to protected launchers.
+export function platformAliases(projectRoot: string, protectedMain: boolean) {
+    return {
+        ...(protectedMain && {'src/platform/auth/pre-auth': path.resolve(projectRoot, 'src/platform/auth/protected-main.ts')}),
+        src: path.resolve(projectRoot, "src"),
+    }
 }
 
 // Assign short prefixes before Vite starts requesting modules in parallel.
@@ -415,8 +423,10 @@ const deployJS = (options = {} as any): Plugin => {
                 ? path.resolve(projectRoot, 'node_modules/.vite', key, String(moduleId))
                 : path.resolve(projectRoot, '.local/vite-cache', String(moduleId)),
             resolve: {
+                // A linked application and the platform can each have their own installation.
+                dedupe: ['react', 'react-dom'],
                 alias: {
-                    src: path.resolve(projectRoot, "src"),
+                    ...platformAliases(projectRoot, protectedMain),
                     'typeser-apps.json': registryFile,
                     ...solutionAliases,
                 },
@@ -456,7 +466,7 @@ const deployJS = (options = {} as any): Plugin => {
                 platformCssImports(projectRoot),
                 runtimePropertyNames(),
                 configurationSqlBoundary(isConfigurator),
-                !isConfigurator && subsystemIcons(),
+                !isConfigurator && siteFeatures(),
                 optionalMcp({projectRoot, mcpEnabled, mcpSite, profile: mcpProfile}),
                 staticFrontPage(application.app.requestMode),
                 {

@@ -295,7 +295,7 @@
       {
         "name": "recorder$",
         "ordinal": 9,
-        "type_id": "0d80",
+        "type_id": "0dda",
         "is_array": false
       },
       {
@@ -366,5 +366,699 @@
       }
     ],
     "view_name": "demo_feat_stock_turnovers$periodic$"
+  },
+  {
+    "ref": "00000000-0000-0000-0000-00030dccffec",
+    "fields": [
+      {
+        "name": "counterparty$",
+        "ordinal": 1,
+        "type_id": "0dbc",
+        "is_array": false
+      },
+      {
+        "name": "opening$",
+        "ordinal": 2,
+        "type_id": "10dad",
+        "is_array": false
+      },
+      {
+        "name": "increase$",
+        "ordinal": 3,
+        "type_id": "10dad",
+        "is_array": false
+      },
+      {
+        "name": "paid$",
+        "ordinal": 4,
+        "type_id": "10dad",
+        "is_array": false
+      },
+      {
+        "name": "closing$",
+        "ordinal": 5,
+        "type_id": "10dad",
+        "is_array": false
+      }
+    ],
+    "view_name": "demo_customer_balances$summary$"
+  },
+  {
+    "ref": "00000000-0000-0000-0000-00030dcdffec",
+    "fields": [
+      {
+        "name": "counterparty$",
+        "ordinal": 1,
+        "type_id": "0dbc",
+        "is_array": false
+      },
+      {
+        "name": "opening$",
+        "ordinal": 2,
+        "type_id": "10dad",
+        "is_array": false
+      },
+      {
+        "name": "increase$",
+        "ordinal": 3,
+        "type_id": "10dad",
+        "is_array": false
+      },
+      {
+        "name": "paid$",
+        "ordinal": 4,
+        "type_id": "10dad",
+        "is_array": false
+      },
+      {
+        "name": "closing$",
+        "ordinal": 5,
+        "type_id": "10dad",
+        "is_array": false
+      }
+    ],
+    "view_name": "demo_supplier_balances$summary$"
+  },
+  {
+    "ref": "00000000-0000-0000-0000-00040dc7ffec",
+    "fields": [
+      {
+        "name": "warehouse$",
+        "ordinal": 1,
+        "type_id": "0d76",
+        "is_array": false
+      },
+      {
+        "name": "sku$",
+        "ordinal": 2,
+        "type_id": "0d7b",
+        "is_array": false
+      },
+      {
+        "name": "sku_code$",
+        "ordinal": 3,
+        "type_id": "1ffd8",
+        "is_array": false,
+        "source_field": "code$",
+        "source_type_id": "10d7b"
+      },
+      {
+        "name": "uom$",
+        "ordinal": 4,
+        "type_id": "0d77",
+        "is_array": false,
+        "source_field": "uom$",
+        "source_type_id": "10d7b"
+      },
+      {
+        "name": "quantity$",
+        "ordinal": 5,
+        "type_id": "10d74",
+        "is_array": false
+      },
+      {
+        "name": "unit_cost$",
+        "ordinal": 6,
+        "type_id": "10dad",
+        "is_array": false
+      },
+      {
+        "name": "cost$",
+        "ordinal": 7,
+        "type_id": "10dad",
+        "is_array": false
+      }
+    ],
+    "view_name": "demo_inventory_valuation$rows$"
+  },
+  {
+    "ref": "00000000-0000-0000-0000-00040dc8ffec",
+    "fields": [
+      {
+        "name": "warehouse$",
+        "ordinal": 1,
+        "type_id": "0d76",
+        "is_array": false
+      },
+      {
+        "name": "sku$",
+        "ordinal": 2,
+        "type_id": "0d7b",
+        "is_array": false
+      },
+      {
+        "name": "uom$",
+        "ordinal": 3,
+        "type_id": "0d77",
+        "is_array": false,
+        "source_field": "uom$",
+        "source_type_id": "10d7b"
+      },
+      {
+        "name": "qty_open$",
+        "ordinal": 4,
+        "type_id": "10d74",
+        "is_array": false
+      },
+      {
+        "name": "qty_in$",
+        "ordinal": 5,
+        "type_id": "10d74",
+        "is_array": false
+      },
+      {
+        "name": "qty_out$",
+        "ordinal": 6,
+        "type_id": "10d74",
+        "is_array": false
+      },
+      {
+        "name": "qty_close$",
+        "ordinal": 7,
+        "type_id": "10d74",
+        "is_array": false
+      },
+      {
+        "name": "cost_open$",
+        "ordinal": 8,
+        "type_id": "10dad",
+        "is_array": false
+      },
+      {
+        "name": "cost_in$",
+        "ordinal": 9,
+        "type_id": "10dad",
+        "is_array": false
+      },
+      {
+        "name": "cost_out$",
+        "ordinal": 10,
+        "type_id": "10dad",
+        "is_array": false
+      },
+      {
+        "name": "cost_close$",
+        "ordinal": 11,
+        "type_id": "10dad",
+        "is_array": false
+      },
+      {
+        "name": "avg_close$",
+        "ordinal": 12,
+        "type_id": "10dad",
+        "is_array": false
+      }
+    ],
+    "view_name": "demo_inventory_movements$summary$"
+  },
+  {
+    "ref": "00000000-0000-0000-0000-00040dccffec",
+    "fields": [
+      {
+        "name": "recorder$",
+        "ordinal": 1,
+        "type_id": "0db0",
+        "is_array": false,
+        "source_field": "recorder$",
+        "source_type_id": "10dc3"
+      },
+      {
+        "name": "rn$",
+        "ordinal": 2,
+        "type_id": "1ffd8",
+        "is_array": false,
+        "source_field": "rn$",
+        "source_type_id": "10dc3"
+      },
+      {
+        "name": "period$",
+        "ordinal": 3,
+        "type_id": "1ffd1",
+        "is_array": false,
+        "source_field": "period$",
+        "source_type_id": "10dc3"
+      },
+      {
+        "name": "counterparty$",
+        "ordinal": 4,
+        "type_id": "0dbc",
+        "is_array": false,
+        "source_field": "counterparty$",
+        "source_type_id": "10dc3"
+      },
+      {
+        "name": "direction$",
+        "ordinal": 5,
+        "type_id": "1ffd3",
+        "is_array": false
+      },
+      {
+        "name": "amount$",
+        "ordinal": 6,
+        "type_id": "10dad",
+        "is_array": false,
+        "source_field": "amount$",
+        "source_type_id": "10dc3"
+      }
+    ],
+    "view_name": "demo_customer_balances$details$"
+  },
+  {
+    "ref": "00000000-0000-0000-0000-00040dcdffec",
+    "fields": [
+      {
+        "name": "recorder$",
+        "ordinal": 1,
+        "type_id": "0db0",
+        "is_array": false,
+        "source_field": "recorder$",
+        "source_type_id": "10dc3"
+      },
+      {
+        "name": "rn$",
+        "ordinal": 2,
+        "type_id": "1ffd8",
+        "is_array": false,
+        "source_field": "rn$",
+        "source_type_id": "10dc3"
+      },
+      {
+        "name": "period$",
+        "ordinal": 3,
+        "type_id": "1ffd1",
+        "is_array": false,
+        "source_field": "period$",
+        "source_type_id": "10dc3"
+      },
+      {
+        "name": "counterparty$",
+        "ordinal": 4,
+        "type_id": "0dbc",
+        "is_array": false,
+        "source_field": "counterparty$",
+        "source_type_id": "10dc3"
+      },
+      {
+        "name": "direction$",
+        "ordinal": 5,
+        "type_id": "1ffd3",
+        "is_array": false
+      },
+      {
+        "name": "amount$",
+        "ordinal": 6,
+        "type_id": "10dad",
+        "is_array": false,
+        "source_field": "amount$",
+        "source_type_id": "10dc3"
+      }
+    ],
+    "view_name": "demo_supplier_balances$details$"
+  },
+  {
+    "ref": "00000000-0000-0000-0000-00050dc8ffec",
+    "fields": [
+      {
+        "name": "recorder$",
+        "ordinal": 1,
+        "type_id": "0dda",
+        "is_array": false,
+        "source_field": "recorder$",
+        "source_type_id": "10d81"
+      },
+      {
+        "name": "rn$",
+        "ordinal": 2,
+        "type_id": "1ffd8",
+        "is_array": false,
+        "source_field": "rn$",
+        "source_type_id": "10d81"
+      },
+      {
+        "name": "period$",
+        "ordinal": 3,
+        "type_id": "1ffd1",
+        "is_array": false,
+        "source_field": "period$",
+        "source_type_id": "10d81"
+      },
+      {
+        "name": "kind_name$",
+        "ordinal": 4,
+        "type_id": "1ffd3",
+        "is_array": false
+      },
+      {
+        "name": "warehouse$",
+        "ordinal": 5,
+        "type_id": "0d76",
+        "is_array": false,
+        "source_field": "warehouse$",
+        "source_type_id": "10d81"
+      },
+      {
+        "name": "sku$",
+        "ordinal": 6,
+        "type_id": "0d7b",
+        "is_array": false,
+        "source_field": "sku$",
+        "source_type_id": "10d81"
+      },
+      {
+        "name": "uom$",
+        "ordinal": 7,
+        "type_id": "0d77",
+        "is_array": false,
+        "source_field": "uom$",
+        "source_type_id": "10d7b"
+      },
+      {
+        "name": "direction$",
+        "ordinal": 8,
+        "type_id": "1ffd3",
+        "is_array": false
+      },
+      {
+        "name": "quantity$",
+        "ordinal": 9,
+        "type_id": "10d74",
+        "is_array": false,
+        "source_field": "quantity$",
+        "source_type_id": "10d81"
+      },
+      {
+        "name": "cost$",
+        "ordinal": 10,
+        "type_id": "10dad",
+        "is_array": false,
+        "source_field": "cost$",
+        "source_type_id": "10dc2"
+      },
+      {
+        "name": "unit_cost$",
+        "ordinal": 11,
+        "type_id": "10dad",
+        "is_array": false
+      }
+    ],
+    "view_name": "demo_inventory_movements$details$"
+  },
+  {
+    "ref": "00000000-0000-0000-0000-00050dcbffec",
+    "fields": [
+      {
+        "name": "customer$",
+        "ordinal": 1,
+        "type_id": "0dbc",
+        "is_array": false
+      },
+      {
+        "name": "warehouse$",
+        "ordinal": 2,
+        "type_id": "0d76",
+        "is_array": false
+      },
+      {
+        "name": "sku$",
+        "ordinal": 3,
+        "type_id": "0d7b",
+        "is_array": false
+      },
+      {
+        "name": "uom$",
+        "ordinal": 4,
+        "type_id": "0d77",
+        "is_array": false,
+        "source_field": "uom$",
+        "source_type_id": "10d7b"
+      },
+      {
+        "name": "quantity$",
+        "ordinal": 5,
+        "type_id": "10d74",
+        "is_array": false
+      },
+      {
+        "name": "revenue$",
+        "ordinal": 6,
+        "type_id": "10dad",
+        "is_array": false
+      },
+      {
+        "name": "cost$",
+        "ordinal": 7,
+        "type_id": "10dad",
+        "is_array": false
+      },
+      {
+        "name": "gross_profit$",
+        "ordinal": 8,
+        "type_id": "10dad",
+        "is_array": false
+      },
+      {
+        "name": "margin_pct$",
+        "ordinal": 9,
+        "type_id": "10daf",
+        "is_array": false
+      }
+    ],
+    "view_name": "demo_sales_profit$summary$"
+  },
+  {
+    "ref": "00000000-0000-0000-0000-00050dceffec",
+    "fields": [
+      {
+        "name": "category$",
+        "ordinal": 1,
+        "type_id": "0dbd",
+        "is_array": false
+      },
+      {
+        "name": "warehouse$",
+        "ordinal": 2,
+        "type_id": "0d76",
+        "is_array": false
+      },
+      {
+        "name": "sku$",
+        "ordinal": 3,
+        "type_id": "0d7b",
+        "is_array": false
+      },
+      {
+        "name": "uom$",
+        "ordinal": 4,
+        "type_id": "0d77",
+        "is_array": false,
+        "source_field": "uom$",
+        "source_type_id": "10d7b"
+      },
+      {
+        "name": "quantity$",
+        "ordinal": 5,
+        "type_id": "10d74",
+        "is_array": false
+      },
+      {
+        "name": "amount$",
+        "ordinal": 6,
+        "type_id": "10dad",
+        "is_array": false
+      }
+    ],
+    "view_name": "demo_expenses_by_category$summary$"
+  },
+  {
+    "ref": "00000000-0000-0000-0000-00060dcbffec",
+    "fields": [
+      {
+        "name": "recorder$",
+        "ordinal": 1,
+        "type_id": "0de1",
+        "is_array": false,
+        "source_field": "recorder$",
+        "source_type_id": "10dc4"
+      },
+      {
+        "name": "rn$",
+        "ordinal": 2,
+        "type_id": "1ffd8",
+        "is_array": false,
+        "source_field": "rn$",
+        "source_type_id": "10dc4"
+      },
+      {
+        "name": "period$",
+        "ordinal": 3,
+        "type_id": "1ffd1",
+        "is_array": false,
+        "source_field": "period$",
+        "source_type_id": "10dc4"
+      },
+      {
+        "name": "line_no$",
+        "ordinal": 4,
+        "type_id": "1ffd8",
+        "is_array": false,
+        "source_field": "line_no$",
+        "source_type_id": "10dc4"
+      },
+      {
+        "name": "customer$",
+        "ordinal": 5,
+        "type_id": "0dbc",
+        "is_array": false,
+        "source_field": "customer$",
+        "source_type_id": "10dc4"
+      },
+      {
+        "name": "warehouse$",
+        "ordinal": 6,
+        "type_id": "0d76",
+        "is_array": false,
+        "source_field": "warehouse$",
+        "source_type_id": "10dc4"
+      },
+      {
+        "name": "sku$",
+        "ordinal": 7,
+        "type_id": "0d7b",
+        "is_array": false,
+        "source_field": "sku$",
+        "source_type_id": "10dc4"
+      },
+      {
+        "name": "uom$",
+        "ordinal": 8,
+        "type_id": "0d77",
+        "is_array": false,
+        "source_field": "uom$",
+        "source_type_id": "10d7b"
+      },
+      {
+        "name": "quantity$",
+        "ordinal": 9,
+        "type_id": "10d74",
+        "is_array": false,
+        "source_field": "quantity$",
+        "source_type_id": "10dc4"
+      },
+      {
+        "name": "revenue$",
+        "ordinal": 10,
+        "type_id": "10dad",
+        "is_array": false,
+        "source_field": "revenue$",
+        "source_type_id": "10dc4"
+      },
+      {
+        "name": "cost$",
+        "ordinal": 11,
+        "type_id": "10dad",
+        "is_array": false,
+        "source_field": "cost$",
+        "source_type_id": "10dc4"
+      },
+      {
+        "name": "gross_profit$",
+        "ordinal": 12,
+        "type_id": "10dad",
+        "is_array": false
+      },
+      {
+        "name": "margin_pct$",
+        "ordinal": 13,
+        "type_id": "10daf",
+        "is_array": false
+      }
+    ],
+    "view_name": "demo_sales_profit$details$"
+  },
+  {
+    "ref": "00000000-0000-0000-0000-00060dceffec",
+    "fields": [
+      {
+        "name": "recorder$",
+        "ordinal": 1,
+        "type_id": "0ddc",
+        "is_array": false,
+        "source_field": "recorder$",
+        "source_type_id": "10dc5"
+      },
+      {
+        "name": "rn$",
+        "ordinal": 2,
+        "type_id": "1ffd8",
+        "is_array": false,
+        "source_field": "rn$",
+        "source_type_id": "10dc5"
+      },
+      {
+        "name": "period$",
+        "ordinal": 3,
+        "type_id": "1ffd1",
+        "is_array": false,
+        "source_field": "period$",
+        "source_type_id": "10dc5"
+      },
+      {
+        "name": "line_no$",
+        "ordinal": 4,
+        "type_id": "1ffd8",
+        "is_array": false,
+        "source_field": "line_no$",
+        "source_type_id": "10dc5"
+      },
+      {
+        "name": "category$",
+        "ordinal": 5,
+        "type_id": "0dbd",
+        "is_array": false,
+        "source_field": "category$",
+        "source_type_id": "10dc5"
+      },
+      {
+        "name": "warehouse$",
+        "ordinal": 6,
+        "type_id": "0d76",
+        "is_array": false,
+        "source_field": "warehouse$",
+        "source_type_id": "10dc5"
+      },
+      {
+        "name": "sku$",
+        "ordinal": 7,
+        "type_id": "0d7b",
+        "is_array": false,
+        "source_field": "sku$",
+        "source_type_id": "10dc5"
+      },
+      {
+        "name": "uom$",
+        "ordinal": 8,
+        "type_id": "0d77",
+        "is_array": false,
+        "source_field": "uom$",
+        "source_type_id": "10d7b"
+      },
+      {
+        "name": "quantity$",
+        "ordinal": 9,
+        "type_id": "10d74",
+        "is_array": false,
+        "source_field": "quantity$",
+        "source_type_id": "10dc5"
+      },
+      {
+        "name": "amount$",
+        "ordinal": 10,
+        "type_id": "10dad",
+        "is_array": false,
+        "source_field": "amount$",
+        "source_type_id": "10dc5"
+      }
+    ],
+    "view_name": "demo_expenses_by_category$details$"
   }
 ]

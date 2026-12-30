@@ -40,7 +40,7 @@ function browserContext() {
 async function loadConfiguration(prefix) {
     const entry = path.join(root, "src/test/demo/virtual-gallery-entry.mjs");
     const module = `
-        import {initMetadata} from "src/platform/metadata/metadata-init";
+        import {initMetadata, initSiteMetadata$} from "src/platform/metadata/metadata-init";
         import * as model from "${prefix}/md";
         import {forms} from "${prefix}/md-forms";
         export {model, forms};
@@ -54,7 +54,9 @@ async function loadConfiguration(prefix) {
         export {tableCellText$} from "src/platform/ui/tree/table-cell-text";
         export {sys_timestamp, sys_integer} from "src/platform/metadata/metadata";
         export {materializedRoutePath$} from "src/platform/metadata/metadata-routes";
-        export function initialize() {initMetadata(model.configuration, false, forms);}
+        export function initialize() {
+            ${prefix === template ? "initMetadata(model.configuration, false, forms)" : "initSiteMetadata$(model.configuration, forms)"}
+        }
     `;
     const result = await build({root, configFile: false, envFile: false, logLevel: "error",
         plugins: [{name: "feature-gallery-fixture", resolveId(id) {if (path.normalize(id) === entry) return "\0feature-gallery-entry";},
@@ -388,6 +390,17 @@ async function checkSite(prefix, expected, isGallerySite) {
             if (type.name === "demo_feat_index") {
                 const links = items.map(item => item.link$).filter(link => typeof link === "string" && link.startsWith("/"));
                 const paths = new Set(links.map(link => new URL(link, "http://fixture.invalid").pathname));
+                const chartLinks = links.map(link => new URL(link, "http://fixture.invalid"))
+                    .filter(url => url.pathname === "/sales-margin" && url.searchParams.get("skdVariant") === "WarehouseChart");
+                assert.equal(chartLinks.length, 1, "The interactive chart tile opens the warehouse variant directly");
+                assert.equal(chartLinks[0].pathname, "/" + api.materializedRoutePath$(model.demo_sales_analysis));
+                if (prefix === template) {
+                    const schema = model.demo_sales_analysis.schema_json$();
+                    const variant = schema.variants.find(v => v.name === chartLinks[0].searchParams.get("skdVariant"));
+                    assert.equal(variant.settings.chartConfig.chartType, "bar");
+                    assert.equal(variant.settings.chartConfig.pointField, "warehouse$");
+                    assert.deepEqual([...variant.settings.chartConfig.valueFields], ["revenue$", "margin$"]);
+                }
                 for (const feature of featureTypes.filter(other => other !== type)) {
                     assert.ok(paths.has("/" + api.materializedRoutePath$(feature)), "Missing guide link for " + feature.name);
                 }

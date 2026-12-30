@@ -23,15 +23,63 @@ import static org.mockito.Mockito.*;
 class CServicePgDbaTests {
     @org.junit.jupiter.api.io.TempDir java.nio.file.Path root;
 
+    @ParameterizedTest
+    @ValueSource(strings = {"success", "failure", "superseded", "drained", "snapshot_failure"})
+    void indexCompletionNeverRetriesOrRollsBackThePublication(String scenario) throws Exception {
+        var connection = mock(Connection.class);
+        var batch = mock(java.sql.PreparedStatement.class);
+        var rows = mock(java.sql.ResultSet.class);
+        when(connection.getAutoCommit()).thenReturn(true);
+        when(connection.prepareStatement("SELECT a_build_representation_index_batch(?)")).thenReturn(batch);
+        when(rows.next()).thenReturn(true);
+        when(rows.getInt(1)).thenReturn(32, switch (scenario) {
+            case "superseded" -> -1;
+            case "drained" -> 0;
+            default -> 7;
+        });
+        var calls = when(batch.executeQuery()).thenReturn(rows);
+        boolean failure = scenario.endsWith("failure");
+        if (failure) calls.thenThrow(new SQLException("second batch failed"));
+        var result = new java.util.HashMap<String, Object>();
+        result.put("ok", 1);
+        result.put("msg", List.of("w: original message"));
+        result.put("publication_outcome", scenario.equals("snapshot_failure") ? "committed_snapshot_failed" : "committed");
+        CServicePgDba.finishIndexes(connection, 5, 39, result);
+        assertThat(result.get("ok")).isEqualTo(1);
+        assertThat(result.get("publication_outcome")).isEqualTo(switch (scenario) {
+            case "failure" -> "committed_indexes_pending";
+            case "snapshot_failure" -> "committed_snapshot_failed";
+            case "superseded" -> "committed_superseded";
+            default -> "committed";
+        });
+        assertThat(result.get("msg").toString()).contains("original message");
+        if (failure) assertThat(result.get("msg").toString()).contains("a_build_representation_index_batch(5)", "Do not repeat");
+        verify(batch).setLong(1, 5);
+        verify(batch, times(2)).executeQuery();
+        verify(connection, never()).commit();
+        verify(connection, never()).rollback();
+        verify(connection, never()).setAutoCommit(anyBoolean());
+    }
+
     @SuppressWarnings({"rawtypes", "unchecked"})
-    @ParameterizedTest @org.junit.jupiter.params.provider.CsvSource({"false,false","true,false","false,true","true,true"})
-    void snapshotIndexAndFinalJournalFollowCommitWithoutRollingBackPg(boolean failIndex, boolean failJournal) throws Exception {
+    @ParameterizedTest @org.junit.jupiter.params.provider.CsvSource({"false,false,false","true,false,false","false,true,false","true,true,false",
+            "false,false,true","true,false,true"})
+    void snapshotIndexAndFinalJournalFollowCommitWithoutRollingBackPg(boolean failIndex, boolean failJournal, boolean queued) throws Exception {
         var jdbc = mock(JdbcTemplate.class); var connection = mock(Connection.class);
         var call = mock(CallableStatement.class);
         when(connection.getAutoCommit()).thenReturn(true); when(connection.getCatalog()).thenReturn("dev");
         when(connection.prepareCall(anyString())).thenReturn(call);
         when(call.getObject(9)).thenReturn("{\"ok\":1}"); when(call.getObject(3)).thenReturn("{\"ok\":1}");
         when(connection.prepareStatement(anyString())).thenReturn(mock(java.sql.PreparedStatement.class));
+        var batch = mock(java.sql.PreparedStatement.class);
+        if (queued) {
+            when(call.getObject(9)).thenReturn("{\"ok\":1}", "{\"ok\":1,\"pending_representation_indexes\":33}");
+            when(connection.prepareStatement("SELECT a_build_representation_index_batch(?)")).thenReturn(batch);
+            var counts = mock(java.sql.ResultSet.class);
+            when(batch.executeQuery()).thenReturn(counts);
+            when(counts.next()).thenReturn(true);
+            when(counts.getInt(1)).thenReturn(32, 1);
+        }
         doAnswer(i -> ((ConnectionCallback) i.getArgument(0)).doInConnection(connection)).when(jdbc).execute(any(ConnectionCallback.class));
         var schema = mock(EntitySchema.class); when(schema.getId()).thenReturn("fixture_b");
         var point = new EntityRootEntryPoint(); point.setId(5200); point.setSiteId((byte) 1); point.setSchema(schema); point.setRequestMode(Enums.RequestMode.dba);
@@ -49,9 +97,22 @@ class CServicePgDbaTests {
             var writers=(Map<FileJournal.Source,FileJournal>)org.springframework.test.util.ReflectionTestUtils.getField(journal,"writers");
             writers.get(source).close(); // A real final append will fail after the existing commit.
         }
-        try (var installer = mockStatic(PgRuntimeInstaller.class); var version = mockStatic(ConfigurationVersion.class)) {
+        try (var installer = mockStatic(PgRuntimeInstaller.class); var version = mockStatic(ConfigurationVersion.class);
+             var readiness = mockStatic(PublicationReadiness.class)) {
             version.when(() -> ConfigurationVersion.read(connection, 5200, false)).thenReturn(new ConfigurationVersion.State("15", "0", "0", null, false));
-            var response = new CServicePgDba(jdbc, new ObjectMapper(), Optional.of(store), journal).call(
+            var service = new CServicePgDba(jdbc, new ObjectMapper(), Optional.of(store), journal);
+            if (queued) {
+                // A first-start evidence file can still exist when updating a published schema.
+                var evidence = mock(p.dev.FirstPublicationEvidence.class);
+                var lifecycle = mock(p.dev.LauncherLifecycle.class);
+                when(evidence.hasClaim("fixture_b")).thenReturn(true);
+                when(lifecycle.runId()).thenReturn("evidence_run");
+                org.springframework.test.util.ReflectionTestUtils.setField(service, "firstStartEvidence", evidence);
+                org.springframework.test.util.ReflectionTestUtils.setField(service, "managedLifecycle", lifecycle);
+                readiness.when(() -> PublicationReadiness.read(connection)).thenReturn(
+                        new PublicationReadiness.Facts("1", "2", "fixture_b", "15", "user", "user", 1));
+            }
+            var response = service.call(
                     new PgRequest("conf-save", payload, false, null, null, "cookie", "http://localhost:5201"), point);
             assertThat(response.get("ok")).isEqualTo(1);
             assertThat(response.get("publication_outcome")).isEqualTo(failIndex ? "committed_snapshot_failed" : "committed");
@@ -60,8 +121,14 @@ class CServicePgDbaTests {
                 assertThat(response.get("msg").toString()).contains("Configuration saved to PostgreSQL, but PG snapshot index");
             }
             installer.verify(() -> PgRuntimeInstaller.install(connection, scripts));
-            var order = inOrder(connection, prepared, journal);
+            var order = inOrder(connection, prepared, batch, journal);
             order.verify(prepared).committing(); order.verify(connection).commit(); order.verify(prepared).committed(); order.verify(prepared).close();
+            if (queued) {
+                order.verify(batch).setLong(1, 15L);
+                order.verify(batch, times(2)).executeQuery();
+                assertThat(response).doesNotContainKey("pending_representation_indexes");
+                if (!failIndex) assertThat(response.get("publication_run_id")).isEqualTo("evidence_run");
+            }
             order.verify(journal).outcome(source,"dba","conf-save","_$InfoBase$_.DBConfigUpdate","conf-save",true,null);
             verify(connection, never()).rollback();
             verify(connection,times(1)).commit();

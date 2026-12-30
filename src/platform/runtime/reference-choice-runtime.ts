@@ -2,7 +2,7 @@ import {hierarchyChoiceWire$, type FolderChoiceScope$} from "src/platform/metada
 import {fetchPost} from "src/platform/core/helpers"
 import {STORE_PATH, standardAttributeIds} from "src/platform/core/constants"
 import type {LiveCapabilities$} from "src/platform/runtime/live-capabilities"
-import {md_catalog, md_characteristic_type_plan, type attr_field, type Md_metadata, type Md_persistent, type md_persistent} from "src/platform/metadata/metadata"
+import {md_catalog, md_characteristic_type_plan, md_chart_of_accounts, type attr_field, type Md_metadata, type Md_persistent, type md_persistent} from "src/platform/metadata/metadata"
 import {type Ref, hydrateRefTargetFields$, notifyRefPresentation$, refPresentationLoaded$, strictPersistentGuidForType$} from "src/platform/runtime/impl-ref"
 import {keyNames$} from "src/platform/core/key-names"
 import {configurationRequestContext$} from "src/platform/runtime/configuration-version"
@@ -50,7 +50,7 @@ export function connectPredefinedPresentations$(configuration$: Md_metadata, acc
         queued$.clear()
         const marked$ = new Set(requested$)
         for (const type$ of Object.values(configuration$.children)) {
-            if (!(type$.prototype instanceof md_catalog || type$.prototype instanceof md_characteristic_type_plan)) continue
+            if (!(type$.prototype instanceof md_catalog || type$.prototype instanceof md_characteristic_type_plan || type$.prototype instanceof md_chart_of_accounts)) continue
             for (const ref$ of Object.values((type$ as typeof md_catalog).values_$ ?? {}) as NamedRef$[]) {
                 if (refPresentationLoaded$(ref$) || ref$.version$ > 0) marked$.add(ref$)
             }

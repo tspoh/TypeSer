@@ -15,7 +15,7 @@ A clerk records 10 cartons at \$2 each, then counts 8. Correct the same receipt 
 
 Sell two cartons at \$3 each. Warehouse now [rejects a change to the original purchase price](warehouse-commerce.md#backdated-edits-and-history-protection-strategy) because the sale depends on that cost. Six cartons worth \$12 remain. Your team decides whether its own workflow should block the edit or require a separate adjustment.
 
-[Try it in a writable copy](warehouse-commerce.md#correct-one-purchase-receipt) · [Inspect the SQL test](../src/test/demo/check-warehouse-commerce.sql#L328-L495) · [Run it on disposable PostgreSQL](warehouse-commerce.md#fresh-disposable-test-database)
+[Try it in a writable copy](warehouse-commerce.md#correct-one-purchase-receipt) · [Inspect the SQL test](../src/test/demo/check-warehouse-commerce.sql#L345-L512) · [Run it on disposable PostgreSQL](warehouse-commerce.md#fresh-disposable-test-database)
 
 For a separate read-only example, [open the North report](https://typeser.com/sku-stock?warehouse=north&sku=oats). Rolled oats started at zero. A receipt, sale, transfer and audit give **100 − 8 − 20 − 1 = 71 kg** against an 80 kg minimum. Matching totals in the workspace and portal tell you what this visitor sees. Check other users’ permissions separately.
 
@@ -46,13 +46,13 @@ Choose one command with Node.js 24 or later. In Windows PowerShell use `npm.cmd`
 
 After either command, run `cd my-app` and `npm run dev`. Each configuration has its own schema. Edit your own sources in `solutions/<schema>/` or [register a writable copy](source-authoring.md#keep-a-configuration-portable).
 
-Restaurant 0.0.3 requires `typeser` 2.0.14. The following commands select that platform with `create-typeser` 2.0.18. [Try local archives before publication](https://github.com/tspoh/TypeSer/blob/main/packages/create-typeser/README.md#try-the-unpublished-packages).
+Restaurant 0.0.3 requires `typeser` 2.0.14. The following commands select that platform with `create-typeser` 2.0.19. [Try local archives before publication](https://github.com/tspoh/TypeSer/blob/main/packages/create-typeser/README.md#try-the-unpublished-packages).
 
 | Restaurant project | Command |
 | --- | --- |
-| Blank app with a read-only Restaurant example | `npm create typeser@2.0.18 explore -- --platform-version=2.0.14 --with=@typeser/restaurant@0.0.3` |
-| Editable learning copy with The Quay | `npm create typeser@2.0.18 cafe -- --platform-version=2.0.14 --template=@typeser/restaurant@0.0.3` |
-| Editable clean copy with starter references | `npm create typeser@2.0.18 shop -- --platform-version=2.0.14 --template=@typeser/restaurant@0.0.3 --clean` |
+| Blank app with a read-only Restaurant example | `npm create typeser@2.0.19 explore -- --platform-version=2.0.14 --with=@typeser/restaurant@0.0.3` |
+| Editable learning copy with The Quay | `npm create typeser@2.0.19 cafe -- --platform-version=2.0.14 --template=@typeser/restaurant@0.0.3` |
+| Editable clean copy with starter references | `npm create typeser@2.0.19 shop -- --platform-version=2.0.14 --template=@typeser/restaurant@0.0.3 --clean` |
 
 Enter the selected directory and run `npm run dev`. After setup, check the learning copy with `npm run verify -- --stage dataset,server`. In the clean copy, sign in as DBA1. The Quay and its preview accounts are absent.
 

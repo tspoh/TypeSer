@@ -1,4 +1,5 @@
 import {validateDocumentNumerator$, validateNumerator$} from "src/platform/configurator/document-numbering";
+import {documentRecordModes$} from "src/platform/metadata/document-records"
 import {commandGroup$, validateCommand$} from "src/platform/metadata/configuration-commands"
 import {cellStyleDeclarations} from "src/platform/styles/cell-style"
 import {validateMainFormSites$} from "src/platform/configurator/site-policy";
@@ -15,6 +16,7 @@ import {validateChoicePolicy$} from "src/platform/runtime/choice-parameters";
 import {validateExchangeNodeFields$} from "src/platform/metadata/exchange-plan"
 import {validateIndependentInfoRegister$} from "src/platform/metadata/independent-info-register";
 import {validateRecorderRegister$} from "src/platform/metadata/recorder-register";
+import {validateChartOfAccounts$} from "src/platform/metadata/accounting-register";
 import {valuesIncludingInherited} from "src/platform/core/helpers";
 import {
     attr_data_path,
@@ -32,6 +34,7 @@ import {
     md_settings,
     md_site,
     md_characteristic_type_plan,
+    md_chart_of_accounts,
     md_object,
     md_persistent,
     md_trigger,
@@ -96,7 +99,8 @@ export function validateRequiredStandardFields$(owner$: Md_root, fields$ = value
     validateExchangeNodeFields$(owner$, fields$)
     const required$ = owner$.prototype instanceof md_document ? {code$: 1, date$: 1} :
         owner$.prototype instanceof md_catalog || owner$.prototype instanceof md_enum ||
-        owner$.prototype instanceof md_characteristic_type_plan ? {description$: 1} : {}
+        owner$.prototype instanceof md_characteristic_type_plan ? {description$: 1} :
+        owner$.prototype instanceof md_chart_of_accounts ? {code$: 1, description$: 1, account_type$: 1, off_balance$: 1} : {}
     const names$ = new Set(fields$.map(field$ => field$.name$))
     const missing$ = Object.keys(required$).filter(name$ => !names$.has(name$))
     if (missing$.length) throw new Error(`${metadataTypeName(owner$)}: missing required standard fields: ${missing$.join(", ")}. Declare them in instanceFields$ before saving the configuration.`)
@@ -273,9 +277,11 @@ export function validateConfigurationSave$(
         try {
             if (class$.prototype instanceof md_document_numerator)
                 for (const value$ of snapshot$.values$) if (value$ instanceof md_document_numerator) validateNumerator$(value$)
-            if (class$.prototype instanceof md_document)
+            if (class$.prototype instanceof md_document) {
+                documentRecordModes$(class$ as typeof md_document)
                 validateDocumentNumerator$(class$, snapshot$.fields$.find(field$ => field$.name$ === "code$")?.value_type$,
                     (class$ as typeof md_document).codes_periodicity$, availableNumerators$)
+            }
             if (class$.prototype instanceof md_command) {
                 const command$ = class$ as typeof md_command
                 const group$ = commandGroup$(command$)
@@ -293,6 +299,7 @@ export function validateConfigurationSave$(
                 temporalFormat$(class$ as typeof md_temporal, (class$ as typeof md_temporal).edit_format$, true)
             }
             validateRequiredStandardFields$(class$, [...snapshot$.fields$])
+            validateChartOfAccounts$(class$, [...snapshot$.fields$])
             validateIndependentInfoRegister$(class$, [...snapshot$.fields$])
             validateRecorderRegister$(class$, [...snapshot$.fields$])
             validateRepresentationFields$(class$, snapshot$.fields$)

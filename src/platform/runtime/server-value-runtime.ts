@@ -32,7 +32,7 @@ import {
 import {valuesIncludingInherited} from "src/platform/core/helpers"
 import type {Ref} from "src/platform/runtime/impl-ref"
 import {standardAttributeIds} from "src/platform/core/constants"
-import {decodeCharacteristicTypeField$, isCharacteristicTypeField$, metadataTypeByCode$} from "src/platform/metadata/impl-attr"
+import {decodeAccountingEnum$, isAccountingEnumType$, decodeCharacteristicTypeField$, isCharacteristicTypeField$, metadataTypeByCode$} from "src/platform/metadata/impl-attr"
 import {normalizeServerTemporalJson$} from "src/platform/runtime/server-temporal-wire"
 import {unionReferenceTypeByCode$} from "src/platform/metadata/impl-metadata"
 
@@ -170,6 +170,9 @@ export function materializeServerTypeValue$(
         if (typeof value$ === "string" && valueType$.prototype instanceof md_ref_union && !normalized$)
             throw new Error(context$ + " references a type outside its declared union")
         return normalized$
+    }
+    if (isAccountingEnumType$(valueType$)) {
+        return decodeAccountingEnum$(valueType$, value$, context$)
     }
     if (isObjectType$(valueType$)) {
         return materializeServerObjectValue$(valueType$, value$, refsByGuid$, context$, resolutionRoot$)

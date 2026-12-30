@@ -39,9 +39,9 @@ function main$() {
     class md_persistent extends md_root {}
     class md_ref_union extends md_root {}
     const classes$ = {md_persistent, md_ref_union, md_root, md_number, md_string, md_boolean, md_scalar_ref_union, sys_integer, sys_exchange_number, sys_string100, sys_uuid, sys_bool, md_memory_object};
-    for (const name$ of ["md_catalog", "md_document", "md_characteristic_type_plan", "md_exchange_plan", "md_enum"])
+    for (const name$ of ["md_catalog", "md_document", "md_characteristic_type_plan", "md_exchange_plan", "md_chart_of_accounts", "md_enum"])
         classes$[name$] = class extends md_persistent {};
-    for (const name$ of ["md_accumulation_register", "md_info_register", "md_independent_info_register", "md_turnover_register", "md_temporal", "sys_data_time", "sys_timestamp"])
+    for (const name$ of ["md_accumulation_register", "md_info_register", "md_independent_info_register", "md_turnover_register", "md_accounting_register", "sys_account_type", "sys_accounting_record_type", "md_temporal", "sys_data_time", "sys_timestamp"])
         classes$[name$] = class extends md_root {};
     md_root.children = {md_boolean, md_scalar_ref_union, sys_integer, sys_string100, sys_uuid, sys_bool, Decimal$, IntegerCode$, DefaultIntegerCode$, CustomBoolean$};
     class RuntimeAttrTable extends Array { constructor(rows$) { super(...rows$); } }
@@ -54,7 +54,7 @@ function main$() {
     const dependencies$ = {...classes$, isSubtype$, RuntimeAttrTable, attr_standard, standard: {}, addMetadataRow,
         metadataDescription: name$ => name$, configuratorClassOwner: () => undefined};
     const validators$ = [
-        ...declarationsFrom("src/platform/metadata/recorder-register.ts", ["isValidRecorderType$", "recorderDocumentMembers$"]),
+        ...declarationsFrom("src/platform/metadata/recorder-type.ts", ["isValidRecorderType$", "recorderDocumentMembers$"]),
         ...declarationsFrom("src/platform/core/format.ts", ["MAX_SAFE_NUMBER_DIGITS$"]),
         ...declarationsFrom("src/platform/metadata/impl-metadata.ts", ["validateNumberQualifier$", "effectiveNumberQualifiers$"]),
         ...declarationsFrom("src/platform/configurator/document-numbering.ts", ["numberingCodeType$"]),
@@ -86,7 +86,7 @@ function main$() {
     class Wildcard$ extends md_ref_union { static types_$ = [md_persistent]; }
     MixedOwners$.types_$ = [Document$, Project$];
     Object.assign(configuration$.children, {OtherDocument$, Recorders$, Empty$, Wildcard$});
-    for (const base$ of [classes$.md_info_register, classes$.md_accumulation_register, classes$.md_turnover_register]) {
+    for (const base$ of [classes$.md_info_register, classes$.md_accumulation_register, classes$.md_turnover_register, classes$.md_accounting_register]) {
         const rule$ = find$("recorder$", base$);
         assert.deepEqual(new Set(choices$(rule$)), new Set([Document$, OtherDocument$, Recorders$]));
         assert.equal(rule$.typeFilter$(classes$.md_document), false);
@@ -112,6 +112,13 @@ function main$() {
         assert.equal(runtime$.reservedStandardAttributeName(Exchange$, name$), true);
         assert.equal(runtime$.reservedStandardAttributeName(Document$, name$), name$ === "is_deleted$");
     }
+    class Chart$ extends classes$.md_chart_of_accounts {}
+    configuration$.children.Chart$ = Chart$;
+    assert.deepEqual(choices$(find$("code$", classes$.md_chart_of_accounts)), [sys_string100]);
+    assert.equal(find$("account_type$", classes$.md_chart_of_accounts).fixedTypeGroups, classes$.sys_account_type);
+    assert.equal(find$("record_type$", classes$.md_accounting_register).fixedTypeGroups, classes$.sys_accounting_record_type);
+    for (const name$ of ["account_dr$", "account_cr$", "account$"])
+        assert.deepEqual(choices$(find$(name$, classes$.md_accounting_register)), [Chart$]);
     const documentCode$ = find$("code$", classes$.md_document);
     assert.deepEqual(new Set(choices$(documentCode$)), new Set([sys_integer, sys_string100, IntegerCode$, DefaultIntegerCode$]));
     assert.equal(runtime$.standardAttributeValueType(classes$.md_document, documentCode$), sys_integer);

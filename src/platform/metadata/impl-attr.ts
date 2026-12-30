@@ -1,3 +1,4 @@
+import {accountingPeriodAdjustment$} from "./accounting-values"
 import {STORE_PATH, standardAttributeName$, standardAttributeIds, STR_impl_$} from "src/platform/core/constants";
 import {configurationRequestContext$} from "src/platform/runtime/configuration-version";
 import {
@@ -27,6 +28,7 @@ import {
     type Md_number,
     type Md_root,
     md_memory_object,
+    md_accounting_register,
     md_boolean,
     md_number,
     md_string,
@@ -42,6 +44,8 @@ import {
     sys_string,
     md_union,
     sys_enum,
+    sys_account_type,
+    sys_accounting_record_type,
     value_list_item_any,
 } from "src/platform/metadata/metadata";
 import {effectiveNumberQualifiers$} from "src/platform/metadata/impl-metadata";
@@ -78,6 +82,14 @@ export const StandardAttributeMap = {
     sent_no$: {description$: "Last sent number"},
     received_no$: {description$: "Last received number"},
     exchange_date$: {description$: "Last exchange (UTC)"},
+    order$: {description$: "Order"},
+    account_type$: {description$: "Account type"},
+    off_balance$: {description$: "Off balance"},
+    period_adjustment$: {description$: "Period adjustment"},
+    account_dr$: {attribute_form_$: Ref, description$: "Account Dr"},
+    account_cr$: {attribute_form_$: Ref, description$: "Account Cr"},
+    account$: {attribute_form_$: Ref, description$: "Account"},
+    record_type$: {description$: "Record type"},
 } as const satisfies Record<keyof typeof standardAttributeIds, {
     readonly attribute_form_$?: unknown
     readonly description$?: string
@@ -129,6 +141,17 @@ export function metadataTypeByCode$(code$: unknown, allowedType$: Md_root, resol
     }
     if (!result$) throw new Error(`Unknown metadata type code ${String(code$)}`)
     return result$
+}
+
+/** These two system enumerations are encoded as numeric IDs on the wire. */
+export function isAccountingEnumType$(type$: unknown): type$ is typeof sys_account_type | typeof sys_accounting_record_type {
+    return type$ === sys_account_type || type$ === sys_accounting_record_type
+}
+
+export function decodeAccountingEnum$(type$: typeof sys_account_type | typeof sys_accounting_record_type, id$: unknown, context$: string) {
+    const member$ = (Object.values(type$.values_$) as sys_enum[]).find(item$ => item$.id$ === id$)
+    if (!member$) throw new Error(context$ + " has an unknown accounting enumeration ID")
+    return member$
 }
 
 export function isCharacteristicTypeField$(field$: attr_field) {
@@ -485,6 +508,11 @@ export function attrFieldToJSON$(this: attr_field, value$: unknown, mode?: MdJso
     if (this instanceof attr_ref || isReferenceUnionField$(this) || name$ in {ref$: 1}) {
         return refToJSON$(value$, mode, context$)
     }
+    // The enum setter requires the canonical member after a cold load.
+    if (tsMode$ && this instanceof attr_standard && value$ instanceof sys_enum)
+        return objectToJSON$(value$, mode, context$)
+    // Standard accounting fields carry the numeric member id in database JSON and detached copies.
+    if (value$ instanceof sys_account_type || value$ instanceof sys_accounting_record_type) return value$.id$
     if (this instanceof attr_type || isCharacteristicTypeField$(this)) {
         if (value$ === null || value$ === undefined) return tsMode$ ? "null" : null
         if (!classToken$(value$)) throw new Error("Type field value must be a metadata class")
@@ -648,6 +676,10 @@ export function attrFieldGetDescriptor(this: attr_field, fieldTargetStorePath=ST
             if (field$ instanceof attr_event && v !== undefined && v !== null && typeof v !== "function") {
                 throw new Error(`Event field ${key} must be a function`)
             }
+            if (Object.hasOwn({period_adjustment$: 1}, key) && field$ instanceof attr_standard &&
+                target$ instanceof md_accounting_register && v != null) {
+                v = accountingPeriodAdjustment$(Number(v), (target$.metadata_$ as typeof md_accounting_register).period_adjustment_length$)
+            }
             // Only the built-in primitive normalizers prove an unchanged assignment has no side effects.
             const pureScalar$ = !classToken$(target$) && !attribute_form &&
                 (v === null || typeof v !== "object" && typeof v !== "function") &&
@@ -728,7 +760,12 @@ export function attrFieldGetDescriptor(this: attr_field, fieldTargetStorePath=ST
                     v = null
                 } else {
                     if (type === sys_enum || type.prototype instanceof sys_enum) {
-                        if (!Object.values(type.values_$).includes(v)) v = empty_value_$
+                        if (isAccountingEnumType$(type)) {
+                            const members$ = Object.values(type.values_$) as sys_enum[]
+                            const member$ = members$.find(item$ => item$ === v || item$.id$ === v)
+                            if (!member$) throw new TypeError(`Unknown accounting enumeration value in ${key}`)
+                            v = member$
+                        } else if (!Object.values(type.values_$).includes(v)) v = empty_value_$
                     } else {
                         v = (type.adjust_value$ as (json?: any, root$?: Md_root) => any)(
                             v,

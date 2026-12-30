@@ -1255,9 +1255,12 @@ export function applicationManifest(root, archive, plan, template) {
     manifest.typeser = {...manifest.typeser, mcp: Boolean(plan['with-mcp']), origin: projectOrigin(plan)};
     for (const id of [...((plan.withDemo || plan['with-qr']) ? ['qrcode'] : []),
         ...(plan['with-mcp'] ? ['@modelcontextprotocol/client', '@modelcontextprotocol/core', '@modelcontextprotocol/ext-apps'] : [])]) {
-        const version = archive.optionalModules?.[id];
-        if (!version) throw new Error('This platform archive does not declare the optional module ' + id);
-        manifest.dependencies[id] = version;
+        const supported = archive.optionalModules?.[id];
+        if (!supported) throw new Error('This platform archive does not declare the optional module ' + id);
+        // The first exact version is pinned for new projects. Existing projects may keep a listed SDK.
+        const versions = supported.split('||').map(v => v.trim());
+        if (!versions.every(v => parseSemver(v))) throw new Error('Expected exact versions for optional module ' + id);
+        manifest.dependencies[id] = versions[0];
     }
     if (template) {
         for (const [dep, version] of Object.entries(template.dependencies ?? {})) {

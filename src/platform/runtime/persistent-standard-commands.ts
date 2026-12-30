@@ -2,12 +2,12 @@ import {fieldAppliesToObject$, objectIsFolder$} from "src/platform/metadata/hier
 import {keyNames$} from "src/platform/core/key-names"
 import {STORE_PATH} from "src/platform/core/constants"
 import {valuesIncludingInherited} from "src/platform/core/helpers"
-import {documentDay$, attr_standard, md_boolean, md_catalog, md_exchange_plan, md_characteristic_type_plan, md_document, md_persistent, type Md_root} from "src/platform/metadata/metadata"
+import {documentDay$, attr_standard, md_boolean, md_catalog, md_exchange_plan, md_characteristic_type_plan, md_chart_of_accounts, md_document, md_persistent, sys_document_write_mode, type Md_root} from "src/platform/metadata/metadata"
 import {BlobValue$} from "src/platform/runtime/impl-blob"
 import {isRef$, type Ref} from "src/platform/runtime/impl-ref"
 
 export function standardObjectType$(type$: Md_root | undefined) {
-    return !!type$ && [md_catalog, md_exchange_plan, md_characteristic_type_plan, md_document].some(base$ => type$ === base$ || type$.prototype instanceof base$)
+    return !!type$ && [md_catalog, md_exchange_plan, md_characteristic_type_plan, md_chart_of_accounts, md_document].some(base$ => type$ === base$ || type$.prototype instanceof base$)
 }
 
 export function postingField$(type$: Md_root | undefined) {
@@ -33,8 +33,28 @@ export function objectPosted$(object$: md_persistent) {
 
 export type ObjectStatusAction$ = "post" | "unpost" | "mark" | "unmark"
 
+export function documentWriteMode$(object$: md_persistent, action$?: ObjectStatusAction$) {
+    if (!postingField$(object$.metadata_$)) return
+    return action$ === "post" ? sys_document_write_mode.post$ :
+        action$ === "unpost" ? sys_document_write_mode.undo$ : sys_document_write_mode.save$
+}
+
+export async function writeObjectStatus$(object$: md_persistent, action$: ObjectStatusAction$) {
+    const mode$ = documentWriteMode$(object$, action$)
+    if (md_persistent.writePending_$(object$) && (action$ === "post" || action$ === "unpost"))
+        return object$.write_$({document_write_mode$: mode$})
+    const restore$ = changeObjectStatus$(object$, action$)
+    try {
+        return await object$.write_$(mode$ ? {document_write_mode$: mode$} : undefined)
+    } catch (error$) {
+        restore$()
+        throw error$
+    }
+}
+
 /** A mark and its posting reversal must reach BeforeWrite in a single candidate. */
 export function changeObjectStatus$(object$: md_persistent, action$: ObjectStatusAction$) {
+    if (md_persistent.writePending_$(object$)) throw new Error("Another write command is in progress.")
     const posted$ = postingField$(object$.metadata_$)
     const deleted$ = object$.metadata_$.fields_$.is_deleted$
     const previousPost$ = posted$ && Reflect.get(object$, posted$.name$)

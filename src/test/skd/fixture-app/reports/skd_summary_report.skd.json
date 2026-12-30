@@ -1,0 +1,498 @@
+{
+  "version": 1,
+  "reportCode": "skd_summary_report",
+  "reportName": "Summary",
+  "queryLanguage": "sql",
+  "queryText": "SELECT op_no$, date$ AS operation_date$, warehouse$, product$, quantity$, amount$\nFROM skd_operation\nWHERE ($1::jsonb ->> 'StartDate' IS NULL OR date$ >= ($1::jsonb ->> 'StartDate')::date)\n  AND ($1::jsonb ->> 'EndDate' IS NULL OR date$ <= ($1::jsonb ->> 'EndDate')::date)",
+  "autoFill": true,
+  "useQueryGroupIfPossible": false,
+  "recordKeyFields": [
+    "op_no$"
+  ],
+  "hiddenFields": [
+    "ref$"
+  ],
+  "fields": [
+    {
+      "logicalId": 1,
+      "field": "op_no$",
+      "dataPath": "op_no$",
+      "title": "Op No",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 1,
+      "origin": null,
+      "role": null
+    },
+    {
+      "logicalId": 2,
+      "field": "operation_date$",
+      "dataPath": "operation_date$",
+      "title": "Operation Date",
+      "valueType": "date",
+      "scalarKind": "date",
+      "ordinal": 2,
+      "origin": null,
+      "role": null,
+      "appearance": {
+        "dateOnly": true
+      }
+    },
+    {
+      "logicalId": 3,
+      "field": "warehouse$",
+      "dataPath": "warehouse$",
+      "title": "Warehouse",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 3,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 4,
+      "field": "product$",
+      "dataPath": "product$",
+      "title": "Product",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 4,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 5,
+      "field": "quantity$",
+      "dataPath": "quantity$",
+      "title": "Quantity",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 5,
+      "origin": null,
+      "role": null
+    },
+    {
+      "logicalId": 6,
+      "field": "amount$",
+      "dataPath": "amount$",
+      "title": "Amount",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 6,
+      "origin": null,
+      "role": null,
+      "appearance": {
+        "decimals": 2
+      }
+    }
+  ],
+  "parameters": [
+    {
+      "name": "StartDate",
+      "title": "Start Date",
+      "scalarKind": "date",
+      "required": false
+    },
+    {
+      "name": "EndDate",
+      "title": "End Date",
+      "scalarKind": "date",
+      "required": false
+    }
+  ],
+  "totalFields": [
+    {
+      "name": "quantity$",
+      "dataPath": "quantity$",
+      "title": "Quantity",
+      "expression": "Sum(quantity$)",
+      "scope": "*",
+      "scopeKind": "universal"
+    },
+    {
+      "name": "amount$",
+      "dataPath": "amount$",
+      "title": "Amount",
+      "expression": "Sum(amount$)",
+      "scope": "*",
+      "scopeKind": "universal",
+      "appearance": {
+        "decimals": 2
+      }
+    },
+    {
+      "name": "ratio$",
+      "dataPath": "ratio$",
+      "title": "Ratio",
+      "expression": "Sum(amount$) / Sum(quantity$)",
+      "scope": "*",
+      "scopeKind": "universal",
+      "appearance": {
+        "decimals": 2
+      }
+    }
+  ],
+  "variants": [
+    {
+      "name": "Default",
+      "presentation": "Default",
+      "settings": {
+        "groupFields": [
+          "warehouse$",
+          "product$"
+        ],
+        "detailMode": "records",
+        "includeDetails": true,
+        "recordKeyFields": [
+          "op_no$"
+        ],
+        "totalsPlacement": "begin",
+        "resources": [
+          "quantity$",
+          "amount$"
+        ]
+      }
+    },
+    {
+      "name": "ProductOnly",
+      "presentation": "Product Only",
+      "settings": {
+        "groupFields": [
+          "product$"
+        ],
+        "detailMode": "aggregated",
+        "includeDetails": false,
+        "totalsPlacement": "begin",
+        "resources": [
+          "quantity$",
+          "amount$"
+        ]
+      }
+    },
+    {
+      "name": "Pivot",
+      "presentation": "Pivot (Warehouse × Product)",
+      "settings": {
+        "pivot": {
+          "rowField": "warehouse$",
+          "colField": "product$"
+        },
+        "detailMode": "aggregated",
+        "includeDetails": false,
+        "totalsPlacement": "begin",
+        "resources": [
+          "quantity$",
+          "amount$"
+        ]
+      }
+    },
+    {
+      "name": "Ratio",
+      "presentation": "Ratio (Amount / Quantity)",
+      "settings": {
+        "groupFields": [
+          "warehouse$",
+          "product$"
+        ],
+        "detailMode": "records",
+        "includeDetails": true,
+        "recordKeyFields": [
+          "op_no$"
+        ],
+        "totalsPlacement": "begin",
+        "resources": [
+          "quantity$",
+          "amount$",
+          "ratio$"
+        ]
+      }
+    },
+    {
+      "name": "CustomLayout",
+      "presentation": "Custom Layout",
+      "settings": {
+        "groupFields": [
+          "warehouse$",
+          "product$"
+        ],
+        "detailMode": "records",
+        "includeDetails": true,
+        "recordKeyFields": [
+          "op_no$"
+        ],
+        "totalsPlacement": "end",
+        "resources": [
+          "quantity$",
+          "amount$"
+        ],
+        "templateBindings": [
+          {
+            "kind": "group_header",
+            "areaRole": "header",
+            "priority": 3,
+            "templateName": "skd_summary_report$summary_template",
+            "sectionName": "NamedHead",
+            "groupName": "warehouse$",
+            "groupFields": [
+              "warehouse$"
+            ],
+            "parameters": [
+              {
+                "name": "GroupLabel",
+                "expression": "warehouse$",
+                "isDetails": false,
+                "required": false
+              }
+            ]
+          },
+          {
+            "kind": "group_header",
+            "areaRole": "header",
+            "priority": 2,
+            "templateName": "skd_summary_report$summary_template",
+            "sectionName": "CustomHead",
+            "groupFields": [
+              "warehouse$"
+            ],
+            "parameters": []
+          },
+          {
+            "kind": "field",
+            "areaRole": "field",
+            "priority": 2,
+            "templateName": "skd_summary_report$summary_template",
+            "sectionName": "CustomAmount",
+            "field": "amount$",
+            "parameters": [
+              {
+                "name": "SumValue",
+                "expression": "amount$",
+                "isDetails": true,
+                "detailsField": "amount$",
+                "required": false
+              }
+            ]
+          },
+          {
+            "kind": "group",
+            "areaRole": "footer",
+            "priority": 3,
+            "templateName": "skd_summary_report$summary_template",
+            "sectionName": "CustomFoot",
+            "groupName": "warehouse$",
+            "groupFields": [
+              "warehouse$"
+            ],
+            "parameters": [
+              {
+                "name": "GroupLabel",
+                "expression": "warehouse$",
+                "isDetails": false,
+                "required": false
+              },
+              {
+                "name": "Quantity",
+                "expression": "quantity$",
+                "isDetails": false,
+                "detailsField": "quantity$",
+                "required": false
+              },
+              {
+                "name": "Amount",
+                "expression": "amount$",
+                "isDetails": false,
+                "detailsField": "amount$",
+                "required": false
+              }
+            ]
+          },
+          {
+            "kind": "total_fields",
+            "areaRole": "overall_footer",
+            "priority": 2,
+            "templateName": "skd_summary_report$summary_template",
+            "sectionName": "CustomGrand",
+            "parameters": [
+              {
+                "name": "Quantity",
+                "expression": "quantity$",
+                "isDetails": false,
+                "detailsField": "quantity$",
+                "required": false
+              },
+              {
+                "name": "Amount",
+                "expression": "amount$",
+                "isDetails": false,
+                "detailsField": "amount$",
+                "required": false
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "CustomPivot",
+      "presentation": "Custom Pivot",
+      "settings": {
+        "pivot": {
+          "rowField": "warehouse$",
+          "colField": "product$"
+        },
+        "detailMode": "aggregated",
+        "includeDetails": false,
+        "totalsPlacement": "begin",
+        "resources": [
+          "quantity$",
+          "amount$"
+        ],
+        "templateBindings": [
+          {
+            "kind": "total_fields",
+            "areaRole": "cross",
+            "priority": 2,
+            "templateName": "skd_summary_report$summary_template",
+            "sectionName": "CrossCell",
+            "groupFields": [
+              "warehouse$"
+            ],
+            "groupFields2": [
+              "product$"
+            ],
+            "parameters": [
+              {
+                "name": "Quantity",
+                "expression": "quantity$",
+                "isDetails": false,
+                "detailsField": "quantity$",
+                "required": false
+              },
+              {
+                "name": "Amount",
+                "expression": "amount$",
+                "isDetails": true,
+                "detailsField": "amount$",
+                "required": false
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "ThreeLevel",
+      "presentation": "Three Level (Warehouse / Product / Date)",
+      "settings": {
+        "groupFields": [
+          "warehouse$",
+          "product$",
+          "operation_date$"
+        ],
+        "detailMode": "records",
+        "includeDetails": true,
+        "recordKeyFields": [
+          "op_no$"
+        ],
+        "totalsPlacement": "begin",
+        "resources": [
+          "quantity$",
+          "amount$"
+        ]
+      }
+    },
+    {
+      "name": "AggregatedDetail",
+      "presentation": "Aggregated Detail",
+      "settings": {
+        "groupFields": [
+          "warehouse$",
+          "product$"
+        ],
+        "detailMode": "aggregated",
+        "includeDetails": true,
+        "recordKeyFields": [
+          "op_no$"
+        ],
+        "totalsPlacement": "begin",
+        "resources": [
+          "quantity$",
+          "amount$"
+        ]
+      }
+    },
+    {
+      "name": "QuickAccessDemo",
+      "presentation": "Quick Access Demo",
+      "settings": {
+        "groupFields": [
+          "warehouse$",
+          "product$"
+        ],
+        "detailMode": "records",
+        "includeDetails": true,
+        "recordKeyFields": [
+          "op_no$"
+        ],
+        "totalsPlacement": "begin",
+        "resources": [
+          "quantity$",
+          "amount$"
+        ],
+        "filter": [
+          {
+            "kind": "cond",
+            "field": "warehouse$",
+            "op": "eq",
+            "value": {
+              "kind": "string",
+              "raw": "A"
+            },
+            "use": false,
+            "userSettingId": "11111111-1111-4111-a111-111111111101",
+            "userSettingPresentation": "Warehouse filter",
+            "viewMode": "quick_access"
+          },
+          {
+            "kind": "cond",
+            "field": "product$",
+            "op": "eq",
+            "value": {
+              "kind": "string",
+              "raw": "X"
+            },
+            "use": false,
+            "userSettingId": "11111111-1111-4111-a111-111111111102",
+            "userSettingPresentation": "Product filter",
+            "viewMode": "normal"
+          },
+          {
+            "kind": "cond",
+            "field": "amount$",
+            "op": "gt",
+            "value": {
+              "kind": "decimal",
+              "raw": "0"
+            },
+            "use": true,
+            "userSettingId": "11111111-1111-4111-a111-111111111103",
+            "userSettingPresentation": "Hidden Amount Floor",
+            "viewMode": "inaccessible"
+          }
+        ]
+      }
+    }
+  ],
+  "fixedSettings": {
+    "filter": [],
+    "parameters": [],
+    "order": [],
+    "selection": []
+  },
+  "rowLimit": 50000,
+  "ttlSeconds": 3600
+}

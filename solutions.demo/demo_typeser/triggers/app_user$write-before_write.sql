@@ -4,7 +4,8 @@ DROP PROCEDURE IF EXISTS event_app_user$write CASCADE;
 CREATE PROCEDURE event_app_user$write(
     IN ctx a_ctx,
     INOUT result a_result,
-    IN write_ctx a_before_write_ctx
+    INOUT write_ctx a_before_write_ctx,
+    INOUT object_row anyelement
 ) AS
 --MD>>
 $$

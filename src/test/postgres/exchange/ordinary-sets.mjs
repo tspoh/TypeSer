@@ -61,9 +61,9 @@ export async function ordinaryDelete(t) {
                 assert.deepEqual(records(e,table,d),[]);
                 const log=journal.filter(r=>r[0]===table);
                 assert.deepEqual(log.map(r=>r.slice(1,4)),[['before_write',d,false],['on_write',d,false]]);
-                assert.equal((log[0][4].old_data_rel??[]).length,prior);
-                assert.deepEqual(log[0][4].candidate_data_rel,[]);
-                assert.deepEqual(log[1][4].stored_data_rel,[]);
+                assert.equal((log[0][4].old_rows??[]).length,prior);
+                assert.deepEqual(log[0][4].new_rows,[]);
+                assert.deepEqual(log[1][4].stored_rows,[]);
                 if(planned) {
                     const sent=element(out,table,d);
                     assert.deepEqual(sent.rows,[]);
@@ -138,9 +138,9 @@ async function matrix(e,planned,handlers,table,x,y) {
             if(handlers) {
                 const [first,last]=journal;
                 assert.deepEqual(first.original_keys.map(r=>r['-14']),refs);
-                const before=first.snapshots.candidate_data_rel.toSorted((a,b)=>a.rn$-b.rn$);
+                const before=first.snapshots.new_rows.toSorted((a,b)=>a.rn$-b.rn$);
                 assert.deepEqual(before.map(r=>r.recorder$),change?[x,change]:refs);
-                assert.deepEqual(last.snapshots.stored_data_rel.map(r=>r.recorder$),refs.map(()=>x));
+                assert.deepEqual(last.snapshots.stored_rows.map(r=>r.recorder$),refs.map(()=>x));
             }
             assert.deepEqual(next.queue[y],prior.queue[y]);
             if(planned){

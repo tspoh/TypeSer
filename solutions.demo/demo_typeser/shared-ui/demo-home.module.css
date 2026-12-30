@@ -120,6 +120,38 @@
     font-size: 1.15rem;
 }
 
+.balance {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr));
+    gap: 1rem 2.75rem;
+}
+
+.balance dl {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    margin: 0;
+    align-content: end;
+}
+
+.balance dt, .balance dd {
+    margin: 0;
+    padding-block: .35rem;
+}
+
+.balance dd {
+    padding-inline-start: .65rem;
+    text-align: end;
+    font-variant-numeric: tabular-nums;
+}
+
+.balance dt:last-of-type, .balance dd:last-of-type {
+    margin-block-start: .3rem;
+    padding-block: .55rem;
+    border-block-start: var(--v-border);
+    border-block-end: 3px double var(--home-muted);
+    font-weight: 650;
+}
+
 .tableWrap {
     width: 100%;
     overflow-x: auto;

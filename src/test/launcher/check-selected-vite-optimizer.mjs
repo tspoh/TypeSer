@@ -14,6 +14,12 @@ import {createTypeSerViteConfig} from '../../tooling/vite-config.ts';
 import {devClassSourcePlugin} from '../../tooling/vite-dev-class-source.ts';
 import {physicalViteFixture,selectedViteServer,bounded,lockedFixtureFile} from './check-selected-vite-css.mjs';
 
+function mdiInput(paths,name) {
+    const file=fileURLToPath(import.meta.resolve('@iconify-icons/mdi/'+name));
+    assert.ok(file.startsWith(paths.file('node_modules/@iconify-icons/mdi')+path.sep));
+    return paths.physical(file);
+}
+
 async function moduleFingerprint(port,url) {
     const context=vm.createContext({console,setTimeout,clearTimeout,setImmediate,clearImmediate,performance});
     const modules=new Map();
@@ -86,7 +92,7 @@ async function fixtureRun(root){
         ''
     ].join('\n');
     fs.writeFileSync(paths.file(mapped),mappedSource,{flag:'wx'});
-    let baseline,cold,warm,runtime;
+    let baseline,cold,warm,runtime,template;
     const sourceUrl='/@fs/'+paths.file(probe).replaceAll('\\','/'),mappedUrl='/@fs/'+paths.file(mapped).replaceAll('\\','/');
     try{
         baseline=await nativeServer(paths);
@@ -96,7 +102,7 @@ async function fixtureRun(root){
         checked('unmodified pinned native CJS default/named/deep reference executes');
         cold=await selectedViteServer(paths,'demo_typeser.dba','.local/verified-cold-cache');
         const actual=await moduleFingerprint(cold.port,sourceUrl);assert.deepEqual(actual,reference);
-        checked('cold74 selected optimizer preserves actual React/ReactDOM/JSX default+named+deep and ESM imports');
+        checked('cold selected optimizer preserves actual React/ReactDOM/JSX default+named+deep and ESM imports');
         const metadata=cold.server.environments.client.depsOptimizer.metadata;
         assert.deepEqual(Object.keys(metadata.optimized).sort(),selectedViteCapabilities().include.sort());
         for(const id of selectedViteCapabilities().needsInterop)assert.equal(metadata.optimized[id].needsInterop,true,id);
@@ -176,10 +182,22 @@ async function fixtureRun(root){
         const runtimeSql=await runtime.server.transformRequest(sqlUrl);assert.ok(runtimeSql&&!JSON.stringify(runtimeSql).includes('SYNTHETIC_RAW_SQL_RUNTIME_MUST_HIDE'));
         const rawSql=await fetch('http://127.0.0.1:'+runtime.port+sqlUrl);assert.equal(rawSql.status,200);assert.ok(!(await rawSql.text()).includes('SYNTHETIC_RAW_SQL_RUNTIME_MUST_HIDE'));
         checked('runtime SQL projection and actual raw SQL stub precede transformed code, HTTP and meaningful generated sourcesContent');
+        template=await selectedViteServer(paths,'empty_template.dba');
+        const main=await template.server.transformRequest('/main.tsx');
+        assert.ok(main);
+        for(const name of ['md.tsx','md-forms.tsx']){
+            assert.ok(main.code.includes(paths.file('solutions.demo/empty_template/'+name).replaceAll('\\','/')),name);
+        }
+        checked('empty configurator resolves both declared package imports to its own metadata files');
+        const invalid=paths.file('solutions.demo/empty_template/unknown-binding.ts');
+        fs.writeFileSync(invalid,'import "#typeser/unknown";\n',{flag:'wx'});
+        await assert.rejects(template.server.transformRequest('/@fs/'+invalid.replaceAll('\\','/')),/selected_vite_bare_unsupported/);
+        checked('unregistered configuration import is refused');
         console.log(JSON.stringify({kind:'selected-vite-optimizer-positive',checks:checks.length,names:checks,proof,
             nativeMapped:declarations.filter(d=>d.kind==='mapped').length,nativeUnmapped:declarations.filter(d=>d.kind==='native-unmapped').length,
             status:'positive-owner-gates-only-negative-and-full-graphs-pending'}));
     }finally{
+        if(template)await template.server.close();
         if(runtime)await runtime.server.close();
         if(warm)await warm.server.close();
         if(cold)await cold.server.close();
@@ -191,11 +209,12 @@ async function graphRun(root,profile=false){
     assert.equal(paths.root,path.resolve(root));assert.equal(fs.realpathSync(process.cwd()),paths.root);
     const registry=JSON.parse(fs.readFileSync(paths.file('common-resources/typeser-demo-apps.json'),'utf8'));
     const applications=Object.keys(registry.applications).filter(key=>registry.applications[key].authoring.start);
-    assert.equal(applications.filter(key=>key.startsWith('empty.')).length,3);
-    assert.equal(applications.filter(key=>key.startsWith('demo.')).length,4);
-    assert.equal(applications.length,7);
-    assert.equal(new Set(applications.map(key=>registry.applications[key].sourcePath)).size,6);
-    assert.equal(new Set(applications.map(key=>registry.applications[key].targets.dev.entryPointId)).size,7);
+    assert.deepEqual([...applications].sort(),[
+        'demo_typeser.app','demo_typeser.auth','demo_typeser.dba','demo_typeser.integration','demo_typeser.public','demo_typeser.warehouse',
+        'empty_template.app','empty_template.auth','empty_template.dba',
+    ]);
+    assert.equal(new Set(applications.map(key=>registry.applications[key].sourcePath)).size,7);
+    assert.equal(new Set(applications.map(key=>registry.applications[key].targets.dev.entryPointId)).size,applications.length);
     const graphs=[];
     for(const application of profile?applications.slice(0,1):applications){
         const measurements={scope:'per-policy methods after constructor, before configure/createServer; inclusive times are nested',assertCurrent:{calls:0,elapsedMs:0},
@@ -215,7 +234,7 @@ async function graphRun(root,profile=false){
             const response=await fetch(origin+'/'),html=await response.text();assert.equal(response.status,200,html);
             const pending=[...html.matchAll(/<script\b[^>]*\bsrc=["']([^"']+)["']/g)].map(match=>new URL(match[1],origin).href);
             assert.ok(pending.some(url=>new URL(url).pathname==='/main.tsx'));
-            const visited=new Set(),hashes=[],counts={requests:1,modules:0,bytes:Buffer.byteLength(html),dynamicImports:0};
+            const visited=new Set(),hashes=[],counts={requests:1,modules:0,bytes:Buffer.byteLength(html),dynamicImports:0,deferredModules:0};
             let lastProgress=performance.now();
             console.log(JSON.stringify({kind:'optimizer-graph-started',application,startupElapsedMs:run.startupElapsedMs}));
             while(pending.length&&(!profile||visited.size<60)){
@@ -243,7 +262,15 @@ async function graphRun(root,profile=false){
                     function dynamic(value){
                         if(!value||typeof value!=='object')return;
                         if(Array.isArray(value)){value.forEach(dynamic);return;}
-                        if(value.type==='ImportExpression')counts.dynamicImports++;
+                        if(value.type==='ImportExpression'){
+                            counts.dynamicImports++;
+                            // Vite's own HMR client loads update URLs. Application imports must be literal and reachable.
+                            if(new URL(url).pathname!=='/@vite/client'){
+                                assert.equal(value.source.type,'StringLiteral',url);
+                                imports.push(new URL(value.source.value,url).href);
+                                counts.deferredModules++;
+                            }
+                        }
                         for(const item of Object.values(value))dynamic(item);
                     }
                     dynamic(ast.program);return imports;
@@ -254,6 +281,12 @@ async function graphRun(root,profile=false){
                 if(performance.now()-lastProgress>30000){lastProgress=performance.now();console.log(JSON.stringify({kind:'optimizer-graph-loading',application,graphElapsedMs:performance.now()-started,...counts}));}
             }
             run.policy.assertCurrent();
+            if(!profile){
+                const site=registry.applications[application];
+                assert.equal(counts.deferredModules,site.requestMode==='auth'?0:6,application+' deferred UI modules');
+                assert.equal(Object.hasOwn(run.server.environments.client.depsOptimizer.metadata.optimized,
+                    '@modelcontextprotocol/ext-apps/app-with-deps'),site.mcp===true,application+' widget scope');
+            }
             const css=await fetch(origin+'/api/dev/css-locations');assert.equal(css.status,200);
             const locations=await css.json();assert.ok(locations&&typeof locations==='object');counts.requests++;
             const result={application,sourcePath:registry.applications[application].sourcePath,entryPointId:registry.applications[application].targets.dev.entryPointId,
@@ -272,7 +305,7 @@ async function graphRun(root,profile=false){
         }finally{await run.server.close();}
     }
     console.log(JSON.stringify({kind:profile?'selected-vite-graph-profile':'selected-vite-entry-graphs',graphs,
-        scope:profile?'idle representative first60 real HTTP modules; profiling only, full graph compatibility not established':'real HTTP static module graphs; no browser execution or connected services'}));
+        scope:profile?'idle representative first60 real HTTP modules; profiling only, full graph compatibility not established':'real HTTP static and deferred module graphs; no browser execution or connected services'}));
 }
 async function observedSelectedServer(paths,application,observe,beforeAdmission=()=>{}){
     const registry=JSON.parse(fs.readFileSync(paths.file('common-resources/typeser-demo-apps.json'),'utf8'));
@@ -307,7 +340,7 @@ function canonicalOptimizerImports(code,server){
 async function nativeGateRun(root){
     const paths=new LauncherPaths(fileURLToPath(new URL('../../../',import.meta.url)));
     assert.equal(paths.root,path.resolve(root));assert.equal(fs.realpathSync(process.cwd()),paths.root);
-    const input=paths.file('node_modules/@iconify-icons/mdi/account-circle.js'),bytes=fs.readFileSync(input),expected=await moduleDefault(bytes.toString('utf8'));
+    const input=mdiInput(paths,'account-circle'),bytes=fs.readFileSync(input),expected=await moduleDefault(bytes.toString('utf8'));
     const checks=[],proof=[];
     function checked(name,value){checks.push(name);if(value)proof.push(value);console.log(JSON.stringify({kind:'optimizer-native-progress',name,proof:[...proof]}));}
     let native,selected,lock,nativeReadError;
@@ -624,7 +657,7 @@ async function negativeRun(root){
             if(action==='stale-hash')request=request.replace(entry.browserHash,'stale-selected-fixture');
             else if(action==='unknown-output')request='/@fs/'+path.join(path.dirname(entry.file),'unregistered.js').replaceAll('\\','/');
             else if(action==='changed-output'||action==='changed-dependency'){
-                file=action==='changed-output'?entry.file:paths.file('node_modules/@iconify-icons/mdi/account-circle.js');original=fs.readFileSync(file);
+                file=action==='changed-output'?entry.file:mdiInput(paths,'account-circle');original=fs.readFileSync(file);
                 fs.appendFileSync(file,'\n// SYNTHETIC_CHANGED_CAPTURE\n');
             }
             if(action==='changed-dependency'){
@@ -694,7 +727,7 @@ async function negativeRun(root){
         let file,original;
         try{
             run=await selectedViteServer(paths,'demo_typeser.dba','.local/warm-negative-'+randomUUID());await run.server.close();
-            file=kind==='dependency'?paths.file('node_modules/@iconify-icons/mdi/account-circle.js'):run.server.environments.client.depsOptimizer.metadata.optimized['@iconify-icons/mdi/account-circle'].file;
+            file=kind==='dependency'?mdiInput(paths,'account-circle'):run.server.environments.client.depsOptimizer.metadata.optimized['@iconify-icons/mdi/account-circle'].file;
             original=fs.readFileSync(file);fs.appendFileSync(file,'\n// SYNTHETIC_WARM_DRIFT\n');
             assert.throws(()=>new SelectedVitePolicy({root:paths.root,application:'demo_typeser.dba',fullInputs:paths.inputs(),authoringRoots:['solutions.demo/demo_typeser'],
                 cacheDirectory:path.relative(paths.root,run.policy.cacheDirectory).replaceAll('\\','/'),predecessor:run.policy}),/selected_vite_dependency_changed/);
@@ -720,14 +753,14 @@ async function negativeRun(root){
         checked('native JS input-map extraction reaches real sentinel; selected annotation refusal precedes the held map reader');
     }finally{try{if(lock)await lock.release();}finally{if(run)await run.server.close();if(baseline)await baseline.close();}lock=null;run=null;baseline=null;}
     const bareFile=paths.file('solutions.demo/demo_typeser/unknown-bare-boundary.ts'),bareUrl='/@fs/'+bareFile.replaceAll('\\','/');
-    for(const item of [{specifier:'@jridgewell/trace-mapping',binding:'TraceMap',held:'node_modules/@jridgewell/trace-mapping/package.json'},
-        {specifier:'@iconify-icons/mdi/rocket',binding:'default',held:'node_modules/@iconify-icons/mdi/rocket.js'}]){
+    for(const item of [{specifier:'@jridgewell/trace-mapping',binding:'TraceMap',held:paths.file('node_modules/@jridgewell/trace-mapping/package.json')},
+        {specifier:'@iconify-icons/mdi/rocket',binding:'default',held:mdiInput(paths,'rocket')}]){
         fs.writeFileSync(bareFile,'export {'+item.binding+'} from '+JSON.stringify(item.specifier)+';\n');
         try{
             baseline=await nativeServer(paths);const native=await baseline.transformRequest(bareUrl);assert.ok(native);
             const ast=parse(native.code,{sourceType:'module'}),entry=ast.program.body.find(node=>node.type==='ExportNamedDeclaration'&&node.source);assert.ok(entry);
             const target=await baseline.transformRequest(entry.source.value);assert.ok(target&&target.code.length>100);
-            await baseline.close();baseline=null;run=await observedSelectedServer(paths,'demo_typeser.dba',()=>{});lock=await lockedFixtureFile(paths.file(item.held),paths.root);lock.assertHeld();
+            await baseline.close();baseline=null;run=await observedSelectedServer(paths,'demo_typeser.dba',()=>{});lock=await lockedFixtureFile(item.held,paths.root);lock.assertHeld();
             await assert.rejects(run.server.transformRequest(bareUrl),/selected_vite_bare_unsupported/);lock.assertHeld();
             checked('unknown '+item.specifier+' is reachable natively and refused before its held package/deep input can be resolved');
         }finally{try{if(lock)await lock.release();}finally{if(run)await run.server.close();if(baseline)await baseline.close();}lock=null;run=null;baseline=null;}

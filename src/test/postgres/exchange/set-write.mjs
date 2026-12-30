@@ -93,11 +93,11 @@ function verifyRows(journal,recorder,addresses,kind,other,typed=false) {
     // original_keys. The actual candidate relation always has the UUID.
     assert.deepEqual(before.original_keys.map(k=>k['-14']),typed?[null,null]:addresses);
     if (typed) assert.deepEqual(addresses,[empty(recorder),empty(recorder)]);
-    const candidates=before.snapshots.candidate_data_rel.toSorted((a,b)=>a.rn$-b.rn$);
+    const candidates=before.snapshots.new_rows.toSorted((a,b)=>a.rn$-b.rn$);
     const refs=candidates.map(r=>r.recorder$);
     assert.deepEqual(refs,kind==='setother'?[recorder,other]:
         kind==='setempty'?[recorder,empty(recorder)]:addresses);
-    assert.deepEqual(after.snapshots.stored_data_rel.map(r=>r.recorder$),[recorder,recorder]);
+    assert.deepEqual(after.snapshots.stored_rows.map(r=>r.recorder$),[recorder,recorder]);
 }
 function rewrite(e,table,kind,y) {
     if (kind==='setother'||kind==='setempty') e.flag('before_write',

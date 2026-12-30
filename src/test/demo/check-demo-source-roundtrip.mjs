@@ -193,7 +193,7 @@ export function makeActualTree$(configuration) {
         document.defaultView = window;
         const storage = {getItem() {return null;}, setItem() {}, removeItem() {}};
         return vm.createContext({window, self: window, document, navigator: window.navigator, sessionStorage: storage, localStorage: storage,
-            console, URL, URLSearchParams, TextEncoder, TextDecoder, AbortController, Blob, performance, crypto: globalThis.crypto,
+            console, URL, URLSearchParams, TextEncoder, TextDecoder, AbortController, Blob, performance, structuredClone, crypto: globalThis.crypto,
             setTimeout, clearTimeout, queueMicrotask, Response, fetch: fetchAdapter});
     }
 
