@@ -1,4 +1,5 @@
 import {md_catalog, md_form, type Md_form, md_memory_object, md_metadata, md_persistent, md_root, md_site, type Md_root} from "src/platform/metadata/metadata";
+import {md_report} from "src/platform/query/report-metadata";
 import {metadataClassSourceName$} from "src/platform/configurator/class-source";
 import {persistentGuid$} from "src/platform/runtime/impl-ref";
 
@@ -51,10 +52,11 @@ export function validateMainFormSites$(
         const owner$ = snapshot$.owner$ ?? form$.owner$;
         const isPersistentOwner$ = !!(owner$?.prototype instanceof md_persistent);
         const isMemoryOwner$ = !!(owner$?.prototype instanceof md_memory_object);
+        const isReportOwner$ = !!(owner$?.prototype instanceof md_report);
         if (roles$.some(([name$, role$]) => md_form.isOwnerFormRole_$(name$) &&
-            !(isPersistentOwner$ || isMemoryOwner$ && role$ === "main_object_form$"))) {
-            throw new Error(metadataClassSourceName$(form$) + (isMemoryOwner$
-                ? ": memory object owners support only main_object_form$"
+            !(isPersistentOwner$ || (isMemoryOwner$ || isReportOwner$) && role$ === "main_object_form$"))) {
+            throw new Error(metadataClassSourceName$(form$) + (isMemoryOwner$ || isReportOwner$
+                ? ": memory object and report owners support only main_object_form$"
                 : ": object, list and choice form roles require a persistent owner"));
         }
         if (!roles$.length) {

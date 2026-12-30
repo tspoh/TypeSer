@@ -112,3 +112,7 @@ Check these model invariants before declaring unions or binding characteristics:
 ## Runtime boundaries
 
 Each environment uses one Java host and one PostgreSQL database. Each configuration has its own schema. Java handles authentication, transport and local source writes. PostgreSQL executes controlled writes and row policies. A site's generated metadata determines what its UI can present. Database policies determine which records the current user may read or change. [Trace a request](engineering-tour.md)
+
+For platform contributors, implement server-side business rules in PostgreSQL through the existing entry point for the request. Ordinary runtime requests use `a_call_runtime`. Site API requests use `a_call_site_api`. Keep validation and writes in the same controlled operation. For example, the [request form and integration](engineering-tour.md) share the writer that checks whether the user may edit a request.
+
+Keep Java responsible for hosting, authentication, transport and infrastructure. Avoid duplicating a business rule in Java or calling an internal SQL helper directly from Java. If a rule needs a different boundary, document the specific constraint, such as transaction isolation, access separation or measured resource cost, before changing the design.

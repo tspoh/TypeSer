@@ -14,6 +14,7 @@ import {dataPath, pgProgram, startDatabase, stopDatabase} from '../../tooling/ap
 async function check() {
     const root = fileURLToPath(new URL('../../../', import.meta.url));
     const json = file => JSON.parse(readFileSync(file, 'utf8'));
+    const pins = json(path.join(root, 'package.json')).devDependencies;
     const previous = process.argv.slice(2).map(file => realpathSync(file));
     assert.ok(previous.length === 0 || previous.length === 2, 'For an upgrade pass the previous initializer and platform archives');
     const release = releaseDirectory(root);
@@ -128,7 +129,10 @@ async function check() {
         assert.match(run(client, attach, password + '\n'), /Application ready/);
         const deps = json(path.join(extras,'package.json')).dependencies
         const versions = json(path.join(extras,'node_modules/typeser/package.json')).peerDependencies
-        for (const id of Object.keys(versions)) assert.equal(deps[id],versions[id])
+        for (const id of Object.keys(versions)) {
+            assert.equal(deps[id], pins[id], id);
+            assert.ok(versions[id].split(' || ').includes(deps[id]), id);
+        }
         run(extras,['run','build'])
         const after = await (await fetch('http://localhost:' + registry.environments.dev.authoringPort + '/api/health-status')).json();
         assert.deepEqual(after.apps, health.apps);
@@ -201,7 +205,9 @@ async function check() {
     assert.equal(trainingMcpState['with-mcp'], true);
     const trainingMcpManifest = json(path.join(trainingMcp, 'package.json'));
     assert.equal(trainingMcpManifest.typeser.mcp, true);
-    for (const [id, version] of Object.entries(peerVersions)) {
+    for (const id of Object.keys(peerVersions)) {
+        const version = pins[id];
+        assert.ok(peerVersions[id].split(' || ').includes(version), id);
         assert.equal(trainingMcpManifest.dependencies[id], version, id);
         assert.equal(json(path.join(trainingMcp, 'node_modules', id, 'package.json')).version, version, id + ' installed version');
     }
@@ -341,22 +347,28 @@ async function check() {
         assert.equal(startDatabase(legacy, oldState, owner), true);
         try {
             assert.deepEqual(identify(), target);
-            const script = path.join(legacy, 'node_modules/typeser/src/sql/migrations/add-exchange-plan.sql');
             const args = Object.entries(target).flatMap(([key, value]) => ['-v', key + '=' + value]);
-            const migrate = mode => JSON.parse(psql(...args, '-v', 'mode=' + mode, '-f', script));
-            const before = migrate('check');
-            assert.equal(before.publication, 1);
-            assert.equal(before.target_labels.at(-1), 'md_exchange_plan');
-            if (before.action === 'append_exchange_plan') {
-                const applied = migrate('apply');
-                assert.equal(applied.action, 'applied');
-                assert.deepEqual(applied.target_labels, before.target_labels);
-            } else {
-                assert.equal(before.action, 'already_updated');
+            for (const [name, action, last] of [
+                ['add-exchange-plan.sql', 'append_exchange_plan', 'md_exchange_plan'],
+                ['add-accounting-register.sql', 'append_accounting_register', 'md_accounting_register'],
+            ]) {
+                const script = path.join(legacy, 'node_modules/typeser/src/sql/migrations', name);
+                const migrate = mode => JSON.parse(psql(...args, '-v', 'mode=' + mode, '-v', 'profile=dev',
+                    '-c', "SET typeser.environment='dev'", '-f', script));
+                const before = migrate('check');
+                assert.equal(before.publication, 1);
+                assert.equal(before.target_labels.at(-1), last);
+                if (before.action === action) {
+                    const applied = migrate('apply');
+                    assert.equal(applied.action, 'applied');
+                    assert.deepEqual(applied.target_labels, before.target_labels);
+                } else {
+                    assert.equal(before.action, 'already_updated');
+                }
+                assert.deepEqual(migrate('check'), {...before, action: 'already_updated'});
+                assert.deepEqual(identify(), target);
+                console.log('PASS: PostgreSQL ' + name + ' ' + before.action + ', unchanged type and publication.');
             }
-            assert.deepEqual(migrate('check'), {...before, action: 'already_updated'});
-            assert.deepEqual(identify(), target);
-            console.log('PASS: PostgreSQL exchange upgrade ' + before.action + ', unchanged type and publication.');
         } finally {
             stopDatabase(legacy, oldState, owner);
         }

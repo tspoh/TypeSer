@@ -1,6 +1,6 @@
 # Data exchange protocol `typeser-exchange/2`
 
-This specifies the file format and peer state machine implemented by TypeSer 2.0.18. See [Exchange plans and server API](exchange-plans.md) for local procedures, permissions and application decisions. The parties agree application data definitions, identities and mapping out of band. This protocol moves data. It does not install a configuration, select a transport, authenticate a remote party, reconcile databases or guarantee delivery.
+This specifies the file format and peer state machine implemented by TypeSer 2.0.19. See [Exchange plans and server API](exchange-plans.md) for local procedures, permissions and application decisions. The parties agree application data definitions, identities and mapping out of band. This protocol moves data. It does not install a configuration, select a transport, authenticate a remote party, reconcile databases or guarantee delivery.
 
 ## Conventions
 

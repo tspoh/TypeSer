@@ -128,6 +128,12 @@ class FirstStartSourceChainTests {
             doAnswer(call->{auto.set(call.getArgument(0));if(!auto.get()){trace.add("transaction");onTransaction.run();}return null;}).when(connection).setAutoCommit(anyBoolean());
             doAnswer(call->{commits.incrementAndGet();trace.add("commit");if(pending.get())revisions.put(schema.get(),pendingVersion.get());return null;}).when(connection).commit();
             when(connection.createStatement()).thenAnswer(call->{var statement=mock(Statement.class);when(statement.execute(anyString())).thenAnswer(q->{trace.add("sql:"+q.getArgument(0));return false;});
+                when(statement.executeUpdate(startsWith("UPDATE a_runtime_installation SET published_version="))).thenAnswer(q->{
+                    assertThat(auto.get()).isFalse();
+                    assertThat(pending.get()).isTrue();
+                    trace.add("seal");
+                    return 1;
+                });
                 when(statement.executeQuery(anyString())).thenAnswer(q->{String sql=q.getArgument(0);var rows=rows(1);
                     if(sql.startsWith("SELECT pg_catalog.current_setting")){when(rows.getInt(1)).thenReturn(180000);return rows;}
                     if(sql.startsWith("SELECT system_identifier, (SELECT oid::text")){when(rows.getLong(1)).thenReturn(123456789L);when(rows.getString(2)).thenReturn("42");return rows;}
@@ -186,7 +192,7 @@ class FirstStartSourceChainTests {
             f.onInit=()->{try{f.trace.add("phase_at_init:"+f.phase("empty_template"));}catch(Exception error){throw new AssertionError(error);}};
             f.onTransaction=()->{try{assertThat(f.phase("empty_template")).isEqualTo("pg_running");}catch(Exception error){throw new AssertionError(error);}};
             f.publish("empty_template","cookie");
-            assertThat(f.trace).containsSubsequence("init:cookie:http://localhost:15201","phase_at_init:sites_done","init:cookie:http://localhost:15201","phase_at_init:pg_running","transaction","conf-save","commit");
+            assertThat(f.trace).containsSubsequence("init:cookie:http://localhost:15201","phase_at_init:sites_done","init:cookie:http://localhost:15201","phase_at_init:pg_running","transaction","conf-save","seal","commit");
         }
     }
 

@@ -59,19 +59,18 @@ export function numberingModel(source,variants) {
     variants.set(file,raw.replace(marker,`    IF event_name='before_write' THEN
         cmd:=nullif(current_setting('probe.number_options',true),'')::jsonb;
         IF cmd IS NOT NULL THEN
-            rel:=(event_data->>'candidate_data_rel')::regclass;
             IF cmd ? 'prefix' THEN
-                EXECUTE format('UPDATE %s SET code$=$1',rel) USING
-                    a_next_object_code(target,rel,cmd->>'prefix',(cmd->>'width')::int);
+                object_row:=jsonb_populate_record(object_row,jsonb_build_object('code$',
+                    a_next_object_code(target,to_jsonb(object_row),cmd->>'prefix',(cmd->>'width')::int)));
             END IF;
             IF cmd ? 'assign' THEN
-                EXECUTE format('UPDATE %s SET code$=$1',rel) USING cmd->>'assign';
+                object_row:=jsonb_populate_record(object_row,jsonb_build_object('code$',cmd->>'assign'));
             END IF;
             IF cmd ? 'owner' THEN
-                EXECUTE format('UPDATE %s SET owner$=$1',rel) USING (cmd->>'owner')::uuid;
+                object_row:=jsonb_populate_record(object_row,jsonb_build_object('owner$',(cmd->>'owner')::uuid));
             END IF;
             IF cmd ? 'date' THEN
-                EXECUTE format('UPDATE %s SET date$=$1',rel) USING (cmd->>'date')::timestamp;
+                object_row:=jsonb_populate_record(object_row,jsonb_build_object('date$',(cmd->>'date')::timestamp));
             END IF;
         END IF;
     END IF;

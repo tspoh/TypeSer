@@ -855,7 +855,8 @@ BEGIN
     IF in_report_ctes IS NOT NULL THEN
         report_result_sql := ', ''report'', (SELECT totals FROM __report_totals)';
     ELSIF in_report_sums IS NOT NULL THEN
-        report_stats_sql := format(', jsonb_build_array(%s) AS report_sums', in_report_sums);
+        -- The caller supplies a complete JSON array expression, including wide aggregates.
+        report_stats_sql := format(', %s AS report_sums', in_report_sums);
         report_result_sql := ', ''report'', jsonb_build_array(total, report_sums)';
     END IF;
     PERFORM a_list_object(in_window, ARRAY['1','2','3','4','5']);
@@ -944,7 +945,7 @@ BEGIN
             reference_projection_sql := reference_projection_sql || format(', (%s) AS %I',
                 CASE WHEN term_index < 2 THEN format('__reference_order.%I', term_name)
                     ELSE term ->> 'expr' END, term_name);
-            IF term_index >= 2 THEN
+            IF term_index >= 2 AND term ->> 'redundant_rank' IS DISTINCT FROM 'true' THEN
                 reference_forward_sql := concat_ws(', ', nullif(reference_forward_sql, ''),
                     format('%I%s', term_name, term ->> 'direction'));
                 reference_reverse_sql := concat_ws(', ', nullif(reference_reverse_sql, ''), format('%I%s', term_name,
@@ -962,9 +963,11 @@ BEGIN
             END IF;
         END IF;
         page_order_sql := page_order_sql || format(', __selected.%I', term_name);
-        forward_sql := concat_ws(', ', nullif(forward_sql, ''), format('%I%s', term_name, term ->> 'direction'));
-        reverse_sql := concat_ws(', ', nullif(reverse_sql, ''), format('%I%s', term_name,
-            CASE WHEN ascending THEN ' DESC' ELSE ' ASC' END || CASE WHEN nulls_first THEN ' NULLS LAST' ELSE ' NULLS FIRST' END));
+        IF term ->> 'redundant_rank' IS DISTINCT FROM 'true' THEN
+            forward_sql := concat_ws(', ', nullif(forward_sql, ''), format('%I%s', term_name, term ->> 'direction'));
+            reverse_sql := concat_ws(', ', nullif(reverse_sql, ''), format('%I%s', term_name,
+                CASE WHEN ascending THEN ' DESC' ELSE ' ASC' END || CASE WHEN nulls_first THEN ' NULLS LAST' ELSE ' NULLS FIRST' END));
+        END IF;
         left_sql := format('b.%I', term_name);
         right_sql := format('a.%I', term_name);
         preceding_sql := preceding_sql || format(' OR (%s AND ((%s IS %sNULL AND %s IS %sNULL) OR (%s %s %s)))',
@@ -1095,23 +1098,30 @@ BEGIN
             native_scalar_budget := CASE WHEN mode = 3 AND native_scalar_part = 1 THEN before_size
                 WHEN mode = 3 THEN page_size-before_size ELSE page_size END;
             native_scalar_backwards := mode = 4 OR mode = 3 AND native_scalar_part = 1;
-            native_scalar_predicate := CASE WHEN native_scalar_backwards THEN preceding_sql
-                WHEN mode = 3 THEN '('||following_sql||' OR '||anchor_inclusion_sql||')'
-                ELSE following_sql END;
             native_scalar_order := CASE WHEN native_scalar_backwards THEN reverse_sql ELSE forward_sql END;
             native_scalar_bounds := CASE WHEN native_scalar_backwards = native_scalar_ascending THEN '<=' ELSE '>=' END;
+            -- Both values in the first branch are non-NULL. Comparing rank
+            -- expressions here distorts selectivity and can force a bitmap scan
+            -- plus sort. A descending value still has an ascending UUID tie.
+            native_scalar_predicate := CASE WHEN native_scalar_ascending THEN
+                format('(b.__o1, b.__o2) %s (a.__o1, a.__o2)',
+                    CASE WHEN native_scalar_backwards THEN '<' WHEN mode = 3 THEN '>=' ELSE '>' END)
+                ELSE format('b.__o1 %s a.__o1 AND (b.__o1 <> a.__o1 OR b.__o2 %s a.__o2)',
+                    native_scalar_bounds,
+                    CASE WHEN native_scalar_backwards THEN '<' WHEN mode = 3 THEN '>=' ELSE '>' END)
+                END;
             native_scalar_portion := format(
-                '(SELECT b.* FROM __base b WHERE a.__o0 IS NOT NULL AND b.__o0 = a.__o0
-                    AND b.__o1 %1$s a.__o1 AND %2$s ORDER BY %3$s LIMIT %4$s)
+                '(SELECT b.* FROM __base b WHERE a.__o0 IS NOT NULL AND b.__o1 IS NOT NULL
+                    AND %1$s ORDER BY %2$s LIMIT %3$s)
                 UNION ALL (SELECT b.* FROM __base b WHERE a.__o0 IS NULL
-                    AND b.__o0 IS NULL AND b.__o1 IS NULL AND b.__o2 %5$s a.__o2
-                    ORDER BY %3$s LIMIT %4$s)
-                UNION ALL (SELECT b.* FROM __base b WHERE %6$s ORDER BY %3$s LIMIT %4$s)',
-                native_scalar_bounds,native_scalar_predicate,native_scalar_order,native_scalar_budget,
+                    AND b.__o1 IS NULL AND b.__o2 %4$s a.__o2
+                    ORDER BY %2$s LIMIT %3$s)
+                UNION ALL (SELECT b.* FROM __base b WHERE %5$s ORDER BY %2$s LIMIT %3$s)',
+                native_scalar_predicate,native_scalar_order,native_scalar_budget,
                 CASE WHEN native_scalar_backwards THEN '<' WHEN mode = 3 THEN '>=' ELSE '>' END,
                 CASE WHEN native_scalar_backwards = native_scalar_ascending THEN
-                    'a.__o0 IS NOT NULL AND b.__o0 IS NULL AND b.__o1 IS NULL'
-                    ELSE 'a.__o0 IS NULL AND b.__o0 IS NOT NULL' END);
+                    'a.__o0 IS NOT NULL AND b.__o1 IS NULL'
+                    ELSE 'a.__o0 IS NULL AND b.__o1 IS NOT NULL' END);
             native_scalar_portion := format('SELECT portion.* FROM (%s) portion ORDER BY %s LIMIT %s',
                 native_scalar_portion,native_scalar_order,native_scalar_budget);
             native_scalar_portions := concat_ws(' UNION ALL ',nullif(native_scalar_portions,''),
@@ -1255,6 +1265,7 @@ DECLARE
     reference_field jsonb;
     reference_value jsonb;
     reference_lookup jsonb;
+    redundant_rank boolean;
 BEGIN
     PERFORM a_list_object(in_order, ARRAY['1','2','3','5']);
     IF jsonb_typeof(items) <> 'array' OR jsonb_array_length(items) > 32 THEN RAISE EXCEPTION 'Order needs at most 32 fields'; END IF;
@@ -1308,11 +1319,17 @@ BEGIN
                 'rank', reference_value ->> 'rank', 'caption', a_list_text_expr(reference_field ->> 'expr'),
                 'joins', reference_plan ->> 'joins');
         END IF;
+        -- Keep rank slots for anchors and window predicates. For one native
+        -- scalar, NULL ordering on its value already partitions the same rows.
+        -- A joined reference caption can be NULL even for a non-NULL identity.
+        redundant_rank := value_plan ->> 'native' = 'true' AND NOT (value_plan ? 'r');
         io_plan := jsonb_set(io_plan, '{order_terms}', (io_plan -> 'order_terms') || jsonb_build_array(
             jsonb_build_object('path', a_list_settings_field_path(node -> '4'), 'value', value_plan,
                 'expr', value_plan ->> 'rank', 'direction', direction, 'slot', 'rank',
-                'reference_lookup', reference_lookup)));
-        out_sql := concat_ws(', ', nullif(out_sql, ''), '(' || (value_plan ->> 'rank') || ')' || direction);
+                'reference_lookup', reference_lookup, 'redundant_rank', redundant_rank)));
+        IF NOT redundant_rank THEN
+            out_sql := concat_ws(', ', nullif(out_sql, ''), '(' || (value_plan ->> 'rank') || ')' || direction);
+        END IF;
         FOREACH family IN ARRAY ARRAY['b','n','t','s','r'] LOOP
             IF NOT value_plan ? family THEN CONTINUE; END IF;
             term := value_plan ->> family;

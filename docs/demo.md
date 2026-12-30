@@ -10,7 +10,7 @@ Open **Warehouse** (including **Documents** and **Catalogs**) or **Finance** to 
 
 ## Warehouse trading, inventory and finance
 
-Open **Warehouse → Initial setup** to choose a demo pack for your installation. Both packs cover 20 item kinds, multiple months of commercial trading documents (purchase receipts at varying prices, sales invoices, transfers, stock write-offs, warehouse audits, and supplier/customer payments), and dozens of counterparties. The small pack adds 60 SKUs and 40 stock movement documents (plus 12 payments) across five public warehouses; the large pack expands this to 3,600 SKUs and 10,000 movement documents. The packs also post 105 or 6,300 minimum stock documents across all seven warehouses, including West cold storage and East transit hub. The built-in January 2025 walkthrough stays isolated in its own opening period with zero prior balances so its control totals remain reproducible before and after loading a pack. Loading or rebuilding a pack requires catalog, document and finance edit rights for **all warehouses**. Pause or close the form between batches and select the same pack to resume.
+Open **Warehouse → Initial setup** to choose a demo pack for your installation. Both packs cover 20 item kinds, multiple months of commercial trading documents (purchase receipts at varying prices, sales invoices, transfers, stock write-offs, warehouse audits, and supplier/customer payments), and dozens of counterparties. The small pack adds 60 SKUs and 40 stock movement documents (plus 13 payments) across five public warehouses; the large pack expands this to 3,600 SKUs and 10,000 movement documents. The packs also post 105 or 6,300 minimum stock documents across all seven warehouses, including West cold storage and East transit hub. The built-in January 2025 walkthrough stays isolated in its own opening period with zero prior balances so its control totals remain reproducible before and after loading a pack. Loading or rebuilding a pack requires catalog, document and finance edit rights for **all warehouses**. Pause or close the form between batches and select the same pack to resume.
 
 Keep the form open for continuous loading. Once the catalog is ready, each request posts up to eight documents and commits their register movements. A large pack can take tens of minutes. The form tracks movement and minimum documents separately. On an installation that already has the movement pack, select the same size to add its missing minimums. **Rebuild pack minimums** restores the generated thresholds in their original documents. This replaces edits to those documents. The walkthrough and documents you created retain their values. A second session and a reopened form share the same saved position. For the reusable SQL writer and resumable batch RPC pattern used here, see [Saving objects from SQL](sql-triggers-and-rls.md#saving-objects-from-sql) and [Resumable batch setup RPC pattern](sql-triggers-and-rls.md#resumable-batch-setup-rpc-pattern).
 
@@ -65,7 +65,7 @@ Which **Home** did you open? The [public Warehouse](https://typeser.com/home) le
 From a new parent directory, with the [npm prerequisites](getting-started.md#npm) installed, keep the suggested schema `training` and choose **new** for a disposable local database. In Windows PowerShell use `npm.cmd` in place of `npm`.
 
 ```sh
-npm create typeser@2.0.18 training -- --with-demo
+npm create typeser@2.0.19 training -- --with-demo
 cd training
 npm run dev
 ```

@@ -26,12 +26,23 @@ final class ExchangeUpgradeIT {
 
     @Test
     void upgrade(@TempDir Path directory) throws Exception {
+        runFixture(directory, false);
+    }
+
+    static void runFixture(Path directory, boolean accounting) throws Exception {
         var mapper = new ObjectMapper();
         var file = Path.of(System.getenv("TYPESER_EXCHANGE_FIXTURE")).toRealPath();
         var root = ApplicationRegistry.projectRoot().toRealPath();
         assertTrue(file.startsWith(root.resolve(".local")));
         var fixture = mapper.readValue(file.toFile(), Fixture.class);
-        var stand = mapper.readTree(root.resolve(".local/exchange-test.json").toFile());
+        var standFile = System.getenv("TYPESER_UPGRADE_STAND");
+        var source = standFile == null ? root.resolve(".local/exchange-test.json") : Path.of(standFile).toRealPath();
+        assertTrue(source.startsWith(root.resolve(".local")));
+        var stand = mapper.readTree(source.toFile());
+        if (standFile != null) {
+            assertEquals("accounting_test", fixture.database());
+            assertEquals("upgrade_" + fixture.run().replace("-", ""), fixture.cluster());
+        }
         assertEquals("127.0.0.1", fixture.host());
         assertEquals(stand.get("host").asString(), fixture.host());
         assertEquals(stand.get("pgport").asInt(), fixture.port());
@@ -44,18 +55,19 @@ final class ExchangeUpgradeIT {
         var properties = new Properties();
         properties.setProperty("user", fixture.user());
         properties.setProperty("connectTimeout", "5");
+        if (standFile != null) properties.setProperty("password", System.getenv("PGPASSWORD"));
         var url = "jdbc:postgresql://" + fixture.host() + ":" + fixture.port() + "/" + fixture.database();
         try (var journal = new EventJournal(directory.toString())) {
             for (var target : fixture.targets()) {
                 try (var connection = DriverManager.getConnection(url, properties)) {
-                    exercise(connection, fixture, target, mapper, journal);
+                    exercise(connection, fixture, target, mapper, journal, accounting);
                 }
             }
         }
     }
 
-    private void exercise(Connection connection, Fixture fixture, Target target, ObjectMapper mapper,
-                          EventJournal journal) throws Exception {
+    private static void exercise(Connection connection, Fixture fixture, Target target, ObjectMapper mapper,
+                          EventJournal journal, boolean accounting) throws Exception {
         assertTrue(target.name().matches("exchange_test_[a-f0-9]{32}"));
         assertTrue(target.label().startsWith("exchange/" + fixture.run() + "/"));
         var jdbc = new JdbcTemplate(new SingleConnectionDataSource(connection, true));
@@ -76,7 +88,9 @@ final class ExchangeUpgradeIT {
         jdbc.execute("SET typeser.environment='dev'");
         jdbc.execute("SET lock_timeout='5s'");
         assertEquals(target.name(), jdbc.queryForObject("SELECT current_schema()", String.class));
-        inspect(connection, target, fixture.upgraded());
+        boolean ready = accounting && fixture.upgraded();
+        int standardLabels = accounting ? (ready ? 21 : 19) : (fixture.upgraded() ? 19 : 18);
+        inspect(connection, target, ready, standardLabels);
         connection.setAutoCommit(false);
         try {
             RuntimeCompatibility.requireInstallTransition(connection);
@@ -86,7 +100,7 @@ final class ExchangeUpgradeIT {
         }
         if (target.shared()) {
             assertNull(target.payload());
-            specialInstaller(connection, fixture.upgraded());
+            specialInstaller(connection, ready);
             assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM a_solution_scalar", Integer.class));
         } else {
             var point = new EntityRootEntryPoint();
@@ -101,7 +115,7 @@ final class ExchangeUpgradeIT {
                 """, String.class);
             var service = new CServicePgDba(jdbc, mapper, Optional.empty(), journal);
             var input = new PgRequest("conf-save", target.payload(), false, null, null, cookie, "http://localhost");
-            if (!fixture.upgraded()) {
+            if (!ready) {
                 var failure = assertThrows(Exception.class, () -> service.call(input, point));
                 refused(failure);
                 var marker = ConfigurationPublicationFailure.find(failure);
@@ -113,16 +127,18 @@ final class ExchangeUpgradeIT {
                 assertEquals("committed", result.get("publication_outcome"));
                 assertNotNull(result.get("configuration_version"));
             }
-            assertEquals(fixture.upgraded() ? 2 : 1,
+            assertEquals(ready ? 2 : 1,
                 jdbc.queryForObject("SELECT pg_version FROM a_runtime_publication", Integer.class));
         }
         assertTrue(connection.getAutoCommit());
-        inspect(connection, target, fixture.upgraded());
+        inspect(connection, target, ready, standardLabels);
         System.out.println("JDBC tested " + target.oid() + (target.shared() ? " initializer" : " conf-save")
-            + (fixture.upgraded() ? " committed" : " refused 0400 rolled_back"));
+            + (ready ? " committed" : " refused 0400 rolled_back"));
     }
 
-    private void inspect(Connection connection, Target target, boolean upgraded) throws SQLException {
+    private static void inspect(Connection connection, Target target, boolean upgraded, int standardLabels) throws SQLException {
+        assertEquals(standardLabels + (target.shared() ? 1 : 0), new JdbcTemplate(new SingleConnectionDataSource(connection, true))
+            .queryForObject("SELECT count(*) FROM pg_enum WHERE enumtypid='a_type_typ'::regtype", Integer.class));
         var result = RuntimeCompatibility.collect(connection,
             List.of(new RuntimeCompatibility.Namespace(target.name(),target.oid())),
             new ExistingDatabasePreflight.ObservationBudget(System::nanoTime, true));
@@ -137,7 +153,7 @@ final class ExchangeUpgradeIT {
         System.out.println("JDBC diagnostics " + target.oid() + " " + status);
     }
 
-    private void specialInstaller(Connection connection, boolean upgraded) throws Exception {
+    private static void specialInstaller(Connection connection, boolean upgraded) throws Exception {
         var initializer = new PgRuntimeInstaller.SqlScript("optional.sql", """
             INSERT INTO a_solution_scalar(type_id,domain_name,empty_value,wire_pattern)
             VALUES('1fffe','test_optional_scalar','','.*') ON CONFLICT(type_id) DO NOTHING;
@@ -149,6 +165,11 @@ final class ExchangeUpgradeIT {
             if (upgraded) {
                 PgRuntimeInstaller.install(connection, sql);
                 connection.commit();
+                try (var st = connection.createStatement(); var result = st.executeQuery(
+                        "SELECT count(*) FROM a_accounting_register_binding")) {
+                    assertTrue(result.next());
+                    assertEquals(0, result.getInt(1));
+                }
             } else {
                 refused(assertThrows(SQLException.class, () -> PgRuntimeInstaller.install(connection, sql)));
             }
@@ -158,10 +179,10 @@ final class ExchangeUpgradeIT {
         }
     }
 
-    private void refused(Exception failure) {
+    private static void refused(Exception failure) {
         for (Throwable e = failure; e != null; e = e.getCause()) {
             if (e instanceof SQLException && e.getMessage().contains(
-                    "Runtime enum a_type_typ requires configuration schema recreation")) return;
+                    "Runtime enum a_type_typ is incompatible")) return;
         }
         fail("Expected the original 0400 enum refusal, got " + failure.getClass().getSimpleName());
     }

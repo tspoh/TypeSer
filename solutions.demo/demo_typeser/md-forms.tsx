@@ -1,5 +1,6 @@
 /*<<MD*/
 import {demo_stock_report} from "./forms/demo_stock_report";
+import {demo_report_form} from "./forms/demo_report_form";
 import {demo_inventory_valuation} from "./forms/demo_inventory_valuation";
 import {demo_inventory_movements} from "./forms/demo_inventory_movements";
 import {demo_suppliers} from "./forms/demo_suppliers";
@@ -46,6 +47,7 @@ import {demo_feat_erp_controls} from "./forms/demo_feat_erp_controls";
 
 export const forms = [
     demo_stock_report,
+    demo_report_form,
     demo_inventory_valuation,
     demo_inventory_movements,
     demo_suppliers,

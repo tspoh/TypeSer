@@ -77,16 +77,36 @@ CREATE TYPE a_before_view_ctx AS (
 DROP TYPE IF EXISTS a_custom_trigger_result CASCADE;
 
 DROP TYPE IF EXISTS a_write_ctx CASCADE;
+DROP TYPE IF EXISTS a_document_set CASCADE;
+CREATE TYPE a_document_set AS (
+    type_id text,
+    records jsonb,
+    selected boolean,
+    modified boolean,
+    write_state jsonb
+);
+
+-- Dispatch only propagates mutable state, document sets and the BeforeWrite command.
+DROP TYPE IF EXISTS a_write_outcome CASCADE;
+CREATE TYPE a_write_outcome AS (
+    result a_result,
+    write_state jsonb,
+    sets a_document_set[]
+);
+
 DROP TYPE IF EXISTS a_before_write_ctx CASCADE;
 CREATE TYPE a_before_write_ctx AS (
     operation text,
     type_id text,
     ref uuid,
     expected_version bigint,
-    old_data_rel regclass,
-    candidate_data_rel regclass,
+    write_state jsonb,
     params jsonb,
-    load_mode boolean
+    load_mode boolean,
+    document_mode text,
+    is_last boolean,
+    sets a_document_set[],
+    clear_blobs integer[]
 );
 
 DROP TYPE IF EXISTS a_on_write_ctx CASCADE;
@@ -95,10 +115,27 @@ CREATE TYPE a_on_write_ctx AS (
     type_id text,
     ref uuid,
     expected_version bigint,
-    old_data_rel regclass,
-    stored_data_rel regclass,
+    write_state jsonb,
     params jsonb,
-    load_mode boolean
+    load_mode boolean,
+    document_mode text,
+    sets a_document_set[]
+);
+
+DROP TYPE IF EXISTS a_document_post_outcome CASCADE;
+CREATE TYPE a_document_post_outcome AS (
+    result a_result,
+    write_state jsonb,
+    sets a_document_set[]
+);
+DROP TYPE IF EXISTS a_document_post_ctx CASCADE;
+CREATE TYPE a_document_post_ctx AS (
+    operation text,
+    type_id text,
+    ref uuid,
+    write_state jsonb,
+    sets a_document_set[],
+    params jsonb
 );
 
 DROP TYPE IF EXISTS a_register_before_write_ctx CASCADE;
@@ -114,25 +151,23 @@ CREATE TYPE a_delete_ctx AS (
 CREATE TYPE a_register_before_write_ctx AS (
     operation text,
     type_id text,
-    old_data_rel regclass,
-    candidate_data_rel regclass,
     original_keys jsonb,
     recorder uuid,
     params jsonb,
-    load_mode boolean
+    load_mode boolean,
+    write_state jsonb
 );
 
 DROP TYPE IF EXISTS a_register_on_write_ctx CASCADE;
 CREATE TYPE a_register_on_write_ctx AS (
     operation text,
     type_id text,
-    old_data_rel regclass,
-    stored_data_rel regclass,
     original_keys jsonb,
     final_keys jsonb,
     recorder uuid,
     params jsonb,
-    load_mode boolean
+    load_mode boolean,
+    write_state jsonb
 );
 
 DROP TYPE IF EXISTS a_query_parts CASCADE;

@@ -59,7 +59,8 @@ async function check$() {
     let object$ = {metadata_$: {empty_value_$: emptyRef$, fields_$: {}}, ref$: emptyRef$, [storage$]: {}, toJSON: () => ({})}
     const host$ = {exports: {}, gAllOpenForms: forms$, console: {error: (...args$) => errors$.push(args$)},
         isReadonlyPersistentReceiver$: () => false, isRef$: value$ => !!value$?.ref_guid_$,
-        md_blob: class {}, FormData, STORE_PATH: storage$, crypto, q_persistent_save_api_req: {fields_$: {object_type$: {code$: 1}, data$: {code$: 2}, views$: {code$: 3}, creation_key$: {code$: 4}, characteristics$: {code$: 5}, params$: {code$: 6}}},
+        md_blob: class {}, FormData, STORE_PATH: storage$, crypto, q_persistent_save_api_req: {fields_$: {object_type$: {code$: 1}, data$: {code$: 2}, views$: {code$: 3}, creation_key$: {code$: 4}, characteristics$: {code$: 5}, params$: {code$: 6}, document_write_mode$: {code$: 7}}},
+        sys_document_write_mode: {post$: {}, save$: {}, undo$: {}},
         metadataFieldId$: field$ => field$.code$,
         configurationRequestContext$: () => ({}), fetchPost: () => server$.promise$,
         strictSaveObjectResponse$: (_type$, response$) => {if (response$.ok !== 1) throw new Error("write rejected"); return {decoded$: {value$: saved$}, views$: [], messages$: ["committed"]}},
@@ -134,6 +135,7 @@ async function check$() {
     const transport$ = deferred$(), creationRequests$ = []
     host$.fetchPost = (_endpoint$, request$) => {creationRequests$.push(structuredClone(request$)); return transport$.promise$}
     const firstWrite$ = object$.write_$()
+    await assert.rejects(object$.write_$({document_write_mode$: host$.sys_document_write_mode.post$}), /in progress/)
     assert.equal(object$.write_$({params$: "second submit"}), firstWrite$, "A concurrent submit joins the first operation, including its params")
     assert.equal(creationRequests$.length, 1)
     assert.deepEqual(Object.keys(creationRequests$[0]), ["1","2","3","4"])
@@ -149,6 +151,14 @@ async function check$() {
         assert.equal(endpoint$, "runtime/save_obj")
         creationRequests$.push(structuredClone(request$))
         return {ok: 0}
+    }
+    for (const code$ of ["save", "post", "undo"]) {
+        await assert.rejects(object$.write_$({document_write_mode$: host$.sys_document_write_mode[code$+"$"], params$: false,
+            characteristics$: {changes$: []}}), /write rejected/)
+        const request$ = creationRequests$.at(-1)
+        assert.equal(request$[7], code$)
+        assert.equal(request$[6], false)
+        assert.deepEqual(request$[5], [])
     }
     for (const params$ of [null, false, true, 0, -1.25, "", "text", [1, null], {source: "UI", load_mode: true}, undefined]) {
         await assert.rejects(object$.write_$({params$}), /write rejected/)

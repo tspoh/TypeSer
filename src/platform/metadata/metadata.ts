@@ -1,4 +1,6 @@
 import {fieldAppliesToObject$, folderCatalog$, objectIsFolder$} from "./hierarchy"
+import {accountingCodeOrder$} from "./accounting-values"
+import type {RegisterRecordsDeletion$, RegisterRecordsWritingOnPost$} from "./document-records"
 import type {ExchangePlanBinding$} from "./exchange-plan"
 export type {ExchangePlanBinding$, ExchangePlanContentEntry$} from "./exchange-plan"
 import type {ChoiceFixedInput$, ChoiceLinkInput$} from "src/platform/types/choice-parameters";
@@ -49,6 +51,7 @@ import type {Sys_ui_form_parameters} from "src/platform/ui/model/ui-forms";
 import {STORE_PATH, standardAttributeName$, standardAttributeIds, STR_conf_mode_$, STR_ref_$, STR_ref_target_$} from "src/platform/core/constants";
 import {copyRefOwnedValue$, getRef$, isRef$, isReadonlyPersistentReceiver$, type Ref, refTarget$} from "src/platform/runtime/impl-ref";
 import type {md_dynamic_view} from "src/platform/query/dynamic-view";
+import type {q_schema, Q_schema} from "src/platform/query/query-metadata";
 import {AbstractMoJSX} from "src/platform/ui/form/FormJSX";
 import {console_log} from "src/platform/auth/pre-helpers";
 import type {sys_ui_form_command} from "src/platform/ui/model/ui-items";
@@ -59,6 +62,7 @@ import type {PersistentCharacteristicWrite$} from "src/platform/runtime/characte
 import type {Sys_ui_operation_result} from "src/platform/ui/contracts/types-ui-events";
 import {mdNewBlob} from "src/platform/runtime/impl-blob";
 import {createIndependentRegisterRecordManager$, independentRegisterExtreme$, independentRegisterCreate$, independentRegisterDelete$, independentRegisterLoad$, independentRegisterRequest$, independentRegisterUpdate$, sys_information_register_record_set, type IndependentRegisterFilter$, type IndependentRegisterSnapshot$} from "src/platform/runtime/independent-info-register-runtime";
+import {accountingRecordKey$, sys_accounting_register_record_set, type AccountingRecordOperation$, type AccountingSelection$} from "src/platform/runtime/accounting-register-runtime"
 import type {ConfigurationUpdatedEvent$, ConfigurationRuntimeState$} from "src/platform/runtime/configuration-version";
 
 /// CORE METADATA CLASSES ///
@@ -309,6 +313,16 @@ export class md_metadata extends md_object {
     declare static readonly schema_name$: string
     declare static readonly configuration_update_message$: string
     declare static readonly on_configuration_updated_dynamically$?: (event$: ConfigurationUpdatedEvent$) => void | Promise<void>
+    /** Default report form used when md_report.main_object_form$ is unset (SKB-09). */
+    declare static readonly default_report_form$?: Md_form
+    /** Default report settings form used when md_report.main_settings_form$ is unset (SKB-09). */
+    declare static readonly default_report_settings_form$?: Md_form
+    /** Default report variant form used when md_report.main_variant_form$ is unset (SKB-09). */
+    declare static readonly default_report_variant_form$?: Md_form
+    /** Configuration-level DataCompositionUserSettings storage override ("browser" | "server" | custom adapter/factory). */
+    declare static readonly reports_user_settings_storage$?: unknown
+    /** Configuration-level ReportsVariantsStorage override (custom adapter/factory). */
+    declare static readonly reports_variants_storage$?: unknown
 
     static initialize_configuration_runtime_$() {
         // Called in materialization phase 1, before the metadata storage is frozen.
@@ -354,7 +368,16 @@ export class md_metadata extends md_object {
 
     static spec_$ = /* @__PURE__ */ registerType(this, {
         staticFieldValues$: () => ({code$: -2, description$: "Configuration", icon$: __IS_DEV__ ? viewGridOutline : undefined, configuration_update_message$: "The application configuration has been updated. Refresh the page now?"} as const satisfies SpecStatic<Md_metadata>),
-        staticFields$: () => ({schema_name$: {role: attr_scalar, type: sys_pg_name}, configuration_update_message$: {role: attr_scalar, type: sys_string}, on_configuration_updated_dynamically$: {role: attr_event, type: null}} as const satisfies SpecStaticFields<Md_metadata>),
+        staticFields$: () => ({
+            schema_name$: {role: attr_scalar, type: sys_pg_name},
+            configuration_update_message$: {role: attr_scalar, type: sys_string},
+            on_configuration_updated_dynamically$: {role: attr_event, type: null},
+            default_report_form$: {role: attr_type, type: md_form, frozen$: true},
+            default_report_settings_form$: {role: attr_type, type: md_form, frozen$: true},
+            default_report_variant_form$: {role: attr_type, type: md_form, frozen$: true},
+            reports_user_settings_storage$: {role: attr_unknown, type: null},
+            reports_variants_storage$: {role: attr_unknown, type: null},
+        } as const satisfies SpecStaticFields<Md_metadata>),
     } as const satisfies MdModelClassSpec<Md_metadata>)
 }
 
@@ -406,7 +429,7 @@ export class md_union extends md_root {
     static readonly empty_value_$ = null
 
     static spec_$ = /* @__PURE__ */ registerType(this, {
-        types$: () => ([md_boolean, md_number, md_string, md_temporal, md_catalog, md_document, md_enum, md_characteristic_type_plan, md_exchange_plan, md_memory_object] as const satisfies SpecTypes<Md_union>),
+        types$: () => ([md_boolean, md_number, md_string, md_temporal, md_catalog, md_document, md_enum, md_characteristic_type_plan, md_exchange_plan, md_chart_of_accounts, md_memory_object] as const satisfies SpecTypes<Md_union>),
         staticFieldValues$: () => ({code$: -5, description$: "Union", icon$: __IS_DEV__ ? vectorUnion : undefined} as const satisfies SpecStatic<Md_union>),
         staticFields$: () => ({
             sites$: {role: attr_ref_list, type: md_site},
@@ -589,6 +612,57 @@ export class md_template extends md_object_with_empty {
     } as const satisfies MdModelClassSpec<Md_template>)
 }
 
+export type Md_report = typeof md_report
+/** First-class addressable SKD report owner. */
+export class md_report extends md_object {
+    declare static readonly sites$: attr_list_wrapper<typeof md_site>
+    declare static readonly sub_system$: md_subsystem
+    declare static readonly include_in_interface$: sys_include_in_interface
+    declare static readonly route_path$: string
+    declare static readonly main_object_form$?: Md_form
+    declare static readonly main_settings_form$?: Md_form
+    declare static readonly main_variant_form$?: Md_form
+    /** Report-level DataCompositionUserSettings storage override ("browser" | "server" | custom adapter/factory). */
+    declare static readonly user_settings_storage$?: unknown
+    /** Report-level ReportsVariantsStorage override (custom adapter/factory). */
+    declare static readonly variants_storage$?: unknown
+    /** Optional server-side OnComposeResult SQL procedure name (invoked with StandardProcessing flag). */
+    declare static readonly on_compose_result$?: string
+    declare static readonly schema_json$?: () => unknown
+    declare static readonly schema$?: q_schema
+
+    /** Default report schema accessor; subclasses override schema_json$() to supply canonical JSON. */
+    static build_schema$(): unknown {
+        return this.schema_json$?.()
+    }
+
+    static spec_$ = /* @__PURE__ */ registerType(this, {
+        staticFieldValues$: () => ({
+            code$: -83,
+            description$: __IS_DEV__ ? "Report" : "",
+            route_path$: "-",
+        } as const satisfies SpecStatic<Md_report>),
+        staticFields$: () => {
+            const schemaType$ = registeredSysTypes.find(type$ =>
+                typeof type$.spec_$?.staticFieldValues$ === "function" && type$.spec_$.staticFieldValues$()?.code$ === -1323
+            ) as Q_schema | undefined
+            return {
+                sites$: {role: attr_ref_list, type: md_site},
+                sub_system$: {role: attr_memory, type: md_subsystem},
+                include_in_interface$: {role: attr_memory, type: sys_include_in_interface},
+                route_path$: {role: attr_scalar, type: sys_string100, description$: "Route Path"},
+                main_object_form$: {role: attr_type, type: md_form, frozen$: true},
+                main_settings_form$: {role: attr_type, type: md_form, frozen$: true},
+                main_variant_form$: {role: attr_type, type: md_form, frozen$: true},
+                user_settings_storage$: {role: attr_unknown, type: null},
+                variants_storage$: {role: attr_unknown, type: null},
+                on_compose_result$: {role: attr_scalar, type: sys_pg_name, description$: "OnComposeResult Hook"},
+                ...(schemaType$ ? {schema$: {role: attr_memory, type: schemaType$}} : {}),
+            }
+        },
+    } as const satisfies MdModelClassSpec<Md_report>)
+}
+
 export type Md_form = typeof md_form
 export class md_form extends md_object {
     declare static readonly owner$?: Md_root
@@ -605,6 +679,12 @@ export class md_form extends md_object {
         main_home_form$: "main_home_form$", main_object_form$: "main_object_form$",
         main_list_form$: "main_list_form$", main_choice_form$: "main_choice_form$",
         main_folder_form$: "main_folder_form$", main_folder_choice_form$: "main_folder_choice_form$",
+        main_settings_form$: "main_settings_form$", main_variant_form$: "main_variant_form$",
+    } as const
+    static readonly default_report_form_roles_$ = {
+        default_report_form$: "default_report_form$",
+        default_report_settings_form$: "default_report_settings_form$",
+        default_report_variant_form$: "default_report_variant_form$",
     } as const
     static isOwnerFormRole_$(key$: string) {
         return key$ in this.main_form_roles_$ && !(key$ in {main_home_form$: 1})
@@ -615,6 +695,11 @@ export class md_form extends md_object {
     declare static readonly main_choice_form$: boolean
     declare static readonly main_folder_form$: boolean
     declare static readonly main_folder_choice_form$: boolean
+    declare static readonly main_settings_form$: boolean
+    declare static readonly main_variant_form$: boolean
+    declare static readonly default_report_form$: boolean
+    declare static readonly default_report_settings_form$: boolean
+    declare static readonly default_report_variant_form$: boolean
     static spec_$ = /* @__PURE__ */ registerType(this, {
         staticFieldValues$: () => ({code$: -13, description$: "Form", icon$: formSelect} as const satisfies SpecStatic<Md_form>),
         commands$: () => ({}),
@@ -630,7 +715,12 @@ export class md_form extends md_object {
             main_list_form$: {role: attr_scalar, type: sys_bool_null},
             main_folder_form$: {role: attr_scalar, type: sys_bool_null},
             main_folder_choice_form$: {role: attr_scalar, type: sys_bool_null},
-            main_choice_form$: {role: attr_scalar, type: sys_bool_null}
+            main_choice_form$: {role: attr_scalar, type: sys_bool_null},
+            main_settings_form$: {role: attr_scalar, type: sys_bool_null},
+            main_variant_form$: {role: attr_scalar, type: sys_bool_null},
+            default_report_form$: {role: attr_scalar, type: sys_bool_null},
+            default_report_settings_form$: {role: attr_scalar, type: sys_bool_null},
+            default_report_variant_form$: {role: attr_scalar, type: sys_bool_null},
         } as const satisfies SpecStaticFields<Md_form>),
     } as const satisfies MdModelClassSpec<Md_form>)
 }
@@ -704,7 +794,13 @@ export class md_command extends md_object {
     } as const satisfies MdModelClassSpec<Md_command>)
 }
 
+export type PersistentWriteState$ = {
+    pending_write$?: {request$: Promise<Sys_ui_operation_result>, mode$?: sys_document_write_mode}
+    creation_key$?: string
+}
+
 export type PersistentWriteOptions$ = {
+    readonly document_write_mode$?: sys_document_write_mode
     readonly params$?: unknown
     readonly characteristics$?: PersistentCharacteristicWrite$
 }
@@ -718,8 +814,12 @@ export class md_persistent extends md_object_with_empty {
     set object_capabilities_$(value$: import("src/platform/runtime/live-capabilities").ObjectCapabilities$ | undefined) { this.#capabilities$ = value$ }
     // Private slots remain writable after md_root freezes the public object shell.
     // They are never descriptor storage, business fields, or canonical-copy payload.
-    #write_state_$?: {pending_write$?: Promise<Sys_ui_operation_result>, creation_key$?: string}
+    #write_state_$?: PersistentWriteState$
     #write_operation_$?: md_persistent["write_$"]
+
+    static writePending_$(value$: md_persistent) {
+        return value$.#write_state_$?.pending_write$ !== undefined
+    }
 
     static writeOperation_$(value$: md_persistent) {
         if (isRef$(value$) || isReadonlyPersistentReceiver$(value$)) return undefined
@@ -757,7 +857,7 @@ export class md_persistent extends md_object_with_empty {
     }
 
     override toString(): string {
-        if (isRef$(this) && (this instanceof md_catalog || this instanceof md_characteristic_type_plan) && this.predefined_name$) {
+        if (isRef$(this) && (this instanceof md_catalog || this instanceof md_characteristic_type_plan || this instanceof md_chart_of_accounts) && this.predefined_name$) {
             const configuration$ = metadataTypeRoot$(this.metadata_$) as Md_metadata
             if (configuration$[STORE_PATH].configuration_runtime_$?.predefined_presentations_$?.observe$(this) === false) return ""
         }
@@ -776,6 +876,8 @@ export class md_persistent extends md_object_with_empty {
             if (defaultValue$ == null) continue
             ;(object$ as unknown as Record<string, unknown>)[field$.name$] = defaultValue$
         }
+        if (object$ instanceof md_chart_of_accounts && this.fields_$.account_type$?.default_value$ == null)
+            object$.account_type$ = sys_account_type.active_passive$
         const date$ = this.fields_$.date$
         if (date$ instanceof attr_standard && object$ instanceof md_document) {
             const value$: unknown = Reflect.get(object$, date$.name$)
@@ -922,6 +1024,7 @@ export function documentDay$(now$ = new Date()) {
     return new Date(Date.UTC(now$.getFullYear(), now$.getMonth(), now$.getDate()))
 }
 
+export type PostingRegister$ = Md_info_register | Md_accumulation_register | Md_turnover_register | Md_accounting_register
 export type Md_document = typeof md_document
 export class md_document extends md_persistent {
     declare private readonly md_document_brand_$: void
@@ -935,8 +1038,17 @@ export class md_document extends md_persistent {
     declare static readonly auto_numbering$: boolean | null
     declare static readonly check_unique$: boolean | null
     declare static readonly codes_periodicity$: sys_codes_periodicity | md_document_numerator
+    /** Omitted keeps the accounting defaults. An empty list still enables posting events. */
+    declare static readonly posting_registers_$?: () => readonly PostingRegister$[]
+    declare static readonly register_records_deletion$?: RegisterRecordsDeletion$
+    declare static readonly register_records_writing_on_post$?: RegisterRecordsWritingOnPost$
     declare static readonly characteristics_binding_$?: () => ObjectCharacteristicsBinding$
     declare static readonly characteristic_columns$: boolean
+
+    /** Movements read or written explicitly through this document stay scoped to its reference. */
+    accounting_records_$<T extends Md_accounting_register>(register$: T, operation$?: AccountingRecordOperation$): sys_accounting_register_record_set<T> {
+        return new sys_accounting_register_record_set(register$, operation$, getRef$(this.metadata_$ as Md_document, this.ref$.ref_guid_$))
+    }
 
 
     static spec_$ = /* @__PURE__ */ registerType(this, {
@@ -952,7 +1064,9 @@ export class md_document extends md_persistent {
             characteristic_columns$: {role: attr_scalar, type: sys_bool},
             auto_numbering$: {role: attr_scalar, type: sys_bool_null, description$: "Auto numbering"},
             check_unique$: {role: attr_scalar, type: sys_bool_null, description$: "Check unique"},
-            codes_periodicity$: {role: attr_memory, type: sys_document_codes_periodicity, description$: "Codes periodicity"}
+            codes_periodicity$: {role: attr_memory, type: sys_document_codes_periodicity, description$: "Codes periodicity"},
+            register_records_deletion$: {role: attr_scalar, type: sys_string100, description$: "Register records deletion"},
+            register_records_writing_on_post$: {role: attr_scalar, type: sys_string100, description$: "Register records writing on post"}
         } as const satisfies SpecStaticFields<Md_document>),
     } as const satisfies MdModelClassSpec<Md_document>)
 }
@@ -1024,6 +1138,59 @@ export class md_exchange_plan extends md_persistent {
         } as const satisfies SpecStaticFields<Md_exchange_plan>),
         instanceFields$: () => ({predefined_name$: {role: attr_scalar, type: sys_pg_name_dollar}} as const satisfies SpecFields<Md_exchange_plan>),
     } as const satisfies MdModelClassSpec<Md_exchange_plan>)
+}
+
+export type Md_chart_of_accounts = typeof md_chart_of_accounts
+export class md_chart_of_accounts extends md_persistent {
+    declare private readonly md_chart_of_accounts_brand_$: void
+    declare code$: string
+    declare account_type$: sys_account_type
+
+    getCodeOrder$(): string {
+        const chart$ = this.metadata_$ as Md_chart_of_accounts
+        return accountingCodeOrder$(this.code$, chart$.code_mask$)
+    }
+
+    declare predefined_name$: string
+    declare static readonly include_in_interface$: sys_include_in_interface
+    declare static readonly sub_system$: md_subsystem
+    declare static readonly sites$: attr_list_wrapper<typeof md_site>
+    declare static readonly auto_numbering$: boolean | null
+    declare static readonly check_unique$: boolean | null
+    declare static readonly codes_series$: sys_codes_series
+    declare static readonly code_mask$: string
+    declare static readonly auto_order_by_code$: boolean
+    declare static readonly order_length$: number
+    declare static readonly max_ext_dimension_count$: number
+    declare static readonly ext_dimension_types_plan$: Md_characteristic_type_plan | null
+    declare static readonly accounting_flags_$?: () => readonly attr_field[]
+    declare static readonly ext_dimension_accounting_flags_$?: () => readonly attr_field[]
+
+    static spec_$ = /* @__PURE__ */ registerType(this, {
+        staticFieldValues$: () => ({
+            code$: -76,
+            description$: "Chart of Accounts",
+            icon$: bookOpenOutline,
+            code_mask$: "",
+            auto_order_by_code$: true,
+            order_length$: 10,
+            max_ext_dimension_count$: 3,
+        } as const satisfies SpecStatic<Md_chart_of_accounts>),
+        staticFields$: () => ({
+            include_in_interface$: {role: attr_memory, type: sys_include_in_interface},
+            sub_system$: {role: attr_memory, type: md_subsystem},
+            sites$: {role: attr_ref_list, type: md_site},
+            auto_numbering$: {role: attr_scalar, type: sys_bool_null, description$: "Auto numbering"},
+            check_unique$: {role: attr_scalar, type: sys_bool_null, description$: "Check unique"},
+            codes_series$: {role: attr_memory, type: sys_codes_series},
+            code_mask$: {role: attr_scalar, type: sys_string100, description$: "Code Mask"},
+            auto_order_by_code$: {role: attr_scalar, type: sys_bool, description$: "Auto Order by Code"},
+            order_length$: {role: attr_scalar, type: sys_integer, description$: "Order Length"},
+            max_ext_dimension_count$: {role: attr_scalar, type: sys_integer, description$: "Max Ext Dimension Count"},
+            ext_dimension_types_plan$: {role: attr_type, type: md_characteristic_type_plan, description$: "Ext Dimension Types Plan"},
+        } as const satisfies SpecStaticFields<Md_chart_of_accounts>),
+        instanceFields$: () => ({predefined_name$: {role: attr_scalar, type: sys_pg_name_dollar}} as const satisfies SpecFields<Md_chart_of_accounts>),
+    } as const satisfies MdModelClassSpec<Md_chart_of_accounts>)
 }
 
 export type Md_settings = typeof md_settings
@@ -1218,12 +1385,115 @@ export class md_turnover_register extends md_object {
     } as const satisfies MdModelClassSpec<Md_turnover_register>)
 }
 
+export type MetadataScope$ = "configuration" | "site"
+
+/** Only visible physical field codes. Server callbacks, flags and predefined values stay in the configuration. */
+export type AccountingSiteLayout$ = {
+    readonly dimensions$: readonly (readonly number[])[]
+    readonly resources$: readonly (readonly number[])[]
+    readonly slots$: readonly (readonly [number, number])[]
+}
+
+export type AccountingRegisterDimensionBinding$ = {
+    readonly deny_incomplete_values$?: boolean
+    readonly name$: string
+    readonly balance$: boolean
+    readonly field$?: attr_field
+    readonly dr$?: attr_field
+    readonly cr$?: attr_field
+    readonly accounting_flag$?: attr_field
+}
+
+export type AccountingRegisterResourceBinding$ = {
+    readonly name$: string
+    readonly balance$: boolean
+    readonly field$?: attr_field
+    readonly dr$?: attr_field
+    readonly cr$?: attr_field
+    readonly accounting_flag$?: attr_field
+    readonly ext_dimension_accounting_flag$?: attr_field
+}
+
+export type AccountingRegisterExtDimSlotBinding$ = {
+    readonly kind$: attr_field
+    readonly value$: attr_field
+}
+
+export type AccountingRegisterBinding$ = {
+    readonly dimensions$: readonly AccountingRegisterDimensionBinding$[]
+    readonly resources$: readonly AccountingRegisterResourceBinding$[]
+    readonly ext_dimensions_dr$?: readonly AccountingRegisterExtDimSlotBinding$[]
+    readonly ext_dimensions_cr$?: readonly AccountingRegisterExtDimSlotBinding$[]
+    readonly ext_dimensions$?: readonly AccountingRegisterExtDimSlotBinding$[]
+}
+
+export type Md_accounting_register = typeof md_accounting_register
+export class md_accounting_register extends md_object {
+    static readonly is_register_class_$ = true
+    declare static readonly route_path$: string
+    declare static readonly list_presentation$: string
+    declare static readonly extended_list_presentation$: string
+    declare static readonly include_in_interface$: sys_include_in_interface
+    declare static readonly sub_system$: md_subsystem
+    declare static readonly list_row_height$: number
+    declare static readonly sites$: attr_list_wrapper<typeof md_site>
+    declare static readonly chart_of_accounts$: Md_chart_of_accounts
+    declare static readonly correspondence$: boolean
+    declare static readonly period_adjustment_length$: number
+    declare static readonly enable_totals_splitting$: boolean
+    declare static readonly accounting_layout_$?: AccountingSiteLayout$
+    declare static readonly accounting_binding_$?: () => AccountingRegisterBinding$
+
+    static create_record_set_$<T extends Md_accounting_register>(this: T, operation$?: AccountingRecordOperation$) {
+        return new sys_accounting_register_record_set(this, operation$)
+    }
+
+    static create_record_key_$<T extends Md_accounting_register>(this: T, recorder$: Parameters<typeof accountingRecordKey$<T>>[1], rn$: number) {
+        return accountingRecordKey$(this, recorder$, rn$)
+    }
+
+    static async select_by_recorder_$<T extends Md_accounting_register>(this: T, operation$: AccountingRecordOperation$,
+        recorder$: Parameters<typeof accountingRecordKey$<T>>[1]) {
+        const set$ = this.create_record_set_$(operation$)
+        set$.filter$.recorder$.set_$(recorder$)
+        return [...await set$.read_$()]
+    }
+
+    static select_$<T extends Md_accounting_register>(this: T, operation$: AccountingRecordOperation$, ...args$: AccountingSelection$<T>) {
+        return this.create_record_set_$(operation$).select_$(...args$)
+    }
+
+    static spec_$ = /* @__PURE__ */ registerType(this, {
+        staticFieldValues$: () => ({
+            code$: -77,
+            description$: "Accounting Register",
+            icon$: databaseSync,
+            correspondence$: true,
+            period_adjustment_length$: 0,
+            enable_totals_splitting$: false,
+        } as const satisfies SpecStatic<Md_accounting_register>),
+        staticFields$: () => ({
+            route_path$: {role: attr_scalar, type: sys_string100, description$: "Route Path"},
+            list_presentation$: {role: attr_scalar, type: sys_string100},
+            extended_list_presentation$: {role: attr_scalar, type: sys_string100},
+            include_in_interface$: {role: attr_memory, type: sys_include_in_interface},
+            sub_system$: {role: attr_memory, type: md_subsystem},
+            list_row_height$: {role: attr_scalar, type: sys_integer, description$: "Default List Row Height (px)"},
+            sites$: {role: attr_ref_list, type: md_site},
+            chart_of_accounts$: {role: attr_type, type: md_chart_of_accounts, description$: "Chart of Accounts"},
+            correspondence$: {role: attr_scalar, type: sys_bool, description$: "Correspondence"},
+            period_adjustment_length$: {role: attr_scalar, type: sys_integer, description$: "Period Adjustment Length"},
+            enable_totals_splitting$: {role: attr_scalar, type: sys_bool, description$: "Enable Totals Splitting"},
+        } as const satisfies SpecStaticFields<Md_accounting_register>),
+    } as const satisfies MdModelClassSpec<Md_accounting_register>)
+}
+
 export type Md_ref_union = typeof md_ref_union
 export class md_ref_union extends md_union {
     declare static types$: Md_persistent
 
     static spec_$ = /* @__PURE__ */ registerType(this, {
-        types$: () => ([md_catalog, md_document, md_enum, md_characteristic_type_plan, md_exchange_plan] as const satisfies SpecTypes<Md_ref_union>),
+        types$: () => ([md_catalog, md_document, md_enum, md_characteristic_type_plan, md_exchange_plan, md_chart_of_accounts] as const satisfies SpecTypes<Md_ref_union>),
         staticFieldValues$: () => ({code$: -25, description$: "Reference Union", icon$: __IS_DEV__ ? linkVariant : undefined} as const satisfies SpecStatic<Md_ref_union>),
     } as const satisfies MdModelClassSpec<Md_ref_union>)
 }
@@ -1244,7 +1514,7 @@ export class md_scalar_ref_union extends md_union {
     declare static readonly characteristic_string_types$: attr_type_list_wrapper<Md_string>
     declare static readonly characteristic_number_types$: attr_type_list_wrapper<Md_number>
     static spec_$ = /* @__PURE__ */ registerType(this, {
-        types$: () => ([md_boolean, md_number, md_string, md_temporal, md_catalog, md_document, md_enum, md_characteristic_type_plan, md_exchange_plan] as const satisfies SpecTypes<Md_scalar_ref_union>),
+        types$: () => ([md_boolean, md_number, md_string, md_temporal, md_catalog, md_document, md_enum, md_characteristic_type_plan, md_exchange_plan, md_chart_of_accounts] as const satisfies SpecTypes<Md_scalar_ref_union>),
         staticFields$: () => ({
             characteristic_string_types$: {role: attr_type_list, type: md_string},
             characteristic_number_types$: {role: attr_type_list, type: md_number},
@@ -1435,9 +1705,57 @@ export class sys_exchange_operation extends sys_enum {
     } as const satisfies MdModelClassSpec<Sys_exchange_operation>)
 }
 
+export type Sys_account_type = typeof sys_account_type
+export class sys_account_type extends sys_enum {
+    declare static readonly active$: sys_account_type
+    declare static readonly passive$: sys_account_type
+    declare static readonly active_passive$: sys_account_type
+
+    static spec_$ = /* @__PURE__ */ registerType(this, {
+        staticFieldValues$: () => ({code$: -78, description$: "Account Type"} as const satisfies SpecStatic<Sys_account_type>),
+        values$: () => ({
+            active$: {id$: 0, description$: "Active"},
+            passive$: {id$: 1, description$: "Passive"},
+            active_passive$: {id$: 2, description$: "ActivePassive"},
+        } as const satisfies SpecValues<Sys_account_type>),
+    } as const satisfies MdModelClassSpec<Sys_account_type>)
+}
+
+export type Sys_accounting_record_type = typeof sys_accounting_record_type
+export class sys_accounting_record_type extends sys_enum {
+    declare static readonly debit$: sys_accounting_record_type
+    declare static readonly credit$: sys_accounting_record_type
+
+    static spec_$ = /* @__PURE__ */ registerType(this, {
+        staticFieldValues$: () => ({code$: -73, description$: "Accounting Record Type"} as const satisfies SpecStatic<Sys_accounting_record_type>),
+        values$: () => ({
+            debit$: {id$: 0, description$: "Debit"},
+            credit$: {id$: 1, description$: "Credit"},
+        } as const satisfies SpecValues<Sys_accounting_record_type>),
+    } as const satisfies MdModelClassSpec<Sys_accounting_record_type>)
+}
+
+export class sys_document_write_mode extends sys_enum {
+    declare private readonly document_write_mode_brand_$: void
+    declare static readonly save$: sys_document_write_mode
+    declare static readonly post$: sys_document_write_mode
+    declare static readonly undo$: sys_document_write_mode
+
+    static spec_$ = /* @__PURE__ */ registerType(this, {
+        staticFieldValues$: () => ({code$: -2592, description$: "Document write mode"} as const satisfies SpecStatic<typeof sys_document_write_mode>),
+        values$: () => ({
+            save$: {id$: 0, description$: "Save"},
+            post$: {id$: 1, description$: "Post"},
+            undo$: {id$: 2, description$: "Cancel posting"},
+        } as const satisfies SpecValues<typeof sys_document_write_mode>),
+    } as const satisfies MdModelClassSpec<typeof sys_document_write_mode>)
+}
+
 export type Sys_trigger_type = typeof sys_trigger_type
 export class sys_trigger_type extends sys_enum {
     declare static readonly empty_value_$: sys_trigger_type
+    declare static readonly posting$: sys_trigger_type
+    declare static readonly undo_posting$: sys_trigger_type
     declare static readonly before_delete$: sys_trigger_type
     declare static readonly on_delete$: sys_trigger_type
     declare static readonly before_write$: sys_trigger_type
@@ -1466,6 +1784,8 @@ export class sys_trigger_type extends sys_enum {
             on_write$: {id$: 1, description$: "OnWrite"},
             before_delete$: {id$: 15, description$: "BeforeDelete"},
             on_delete$: {id$: 16, description$: "OnDelete"},
+            posting$: {id$: 19, description$: "Posting"},
+            undo_posting$: {id$: 20, description$: "UndoPosting"},
             on_client_application_start$: {id$: 2, description$: "OnClientApplicationStart"},
             on_user_request$: {id$: 3, description$: "OnUserRequest"},
             on_configuration_saved$: {id$: 4, description$: "OnConfigurationSaved"},
@@ -2166,6 +2486,7 @@ export class q_persistent_save_api_req extends md_memory_object {
     declare creation_key$: string | null
     declare characteristics$: PersistentCharacteristicWrite$["changes$"]
     declare params$?: unknown
+    declare document_write_mode$?: string
 
     static spec_$ = /* @__PURE__ */ registerType(this, {
         staticFieldValues$: () => ({code$: -1404, description$: "Persistent Save API Request"} as const satisfies SpecStatic<Q_persistent_save_api_req>),
@@ -2176,6 +2497,7 @@ export class q_persistent_save_api_req extends md_memory_object {
             creation_key$: {role: attr_unknown, type: null, code$: 4},
             characteristics$: {role: attr_unknown, type: null, code$: 5},
             params$: {role: attr_unknown, type: null, code$: 6},
+            document_write_mode$: {role: attr_unknown, type: null, code$: 7},
         } as const satisfies SpecFields<Q_persistent_save_api_req>),
     } as const satisfies MdModelClassSpec<Q_persistent_save_api_req>)
 }
@@ -2265,6 +2587,7 @@ export class attr_field extends md_object {
     declare info_register_kind$: sys_info_register_field_kind
     declare master$: U<Sys_bool_null>
     declare main_filter$: U<Sys_bool_null>
+    declare deny_incomplete_values$: U<Sys_bool_null>
     declare single_field_prevent_children$: U<Sys_bool_null>
     declare default_value$?: U<Sys_any_scalar_ref_union> | Ref<md_persistent>
 
@@ -2298,7 +2621,8 @@ export class attr_field extends md_object {
             main_filter$: {role: attr_scalar_ref_union, type: sys_bool_null, description$: "Main filter"},
             master$: {role: attr_scalar_ref_union, type: sys_bool_null, description$: "Master"},
             single_field_prevent_children$: {role: attr_scalar_ref_union, type: sys_bool_null},
-            default_value$: {role: attr_scalar_ref_union, type: sys_any_scalar_ref_union, description$: "Default Value"}
+            default_value$: {role: attr_scalar_ref_union, type: sys_any_scalar_ref_union, description$: "Default Value"},
+            deny_incomplete_values$: {role: attr_scalar_ref_union, type: sys_bool_null, description$: "Deny empty dimension values"}
         } as const satisfies SpecFields<Attr_field>),
     } as const satisfies MdModelClassSpec<Attr_field>)
 }
@@ -2308,7 +2632,7 @@ export function standardFieldRequiredByDefault$(owner$: Md_root, name$: string):
     if (owner$.prototype instanceof md_catalog) return name$ in {owner$: 1, description$: 1}
     if (owner$.prototype instanceof md_characteristic_type_plan) return name$ in {description$: 1}
     if (owner$.prototype instanceof md_document) return name$ in {date$: 1}
-    return name$ in {period$: 1} && (owner$.prototype instanceof md_info_register ||
+    return name$ in {period$: 1} && (owner$.prototype instanceof md_accounting_register || owner$.prototype instanceof md_info_register ||
         owner$.prototype instanceof md_independent_info_register || owner$.prototype instanceof md_accumulation_register ||
         owner$.prototype instanceof md_turnover_register)
 }
@@ -2324,7 +2648,20 @@ export function supportsRequiredField$(field$: attr_field, owner$: Md_root): boo
         field$ instanceof attr_collection
 }
 
+export function supportsDimensionCheck$(field$: attr_field, owner$: Md_root) {
+    return !(field$ instanceof attr_standard) && field$.info_register_kind$ === sys_info_register_field_kind.dimension$ &&
+        (owner$.prototype instanceof md_independent_info_register || owner$.prototype instanceof md_info_register ||
+            owner$.prototype instanceof md_accumulation_register || owner$.prototype instanceof md_turnover_register)
+}
+
+export function validateDimensionCheck$(field$: attr_field, owner$: Md_root) {
+    if (field$.deny_incomplete_values$ == null) return
+    if (!supportsDimensionCheck$(field$, owner$) || typeof field$.deny_incomplete_values$ !== "boolean")
+        throw new Error(`${owner$.name}.${field$.name$}: deny_incomplete_values$ requires a Boolean on an information or accumulation register dimension`)
+}
+
 export function validateRequiredField$(field$: attr_field, owner$: Md_root) {
+    validateDimensionCheck$(field$, owner$)
     if (field$.required$ === true && !supportsRequiredField$(field$, owner$))
         throw new Error(`${owner$.name}.${field$.name$}: required$ needs a user-entered value or collection`)
 }
@@ -2866,4 +3203,40 @@ export class sys_register_boundary extends md_memory_object {
             inclusive$: {role: attr_scalar, type: sys_bool, code$: 3},
         } as const satisfies SpecFields<Sys_register_boundary>),
     } as const satisfies MdModelClassSpec<Sys_register_boundary>)
+}
+
+export type Sys_accounting_position = typeof sys_accounting_position
+export class sys_accounting_position extends md_memory_object {
+    static readonly folder_$ = "sys/registers"
+    declare period$: Date
+    declare period_adjustment$: number
+    declare recorder$: RU<Sys_register_recorder_ref>
+
+    static spec_$ = /* @__PURE__ */ registerType(this, {
+        staticFieldValues$: () => ({code$: -2109, description$: "Accounting Position"} as const satisfies SpecStatic<Sys_accounting_position>),
+        instanceFields$: () => ({
+            period$: {role: attr_scalar, type: sys_timestamp, code$: 1},
+            period_adjustment$: {role: attr_scalar, type: sys_integer, code$: 2},
+            recorder$: {role: attr_ref_union, type: sys_register_recorder_ref, code$: 3},
+        } as const satisfies SpecFields<Sys_accounting_position>),
+    } as const satisfies MdModelClassSpec<Sys_accounting_position>)
+}
+
+export type Sys_accounting_boundary = typeof sys_accounting_boundary
+export class sys_accounting_boundary extends md_memory_object {
+    static readonly folder_$ = "sys/registers"
+    declare period$: Date
+    declare period_adjustment$: number
+    declare recorder$: RU<Sys_register_recorder_ref> | null
+    declare inclusive$: boolean
+
+    static spec_$ = /* @__PURE__ */ registerType(this, {
+        staticFieldValues$: () => ({code$: -2112, description$: "Accounting Boundary"} as const satisfies SpecStatic<Sys_accounting_boundary>),
+        instanceFields$: () => ({
+            period$: {role: attr_scalar, type: sys_timestamp, code$: 1},
+            period_adjustment$: {role: attr_scalar, type: sys_integer, code$: 2},
+            recorder$: {role: attr_ref_union, type: sys_register_recorder_ref, code$: 3},
+            inclusive$: {role: attr_scalar, type: sys_bool, code$: 4},
+        } as const satisfies SpecFields<Sys_accounting_boundary>),
+    } as const satisfies MdModelClassSpec<Sys_accounting_boundary>)
 }

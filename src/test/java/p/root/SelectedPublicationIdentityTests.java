@@ -78,6 +78,12 @@ class SelectedPublicationIdentityTests {
         Statement statement()throws Exception{
             var statement=mock(Statement.class);
             when(statement.execute(anyString())).thenAnswer(call->{String sql=call.getArgument(0);executed.add(sql);trace.add("execute:"+sql);return false;});
+            when(statement.executeUpdate(startsWith("UPDATE a_runtime_installation SET published_version="))).thenAnswer(call->{
+                assertThat(autoCommit).isFalse();
+                assertThat(executed).anyMatch(s->s.startsWith("INSERT INTO a_runtime_publication("));
+                trace.add("seal");
+                return 1;
+            });
             when(statement.executeQuery(anyString())).thenAnswer(call->{
                 String sql=call.getArgument(0);
                 if(sql.startsWith("SELECT pg_catalog.current_setting('server_version_num')")){
@@ -110,6 +116,7 @@ class SelectedPublicationIdentityTests {
             else if(sql.stripLeading().startsWith("SELECT p.pg_version::text,"))when(statement.executeQuery()).thenAnswer(call->{
                 var rows=rows(1);when(rows.getString(1)).thenReturn("1");when(rows.getString(2)).thenReturn("0");when(rows.getString(3)).thenReturn("0");return rows;
             });
+            else if(sql.equals("SET LOCAL typeser.batch_indexes = 'on'"))assertThat(autoCommit).isFalse();
             else if(!sql.startsWith("SELECT pg_catalog.set_config('search_path'")&&!sql.startsWith("SELECT pg_advisory_xact_lock(")&&!sql.startsWith("INSERT INTO a_runtime_publication("))throw new AssertionError("Unexpected synthetic PreparedStatement: "+sql);
             when(statement.execute()).thenAnswer(call->{executed.add(sql);trace.add("execute:"+sql);return false;});
             when(statement.executeUpdate()).thenAnswer(call->{executed.add(sql);trace.add("execute:"+sql);return 1;});return statement;
@@ -205,7 +212,7 @@ class SelectedPublicationIdentityTests {
                 assertThat(ApplicationRegistry.parse(Files.readString(f.root.resolve("common-resources/typeser-demo-apps.json"))).environments().get("dev").database()).isEqualTo("typeser");
                 assertThat(f.transport.confCalls).isEqualTo(1);assertThat(f.transport.commits).isEqualTo(1);assertThat(f.transport.rollbacks).isZero();
                 assertThat(f.transport.executed).contains("SELECT 'SYNTHETIC-C2';\r\n");assertThat(f.pending()).doesNotExist();assertThat(f.root.resolve(".local/pg-publications.json")).isRegularFile();
-                assertThat(f.transport.trace).containsSubsequence("physical-open","server-facts","physical-identity","dba:init","actual-catalog","autoCommit=false","dba:conf-save","dba:finalize","commit","connection-close");
+                assertThat(f.transport.trace).containsSubsequence("physical-open","server-facts","physical-identity","dba:init","actual-catalog","autoCommit=false","execute:SET LOCAL typeser.batch_indexes = 'on'","dba:conf-save","dba:finalize","seal","commit","connection-close");
             }finally{f.transport.physicalAdmissionObserved();assertThat(f.transport.initCalls).isEqualTo(1);}
         }
     }

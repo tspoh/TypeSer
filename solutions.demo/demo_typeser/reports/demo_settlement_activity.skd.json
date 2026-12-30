@@ -1,0 +1,263 @@
+{
+  "version": 1,
+  "reportCode": "demo_settlement_activity",
+  "reportName": "Receivables and Payables",
+  "queryLanguage": "sql",
+  "queryText": "SELECT r.rn$, r.recorder$::uuid AS ref$, k.description$ AS kind$, c.description$ AS party$,\n       r.period$::date AS date$, d.code$ AS document_no$,\n       CASE WHEN r.period$ < ($1::jsonb ->> 'begin')::date THEN CASE WHEN r.is_debit$ THEN r.amount$ ELSE -r.amount$ END ELSE 0 END AS opening$,\n       CASE WHEN r.period$ >= ($1::jsonb ->> 'begin')::date AND r.is_debit$ THEN r.amount$ ELSE 0 END AS billed$,\n       CASE WHEN r.period$ >= ($1::jsonb ->> 'begin')::date AND NOT r.is_debit$ THEN r.amount$ ELSE 0 END AS paid$,\n       CASE WHEN r.is_debit$ THEN r.amount$ ELSE -r.amount$ END AS closing$\nFROM demo_settlement r\nINNER JOIN demo_debt_kind k ON k.ref$ = r.debt_kind$\nINNER JOIN demo_counterparty c ON c.ref$ = r.counterparty$\nLEFT JOIN demo_source_numbers d ON d.ref$ = r.recorder$\nWHERE r.active$ AND r.period$ < ($1::jsonb ->> 'end')::date + 1",
+  "autoFill": true,
+  "useQueryGroupIfPossible": false,
+  "recordKeyFields": [
+    "ref$",
+    "rn$"
+  ],
+  "hiddenFields": [
+    "ref$",
+    "rn$"
+  ],
+  "fields": [
+    {
+      "logicalId": 1,
+      "field": "kind$",
+      "dataPath": "kind$",
+      "title": "Balance type",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 1,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 2,
+      "field": "party$",
+      "dataPath": "party$",
+      "title": "Name",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 2,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 3,
+      "field": "date$",
+      "dataPath": "date$",
+      "title": "Date",
+      "valueType": "date",
+      "scalarKind": "date",
+      "ordinal": 3,
+      "origin": null,
+      "role": null,
+      "appearance": {
+        "dateOnly": true
+      }
+    },
+    {
+      "logicalId": 4,
+      "field": "document_no$",
+      "dataPath": "document_no$",
+      "title": "Document",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 4,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 5,
+      "field": "opening$",
+      "dataPath": "opening$",
+      "title": "Opening",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 5,
+      "origin": null,
+      "role": null,
+      "appearance": {
+        "decimals": 2
+      }
+    },
+    {
+      "logicalId": 6,
+      "field": "billed$",
+      "dataPath": "billed$",
+      "title": "Billed",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 6,
+      "origin": null,
+      "role": null,
+      "appearance": {
+        "decimals": 2
+      }
+    },
+    {
+      "logicalId": 7,
+      "field": "paid$",
+      "dataPath": "paid$",
+      "title": "Paid",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 7,
+      "origin": null,
+      "role": null,
+      "appearance": {
+        "decimals": 2
+      }
+    },
+    {
+      "logicalId": 8,
+      "field": "closing$",
+      "dataPath": "closing$",
+      "title": "Outstanding (USD)",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 8,
+      "origin": null,
+      "role": null,
+      "appearance": {
+        "decimals": 2
+      }
+    },
+    {
+      "logicalId": 9,
+      "field": "ref$",
+      "dataPath": "ref$",
+      "title": "ref$",
+      "valueType": "ref",
+      "scalarKind": "ref",
+      "ordinal": 9,
+      "origin": null,
+      "role": null,
+      "isHiddenKey": true
+    },
+    {
+      "logicalId": 10,
+      "field": "rn$",
+      "dataPath": "rn$",
+      "title": "rn$",
+      "valueType": "integer",
+      "scalarKind": "integer",
+      "ordinal": 10,
+      "origin": null,
+      "role": null,
+      "isHiddenKey": true
+    }
+  ],
+  "parameters": [
+    {
+      "name": "begin",
+      "title": "From",
+      "scalarKind": "date",
+      "required": true,
+      "viewMode": "quick_access",
+      "defaultValue": {
+        "kind": "date",
+        "raw": "2025-01-01"
+      }
+    },
+    {
+      "name": "end",
+      "title": "Through",
+      "scalarKind": "date",
+      "required": true,
+      "viewMode": "quick_access",
+      "defaultValue": {
+        "kind": "date",
+        "raw": "2025-01-31"
+      }
+    }
+  ],
+  "totalFields": [
+    {
+      "name": "opening$",
+      "dataPath": "opening$",
+      "title": "Opening",
+      "expression": "Sum(opening$)",
+      "scope": "*",
+      "scopeKind": "universal"
+    },
+    {
+      "name": "billed$",
+      "dataPath": "billed$",
+      "title": "Billed",
+      "expression": "Sum(billed$)",
+      "scope": "*",
+      "scopeKind": "universal"
+    },
+    {
+      "name": "paid$",
+      "dataPath": "paid$",
+      "title": "Paid",
+      "expression": "Sum(paid$)",
+      "scope": "*",
+      "scopeKind": "universal"
+    },
+    {
+      "name": "closing$",
+      "dataPath": "closing$",
+      "title": "Outstanding (USD)",
+      "expression": "Sum(closing$)",
+      "scope": "*",
+      "scopeKind": "universal"
+    }
+  ],
+  "variants": [
+    {
+      "name": "Default",
+      "presentation": "Open balances and payments",
+      "settings": {
+        "groupFields": [
+          "kind$",
+          "party$"
+        ],
+        "detailMode": "records",
+        "includeDetails": true,
+        "totalsPlacement": "begin",
+        "resources": [
+          "opening$",
+          "billed$",
+          "paid$",
+          "closing$"
+        ],
+        "selection": [
+          "kind$",
+          "party$",
+          "date$",
+          "document_no$",
+          "opening$",
+          "billed$",
+          "paid$",
+          "closing$"
+        ],
+        "order": [
+          {
+            "field": "kind$",
+            "dir": "asc"
+          },
+          {
+            "field": "party$",
+            "dir": "asc"
+          },
+          {
+            "field": "date$",
+            "dir": "asc"
+          }
+        ]
+      }
+    }
+  ],
+  "fixedSettings": {
+    "filter": [],
+    "parameters": [],
+    "order": [],
+    "selection": []
+  },
+  "rowLimit": 50000,
+  "ttlSeconds": 3600
+}

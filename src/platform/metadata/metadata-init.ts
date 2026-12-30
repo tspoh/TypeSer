@@ -1,8 +1,12 @@
+import {documentRecordModes$} from "./document-records"
+import "src/platform/query/report-metadata"
 import {folderCatalog$} from "src/platform/metadata/hierarchy"
 import {sys_ui_find_references, sys_ui_delete_marked_objects, sys_ui_reference_settings} from "src/platform/ui/form/reference-forms";
 import {AnyStringRecord, STORE_PATH, STR_conf_mode_$, STR_ref_guid_$} from "src/platform/core/constants";
 import {assign, createObject, defineOwnPropertyValues, defineOwnSymbolObjectStorage, defineProperty, freeze, freezeAll, getPrototypeOf, hasOneOfOwn, isNumber, keys} from "src/platform/core/helpers";
 import {validateIndependentInfoRegister$} from "src/platform/metadata/independent-info-register";
+import {validateChartOfAccounts$} from "src/platform/metadata/accounting-register"
+import type {MetadataScope$} from "src/platform/metadata/metadata"
 import {validateRecorderRegister$} from "src/platform/metadata/recorder-register";
 import {validateApiServices$} from "src/platform/metadata/api-contract";
 import {validateChoicePolicy$} from "src/platform/runtime/choice-parameters";
@@ -23,13 +27,16 @@ import {
     md_object_with_empty,
     md_persistent,
     md_catalog,
+    md_document,
     md_characteristic_type_plan,
+    md_chart_of_accounts,
     md_enum,
     md_settings,
     md_info_register,
     md_independent_info_register,
     md_accumulation_register,
     md_turnover_register,
+    md_accounting_register,
     md_metadata,
     md_temporal,
     md_number,
@@ -80,11 +87,17 @@ export function initRootMetadata() {
     initMetadata(md_root, false, registeredSysTypes)
 }
 
+/** The site entry point receives a restricted projection. All authoring callers default to the full contract. */
+export function initSiteMetadata$(root$: Md_root, injectedChildren$: readonly Md_root[] = []) {
+    initMetadata(root$, false, injectedChildren$, null, "site")
+}
+
 export function initMetadata(
     root$: Md_root,
     confMode = false,
     injectedChildren$: readonly Md_root[] = [],
     parent$: Md_root | null = null,
+    scope$: MetadataScope$ = "configuration",
 ) {
     initRootMetadata()
     const children: Md_root[] = [root$]
@@ -122,14 +135,14 @@ export function initMetadata(
     for (let index$ = 0; index$ < initialTypeCount$; index$++) {
         init3(children[index$], confMode, children)
     }
-    for (const key in children) init4(children[key], confMode)
+    for (const key in children) init4(children[key], confMode, root$)
     for (const key in children) init5(children[key], confMode)
-    for (const key in children) initPredefinedValues$(children[key], confMode)
+    for (const key in children) initPredefinedValues$(children[key], confMode, scope$)
     validateApiServices$(root$);
-    for (const key in children) init6(children[key], confMode)
+    for (const key in children) init6(children[key], confMode, scope$)
 }
 
-export function init4(md: Md_root, confMode: boolean) {
+export function init4(md: Md_root, confMode: boolean, root$?: Md_root) {
     const {spec_$, prototype} = md
     const owner$ = (prototype instanceof md_form) ? (md as Md_form).owner$ : undefined
     const staticFieldValues$ = spec_$.staticFieldValues$?.() ?? {}
@@ -156,17 +169,32 @@ export function init4(md: Md_root, confMode: boolean) {
                 if (!existing$) owner$[STORE_PATH][key] = md
             }
         }
+        if (root$ && prototype instanceof md_form && staticFieldValues$[key] === true &&
+            key in md_form.default_report_form_roles_$) {
+            const existing$ = (root$ as AnyStringRecord)[key] as Md_form | undefined
+            if (existing$ && existing$ !== md && !confMode) {
+                throw new Error(`${root$.name}.${key}: conflicting default report forms ${existing$.name} and ${md.name}`)
+            }
+            if (!existing$) root$[STORE_PATH][key] = md
+        }
 
     }
     if ((md === md_temporal || md.prototype instanceof md_temporal) &&
         (staticFieldValues$ as AnyStringRecord).mode$ === undefined) {
         (md as AnyStringRecord).mode$ = sys_temporal_kind.date_time$
     }
+    if (prototype instanceof md_document) {
+        const modes$ = documentRecordModes$(staticFieldValues$)
+        const document$ = md as AnyStringRecord
+        document$.register_records_deletion$ = modes$.deletion
+        document$.register_records_writing_on_post$ = modes$.writing
+    }
     const registerMetadata$ = md as Md_root & {route_path$: string}
     if ((md.prototype instanceof md_info_register ||
         md.prototype instanceof md_independent_info_register ||
         md.prototype instanceof md_accumulation_register ||
-        md.prototype instanceof md_turnover_register) && !registerMetadata$.route_path$) {
+        md.prototype instanceof md_turnover_register ||
+        md.prototype instanceof md_accounting_register) && !registerMetadata$.route_path$) {
         registerMetadata$.route_path$ = "-"
     }
     initRoutePath$(md)
@@ -185,11 +213,11 @@ function settingsInitialValues$(md$: Md_root) {
     return values$
 }
 
-export function initPredefinedValues$(md: Md_root, confMode: boolean) {
+export function initPredefinedValues$(md: Md_root, confMode: boolean, scope$: MetadataScope$ = "configuration") {
     const {values_$, spec_$, empty_value_$} = md
     const values$ = settingsInitialValues$(md)
     const isPersistent = md === md_persistent || md.prototype instanceof md_persistent
-    const identityOnly$ = !__IS_DEV__ && (md.prototype instanceof md_catalog || md.prototype instanceof md_characteristic_type_plan || md.prototype instanceof md_settings)
+    const identityOnly$ = !__IS_DEV__ && (md.prototype instanceof md_catalog || md.prototype instanceof md_characteristic_type_plan || md.prototype instanceof md_chart_of_accounts || md.prototype instanceof md_settings)
     let processedEmpty$ = false
     const materializeFieldsBeforeFreeze$ = (object$: md_root) => {
         for (const key$ in object$.metadata_$.fields_$) void (object$ as AnyStringRecord)[key$]
@@ -199,6 +227,10 @@ export function initPredefinedValues$(md: Md_root, confMode: boolean) {
         // Normalize through ordinary descriptors before the privileged canonical-cache fill.
         const object = isPersistent ? md.adjust_value$() as AnyStringRecord : value$
 
+        if (scope$ === "site" && md.prototype instanceof md_chart_of_accounts &&
+            Object.keys(values$[key]).some(name$ => !Object.hasOwn({ref$: 1}, name$))) {
+            throw new Error(`${md.name}.${key}: projected accounts may contain only a reference`)
+        }
         const json = identityOnly$ ? {} : values$[key]
         if ((md.fields_$ as AnyStringRecord).predefined_name$) object[STORE_PATH].predefined_name$ = key
         for (const jsonKey in json) {
@@ -262,7 +294,7 @@ export function initPredefinedValues$(md: Md_root, confMode: boolean) {
     freezeAll(spec_$)
 }
 
-export function init6(md: Md_root, confMode: boolean) {
+export function init6(md: Md_root, confMode: boolean, scope$: MetadataScope$ = "configuration") {
     if (isSharedScalar$(Object.getPrototypeOf(md))) throw new Error("A shared scalar cannot have configuration subtypes")
     if (md === md_enum || md.prototype instanceof md_enum) {
         assertNoEnumPresentationTemplate$((md as typeof md_enum).presentation_template$, md.name$ || md.name)
@@ -275,7 +307,10 @@ export function init6(md: Md_root, confMode: boolean) {
             if (field$.master$ === true) throw new Error(`${md.name}.${field$.name$}: master$ is allowed only on md_independent_info_register dimensions`)
         }
     }
-    if (!confMode || md.code$ !== 0) validateRecorderRegister$(md)
+    if (!confMode || md.code$ !== 0) {
+        validateChartOfAccounts$(md, undefined, scope$)
+        validateRecorderRegister$(md, undefined, scope$)
+    }
     for (const field$ of Object.values(md.fields_$ ?? {})) {
         validateRequiredField$(field$, md)
         validateChoicePolicy$(field$, md)
@@ -363,6 +398,10 @@ export function init3(md: Md_root, confMode: boolean, initializedTypes$: Md_root
 
     for (const key in instanceFields$) {
         const {role, type, ...raw_json_$} = instanceFields$[key];
+        // A nullable Boolean descriptor can coerce a malformed source value
+        // before the field/owner validation runs.
+        if (raw_json_$.deny_incomplete_values$ != null && typeof raw_json_$.deny_incomplete_values$ !== "boolean")
+            throw new Error(`${md.name}.${key}: deny_incomplete_values$ requires a Boolean`)
         const attr = role.adjust_value$()
         defineOwnPropertyValues(fields_$, {[key]: attr}, false, true, !!(__IS_DEV__ && confMode))
         const value_type$ = role.prototype instanceof attr_collection_list
@@ -395,7 +434,20 @@ export function init2(md: Md_root, confMode: boolean) {
     const instance$ = spec_$.instance$?.() ?? {}
 
     defineOwnPropertyValues(prototype, instance$) //instance$ can have reference to values$
-    defineOwnPropertyValues(md, static$) //static can have reference to values$
+    // Only the configurator can replace the field lists, including those
+    // of a new class with no binding yet. Runtime descriptors stay read-only.
+    const editable$ = __IS_DEV__ && confMode && prototype instanceof md_chart_of_accounts
+        ? ["accounting_flags_$", "ext_dimension_accounting_flags_$"]
+        : __IS_DEV__ && confMode && prototype instanceof md_accounting_register ? ["accounting_binding_$"] : []
+    if (editable$.length) {
+        const other$: Record<string, unknown> = {...static$}
+        for (const key$ of editable$) {
+            let value$ = other$[key$]
+            delete other$[key$]
+            defineProperty(md, key$, {get: () => value$, set: (next$: unknown) => { value$ = next$ }})
+        }
+        defineOwnPropertyValues(md, other$)
+    } else defineOwnPropertyValues(md, static$)
     // Configurable forms bind render_form_$ through static$ in this phase.
     if (hasOneOfOwn(md, {render_form_$: 1})) {
         defineOwnPropertyValues(md, FormLoader(md as Md_form | Md_object))

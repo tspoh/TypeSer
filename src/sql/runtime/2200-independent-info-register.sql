@@ -1,3 +1,41 @@
+-- Register dimension checks are applied to typed rows after BeforeWrite.
+-- Build one expression per declared dimension, never look up metadata per row.
+CREATE OR REPLACE FUNCTION a_register_dimension_filled(
+    kind a_type_typ, type_id text, value_expr text
+) RETURNS text LANGUAGE plpgsql STABLE AS $filled$
+DECLARE
+    members text;
+BEGIN
+    CASE kind
+        WHEN 'md_boolean' THEN RETURN format('%s IS NOT NULL',value_expr);
+        WHEN 'md_number' THEN RETURN format('%s <> 0',value_expr);
+        WHEN 'md_temporal' THEN RETURN format('%s::timestamp <> timestamp ''0001-01-01''',value_expr);
+        WHEN 'md_string' THEN
+            IF EXISTS (SELECT FROM a_type_map t WHERE t.id=type_id AND t.type_name='sys_uuid') THEN
+                RETURN format('%s::uuid <> ''00000000-0000-0000-0000-000000000000''::uuid',value_expr);
+            END IF;
+            RETURN format('%s::text ~ ''[^[:space:]]''',value_expr);
+        WHEN 'md_scalar_ref_union' THEN
+            SELECT string_agg(CASE WHEN f.field_id='r' THEN
+                        format('NOT a_accounting_is_empty_ref((%s).%I::uuid)',value_expr,f.field_name)
+                    ELSE a_register_dimension_filled(f.field_type_typ,f.field_type_id,
+                        format('(%s).%I',value_expr,f.field_name)) END, ' OR ' ORDER BY f.attnum)
+                INTO members FROM a_type_field_map f WHERE f.owner_id=type_id;
+            IF members IS NULL THEN RAISE EXCEPTION 'Unknown register dimension union %',type_id; END IF;
+            RETURN '('||members||')';
+        ELSE RETURN format('NOT a_accounting_is_empty_ref(%s::uuid)',value_expr);
+    END CASE;
+END $filled$;
+REVOKE ALL ON FUNCTION a_register_dimension_filled(a_type_typ,text,text) FROM PUBLIC,r1_runtime;
+
+CREATE OR REPLACE FUNCTION a_register_dimension_clause(
+    kind a_type_typ, type_id text, col text
+) RETURNS text LANGUAGE sql STABLE AS $clause$
+    SELECT format(' WHEN (%s) IS NOT TRUE THEN %L',
+        a_register_dimension_filled(kind,type_id,format('source.%I',col)),col)
+$clause$;
+REVOKE ALL ON FUNCTION a_register_dimension_clause(a_type_typ,text,text) FROM PUBLIC,r1_runtime;
+
 -- The stored identity is the calendar period (when present), followed by dimensions.
 -- Normalize before the temporal domain cast: date-only fields also accept an intraday input.
 CREATE OR REPLACE FUNCTION a_info_register_period_row(in_row jsonb, in_periodicity text)
@@ -16,7 +54,7 @@ $$ LANGUAGE plpgsql IMMUTABLE;
 
 -- Materialize the keys from typed rows: hash_record treats equal numeric values with
 -- different scales identically. Acquire locks in actual lock-ID order before rebuilding.
-CREATE OR REPLACE FUNCTION a_lock_independent_slice_keys(in_type_id text, old_rel regclass, stored_rel regclass) RETURNS jsonb
+CREATE OR REPLACE FUNCTION a_lock_independent_slice_keys(in_type_id text, previous_rows anyarray, persisted_rows anyarray) RETURNS jsonb
 AS $$
 DECLARE
     dimensions text;
@@ -24,8 +62,8 @@ DECLARE
 BEGIN
     SELECT string_agg(format('%I', field_name), ', ' ORDER BY attnum) INTO dimensions
     FROM a_type_field_map WHERE owner_id = in_type_id AND field_typ = 'd';
-    EXECUTE format('SELECT jsonb_agg(to_jsonb(k)) FROM (SELECT %1$s FROM %2$s UNION SELECT %1$s FROM %3$s) k',
-        coalesce(dimensions, 'true AS _singleton'), old_rel, stored_rel) INTO keys;
+    EXECUTE format('SELECT jsonb_agg(to_jsonb(k)) FROM (SELECT %1$s FROM unnest($1) UNION SELECT %1$s FROM unnest($2)) k',
+        coalesce(dimensions, 'true AS _singleton')) INTO keys USING previous_rows,persisted_rows;
     CALL a_lock_written_dimensions(in_type_id,keys);
     RETURN keys;
 END;
@@ -34,7 +72,7 @@ $$ LANGUAGE plpgsql;
 -- Physical identity includes period. Slice identity does not. Derive both
 -- from the typed rows, in stable field-id order. The separate group key
 -- below can omit dimensions and must protect even an empty replacement.
-CREATE OR REPLACE FUNCTION a_info_resources(target text,prior regclass,candidate regclass,incoming jsonb DEFAULT NULL)
+CREATE OR REPLACE FUNCTION a_info_resources(target text,prior anyarray,candidate anyarray,incoming jsonb DEFAULT NULL)
 RETURNS bigint[] LANGUAGE plpgsql AS $$
 DECLARE dims text; period_col text; ids bigint[]; projection text; rows_sql text;
 BEGIN
@@ -44,7 +82,7 @@ BEGIN
     projection:=format('SELECT jsonb_build_array(%s) v,jsonb_build_array(%s) d FROM ',
         concat_ws(',',period_col,nullif(dims,'')),dims);
     IF incoming IS NULL THEN
-        rows_sql:=projection||prior::text||' r UNION ALL '||projection||candidate::text||' r';
+        rows_sql:=projection||'unnest($3) r UNION ALL '||projection||'unnest($4) r';
     ELSE
         -- The admitted proposal uses local SQL column names. Pass it through
         -- the real row type for the same timestamps, scales and union arms.
@@ -53,7 +91,7 @@ BEGIN
     END IF;
     EXECUTE format('SELECT array_agg(DISTINCT a_tx_key(34,$1,v))%s FROM (%s) keys',
         CASE WHEN period_col IS NULL THEN '' ELSE '||array_agg(DISTINCT a_tx_key(35,$1,d))' END,rows_sql)
-        INTO ids USING 'independent:'||target,incoming;
+        INTO ids USING 'independent:'||target,incoming,prior,candidate;
     RETURN ids;
 END $$;
 
@@ -75,23 +113,21 @@ BEGIN
     RETURN ids;
 END $$;
 
-CREATE OR REPLACE PROCEDURE a_lock_info_keys(target text,prior regclass,candidate regclass,
+CREATE OR REPLACE PROCEDURE a_lock_info_keys(target text,prior anyarray,candidate anyarray,
     loading boolean,replacement jsonb DEFAULT NULL,writing boolean DEFAULT true) LANGUAGE plpgsql AS $$
 DECLARE groups_in jsonb[]; ids bigint[]; masters bigint[]; has_master boolean;
 BEGIN
     has_master:=writing AND EXISTS(SELECT FROM a_type_field_map WHERE owner_id=target AND field_typ='d' AND is_master);
     IF has_master THEN
-        EXECUTE format('SELECT a_info_master_keys($1,jsonb_agg(to_jsonb(r))) FROM %s r',candidate)
-            INTO masters USING target;
+        SELECT a_info_master_keys(target,jsonb_agg(to_jsonb(r))) INTO masters FROM unnest(candidate) r;
         IF masters IS NOT NULL THEN
             CALL a_exchange_targets(ARRAY[target]);
             PERFORM a_tx_locks('{}',masters);
         END IF;
     END IF;
     IF EXISTS (SELECT FROM a_exchange_plan_content WHERE target_type_id=target) THEN
-        EXECUTE format('SELECT array_agg(DISTINCT a_exchange_key_of($1,v)) FROM
-            (SELECT to_jsonb(o) v FROM %s o UNION ALL SELECT to_jsonb(n) FROM %s n) rows_in',prior,candidate)
-            INTO groups_in USING target;
+        SELECT array_agg(DISTINCT a_exchange_key_of(target,v)) INTO groups_in
+        FROM (SELECT to_jsonb(o) v FROM unnest(prior) o UNION ALL SELECT to_jsonb(n) FROM unnest(candidate) n) rows_in;
         IF replacement IS NOT NULL THEN groups_in:=array_append(groups_in,replacement); END IF;
         CALL a_exchange_write_keys(target,groups_in,loading,true);
     END IF;
@@ -101,12 +137,12 @@ BEGIN
     PERFORM a_lock_independent_slice_keys(target,prior,candidate);
     IF has_master THEN CALL a_lock_independent_master_refs(target,candidate,coalesce(loading,false)); END IF;
 END $$;
-REVOKE ALL ON FUNCTION a_info_master_keys(text,jsonb),a_info_resources(text,regclass,regclass,jsonb) FROM PUBLIC,r1_runtime;
-REVOKE ALL ON PROCEDURE a_lock_info_keys(text,regclass,regclass,boolean,jsonb,boolean) FROM PUBLIC,r1_runtime;
+REVOKE ALL ON FUNCTION a_info_master_keys(text,jsonb),a_info_resources(text,anyarray,anyarray,jsonb) FROM PUBLIC,r1_runtime;
+REVOKE ALL ON PROCEDURE a_lock_info_keys(text,anyarray,anyarray,boolean,jsonb,boolean) FROM PUBLIC,r1_runtime;
 
-CREATE OR REPLACE PROCEDURE a_refresh_independent_register_slices(in_type_id text, old_rel regclass, stored_rel regclass)
+CREATE OR REPLACE PROCEDURE a_refresh_independent_register_slices(in_type_id text, previous_rows anyarray, persisted_rows anyarray)
 LANGUAGE plpgsql AS $$
-DECLARE keys jsonb := a_lock_independent_slice_keys(in_type_id, old_rel, stored_rel);
+DECLARE keys jsonb := a_lock_independent_slice_keys(in_type_id, previous_rows, persisted_rows);
 BEGIN
     IF keys IS NOT NULL THEN CALL a_call_rebuild_register_auxiliary(in_type_id, keys); END IF;
 END $$;
@@ -118,7 +154,7 @@ END $$;
 -- read/serializable if the owner was concurrently deleted. Published md_enum
 -- members in mixed unions skip locking because enumerations are never deleted.
 CREATE OR REPLACE PROCEDURE a_lock_independent_master_refs(
-    in_type_id text, in_candidate regclass, in_load_mode boolean DEFAULT false
+    in_type_id text, in_candidate anyarray, in_load_mode boolean DEFAULT false
 ) LANGUAGE plpgsql AS $$
 DECLARE
     select_parts text[] := '{}';
@@ -138,23 +174,23 @@ BEGIN
         IF fm.field_type_t_typ IN ('f', 'u') THEN
             select_parts := select_parts || format(
                 'SELECT %1$I::uuid AS master_ref FROM %2$s WHERE %1$I IS NOT NULL AND %1$I::uuid > ''00000000-0000-0000-0000-00000000ffff''::uuid',
-                fm.field_name, in_candidate);
+                fm.field_name, 'unnest($1)');
         ELSIF fm.field_type_t_typ = 'c' THEN
             select_parts := select_parts || format(
                 'SELECT ((%1$I).r)::uuid AS master_ref FROM %2$s WHERE ((%1$I).r) IS NOT NULL AND ((%1$I).r)::uuid > ''00000000-0000-0000-0000-00000000ffff''::uuid',
-                fm.field_name, in_candidate);
+                fm.field_name, 'unnest($1)');
         END IF;
     END LOOP;
     IF cardinality(select_parts) = 0 THEN RETURN; END IF;
     FOR master_ref IN EXECUTE format(
         'SELECT DISTINCT master_ref FROM (%s) m ORDER BY master_ref',
-        array_to_string(select_parts, ' UNION ALL '))
+        array_to_string(select_parts, ' UNION ALL ')) USING in_candidate
     LOOP
         target_type_id := a_www_persistent_type_id(master_ref);
         SELECT tm.typ, tm.type_name INTO target_typ, target_table
           FROM a_type_map tm
          WHERE tm.id = target_type_id AND tm.t_typ = 't'
-           AND tm.typ IN ('md_catalog', 'md_document', 'md_characteristic_type_plan', 'md_enum', 'md_site', 'md_exchange_plan');
+           AND tm.typ IN ('md_catalog', 'md_document', 'md_characteristic_type_plan', 'md_chart_of_accounts', 'md_enum', 'md_site', 'md_exchange_plan');
         IF target_table IS NULL THEN
             RAISE EXCEPTION 'Master object type is unavailable';
         END IF;
@@ -181,7 +217,7 @@ BEGIN
     END LOOP;
 END $$;
 
-CREATE OR REPLACE PROCEDURE a_touch_independent_master_guards(in_type_id text, in_candidate regclass)
+CREATE OR REPLACE PROCEDURE a_touch_independent_master_guards(in_type_id text, in_candidate anyarray)
 LANGUAGE plpgsql AS $$
 DECLARE
     select_parts text[] := '{}';
@@ -197,23 +233,23 @@ BEGIN
         IF fm.field_type_t_typ IN ('f', 'u') THEN
             select_parts := select_parts || format(
                 'SELECT %1$I::uuid AS master_ref, (SELECT a_tx_seat()) AS slot FROM %2$s r WHERE %1$I IS NOT NULL AND %1$I::uuid > ''00000000-0000-0000-0000-00000000ffff''::uuid',
-                fm.field_name, in_candidate);
+                fm.field_name, 'unnest($1)');
         ELSIF fm.field_type_t_typ = 'c' THEN
             select_parts := select_parts || format(
                 'SELECT ((%1$I).r)::uuid AS master_ref, (SELECT a_tx_seat()) AS slot FROM %2$s r WHERE ((%1$I).r) IS NOT NULL AND ((%1$I).r)::uuid > ''00000000-0000-0000-0000-00000000ffff''::uuid',
-                fm.field_name, in_candidate);
+                fm.field_name, 'unnest($1)');
         END IF;
     END LOOP;
     IF cardinality(select_parts) = 0 THEN RETURN; END IF;
     FOR guard_row IN EXECUTE format(
         'SELECT DISTINCT master_ref, slot FROM (%s) g ORDER BY master_ref, slot',
-        array_to_string(select_parts, ' UNION ALL '))
+        array_to_string(select_parts, ' UNION ALL ')) USING in_candidate
     LOOP
         IF NOT EXISTS (
             SELECT FROM a_type_map tm
              WHERE tm.id = a_www_persistent_type_id(guard_row.master_ref)
                AND tm.t_typ = 't'
-               AND tm.typ IN ('md_catalog', 'md_document', 'md_characteristic_type_plan', 'md_exchange_plan')
+               AND tm.typ IN ('md_catalog', 'md_document', 'md_characteristic_type_plan', 'md_chart_of_accounts', 'md_exchange_plan')
         ) THEN
             CONTINUE;
         END IF;
@@ -223,11 +259,96 @@ BEGIN
         WHERE a_register_master_guard.xmin <> pg_current_xact_id()::xid;
     END LOOP;
 END $$;
-REVOKE ALL ON PROCEDURE a_lock_independent_master_refs(text,regclass,boolean),
-    a_touch_independent_master_guards(text,regclass) FROM PUBLIC, r1_runtime;
+REVOKE ALL ON PROCEDURE a_lock_independent_master_refs(text,anyarray,boolean),
+    a_touch_independent_master_guards(text,anyarray) FROM PUBLIC, r1_runtime;
+
+-- The dispatcher returns only the editable argument. Incoming snapshots remain
+-- local to the writer, even when a subscriber assigns to its own IN parameters.
+CREATE PROCEDURE a_register_before_handlers(
+    IN ctx a_ctx, INOUT result a_result, INOUT write_ctx a_register_before_write_ctx,
+    IN handlers text[], IN old_rows anyarray, INOUT new_rows anyarray, IN removing boolean
+) LANGUAGE plpgsql AS $body$
+DECLARE trigger_name text; outcome record;
+BEGIN
+    FOREACH trigger_name IN ARRAY handlers LOOP
+        IF trigger_name !~ '^event_[a-z][a-z0-9_$]*$' THEN RAISE EXCEPTION 'Invalid register BeforeWrite handler'; END IF;
+        EXECUTE format('SELECT * FROM %I.a_register_before_write_trigger_dispatch($1,$2,$3,$4,$5,$6)',current_schema())
+            INTO STRICT outcome USING trigger_name,ctx,result,write_ctx,old_rows,CASE WHEN removing THEN NULL ELSE new_rows END;
+        result:=outcome.result;
+        IF result.failed THEN RETURN; END IF;
+        IF jsonb_typeof(outcome.write_state) IS DISTINCT FROM 'object' THEN
+            RAISE EXCEPTION 'Invalid register write state returned by %',trigger_name;
+        END IF;
+        write_ctx.write_state:=outcome.write_state;
+        IF removing THEN
+            IF outcome.in_new_rows IS NOT NULL THEN RAISE EXCEPTION 'Delete cannot supply register candidates'; END IF;
+        ELSE
+            new_rows:=outcome.in_new_rows;
+            IF new_rows IS NULL OR array_ndims(new_rows)>1 OR array_lower(new_rows,1)<>1 THEN
+                RAISE EXCEPTION 'BeforeWrite must return a one-dimensional register array';
+            END IF;
+        END IF;
+    END LOOP;
+END $body$;
+REVOKE ALL ON PROCEDURE a_register_before_handlers(a_ctx,a_result,a_register_before_write_ctx,text[],anyarray,anyarray,boolean)
+    FROM PUBLIC,r1_runtime;
+
+CREATE PROCEDURE a_register_after_handlers(
+    IN ctx a_ctx, INOUT result a_result, INOUT write_ctx a_register_on_write_ctx,
+    IN handlers text[], IN old_rows anyarray, IN stored_rows anyarray, INOUT memory_rows anyarray
+) LANGUAGE plpgsql AS $body$
+DECLARE trigger_name text; outcome record;
+BEGIN
+    FOREACH trigger_name IN ARRAY handlers LOOP
+        IF trigger_name !~ '^event_[a-z][a-z0-9_$]*$' THEN RAISE EXCEPTION 'Invalid register OnWrite handler'; END IF;
+        EXECUTE format('SELECT * FROM %I.a_register_on_write_trigger_dispatch($1,$2,$3,$4,$5,$6,$7)',current_schema())
+            INTO STRICT outcome USING trigger_name,ctx,result,write_ctx,old_rows,stored_rows,memory_rows;
+        result:=outcome.result;
+        IF result.failed THEN RETURN; END IF;
+        IF jsonb_typeof(outcome.write_state) IS DISTINCT FROM 'object' THEN
+            RAISE EXCEPTION 'Invalid register write state returned by %',trigger_name;
+        END IF;
+        write_ctx.write_state:=outcome.write_state;
+        IF memory_rows IS NOT NULL THEN
+            memory_rows:=outcome.in_memory_rows;
+            IF memory_rows IS NULL OR array_ndims(memory_rows)>1 OR array_lower(memory_rows,1)<>1 THEN
+                RAISE EXCEPTION 'OnWrite must return a one-dimensional local register array';
+            END IF;
+        END IF;
+    END LOOP;
+END $body$;
+REVOKE ALL ON PROCEDURE a_register_after_handlers(a_ctx,a_result,a_register_on_write_ctx,text[],anyarray,anyarray,anyarray)
+    FROM PUBLIC,r1_runtime;
 
 DROP PROCEDURE IF EXISTS a_call_json_info_register CASCADE;
 CREATE PROCEDURE a_call_json_info_register(
+    IN ctx a_ctx, INOUT result a_result,
+    IN in_type_id text, IN in_operation text, IN in_rows jsonb, IN in_filter jsonb,
+    INOUT out_data jsonb,
+    IN in_params jsonb DEFAULT NULL, IN in_load_mode boolean DEFAULT false
+) AS
+$$
+DECLARE tab regclass; reply record;
+BEGIN
+    out_data:='[]';
+    IF result.failed THEN RETURN; END IF;
+    SELECT class_oid INTO tab FROM a_type_map
+        WHERE id=in_type_id AND t_typ='t' AND left(id,1)='1' AND typ='md_independent_info_register';
+    IF tab IS NULL THEN
+        CALL a_log_error(result.msg,result.failed,'Expected a published independent information register');
+        RETURN;
+    END IF;
+    -- Resolve the physical composite once. PL/pgSQL specializes the body per array type.
+    EXECUTE format('CALL %I.a_typed_info_register(ARRAY[]::%s[],$1,$2,$3,$4,$5,$6,$7,$8,$9)',current_schema(),tab)
+        INTO STRICT reply USING ctx,result,in_type_id,in_operation,in_rows,in_filter,out_data,in_params,in_load_mode;
+    result:=reply.result;
+    out_data:=reply.out_data;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP PROCEDURE IF EXISTS a_typed_info_register CASCADE;
+CREATE PROCEDURE a_typed_info_register(
+    IN empty_rows anyarray,
     IN ctx a_ctx, INOUT result a_result,
     IN in_type_id text, IN in_operation text, IN in_rows jsonb, IN in_filter jsonb,
     INOUT out_data jsonb,
@@ -248,24 +369,24 @@ DECLARE
     values_sql text[];
     rows_sql text[] := '{}';
     key_ids text[] := '{}';
+    dimension_checks text := '';
+    empty_dimension text;
     duplicate_keys boolean;
     output_expr text;
     statement text;
     row_count integer;
     input_count integer;
-    trigger_name text;
     before_ctx a_register_before_write_ctx;
     on_ctx a_register_on_write_ctx;
-    temp_token text;
-    old_name name;
-    candidate_name name;
-    stored_name name;
-    old_rel regclass;
-    candidate_rel regclass;
-    stored_rel regclass;
-    old_snapshot jsonb;
-    current_snapshot jsonb;
-    stored_snapshot jsonb;
+    previous_rows empty_rows%TYPE:=empty_rows;
+    proposed_rows empty_rows%TYPE:=empty_rows;
+    persisted_rows empty_rows%TYPE:=empty_rows;
+    memory_rows empty_rows%TYPE;
+    physical_fields text;
+    chunk_rows empty_rows%TYPE;
+    parsed_count integer := 0;
+    need_input_keys boolean;
+    input_keys jsonb[] := '{}';
     original_keys jsonb := '[]'::jsonb;
     final_keys jsonb := '[]'::jsonb;
     guard_stack text;
@@ -306,6 +427,10 @@ BEGIN
             key_ids := key_ids || field.field_id;
             keys_sql := keys_sql || format('%I', field.field_name);
             matches_sql := matches_sql || format('target.%1$I = source.%1$I', field.field_name);
+            IF field.deny_incomplete_values AND in_operation='write' AND in_load_mode IS NOT TRUE THEN
+                dimension_checks := dimension_checks || a_register_dimension_clause(
+                    field.field_type_typ,field.field_type_id,field.field_name);
+            END IF;
         ELSE
             updates_sql := updates_sql || format('%1$I = EXCLUDED.%1$I', field.field_name);
         END IF;
@@ -338,6 +463,14 @@ BEGIN
     END IF;
     row_columns_sql := CASE WHEN in_operation = 'delete' THEN keys_sql ELSE columns_sql END;
     input_count := jsonb_array_length(in_rows);
+    need_input_keys:=replacement IS NULL
+        AND (cardinality(register_type.before_write)>0 OR cardinality(register_type.on_write)>0);
+    IF input_count>0 THEN
+        -- Metadata places period first. Cast in the actual storage order, including key-only deletes.
+        SELECT string_agg(CASE WHEN format('%I',attname)=ANY(row_columns_sql) THEN format('r.%I',attname)
+            ELSE 'NULL' END,',' ORDER BY attnum) INTO physical_fields
+        FROM pg_attribute WHERE attrelid=register_type.class_oid AND attnum>0 AND NOT attisdropped;
+    END IF;
     FOR input_row IN SELECT value FROM jsonb_array_elements(in_rows) LOOP
         IF jsonb_typeof(input_row) IS DISTINCT FROM 'object' OR
             a_conf_ignored_json_field_count(in_type_id, NULL, input_row) > 0 THEN
@@ -358,17 +491,30 @@ BEGIN
             values_sql := values_sql || a_conf_json_value_sql('field', field.field_type_id, field.field_typ, input_row -> field.field_id);
         END LOOP;
         rows_sql := rows_sql || ('(' || array_to_string(values_sql, ', ') || ')');
-        SELECT coalesce(jsonb_object_agg(entry.key, entry.value), '{}'::jsonb)
-          INTO row_json
-          FROM jsonb_each(input_row) entry
-         WHERE entry.key = ANY(key_ids);
-        original_keys := original_keys || jsonb_build_array(row_json);
+        IF need_input_keys THEN
+            SELECT coalesce(jsonb_object_agg(entry.key, entry.value), '{}'::jsonb)
+              INTO row_json
+              FROM jsonb_each(input_row) entry
+             WHERE entry.key = ANY(key_ids);
+            input_keys := array_append(input_keys,row_json);
+        END IF;
+        -- Bound the size of VALUES. Only parsing is split. Locks, duplicate
+        -- detection, callbacks, storage and exchange see one complete set.
+        parsed_count:=parsed_count+1;
+        IF parsed_count=input_count OR cardinality(rows_sql)>=512 THEN
+            EXECUTE format('SELECT ARRAY(SELECT ROW(%s)::%s FROM (VALUES %s) r(%s))',
+                physical_fields,register_type.class_oid::regclass,array_to_string(rows_sql,','),array_to_string(row_columns_sql,','))
+                INTO chunk_rows;
+            proposed_rows:=array_cat(proposed_rows,chunk_rows);
+            rows_sql:='{}';
+        END IF;
     END LOOP;
+    IF need_input_keys THEN original_keys:=to_jsonb(input_keys); END IF;
     -- A replacement is a received record set. Its BeforeWrite can
     -- change or remove rows before uniqueness and filter validation.
     IF input_count>0 AND replacement IS NULL THEN
-        EXECUTE format('SELECT EXISTS (SELECT 1 FROM (VALUES %s) AS source(%s) GROUP BY %s HAVING count(*) > 1)',
-            array_to_string(rows_sql, ', '), array_to_string(row_columns_sql, ', '), array_to_string(keys_sql, ', ')) INTO duplicate_keys;
+        EXECUTE format('SELECT EXISTS (SELECT 1 FROM unnest($1) GROUP BY %s HAVING count(*) > 1)',
+            array_to_string(keys_sql, ', ')) INTO duplicate_keys USING proposed_rows;
         IF duplicate_keys THEN RAISE EXCEPTION 'Duplicate dimension key in register record set'; END IF;
     END IF;
     -- Load handlers may issue another set for the same register. Keep
@@ -383,203 +529,155 @@ BEGIN
     END IF;
 
     failure_stage := 'typed record-set preparation';
-    temp_token := replace(gen_random_uuid()::text, '-', '');
-    old_name := ('a_reg_old_' || temp_token)::name;
-    candidate_name := ('a_reg_candidate_' || temp_token)::name;
-    stored_name := ('a_reg_stored_' || temp_token)::name;
-    EXECUTE format('CREATE TEMP TABLE %I ON COMMIT DROP AS SELECT * FROM %I.%I WITH NO DATA',
-        old_name, current_schema(), register_type.type_name);
-    EXECUTE format('CREATE TEMP TABLE %I ON COMMIT DROP AS SELECT %s FROM %I.%I WITH NO DATA',
-        candidate_name,
-        CASE WHEN in_operation = 'delete' THEN array_to_string(keys_sql, ', ') ELSE '*' END,
-        current_schema(), register_type.type_name);
-    EXECUTE format('CREATE TEMP TABLE %I ON COMMIT DROP AS SELECT * FROM %I.%I WITH NO DATA',
-        stored_name, current_schema(), register_type.type_name);
-    old_rel := format('pg_temp.%I', old_name)::regclass;
-    candidate_rel := format('pg_temp.%I', candidate_name)::regclass;
-    stored_rel := format('pg_temp.%I', stored_name)::regclass;
-    IF input_count>0 THEN
-        EXECUTE format('INSERT INTO %s (%s) VALUES %s', candidate_rel,
-                array_to_string(row_columns_sql, ', '), array_to_string(rows_sql, ', '));
-    END IF;
-    CALL a_lock_info_keys(in_type_id,old_rel,candidate_rel,in_load_mode,replacement,in_operation='write');
+    CALL a_lock_info_keys(in_type_id,previous_rows,proposed_rows,in_load_mode,replacement,in_operation='write');
     IF replacement IS NOT NULL THEN
-        EXECUTE format('INSERT INTO %s SELECT target.* FROM %I.%I target WHERE %s FOR UPDATE OF target',
-            old_rel,current_schema(),register_type.type_name,a_exchange_match(in_type_id)) USING replacement;
-        CALL a_lock_info_keys(in_type_id,old_rel,candidate_rel,in_load_mode,replacement);
+        EXECUTE format('SELECT ARRAY(SELECT target FROM %I.%I target WHERE %s FOR UPDATE OF target)',
+            current_schema(),register_type.type_name,a_exchange_match(in_type_id)) INTO previous_rows USING replacement;
+        CALL a_lock_info_keys(in_type_id,previous_rows,proposed_rows,in_load_mode,replacement);
         -- Write(true) still invokes both handlers for an unchanged set.
         EXECUTE format('SELECT coalesce(jsonb_agg((SELECT jsonb_object_agg(key,value) FROM jsonb_each(%s)
-                WHERE key=ANY($1)) ORDER BY a_exchange_local_order($2,to_jsonb(target))),''[]'') FROM %s target',
-            output_expr,old_rel) INTO original_keys USING key_ids,in_type_id;
-    ELSIF in_operation = 'write' THEN
-        EXECUTE format('INSERT INTO %s SELECT target.* FROM %I.%I target JOIN %s source ON %s FOR UPDATE OF target',
-            old_rel, current_schema(), register_type.type_name, candidate_rel, array_to_string(matches_sql, ' AND '));
+                WHERE key=ANY($1)) ORDER BY a_exchange_local_order($2,to_jsonb(target))),''[]'') FROM unnest($3) target',
+            output_expr) INTO original_keys USING key_ids,in_type_id,previous_rows;
     ELSE
-        EXECUTE format('INSERT INTO %s SELECT target.* FROM %I.%I target JOIN (VALUES %s) source(%s) ON %s FOR UPDATE OF target',
-            old_rel, current_schema(), register_type.type_name, array_to_string(rows_sql, ', '),
-            array_to_string(row_columns_sql, ', '), array_to_string(matches_sql, ' AND '));
+        EXECUTE format('SELECT ARRAY(SELECT target FROM %I.%I target JOIN unnest($1) source ON %s FOR UPDATE OF target)',
+            current_schema(),register_type.type_name,array_to_string(matches_sql,' AND ')) INTO previous_rows USING proposed_rows;
     END IF;
-    EXECUTE format('SELECT coalesce(jsonb_agg(to_jsonb(r)), ''[]''::jsonb) FROM %s r', old_rel) INTO old_snapshot;
 
     CALL a_exchange_begin_scope(ctx,in_type_id,in_load_mode,replacement);
     failure_stage := 'BeforeWrite';
     before_ctx.operation := event_operation;
     before_ctx.type_id := in_type_id;
+    before_ctx.write_state := '{}'::jsonb;
     before_ctx.recorder := NULL;
     before_ctx.params := in_params;
     before_ctx.load_mode := coalesce(in_load_mode, false);
-    before_ctx.old_data_rel := old_rel;
-    before_ctx.candidate_data_rel := CASE WHEN in_operation = 'delete' THEN NULL ELSE candidate_rel END;
     before_ctx.original_keys := original_keys;
-    FOREACH trigger_name IN ARRAY register_type.before_write LOOP
-        IF trigger_name !~ '^event_[a-z][a-z0-9_$]*$' THEN RAISE EXCEPTION 'Invalid register BeforeWrite handler'; END IF;
-        EXECUTE format('SELECT * FROM %I.a_register_before_write_trigger_dispatch($1, $2, $3, $4)', current_schema())
-            INTO STRICT result USING trigger_name, ctx, result, before_ctx;
-        EXECUTE format('SELECT coalesce(jsonb_agg(to_jsonb(r)), ''[]''::jsonb) FROM %s r', old_rel) INTO current_snapshot;
-        IF current_snapshot IS DISTINCT FROM old_snapshot THEN
-            CALL a_log_error(result.msg, result.failed, 'BeforeWrite changed the old register snapshot');
-        END IF;
-        IF result.failed THEN RAISE EXCEPTION 'Register lifecycle rejected the operation'; END IF;
-    END LOOP;
+    CALL a_register_before_handlers(ctx,result,before_ctx,register_type.before_write,previous_rows,proposed_rows,in_operation='delete');
+    IF result.failed THEN RAISE EXCEPTION 'Register lifecycle rejected the operation'; END IF;
 
     failure_stage := 'candidate validation';
     IF in_operation = 'write' THEN
         IF register_type.register_periodicity IS NOT NULL AND cardinality(register_type.before_write) > 0 THEN
-            EXECUTE format('UPDATE %s SET "period$" = date_trunc(%L, "period$")', candidate_rel, register_type.register_periodicity);
+            EXECUTE format('SELECT ARRAY(SELECT jsonb_populate_record(r,jsonb_build_object(''period$'',date_trunc(%L,r."period$")))
+                FROM unnest($1) r)',register_type.register_periodicity) INTO proposed_rows USING proposed_rows;
         END IF;
-        EXECUTE format('SELECT count(*) FROM %s', candidate_rel) INTO row_count;
+        row_count:=cardinality(proposed_rows);
         IF replacement IS NULL AND row_count <> input_count THEN
             RAISE EXCEPTION 'BeforeWrite must preserve register record-set cardinality';
         END IF;
-        EXECUTE format('SELECT EXISTS (SELECT 1 FROM %s GROUP BY %s HAVING count(*) > 1)',
-            candidate_rel, array_to_string(keys_sql, ', ')) INTO duplicate_keys;
+        EXECUTE format('SELECT EXISTS (SELECT 1 FROM unnest($1) GROUP BY %s HAVING count(*) > 1)',
+            array_to_string(keys_sql, ', ')) INTO duplicate_keys USING proposed_rows;
         IF duplicate_keys THEN RAISE EXCEPTION 'BeforeWrite produced duplicate register dimension keys'; END IF;
         FOR field IN SELECT * FROM a_type_field_map WHERE owner_id = in_type_id AND (field_typ = 'd' OR field_id = '-13') ORDER BY (field_id = '-13') DESC, attnum LOOP
-            EXECUTE format('SELECT EXISTS (SELECT 1 FROM %s WHERE %I IS NULL)', candidate_rel, field.field_name) INTO duplicate_keys;
+            EXECUTE format('SELECT EXISTS (SELECT 1 FROM unnest($1) WHERE %I IS NULL)',field.field_name)
+                INTO duplicate_keys USING proposed_rows;
             IF duplicate_keys THEN RAISE EXCEPTION 'BeforeWrite produced a null register dimension'; END IF;
         END LOOP;
+        IF dimension_checks <> '' THEN
+            EXECUTE format('SELECT missing FROM (SELECT CASE %s END AS missing FROM unnest($1) AS source) checked '
+                'WHERE missing IS NOT NULL LIMIT 1',dimension_checks)
+                INTO empty_dimension USING proposed_rows;
+            IF empty_dimension IS NOT NULL THEN
+                RAISE EXCEPTION 'Register %.% cannot be empty', register_type.type_name,empty_dimension USING ERRCODE='23514';
+            END IF;
+        END IF;
         IF in_load_mode THEN
-            CALL a_check_loaded_characteristic_access(in_type_id, ctx.site, candidate_rel);
+            CALL a_check_loaded_characteristic_access(in_type_id, ctx.site, proposed_rows);
         ELSE
-            CALL a_validate_characteristic_assignments(in_type_id, ctx.site, candidate_rel);
+            CALL a_validate_characteristic_assignments(in_type_id, ctx.site, proposed_rows);
         END IF;
     END IF;
 
-    CALL a_exchange_guard_group(in_type_id,candidate_rel);
+    CALL a_exchange_guard_group(in_type_id,proposed_rows);
     IF replacement IS NOT NULL THEN
         -- A nested write in BeforeWrite can add, remove or replace rows
         -- independently of changes to the candidate. Diff against the
         -- current locked group, including the keys added by that write.
         IF cardinality(register_type.before_write)>0 THEN
-            EXECUTE format('TRUNCATE %s',old_rel);
-            EXECUTE format('INSERT INTO %s SELECT target.* FROM %I.%I target WHERE %s FOR UPDATE OF target',
-                old_rel,current_schema(),register_type.type_name,a_exchange_match(in_type_id)) USING replacement;
-            EXECUTE format('SELECT coalesce(jsonb_agg(to_jsonb(r)), ''[]''::jsonb) FROM %s r',old_rel) INTO old_snapshot;
+            EXECUTE format('SELECT ARRAY(SELECT target FROM %I.%I target WHERE %s FOR UPDATE OF target)',
+                current_schema(),register_type.type_name,a_exchange_match(in_type_id)) INTO previous_rows USING replacement;
         END IF;
-        CALL a_lock_info_keys(in_type_id,old_rel,candidate_rel,in_load_mode,replacement);
-        EXECUTE format('SELECT coalesce(jsonb_agg(to_jsonb(c) ORDER BY to_jsonb(c)),''[]'') FROM %s c',candidate_rel)
-            INTO replacement_snapshot;
+        CALL a_lock_info_keys(in_type_id,previous_rows,proposed_rows,in_load_mode,replacement);
+        SELECT coalesce(jsonb_agg(to_jsonb(c) ORDER BY to_jsonb(c)),'[]') INTO replacement_snapshot FROM unnest(proposed_rows) c;
         CALL a_exchange_recheck_group(ctx,in_type_id,replacement_snapshot);
     ELSIF in_operation = 'write' AND cardinality(register_type.before_write)>0 THEN
-        CALL a_lock_info_keys(in_type_id,old_rel,candidate_rel,in_load_mode);
-        EXECUTE format('TRUNCATE %s',old_rel);
-        EXECUTE format('INSERT INTO %s SELECT target.* FROM %I.%I target JOIN %s source ON %s FOR UPDATE OF target',
-            old_rel,current_schema(),register_type.type_name,candidate_rel,array_to_string(matches_sql,' AND '));
-        EXECUTE format('SELECT coalesce(jsonb_agg(to_jsonb(r)), ''[]''::jsonb) FROM %s r',old_rel) INTO old_snapshot;
+        CALL a_lock_info_keys(in_type_id,previous_rows,proposed_rows,in_load_mode);
+        EXECUTE format('SELECT ARRAY(SELECT target FROM %I.%I target JOIN unnest($1) source ON %s FOR UPDATE OF target)',
+            current_schema(),register_type.type_name,array_to_string(matches_sql,' AND ')) INTO previous_rows USING proposed_rows;
     END IF;
     IF in_operation = 'write' THEN
-        CALL a_touch_independent_master_guards(in_type_id, candidate_rel);
+        CALL a_touch_independent_master_guards(in_type_id, proposed_rows);
     END IF;
     failure_stage := 'trusted DML';
     IF replacement IS NOT NULL THEN
         -- Compute one symmetric difference after validation, keeping unchanged
         -- rows (and their xmin) intact. Use complete physical keys for removal.
-        EXECUTE format('DELETE FROM %I.%I target USING %s source WHERE %s AND
-            NOT EXISTS (SELECT FROM %s candidate WHERE %s)',current_schema(),register_type.type_name,
-            old_rel,array_to_string(matches_sql,' AND '),candidate_rel,
-            replace(array_to_string(matches_sql,' AND '),'source.','candidate.'));
+        EXECUTE format('DELETE FROM %I.%I target USING unnest($1) source WHERE %s AND
+            NOT EXISTS (SELECT FROM unnest($2) candidate WHERE %s)',current_schema(),register_type.type_name,
+            array_to_string(matches_sql,' AND '),
+            replace(array_to_string(matches_sql,' AND '),'source.','candidate.')) USING previous_rows,proposed_rows;
         IF cardinality(updates_sql)=0 THEN
             updates_sql:=ARRAY[keys_sql[1]||' = EXCLUDED.'||keys_sql[1]];
         END IF;
-        EXECUTE format('INSERT INTO %I.%I (%s) SELECT %s FROM %s source WHERE NOT EXISTS
-            (SELECT FROM %s target WHERE %s AND to_jsonb(target)=to_jsonb(source))
+        EXECUTE format('INSERT INTO %I.%I (%s) SELECT %s FROM unnest($1) source WHERE NOT EXISTS
+            (SELECT FROM unnest($2) target WHERE %s AND to_jsonb(target)=to_jsonb(source))
             ON CONFLICT (%s) DO UPDATE SET %s',current_schema(),register_type.type_name,
-            array_to_string(columns_sql,','),array_to_string(columns_sql,','),candidate_rel,
-            old_rel,array_to_string(matches_sql,' AND '),array_to_string(keys_sql,','),array_to_string(updates_sql,','));
-        EXECUTE format('INSERT INTO %s SELECT target.* FROM %I.%I target WHERE %s',
-            stored_rel,current_schema(),register_type.type_name,a_exchange_match(in_type_id)) USING replacement;
+            array_to_string(columns_sql,','),array_to_string(columns_sql,','),
+            array_to_string(matches_sql,' AND '),array_to_string(keys_sql,','),array_to_string(updates_sql,',')) USING proposed_rows,previous_rows;
+        EXECUTE format('SELECT ARRAY(SELECT target FROM %I.%I target WHERE %s)',
+            current_schema(),register_type.type_name,a_exchange_match(in_type_id)) INTO persisted_rows USING replacement;
     ELSIF in_operation = 'write' THEN
         IF cardinality(updates_sql) = 0 THEN
             -- A dimensions-only association still returns its row on an idempotent write.
             updates_sql := ARRAY[keys_sql[1] || ' = EXCLUDED.' || keys_sql[1]];
         END IF;
         statement := format('WITH written AS (
-            INSERT INTO %I.%I (%s) SELECT %s FROM %s ON CONFLICT (%s) DO UPDATE SET %s RETURNING *
-        ) INSERT INTO %s SELECT * FROM written',
+            INSERT INTO %I.%I (%s) SELECT %s FROM unnest($1) ON CONFLICT (%s) DO UPDATE SET %s RETURNING *
+        ) SELECT ARRAY(SELECT w::%s FROM written w)',
             current_schema(), register_type.type_name, array_to_string(columns_sql, ', '),
-            array_to_string(columns_sql, ', '), candidate_rel, array_to_string(keys_sql, ', '),
-            array_to_string(updates_sql, ', '), stored_rel);
+            array_to_string(columns_sql, ', '), array_to_string(keys_sql, ', '),
+            array_to_string(updates_sql, ', '), register_type.class_oid::regclass);
     ELSE
         statement := format('WITH removed AS (
-            DELETE FROM %I.%I AS target USING (VALUES %s) AS source(%s)
+            DELETE FROM %I.%I AS target USING unnest($1) AS source
             WHERE %s RETURNING target.*
-        ) INSERT INTO %s SELECT * FROM removed',
-            current_schema(), register_type.type_name, array_to_string(rows_sql, ', '),
-            array_to_string(row_columns_sql, ', '), array_to_string(matches_sql, ' AND '), stored_rel);
+        ) SELECT ARRAY(SELECT r::%s FROM removed r)',
+            current_schema(), register_type.type_name, array_to_string(matches_sql, ' AND '), register_type.class_oid::regclass);
     END IF;
-    IF replacement IS NULL THEN EXECUTE statement; END IF;
-    EXECUTE format('SELECT coalesce(jsonb_agg(%s ORDER BY %s), ''[]''::jsonb) FROM %s target',
+    IF replacement IS NULL THEN EXECUTE statement INTO persisted_rows USING proposed_rows; END IF;
+    EXECUTE format('SELECT coalesce(jsonb_agg(%s ORDER BY %s), ''[]''::jsonb) FROM unnest($2) target',
         output_expr,CASE WHEN replacement IS NULL THEN array_to_string(keys_sql, ', ')
-            ELSE 'a_exchange_local_order($1,to_jsonb(target))' END, stored_rel) INTO out_data USING in_type_id;
-    EXECUTE format('SELECT coalesce(jsonb_agg(to_jsonb(r)), ''[]''::jsonb) FROM %s r', stored_rel) INTO stored_snapshot;
-    IF in_operation = 'write' THEN
-        FOR row_json IN SELECT value FROM jsonb_array_elements(out_data) LOOP
-            SELECT coalesce(jsonb_object_agg(entry.key, entry.value), '{}'::jsonb)
-              INTO input_row
-              FROM jsonb_each(row_json) entry
-             WHERE entry.key = ANY(key_ids);
-            final_keys := final_keys || jsonb_build_array(input_row);
-        END LOOP;
+            ELSE 'a_exchange_local_order($1,to_jsonb(target))' END) INTO out_data USING in_type_id,persisted_rows;
+    IF in_operation = 'write' AND cardinality(register_type.on_write)>0 THEN
+        SELECT coalesce(jsonb_agg((SELECT coalesce(jsonb_object_agg(entry.key,entry.value),'{}'::jsonb)
+            FROM jsonb_each(r.value) entry WHERE entry.key=ANY(key_ids)) ORDER BY r.ordinality),'[]'::jsonb)
+        INTO final_keys FROM jsonb_array_elements(out_data) WITH ORDINALITY r;
     END IF;
 
-    PERFORM a_tx_mark(a_info_resources(in_type_id,old_rel,stored_rel));
+    PERFORM a_tx_mark(a_info_resources(in_type_id,previous_rows,persisted_rows));
     IF register_type.register_periodicity IS NOT NULL THEN
-        CALL a_refresh_independent_register_slices(in_type_id, old_rel, stored_rel);
+        CALL a_refresh_independent_register_slices(in_type_id, previous_rows, persisted_rows);
     END IF;
     failure_stage := 'OnWrite';
     on_ctx.operation := event_operation;
     on_ctx.type_id := in_type_id;
+    on_ctx.write_state := before_ctx.write_state;
     on_ctx.recorder := NULL;
     on_ctx.params := in_params;
     on_ctx.load_mode := coalesce(in_load_mode, false);
-    on_ctx.old_data_rel := old_rel;
-    on_ctx.stored_data_rel := stored_rel;
     on_ctx.original_keys := original_keys;
     on_ctx.final_keys := final_keys;
-    FOREACH trigger_name IN ARRAY register_type.on_write LOOP
-        IF trigger_name !~ '^event_[a-z][a-z0-9_$]*$' THEN RAISE EXCEPTION 'Invalid register OnWrite handler'; END IF;
-        EXECUTE format('SELECT * FROM %I.a_register_on_write_trigger_dispatch($1, $2, $3, $4)', current_schema())
-            INTO STRICT result USING trigger_name, ctx, result, on_ctx;
-        EXECUTE format('SELECT coalesce(jsonb_agg(to_jsonb(r)), ''[]''::jsonb) FROM %s r', old_rel) INTO current_snapshot;
-        IF current_snapshot IS DISTINCT FROM old_snapshot THEN
-            CALL a_log_error(result.msg, result.failed, 'OnWrite changed the old register snapshot');
-        END IF;
-        EXECUTE format('SELECT coalesce(jsonb_agg(to_jsonb(r)), ''[]''::jsonb) FROM %s r', stored_rel) INTO current_snapshot;
-        IF current_snapshot IS DISTINCT FROM stored_snapshot THEN
-            CALL a_log_error(result.msg, result.failed, 'OnWrite changed the stored register snapshot');
-        END IF;
-        IF result.failed THEN RAISE EXCEPTION 'Register lifecycle rejected the operation'; END IF;
-    END LOOP;
+    CALL a_register_after_handlers(ctx,result,on_ctx,register_type.on_write,previous_rows,persisted_rows,memory_rows);
+    IF result.failed THEN RAISE EXCEPTION 'Register lifecycle rejected the operation'; END IF;
 
-    CALL a_exchange_groups_changed(in_type_id,old_snapshot,
-        CASE WHEN in_operation='delete' THEN '[]'::jsonb ELSE stored_snapshot END);
+    IF EXISTS (SELECT FROM a_exchange_plan_content WHERE target_type_id=in_type_id) THEN
+        CALL a_exchange_groups_changed(in_type_id,to_jsonb(previous_rows),
+            CASE WHEN in_operation='delete' THEN '[]'::jsonb ELSE to_jsonb(persisted_rows) END);
+    END IF;
     CALL a_exchange_end_scope(in_type_id);
     IF guard_stack IS NOT NULL THEN
         PERFORM set_config('r1.independent_register_write_stack', guard_stack, true);
     END IF;
-    EXECUTE format('DROP TABLE IF EXISTS pg_temp.%I', old_name);
-    EXECUTE format('DROP TABLE IF EXISTS pg_temp.%I', candidate_name);
-    EXECUTE format('DROP TABLE IF EXISTS pg_temp.%I', stored_name);
 EXCEPTION WHEN serialization_failure OR deadlock_detected THEN
     RAISE;
 WHEN others THEN
@@ -589,6 +687,7 @@ WHEN others THEN
     IF result.failed IS NOT TRUE THEN CALL a_log_error(result.msg, result.failed, SQLERRM); END IF;
 END;
 $$ LANGUAGE plpgsql;
+REVOKE ALL ON PROCEDURE a_typed_info_register(anyarray,a_ctx,a_result,text,text,jsonb,jsonb,jsonb,jsonb,boolean) FROM PUBLIC,r1_runtime;
 
 -- The caller composes SQL only from the active descriptor map.  The browser
 -- never supplies SQL, relation names, roles, or procedure names.  Ownership by
@@ -670,10 +769,43 @@ CREATE PROCEDURE a_call_json_info_register_editor(
     INOUT out_data jsonb
 ) AS
 $$
+DECLARE tab regclass; reply record;
+BEGIN
+    out_data:=jsonb_build_object('rows','[]'::jsonb,'expected',NULL,'key',NULL);
+    IF result.failed THEN RETURN; END IF;
+    SELECT class_oid INTO tab FROM a_type_map
+        WHERE id=in_type_id AND t_typ='t' AND left(id,1)='1' AND typ='md_independent_info_register';
+    IF tab IS NULL THEN
+        CALL a_log_error(result.msg,result.failed,'Independent information register is unavailable');
+        RETURN;
+    END IF;
+    -- Resolve the physical composite once. PL/pgSQL specializes the body per array type.
+    EXECUTE format('CALL %I.a_typed_info_register_editor(ARRAY[]::%s[],$1,$2,$3,$4,$5,$6,$7,$8)',current_schema(),tab)
+        INTO STRICT reply USING ctx,result,in_type_id,in_operation,in_key,in_expected,in_candidate,out_data;
+    result:=reply.result;
+    out_data:=reply.out_data;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP PROCEDURE IF EXISTS a_typed_info_register_editor CASCADE;
+CREATE PROCEDURE a_typed_info_register_editor(
+    IN empty_rows anyarray,
+    IN ctx a_ctx,
+    INOUT result a_result,
+    IN in_type_id text,
+    IN in_operation text,
+    IN in_key jsonb,
+    IN in_expected jsonb,
+    IN in_candidate jsonb,
+    INOUT out_data jsonb
+) AS
+$$
 DECLARE
     register_type record;
     field record;
     key_ids text[] := '{}';
+    dimension_checks text := '';
+    empty_dimension text;
     field_ids text[] := '{}';
     columns_sql text[] := '{}';
     key_matches_sql text[] := '{}';
@@ -688,19 +820,12 @@ DECLARE
     candidate_json jsonb;
     stored_json jsonb;
     row_count integer := 0;
-    trigger_name text;
     before_ctx a_register_before_write_ctx;
     on_ctx a_register_on_write_ctx;
-    temp_token text;
-    old_name name;
-    candidate_name name;
-    stored_name name;
-    old_rel regclass;
-    candidate_rel regclass;
-    stored_rel regclass;
-    old_snapshot jsonb;
-    current_snapshot jsonb;
-    stored_snapshot jsonb;
+    previous_rows empty_rows%TYPE:=empty_rows;
+    proposed_rows empty_rows%TYPE:=empty_rows;
+    persisted_rows empty_rows%TYPE:=empty_rows;
+    memory_rows empty_rows%TYPE;
     original_keys jsonb;
     final_keys jsonb;
     relation_count integer;
@@ -824,29 +949,15 @@ BEGIN
     END IF;
     PERFORM set_config('r1.independent_register_write_stack', guard_stack || guard_key, true);
 
-    failure_stage := 'typed relation preparation';
-    temp_token := replace(gen_random_uuid()::text, '-', '');
-    old_name := ('a_reg_old_' || temp_token)::name;
-    candidate_name := ('a_reg_candidate_' || temp_token)::name;
-    stored_name := ('a_reg_stored_' || temp_token)::name;
-    EXECUTE format('CREATE TEMP TABLE %I ON COMMIT DROP AS SELECT * FROM %I.%I WITH NO DATA',
-        old_name, current_schema(), register_type.type_name);
-    EXECUTE format('CREATE TEMP TABLE %I ON COMMIT DROP AS SELECT * FROM %I.%I WITH NO DATA',
-        candidate_name, current_schema(), register_type.type_name);
-    EXECUTE format('CREATE TEMP TABLE %I ON COMMIT DROP AS SELECT * FROM %I.%I WITH NO DATA',
-        stored_name, current_schema(), register_type.type_name);
-    old_rel := format('pg_temp.%I', old_name)::regclass;
-    candidate_rel := format('pg_temp.%I', candidate_name)::regclass;
-    stored_rel := format('pg_temp.%I', stored_name)::regclass;
-
+    failure_stage := 'typed record preparation';
     IF actual_old IS NOT NULL THEN
         relation_values_sql := '{}';
         FOR field IN SELECT * FROM a_type_field_map WHERE owner_id = in_type_id ORDER BY attnum LOOP
             relation_values_sql := relation_values_sql || a_conf_json_value_sql(
                 'field', field.field_type_id, field.field_typ, actual_old -> field.field_id);
         END LOOP;
-        EXECUTE format('INSERT INTO %s (%s) VALUES (%s)', old_rel,
-            array_to_string(columns_sql, ', '), array_to_string(relation_values_sql, ', '));
+        EXECUTE format('SELECT ARRAY[ROW(%s)::%s]',array_to_string(relation_values_sql,','),register_type.class_oid::regclass)
+            INTO previous_rows;
     END IF;
     IF in_operation IN ('create', 'update') THEN
         IF in_operation = 'create' THEN candidate_json := in_candidate; END IF;
@@ -857,11 +968,10 @@ BEGIN
             relation_values_sql := relation_values_sql || a_conf_json_value_sql(
                 'field', field.field_type_id, field.field_typ, candidate_json -> field.field_id);
         END LOOP;
-        EXECUTE format('INSERT INTO %s (%s) VALUES (%s)', candidate_rel,
-            array_to_string(columns_sql, ', '), array_to_string(relation_values_sql, ', '));
+        EXECUTE format('SELECT ARRAY[ROW(%s)::%s]',array_to_string(relation_values_sql,','),register_type.class_oid::regclass)
+            INTO proposed_rows;
     END IF;
-    EXECUTE format('SELECT coalesce(jsonb_agg(to_jsonb(r)), ''[]''::jsonb) FROM %s r', old_rel) INTO old_snapshot;
-    CALL a_lock_info_keys(in_type_id,old_rel,candidate_rel,false,NULL,in_operation<>'delete');
+    CALL a_lock_info_keys(in_type_id,previous_rows,proposed_rows,false,NULL,in_operation<>'delete');
     -- The first RLS read built the typed partial candidate. It may have
     -- waited on the group, master or row. Refuse a stale source before
     -- dispatch, and still repeat the token in the final RLS statement.
@@ -877,38 +987,34 @@ BEGIN
     <<editor_write>>
     BEGIN
         CALL a_exchange_begin_scope(ctx,in_type_id,false);
-        CALL a_exchange_guard_group(in_type_id,candidate_rel);
+        CALL a_exchange_guard_group(in_type_id,proposed_rows);
         failure_stage := 'BeforeWrite';
         before_ctx.operation := in_operation;
         before_ctx.type_id := in_type_id;
+        before_ctx.write_state := '{}'::jsonb;
         before_ctx.recorder := NULL;
         before_ctx.params := NULL;
         before_ctx.load_mode := false;
-        before_ctx.old_data_rel := old_rel;
-        before_ctx.candidate_data_rel := CASE WHEN in_operation = 'delete' THEN NULL ELSE candidate_rel END;
         before_ctx.original_keys := original_keys;
-        FOREACH trigger_name IN ARRAY register_type.before_write LOOP
-            IF trigger_name !~ '^event_[a-z][a-z0-9_$]*$' THEN RAISE EXCEPTION 'Invalid register BeforeWrite handler'; END IF;
-            EXECUTE format('SELECT * FROM %I.a_register_before_write_trigger_dispatch($1, $2, $3, $4)', current_schema())
-                INTO STRICT result USING trigger_name, ctx, result, before_ctx;
-            EXECUTE format('SELECT coalesce(jsonb_agg(to_jsonb(r)), ''[]''::jsonb) FROM %s r', old_rel) INTO current_snapshot;
-            IF current_snapshot IS DISTINCT FROM old_snapshot THEN
-                CALL a_log_error(result.msg, result.failed, 'BeforeWrite changed the old register snapshot');
-            END IF;
-            IF result.failed THEN RAISE EXCEPTION 'Register lifecycle rejected the operation'; END IF;
-        END LOOP;
+        CALL a_register_before_handlers(ctx,result,before_ctx,register_type.before_write,previous_rows,proposed_rows,in_operation='delete');
+        IF result.failed THEN RAISE EXCEPTION 'Register lifecycle rejected the operation'; END IF;
 
         failure_stage := 'candidate validation';
         IF in_operation <> 'delete' THEN
             IF register_type.register_periodicity IS NOT NULL AND cardinality(register_type.before_write) > 0 THEN
-                EXECUTE format('UPDATE %s SET "period$" = date_trunc(%L, "period$")', candidate_rel, register_type.register_periodicity);
+                EXECUTE format('SELECT ARRAY(SELECT jsonb_populate_record(r,jsonb_build_object(''period$'',date_trunc(%L,r."period$")))
+                    FROM unnest($1) r)',register_type.register_periodicity) INTO proposed_rows USING proposed_rows;
             END IF;
-            EXECUTE format('SELECT count(*) FROM %s', candidate_rel) INTO relation_count;
+            relation_count:=cardinality(proposed_rows);
             IF relation_count <> 1 THEN RAISE EXCEPTION 'BeforeWrite must leave exactly one register candidate'; END IF;
-            EXECUTE format('SELECT %s FROM %s target', output_expr, candidate_rel) INTO STRICT candidate_json;
+            EXECUTE format('SELECT %s FROM unnest($1) target',output_expr) INTO STRICT candidate_json USING proposed_rows;
             FOR field IN SELECT * FROM a_type_field_map WHERE owner_id = in_type_id ORDER BY attnum LOOP
                 IF (field.field_typ = 'd' OR field.field_id = '-13') AND candidate_json -> field.field_id = 'null'::jsonb THEN
                     RAISE EXCEPTION 'Register dimension cannot be null';
+                END IF;
+                IF field.deny_incomplete_values THEN
+                    dimension_checks := dimension_checks || a_register_dimension_clause(
+                        field.field_type_typ,field.field_type_id,field.field_name);
                 END IF;
                 insert_values_sql := insert_values_sql || a_conf_json_value_sql(
                     'field', field.field_type_id, field.field_typ, candidate_json -> field.field_id);
@@ -918,18 +1024,26 @@ BEGIN
                 -- Both the period and dimensions may move in the same CAS update.
                 update_sql := update_sql || format('%I = %s', field.field_name, insert_values_sql[array_upper(insert_values_sql,1)]);
             END LOOP;
-            CALL a_validate_characteristic_assignments(in_type_id, ctx.site, candidate_rel);
+            IF dimension_checks <> '' THEN
+                EXECUTE format('SELECT missing FROM (SELECT CASE %s END AS missing FROM unnest($1) AS source) checked '
+                    'WHERE missing IS NOT NULL LIMIT 1',dimension_checks)
+                    INTO empty_dimension USING proposed_rows;
+                IF empty_dimension IS NOT NULL THEN
+                    RAISE EXCEPTION 'Register %.% cannot be empty', register_type.type_name,empty_dimension USING ERRCODE='23514';
+                END IF;
+            END IF;
+            CALL a_validate_characteristic_assignments(in_type_id, ctx.site, proposed_rows);
         ELSE
             final_keys := '[]'::jsonb;
         END IF;
 
         IF cardinality(register_type.before_write)>0 THEN
-            CALL a_lock_info_keys(in_type_id,old_rel,candidate_rel,false,NULL,in_operation<>'delete');
+            CALL a_lock_info_keys(in_type_id,previous_rows,proposed_rows,false,NULL,in_operation<>'delete');
         END IF;
         IF in_operation <> 'delete' THEN
-            CALL a_touch_independent_master_guards(in_type_id, candidate_rel);
+            CALL a_touch_independent_master_guards(in_type_id, proposed_rows);
         END IF;
-        CALL a_exchange_guard_group(in_type_id,candidate_rel);
+        CALL a_exchange_guard_group(in_type_id,proposed_rows);
         failure_stage := 'RLS DML';
         IF in_operation = 'create' THEN
             statement := format('WITH changed AS (
@@ -961,40 +1075,28 @@ BEGIN
             relation_values_sql := relation_values_sql || a_conf_json_value_sql(
                 'field', field.field_type_id, field.field_typ, stored_json -> 0 -> field.field_id);
         END LOOP;
-        EXECUTE format('INSERT INTO %s (%s) VALUES (%s)', stored_rel,
-            array_to_string(columns_sql, ', '), array_to_string(relation_values_sql, ', '));
-        EXECUTE format('SELECT coalesce(jsonb_agg(to_jsonb(r)), ''[]''::jsonb) FROM %s r', stored_rel) INTO stored_snapshot;
+        EXECUTE format('SELECT ARRAY[ROW(%s)::%s]',array_to_string(relation_values_sql,','),register_type.class_oid::regclass)
+            INTO persisted_rows;
 
-        PERFORM a_tx_mark(a_info_resources(in_type_id,old_rel,stored_rel));
+        PERFORM a_tx_mark(a_info_resources(in_type_id,previous_rows,persisted_rows));
         IF register_type.register_periodicity IS NOT NULL THEN
-            CALL a_refresh_independent_register_slices(in_type_id, old_rel, stored_rel);
+            CALL a_refresh_independent_register_slices(in_type_id, previous_rows, persisted_rows);
         END IF;
         failure_stage := 'OnWrite';
         on_ctx.operation := in_operation;
         on_ctx.type_id := in_type_id;
+        on_ctx.write_state := before_ctx.write_state;
         on_ctx.recorder := NULL;
         on_ctx.params := NULL;
         on_ctx.load_mode := false;
-        on_ctx.old_data_rel := old_rel;
-        on_ctx.stored_data_rel := stored_rel;
         on_ctx.original_keys := original_keys;
         on_ctx.final_keys := CASE WHEN in_operation = 'delete' THEN '[]'::jsonb ELSE jsonb_build_array(final_keys) END;
-        FOREACH trigger_name IN ARRAY register_type.on_write LOOP
-            IF trigger_name !~ '^event_[a-z][a-z0-9_$]*$' THEN RAISE EXCEPTION 'Invalid register OnWrite handler'; END IF;
-            EXECUTE format('SELECT * FROM %I.a_register_on_write_trigger_dispatch($1, $2, $3, $4)', current_schema())
-                INTO STRICT result USING trigger_name, ctx, result, on_ctx;
-            EXECUTE format('SELECT coalesce(jsonb_agg(to_jsonb(r)), ''[]''::jsonb) FROM %s r', old_rel) INTO current_snapshot;
-            IF current_snapshot IS DISTINCT FROM old_snapshot THEN
-                CALL a_log_error(result.msg, result.failed, 'OnWrite changed the old register snapshot');
-            END IF;
-            EXECUTE format('SELECT coalesce(jsonb_agg(to_jsonb(r)), ''[]''::jsonb) FROM %s r', stored_rel) INTO current_snapshot;
-            IF current_snapshot IS DISTINCT FROM stored_snapshot THEN
-                CALL a_log_error(result.msg, result.failed, 'OnWrite changed the stored register snapshot');
-            END IF;
-            IF result.failed THEN RAISE EXCEPTION 'Register lifecycle rejected the operation'; END IF;
-        END LOOP;
-        CALL a_exchange_groups_changed(in_type_id,old_snapshot,
-            CASE WHEN in_operation='delete' THEN '[]'::jsonb ELSE stored_snapshot END);
+        CALL a_register_after_handlers(ctx,result,on_ctx,register_type.on_write,previous_rows,persisted_rows,memory_rows);
+        IF result.failed THEN RAISE EXCEPTION 'Register lifecycle rejected the operation'; END IF;
+        IF EXISTS (SELECT FROM a_exchange_plan_content WHERE target_type_id=in_type_id) THEN
+            CALL a_exchange_groups_changed(in_type_id,to_jsonb(previous_rows),
+                CASE WHEN in_operation='delete' THEN '[]'::jsonb ELSE to_jsonb(persisted_rows) END);
+        END IF;
         CALL a_exchange_end_scope(in_type_id);
         out_data := CASE WHEN in_operation = 'delete'
             THEN jsonb_build_object('rows', '[]'::jsonb, 'expected', NULL, 'key', NULL)
@@ -1007,7 +1109,11 @@ BEGIN
         WHEN insufficient_privilege THEN
             CALL a_log_error(result.msg, result.failed, 'Register write is not allowed');
         WHEN check_violation OR not_null_violation OR invalid_text_representation OR numeric_value_out_of_range THEN
-            CALL a_log_error(result.msg, result.failed, 'Register candidate violates its field contract');
+            -- Only reveal a published field name from our own dimension check.
+            -- Constraint text from storage or user handlers remains private.
+            CALL a_log_error(result.msg, result.failed, CASE WHEN empty_dimension IS NOT NULL THEN
+                format('Register %s.%s cannot be empty',register_type.type_name,empty_dimension)
+                ELSE 'Register candidate violates its field contract' END);
         WHEN others THEN
             CALL a_log_debug(result.msg, ctx.is_debug,
                 'Register editor failure at ' || failure_stage || ' (SQLSTATE ' || SQLSTATE || ')');
@@ -1019,9 +1125,6 @@ BEGIN
     END editor_write;
 
     PERFORM set_config('r1.independent_register_write_stack', guard_stack, true);
-    EXECUTE format('DROP TABLE IF EXISTS pg_temp.%I', old_name);
-    EXECUTE format('DROP TABLE IF EXISTS pg_temp.%I', candidate_name);
-    EXECUTE format('DROP TABLE IF EXISTS pg_temp.%I', stored_name);
 EXCEPTION WHEN serialization_failure OR deadlock_detected THEN RAISE;
 WHEN others THEN
     out_data := jsonb_build_object('rows', '[]'::jsonb, 'expected', NULL, 'key', NULL);
@@ -1032,11 +1135,9 @@ WHEN others THEN
             THEN 'Register operation failed at ' || failure_stage || ' (SQLSTATE ' || SQLSTATE || ')'
             ELSE 'Register operation failed' END);
     END IF;
-    BEGIN IF old_name IS NOT NULL THEN EXECUTE format('DROP TABLE IF EXISTS pg_temp.%I', old_name); END IF; EXCEPTION WHEN others THEN NULL; END;
-    BEGIN IF candidate_name IS NOT NULL THEN EXECUTE format('DROP TABLE IF EXISTS pg_temp.%I', candidate_name); END IF; EXCEPTION WHEN others THEN NULL; END;
-    BEGIN IF stored_name IS NOT NULL THEN EXECUTE format('DROP TABLE IF EXISTS pg_temp.%I', stored_name); END IF; EXCEPTION WHEN others THEN NULL; END;
 END;
 $$ LANGUAGE plpgsql;
+REVOKE ALL ON PROCEDURE a_typed_info_register_editor(anyarray,a_ctx,a_result,text,text,jsonb,jsonb,jsonb,jsonb) FROM PUBLIC,r1_runtime;
 
 DROP PROCEDURE IF EXISTS a_call_save_info_register CASCADE;
 CREATE PROCEDURE a_call_save_info_register(IN ctx a_ctx, INOUT result a_result, INOUT data anyarray,

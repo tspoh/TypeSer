@@ -86,6 +86,11 @@ export async function runConfigurationSave$(
         case "save-to-pg": {
             const result$ = await saveConfigurationToPg(configuration$, registeredSchema$,
                 firstPublicationOnly$ || installedSources$ ? {firstPublicationOnly$, preserveSources$: true} : undefined)
+            if (result$.publication_outcome?.startsWith("committed_")) {
+                const warnings$ = result$.msg?.filter(message$ => message$.startsWith("w:") || message$.startsWith("e:"))
+                throw new ConfigurationSaveError$(warnings$?.join("\n") || "Publication committed. Check the reported outcome before continuing.",
+                    result$.publication_outcome)
+            }
             if (result$.publication_outcome !== "committed" || result$.msg?.some(message$ => message$.startsWith("e:")))
                 throw new ConfigurationSaveError$(result$.msg?.join("\n") || "PostgreSQL publication was not confirmed",
                     result$.publication_outcome ?? "commit_unknown")

@@ -4,6 +4,10 @@ import {gridWidths,intern,rowHeight,type Border,type Cell,type DocumentJson,type
 import {zipFiles} from "./zip"
 
 function column(n:number){let label='';while(n>0){label=String.fromCharCode(65+(n-1)%26)+label;n=Math.floor((n-1)/26)}return label}
+// A timestamp without a zone is a spreadsheet wall time, independent of the exporter's time zone.
+function dateMillis(raw:string){
+    return Date.parse(/^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?$/.test(raw) ? raw.replace(" ","T")+"Z" : raw)
+}
 function sharedGrid(doc:DocumentJson){
     const edges=doc.column_format_sets.map(g=>{const boundaries=[0];for(const width of gridWidths(g))boundaries.push(boundaries[boundaries.length-1]+width);return boundaries})
     const points:number[]=[], indices=edges.map(():number[]=>[])
@@ -66,13 +70,16 @@ export async function spreadsheetXlsx(doc:DocumentJson):Promise<ArrayBuffer>{
     for(const row of doc.rows)for(const cell of row.cells){
         const c=grid.at(row.column_format_set_id,cell.c)+1,end=Math.max(c,grid.at(row.column_format_set_id,cell.c+(cell.col_span??1))),endRow=row.r+(cell.row_span??1)-1
         const addr=column(c)+row.r, value=cell.value
-        let type='s',v:string|number
-        if(value?.kind==='number'){type='n';v=Number(value.raw)}
-        else if(value?.kind==='date'&&Date.parse(String(value.raw))>=Date.UTC(1900,0,1)){type='n';v=Date.parse(String(value.raw))/86400000+25569;if(Number(v)<61)v--}
+        const millis=value?.kind==='date'?dateMillis(String(value.raw)):NaN
+        let type='s',v:string|number|undefined
+        if(value==null&&cell.text==null)v=undefined
+        else if(value?.kind==='number'){type='n';v=Number(value.raw)}
+        else if(millis>=Date.UTC(1900,0,1)){type='n';v=millis/86400000+25569;if(Number(v)<61)v--}
         else if(value?.kind==='boolean'){type='b';v=value.raw?1:0}
         else {const text=cell.text??String(value?.raw??'');let index=strings.get(text);if(index===undefined){index=shared.push(text)-1;strings.set(text,index)}v=index}
+        const content=v===undefined?'"/>':'" t="'+type+'"><v>'+v+'</v></c>'
         if(end===c&&endRow===row.r){
-            put(row.r,c,'<c r="'+addr+'" s="'+format(row,cell)+'" t="'+type+'"><v>'+v+'</v></c>')
+            put(row.r,c,'<c r="'+addr+'" s="'+format(row,cell)+content)
             continue
         }
         merges.push('<mergeCell ref="'+addr+':'+column(end)+endRow+'"/>')
@@ -84,7 +91,7 @@ export async function spreadsheetXlsx(doc:DocumentJson):Promise<ArrayBuffer>{
             if(y===row.r)edge.top=base.top??base.all
             if(y===endRow)edge.bottom=base.bottom??base.all
             const id=format(row,cell,intern(borders,borderXml(edge)))
-            const payload=y===row.r&&x===c ? '" t="'+type+'"><v>'+v+'</v></c>' : '"/>'
+            const payload=y===row.r&&x===c ? content : '"/>'
             put(y,x,'<c r="'+column(x)+y+'" s="'+id+payload)
         }
     }
@@ -132,7 +139,7 @@ export async function spreadsheetXlsx(doc:DocumentJson):Promise<ArrayBuffer>{
     const paperSize=p.paper_size==='custom'||p.paper_size==='receipt_80mm'?'paperWidth="'+(p.paper_size==='receipt_80mm'?80:p.custom_width_mm??210)+'mm" paperHeight="'+(p.paper_size==='receipt_80mm'?200:p.custom_height_mm??297)+'mm"':'paperSize="'+({a4:9,a5:11,letter:1}[p.paper_size])+'"'
     const firstPage=p.header?.start_page??p.footer?.start_page
     const numbering=firstPage?' firstPageNumber="'+firstPage+'" useFirstPageNumber="1"':''
-    files.set('xl/worksheets/sheet1.xml','<worksheet xmlns="'+main+'" xmlns:r="'+rel+'"><sheetPr><outlinePr summaryBelow="'+(doc.row_groups[0]?.summary_position==='bottom'?1:0)+'"/><pageSetUpPr fitToPage="'+(p.fit_to_page?1:0)+'"/></sheetPr>'+panes+(columns.length?'<cols>'+columns.join('')+'</cols>':'')+'<sheetData>'+rowXml+'</sheetData>'+(merges.length?'<mergeCells count="'+merges.length+'">'+merges.join('')+'</mergeCells>':'')+'<pageMargins left="'+m.left/25.4+'" right="'+m.right/25.4+'" top="'+m.top/25.4+'" bottom="'+m.bottom/25.4+'" header="0.2" footer="0.2"/><pageSetup '+paperSize+numbering+' blackAndWhite="'+(p.black_and_white?1:0)+'" orientation="'+p.orientation+'" fitToWidth="'+(p.fit_to_pages_wide??1)+'" fitToHeight="'+(p.fit_to_pages_tall??0)+'" scale="'+(p.scale_percent??100)+'"/>'+headers+breaks('rowBreaks',doc.rows.filter(r=>r.page_break_before&&r.r>1).map(r=>r.r-1),16383)+breaks('colBreaks',doc.vertical_breaks.map(c=>grid.at(viewGrid,c+1)).filter(i=>i>0),1048575)+(images.length?'<drawing r:id="rId1"/>':'')+'</worksheet>')
+    files.set('xl/worksheets/sheet1.xml','<worksheet xmlns="'+main+'" xmlns:r="'+rel+'"><sheetPr><outlinePr summaryBelow="'+(doc.row_groups.length>0&&doc.row_groups.every(g=>g.summary_position==='bottom')?1:0)+'"/><pageSetUpPr fitToPage="'+(p.fit_to_page?1:0)+'"/></sheetPr>'+panes+(columns.length?'<cols>'+columns.join('')+'</cols>':'')+'<sheetData>'+rowXml+'</sheetData>'+(merges.length?'<mergeCells count="'+merges.length+'">'+merges.join('')+'</mergeCells>':'')+'<pageMargins left="'+m.left/25.4+'" right="'+m.right/25.4+'" top="'+m.top/25.4+'" bottom="'+m.bottom/25.4+'" header="0.2" footer="0.2"/><pageSetup '+paperSize+numbering+' blackAndWhite="'+(p.black_and_white?1:0)+'" orientation="'+p.orientation+'" fitToWidth="'+(p.fit_to_pages_wide??1)+'" fitToHeight="'+(p.fit_to_pages_tall??0)+'" scale="'+(p.scale_percent??100)+'"/>'+headers+breaks('rowBreaks',doc.rows.filter(r=>r.page_break_before&&r.r>1).map(r=>r.r-1),16383)+breaks('colBreaks',doc.vertical_breaks.map(c=>grid.at(viewGrid,c+1)).filter(i=>i>0),1048575)+(images.length?'<drawing r:id="rId1"/>':'')+'</worksheet>')
     files.set('xl/_rels/workbook.xml.rels',relationship([['worksheet','worksheets/sheet1.xml'],['styles','styles.xml'],['sharedStrings','sharedStrings.xml']]))
     files.set('_rels/.rels',relationship([['officeDocument','xl/workbook.xml']]))
     files.set('[Content_Types].xml','<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/>'+Array.from(types,([ext,mime])=>'<Default Extension="'+ext+'" ContentType="'+mime+'"/>').join('')+Object.entries(overrides).map(([path,type])=>'<Override PartName="'+path+'" ContentType="application/vnd.openxmlformats-officedocument.'+type+'+xml"/>').join('')+'</Types>')

@@ -1,0 +1,108 @@
+{
+  "version": 1,
+  "reportCode": "skd_ref_tree_report",
+  "reportName": "Reference Tree Demo",
+  "queryLanguage": "sql",
+  "queryText": "SELECT code$, warehouse_ref$, subject_union$, amount$\nFROM skd_ref_entry",
+  "autoFill": true,
+  "useQueryGroupIfPossible": false,
+  "recordKeyFields": [
+    "code$"
+  ],
+  "hiddenFields": [],
+  "fields": [
+    {
+      "logicalId": 1,
+      "field": "code$",
+      "dataPath": "code$",
+      "title": "Code",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 1,
+      "origin": null,
+      "role": null
+    },
+    {
+      "logicalId": 2,
+      "field": "warehouse_ref$",
+      "dataPath": "warehouse_ref$",
+      "title": "Warehouse Ref",
+      "valueType": "ref",
+      "scalarKind": "ref",
+      "ordinal": 2,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 3,
+      "field": "subject_union$",
+      "dataPath": "subject_union$",
+      "title": "Subject Union",
+      "valueType": "ref",
+      "scalarKind": "ref",
+      "ordinal": 3,
+      "origin": null,
+      "role": null
+    },
+    {
+      "logicalId": 4,
+      "field": "amount$",
+      "dataPath": "amount$",
+      "title": "Amount",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 4,
+      "origin": null,
+      "role": null,
+      "appearance": {
+        "decimals": 2
+      }
+    }
+  ],
+  "parameters": [],
+  "totalFields": [
+    {
+      "name": "amount$",
+      "dataPath": "amount$",
+      "title": "Amount",
+      "expression": "Sum(amount$)",
+      "scope": "*",
+      "scopeKind": "universal",
+      "appearance": {
+        "decimals": 2
+      }
+    }
+  ],
+  "variants": [
+    {
+      "name": "Default",
+      "presentation": "Default",
+      "settings": {
+        "selection": [
+          "code$",
+          "amount$"
+        ],
+        "groupFields": [],
+        "detailMode": "records",
+        "includeDetails": true,
+        "recordKeyFields": [
+          "code$"
+        ],
+        "totalsPlacement": "begin",
+        "resources": [
+          "amount$"
+        ]
+      }
+    }
+  ],
+  "fixedSettings": {
+    "filter": [],
+    "parameters": [],
+    "order": [],
+    "selection": []
+  },
+  "rowLimit": 50000,
+  "ttlSeconds": 3600
+}

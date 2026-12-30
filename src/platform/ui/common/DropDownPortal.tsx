@@ -17,9 +17,9 @@ export function closeAllPortals$() {
     for (const close of closeFns) close(true)
 }
 
-type Props = {point$?: {x: number; y: number}, children: ReactNode, elementRef$: RefObject<HTMLElement|null>, returnFocusRef$: RefObject<HTMLElement|null>, setClosed$: Close, openSide$?: boolean, registered_menu_ref$?: RefObject<HTMLDivElement | null>, level$: MenuLevel$}
+type Props = {point$?: {x: number; y: number}, children: ReactNode, elementRef$: RefObject<HTMLElement|null>, returnFocusRef$: RefObject<HTMLElement|null>, setClosed$: Close, openSide$?: boolean, registered_menu_ref$?: RefObject<HTMLDivElement | null>, level$: MenuLevel$, label$?: string, testId$?: string}
 
-export function DropDownPortal$({point$, children, elementRef$, returnFocusRef$, setClosed$, openSide$ = false, registered_menu_ref$, level$}: Props) {
+export function DropDownPortal$({point$, children, elementRef$, returnFocusRef$, setClosed$, openSide$ = false, registered_menu_ref$, level$, label$, testId$}: Props) {
     const menuRef = useRef<HTMLDivElement|null>(null)
     const portalHost = level$.portal_host$?.current
     const overlayThemeClass$ = useOverlayThemeScope$()
@@ -38,7 +38,7 @@ export function DropDownPortal$({point$, children, elementRef$, returnFocusRef$,
             const left = viewport?.offsetLeft ?? 0, top = viewport?.offsetTop ?? 0
             const width = viewport?.width ?? window.innerWidth, height = viewport?.height ?? window.innerHeight
             menu.style.maxWidth = Math.max(0, width - 8) + "px"
-            if (openSide$) menu.style.maxHeight = Math.max(0, height - 8) + "px"
+            if (openSide$ || level$.dismissRegions$) menu.style.maxHeight = Math.max(0, height - 8) + "px"
             // Two adjacent menus may not fit on a phone. Allow them to overlap
             // just enough to keep every command inside the visual viewport.
             menu.style.translate = ""
@@ -52,43 +52,60 @@ export function DropDownPortal$({point$, children, elementRef$, returnFocusRef$,
         sizes.observe(menu)
         viewport?.addEventListener("resize", fit)
         return () => { sizes.disconnect(); viewport?.removeEventListener("resize", fit) }
-    }, [openSide$, portalHost])
+    }, [openSide$, portalHost, level$])
     useLayoutEffect(() => {
         const anchor$ = elementRef$.current
+        const surface$ = menuRef.current
+        const regions$ = level$.dismissRegions$
+        if (surface$) regions$?.add(surface$)
+        const inside$ = (target$: Node) => {
+            if (regions$) {
+                for (const region$ of regions$) if (region$.contains(target$)) return true
+                return false
+            }
+            return surface$?.contains(target$)
+        }
         const closeHidden$ = () => {
-            if (!anchor$ || !uiElementExposed$(anchor$)) setClosed$(true)
+            if (!anchor$?.isConnected || !uiElementExposed$(anchor$) || regions$ && !anchor$.getClientRects().length) setClosed$(true)
         }
         // A menu is portaled outside its tab. Close it when the owning panel is hidden.
         const visibility$ = new MutationObserver(closeHidden$)
         for (let owner$ = anchor$; owner$; owner$ = owner$.parentElement)
-            visibility$.observe(owner$, {attributes: true, attributeFilter: ["inert", "hidden"]})
+            visibility$.observe(owner$, {attributes: true, attributeFilter: ["inert", "hidden"], childList: !!regions$})
         closeHidden$()
-        const closeOutside = (event: PointerEvent) => {
+        const closeOutside = (event: Event) => {
             const target = event.target
-            if (!(target instanceof Node) || elementRef$.current?.contains(target) || menuRef.current?.contains(target)) return
+            if (!(target instanceof Node) || inside$(target) || !regions$ && anchor$?.contains(target)) return
             setClosed$(true)
         }
-        document.addEventListener("pointerdown", closeOutside)
+        // A cell is a selection target too. Dismiss before its handler runs, without consuming the click.
+        document.addEventListener("pointerdown", closeOutside, !!regions$)
+        if (regions$) document.addEventListener("focusin", closeOutside, true)
         const closeScrolled$ = (event$: Event) => {
-            if (event$.target instanceof Node && (menuRef.current?.contains(event$.target) || level$.portal_host$?.current?.contains(event$.target))) return
-            if (!point$ && anchor$ && event$.target instanceof Element && !event$.target.contains(anchor$)) return
+            if (event$.target instanceof Node && (inside$(event$.target) || level$.portal_host$?.current?.contains(event$.target))) return
+            if (!regions$ && !point$ && anchor$ && event$.target instanceof Element && !event$.target.contains(anchor$)) return
             setClosed$(true)
         }
         const closeResized$ = () => setClosed$(true)
         window.addEventListener("resize", closeResized$)
         window.addEventListener("scroll", closeScrolled$, true)
         closeFns.add(setClosed$)
-        const focusFrame$ = requestAnimationFrame(() => {
+        const focusFirst$ = () => {
             if (!elementRef$.current?.isConnected || !uiElementExposed$(elementRef$.current) || level$.menu$.current !== menuRef.current) return
             const buttons$ = menuButtons$(level$)
             const defaultButton$ = buttons$.find(button$ => button$.dataset.defaultCandidate !== undefined)
             for (const button$ of buttons$) button$.toggleAttribute("data-default", button$ === defaultButton$)
-            ;(defaultButton$ ?? buttons$[0])?.focus()
-        })
+            ;(defaultButton$ ?? buttons$[0])?.focus({preventScroll: !!regions$})
+        }
+        // A report action can be dismissed with Esc as soon as the popup is mounted.
+        if (regions$) focusFirst$()
+        const focusFrame$ = regions$ ? undefined : requestAnimationFrame(focusFirst$)
         return () => {
             visibility$.disconnect()
-            cancelAnimationFrame(focusFrame$)
-            document.removeEventListener("pointerdown", closeOutside)
+            if (focusFrame$ !== undefined) cancelAnimationFrame(focusFrame$)
+            if (surface$) regions$?.delete(surface$)
+            document.removeEventListener("pointerdown", closeOutside, !!regions$)
+            if (regions$) document.removeEventListener("focusin", closeOutside, true)
             window.removeEventListener("scroll", closeScrolled$, true)
             window.removeEventListener("resize", closeResized$)
             closeFns.delete(setClosed$)
@@ -119,7 +136,7 @@ export function DropDownPortal$({point$, children, elementRef$, returnFocusRef$,
             event.stopPropagation()
             setClosed$(true)
             const returnFocus$ = returnFocusRef$.current
-            ;(returnFocus$?.isConnected ? returnFocus$ : elementRef$.current)?.focus()
+            ;(returnFocus$?.isConnected ? returnFocus$ : elementRef$.current)?.focus({preventScroll: !!level$.dismissRegions$})
             return
         }
         if (!buttons$.length) return
@@ -134,12 +151,15 @@ export function DropDownPortal$({point$, children, elementRef$, returnFocusRef$,
     const {right, left, top, bottom, width} = point$ ? {left: point$.x, right: point$.x, top: point$.y, bottom: point$.y, width: 0} : element.getBoundingClientRect()
     const openRight = window.innerWidth - right >= left
     const openBottom = window.innerHeight - bottom >= top
-    const style: CSSProperties = openSide$
-        ? {top: top - 5, ...(openRight ? {left: right - 2} : {right: window.innerWidth - left - 2})}
+    // Keep the column available for a single click on another amount.
+    const gap = openSide$ ? -2 : 3
+    const style: CSSProperties = openSide$ || level$.dismissRegions$ && !point$
+        ? {top: openSide$ ? top - 5 : top, ...(openRight ? {left: right + gap} : {right: window.innerWidth - left + gap})}
         : {minWidth: width, ...(openBottom ? {top: bottom} : {bottom: window.innerHeight - top}), ...(openRight ? {left} : {right: window.innerWidth - right})}
     style.maxHeight = Math.max(32, (openBottom ? window.innerHeight - bottom : top) - 8)
     style.overflowY = "auto"
     return createPortal(<div ref={menuRef} popover={portalHost ? "manual" : undefined}
-        className={mergeThemeClassNames$(styles.dropdownMenu, overlayThemeClass$)} style={style} role="menu"
+        className={mergeThemeClassNames$(styles.dropdownMenu, overlayThemeClass$)} style={style} role="menu" aria-label={label$} data-testid={testId$}
+        data-cell-menu={level$.dismissRegions$ ? "" : undefined}
         onKeyDown={navigate$} onPointerDown={event => event.stopPropagation()}>{children}</div>, portalHost ?? rootDiv)
 }

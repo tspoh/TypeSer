@@ -29,7 +29,6 @@ function rows$() {
         settings$: [],
         data_parameters$: [{name$: "as_of", value_type$: sys_register_boundary}, {name$: "all_warehouses", value_type$: sys_bool}, {name$: "warehouse", value_type$: demo_warehouse}, {name$: "all_skus", value_type$: sys_bool}, {name$: "sku", value_type$: demo_sku}],
         ...__IS_DEV__?{
-            // Balance omits zero groups. Only restore a zero for a key with a cost movement visible under RLS.
             query_text$: /* language=SQL */
             `SELECT b.warehouse$, b.sku$, s.code$ AS sku_code$, s.uom$,
        b.quantity$,

@@ -1,13 +1,13 @@
 {
   "name": "typeser",
-  "version": "2.0.18",
-  "typeserHost": "2.0.5",
+  "version": "2.0.19",
+  "typeserHost": "2.0.6",
   "description": "TypeSer is an open-source platform for building custom business applications and internal tools with TypeScript and PostgreSQL.",
   "keywords": ["business-applications", "internal-tools", "typescript", "postgresql", "react", "workflow-automation", "task-management", "project-management", "crm", "erp", "ledger", "row-level-security", "inventory", "inventory-management", "warehouse", "stock-movements", "metadata"],
   "license": "Apache-2.0",
   "author": {
     "name": "Mikhail Okhin",
-    "url": "https://www.linkedin.com/in/mikhail-okhin-109129148/"
+    "url": "https://www.linkedin.com/in/mikhail-okhin/"
   },
   "homepage": "https://typeser.com",
   "repository": {
@@ -40,6 +40,7 @@
     "solutions.demo/demo_typeser/shared-ui/**/*.{ts,tsx,css,json,html}",
     "solutions.demo/demo_typeser/integration/{index.html,*.tsx,public/*}",
     "solutions.demo/{empty_template,demo_typeser}/templates/*.tsdoc.json",
+    "solutions.demo/{empty_template,demo_typeser}/reports/*.skd.json",
     "solutions.demo/{empty_template,demo_typeser}/sites/*/{md.tsx,md-forms.tsx,md-styles.module.css}",
     "solutions.demo/{empty_template,demo_typeser}/sites/*/forms/*.tsx",
     "solutions.demo/empty_template/app/public/favicon.ico",
@@ -69,7 +70,10 @@
     "./utils": "./src/platform/core/utils.ts",
     "./commands": "./src/platform/ui/form/commands.ts",
     "./ref": "./src/platform/runtime/impl-ref.ts",
+    "./runtime": "./src/platform/runtime/public.ts",
     "./query/dynamic-view": "./src/platform/query/dynamic-view.ts",
+    "./skd/report-form": "./src/platform/skd/report-form.tsx",
+    "./skd/types": "./src/platform/skd/types.ts",
     "./metadata/path": "./src/platform/metadata/metadata-path.ts",
     "./tree-wrappers": "./src/platform/metadata/tree-wrappers.ts",
     "./key-names": "./src/platform/core/key-names.ts",
@@ -118,7 +122,7 @@
   },
   "dependencies": {
     "@babel/parser": "8.1.9",
-    "@fontsource/roboto": "5.3.1",
+    "@fontsource/roboto": "6.0.1",
     "@iconify-icons/bi": "^2.0.1",
     "@iconify-icons/mdi": "^2.0.0",
     "@iconify-icons/mdi-light": "^2.0.1",
@@ -128,9 +132,9 @@
     "terser": "5.51.4"
   },
   "peerDependencies": {
-    "@modelcontextprotocol/client": "2.3.0",
-    "@modelcontextprotocol/core": "2.3.0",
-    "@modelcontextprotocol/ext-apps": "2.0.3",
+    "@modelcontextprotocol/client": "2.6.0 || 2.3.0",
+    "@modelcontextprotocol/core": "2.6.0 || 2.3.0",
+    "@modelcontextprotocol/ext-apps": "2.2.0 || 2.0.3",
     "qrcode": "1.5.4"
   },
   "peerDependenciesMeta": {
@@ -148,9 +152,9 @@
     }
   },
   "devDependencies": {
-    "@modelcontextprotocol/client": "2.3.0",
-    "@modelcontextprotocol/core": "2.3.0",
-    "@modelcontextprotocol/ext-apps": "2.0.3",
+    "@modelcontextprotocol/client": "2.6.0",
+    "@modelcontextprotocol/core": "2.6.0",
+    "@modelcontextprotocol/ext-apps": "2.2.0",
     "qrcode": "1.5.4",
     "@jridgewell/trace-mapping": "0.3.31",
     "@types/node": "^26.6.12",
@@ -159,6 +163,6 @@
     "@types/react-dom": "19.3.0",
     "typescript": "^7.0.2",
     "unplugin-inline-const-enum": "^0.0.4",
-    "vite": "8.4.4"
+    "vite": "8.4.6"
   }
 }

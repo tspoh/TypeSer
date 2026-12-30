@@ -34,18 +34,18 @@ Built-in **[data exchange plans](https://typeser.com/under-the-hood.html#exchang
 
 Connect existing software through an adapter that implements TypeSer’s JSON exchange protocol. Retire legacy components one at a time or keep the applications working together indefinitely.
 
-## Coming soon
+## Double-entry accounting
 
-**Double-entry accounting** with a chart of accounts and journal entries.
+In the [Warehouse walkthrough](docs/warehouse-commerce.md#double-entry-accounting), trace a $160 invoice and its $80 inventory cost through the journal, income statement and balance sheet. Reconcile the ledger with inventory, sales, expenses and customer and supplier balances.
 
 ## Applications built with TypeSer
 
 | Application | What you can try |
 | --- | --- |
 | [TypeSer Warehouse](https://typeser.com/home) | Explore the TypeSer feature showcase. See how [a single stock correction](docs/application-examples.md#follow-a-stock-correction) updates inventory in both the ERP and the [warehouse portal](https://warehouse.typeser.com/home). |
-| [TypeSer Restaurant](https://restaurant.typeser.com/home) | Explore a pilot migration of a legacy restaurant ERP to TypeSer (2 days implementation + 1 day for improvements). Check [gross profit per dish](https://restaurant.typeser.com/sales-profit). |
-| [TypeSer creator’s portfolio](https://okhin.typeser.com/home) | Explore Mikhail Okhin’s open-source projects and [watch an AI assistant prepare a customer order](https://okhin.typeser.com/show-ai-preview?tour=ai&play=playing). |
-| [Local Work](https://local-work.net/home) | An example of vibe coding with TypeSer. [Find nearby workers on a map](https://local-work.net/find-workers) and filter by service, language and experience. |
+| [TypeSer Restaurant](https://restaurant.typeser.com/home) | In this pilot, [trace a batch](https://okhin.dev/restaurant-0.0.3.html) through a return and a write-off. See how stock and net sales differ, then check [gross profit per dish](https://restaurant.typeser.com/sales-profit). |
+| [TypeSer creator’s portfolio](https://okhin.dev/) | See how Mikhail Okhin approaches phased ERP migrations. [Watch a guided AI tour](https://okhin.typeser.com/show-ai-preview?tour=ai&play=playing) that filters and groups orders without changing the records. |
+| [Local Work](https://local-work.typeser.com/home) | [Find nearby workers](https://local-work.typeser.com/find-workers) and filter by service, language and experience. |
 
 ## Quick start
 
@@ -90,7 +90,7 @@ npm run dev
 
 Open the URLs printed by `npm run dev`. [Build your first application](docs/getting-started.md#npm) · [Set up a cloned workspace](docs/getting-started.md#set-up-a-cloned-workspace)
 
-For [TypeSer Restaurant](https://github.com/tspoh/TypeSer-restaurant), `@typeser/restaurant` 0.0.3 requires `typeser` 2.0.14. Pin the platform when using `create-typeser` 2.0.18. Once your registry serves these versions, use `npm create typeser@2.0.18 explore -- --platform-version=2.0.14 --with=@typeser/restaurant@0.0.3` for a read-only example alongside your own app. To edit Restaurant, choose a [learning copy or a clean project](packages/create-typeser/README.md#choose-a-starting-point). [Try local archives before publication](packages/create-typeser/README.md#try-the-unpublished-packages).
+For [TypeSer Restaurant](https://github.com/tspoh/TypeSer-restaurant), `@typeser/restaurant` 0.0.3 requires `typeser` 2.0.14. Pin the platform when using `create-typeser` 2.0.19. Once your registry serves these versions, use `npm create typeser@2.0.19 explore -- --platform-version=2.0.14 --with=@typeser/restaurant@0.0.3` for a read-only example alongside your own app. To edit Restaurant, choose a [learning copy or a clean project](packages/create-typeser/README.md#choose-a-starting-point). [Try local archives before publication](packages/create-typeser/README.md#try-the-unpublished-packages).
 
 ## Try the demo
 
@@ -175,4 +175,4 @@ To test unpublished packages, [build the local archives](CONTRIBUTING.md#build-a
 
 ## License
 
-Created by [Mikhail Okhin](https://www.linkedin.com/in/mikhail-okhin-109129148/). Licensed under the [Apache License, Version 2.0](LICENSE). See [NOTICE](NOTICE) for attribution notices.
+Created by [Mikhail Okhin](https://www.linkedin.com/in/mikhail-okhin/). Licensed under the [Apache License, Version 2.0](LICENSE). See [NOTICE](NOTICE) for attribution notices.

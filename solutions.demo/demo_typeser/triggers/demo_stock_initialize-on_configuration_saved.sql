@@ -527,3 +527,49 @@ BEGIN
     END LOOP;
 END;
 $work_samples$;
+
+-- An opening deposit makes the original January payments traceable to their source of funds.
+-- On an existing installation post the missing journal sets once, without resaving documents
+-- or repricing historical inventory. An edited or unposted sample stays edited or unposted.
+DO $journal_seed$
+DECLARE
+    ctx a_ctx;
+    result a_result;
+    deposit demo_payment;
+    source_ref uuid;
+BEGIN
+    IF EXISTS (SELECT FROM demo_stock_pack_object WHERE source_key = 'journal/owner-deposit') THEN RETURN; END IF;
+    SELECT id INTO STRICT ctx.current_user_ref FROM a_auth_user WHERE dba AND email = '1@localhost';
+    ctx.real_user_ref := ctx.current_user_ref;
+    ctx.site := predefined_value_$('app_site.app$');
+    ctx.is_debug := true;
+    CALL a_set_user_context(ctx);
+    result.failed := false;
+
+    FOR source_ref IN
+        SELECT d.ref$ FROM (
+            SELECT ref$::uuid FROM demo_purchase_receipt WHERE posted$
+            UNION ALL SELECT ref$::uuid FROM demo_sales_invoice WHERE posted$
+            UNION ALL SELECT ref$::uuid FROM demo_stock_transfer WHERE posted$
+            UNION ALL SELECT ref$::uuid FROM demo_warehouse_audit WHERE posted$
+            UNION ALL SELECT ref$::uuid FROM demo_stock_write_off WHERE posted$
+            UNION ALL SELECT ref$::uuid FROM demo_payment WHERE posted$
+        ) d WHERE NOT EXISTS (SELECT FROM demo_ledger j WHERE j.recorder$ = d.ref$)
+        ORDER BY d.ref$
+    LOOP
+        CALL demo_replace_journal(ctx, result, source_ref);
+        IF result.failed THEN RAISE EXCEPTION 'Journal for %: %', source_ref, result.msg; END IF;
+    END LOOP;
+
+    deposit.date$ := timestamp '2025-01-02 09:00';
+    deposit.operation$ := predefined_value_$('demo_payment_kind.owner_contribution$');
+    deposit.counterparty$ := predefined_value_$('demo_counterparty.owner$');
+    deposit.amount$ := 5000;
+    deposit.comment$ := 'Initial owner deposit into the operating bank account';
+    deposit.posted$ := true;
+    deposit.is_deleted$ := false;
+    CALL a_call_save_obj(ctx, result, deposit);
+    IF result.failed THEN RAISE EXCEPTION 'Opening deposit: %', result.msg; END IF;
+    INSERT INTO demo_stock_pack_object(source_key, object_ref) VALUES ('journal/owner-deposit', deposit.ref$);
+END;
+$journal_seed$;

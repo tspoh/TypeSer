@@ -12,8 +12,51 @@ import {AppCatalog, solutionInputs} from './app-catalog.ts';
 import {resolveApplication} from './app-registry.ts';
 import {projectClientSql$} from './client-sql-boundary.ts';
 
-export function selectedViteCapabilities(): {include:string[];needsInterop:string[]} {
-    return {include:["@babel/parser","@iconify-icons/bi/bell-fill","@iconify-icons/bi/info-circle","@iconify-icons/mdi/account-circle","@iconify-icons/mdi/alert","@iconify-icons/mdi/alert-circle","@iconify-icons/mdi/alphabetical","@iconify-icons/mdi/api","@iconify-icons/mdi/arrow-down","@iconify-icons/mdi/arrow-up","@iconify-icons/mdi/book-open-outline","@iconify-icons/mdi/check","@iconify-icons/mdi/chevron-down","@iconify-icons/mdi/chevron-right","@iconify-icons/mdi/chevron-up","@iconify-icons/mdi/circle-small","@iconify-icons/mdi/clock-time-four-outline","@iconify-icons/mdi/close","@iconify-icons/mdi/code-json","@iconify-icons/mdi/cog","@iconify-icons/mdi/console-line","@iconify-icons/mdi/content-copy","@iconify-icons/mdi/database-arrow-down","@iconify-icons/mdi/database-arrow-down-outline","@iconify-icons/mdi/database-outline","@iconify-icons/mdi/database-sync","@iconify-icons/mdi/delete-outline","@iconify-icons/mdi/dots-horizontal","@iconify-icons/mdi/file-document","@iconify-icons/mdi/file-document-outline","@iconify-icons/mdi/file-tree","@iconify-icons/mdi/file-tree-outline","@iconify-icons/mdi/flask-outline","@iconify-icons/mdi/folder-multiple","@iconify-icons/mdi/folder-outline","@iconify-icons/mdi/folder-plus-outline","@iconify-icons/mdi/folder-table-outline","@iconify-icons/mdi/form-select","@iconify-icons/mdi/form-textbox","@iconify-icons/mdi/format-list-bulleted","@iconify-icons/mdi/format-list-checks","@iconify-icons/mdi/format-list-numbered","@iconify-icons/mdi/function-variant","@iconify-icons/mdi/information","@iconify-icons/mdi/language-typescript","@iconify-icons/mdi/lightning-bolt-outline","@iconify-icons/mdi/link-variant","@iconify-icons/mdi/login","@iconify-icons/mdi/memory","@iconify-icons/mdi/message-text-outline","@iconify-icons/mdi/monitor-lock","@iconify-icons/mdi/numeric","@iconify-icons/mdi/open-in-new","@iconify-icons/mdi/pencil-outline","@iconify-icons/mdi/plus","@iconify-icons/mdi/question-mark","@iconify-icons/mdi/refresh","@iconify-icons/mdi/shape-outline","@iconify-icons/mdi/source-merge","@iconify-icons/mdi/table-search","@iconify-icons/mdi/tag-multiple-outline","@iconify-icons/mdi/toggle-switch-outline","@iconify-icons/mdi/variable-box","@iconify-icons/mdi/vector-union","@iconify-icons/mdi/view-grid-outline","@iconify-icons/mdi/web","@iconify-icons/mdi/web-sync","@iconify/react","@iconify/react/offline","react","react-dom","react-dom/client","react/jsx-dev-runtime","react/jsx-runtime"],needsInterop:['react','react-dom','react-dom/client','react/jsx-runtime','react/jsx-dev-runtime']};
+export function selectedViteCapabilities(mcp=false): {include:string[];needsInterop:string[]} {
+    return {include:[
+        '@babel/parser','@iconify-icons/bi/bell-fill','@iconify-icons/bi/info-circle',
+        '@iconify-icons/mdi/account-circle','@iconify-icons/mdi/account-group-outline','@iconify-icons/mdi/alert',
+        '@iconify-icons/mdi/alert-circle','@iconify-icons/mdi/alert-octagon-outline','@iconify-icons/mdi/alphabetical',
+        '@iconify-icons/mdi/api','@iconify-icons/mdi/arrow-down','@iconify-icons/mdi/arrow-up',
+        '@iconify-icons/mdi/bank-outline','@iconify-icons/mdi/book-open-outline','@iconify-icons/mdi/bookmark-minus-outline',
+        '@iconify-icons/mdi/calendar-month-outline','@iconify-icons/mdi/cart-outline','@iconify-icons/mdi/cash-register',
+        '@iconify-icons/mdi/chart-line','@iconify-icons/mdi/chart-pie','@iconify-icons/mdi/check',
+        '@iconify-icons/mdi/chef-hat','@iconify-icons/mdi/chevron-down','@iconify-icons/mdi/chevron-right',
+        '@iconify-icons/mdi/chevron-up','@iconify-icons/mdi/circle-small','@iconify-icons/mdi/clipboard-check-outline',
+        '@iconify-icons/mdi/clipboard-list-outline','@iconify-icons/mdi/clock-time-four-outline','@iconify-icons/mdi/close',
+        '@iconify-icons/mdi/code-json','@iconify-icons/mdi/code-tags','@iconify-icons/mdi/cog',
+        '@iconify-icons/mdi/cog-outline','@iconify-icons/mdi/console-line','@iconify-icons/mdi/content-copy',
+        '@iconify-icons/mdi/database-arrow-down','@iconify-icons/mdi/database-arrow-down-outline','@iconify-icons/mdi/database-outline',
+        '@iconify-icons/mdi/database-sync','@iconify-icons/mdi/delete-clock','@iconify-icons/mdi/delete-outline',
+        '@iconify-icons/mdi/delete-restore','@iconify-icons/mdi/dots-horizontal','@iconify-icons/mdi/eye-outline',
+        '@iconify-icons/mdi/factory','@iconify-icons/mdi/file-document','@iconify-icons/mdi/file-document-outline',
+        '@iconify-icons/mdi/file-outline','@iconify-icons/mdi/file-table-outline','@iconify-icons/mdi/file-tree',
+        '@iconify-icons/mdi/file-tree-outline','@iconify-icons/mdi/filter-variant','@iconify-icons/mdi/flag-outline',
+        '@iconify-icons/mdi/flask-outline','@iconify-icons/mdi/folder-multiple','@iconify-icons/mdi/folder-open-outline',
+        '@iconify-icons/mdi/folder-outline','@iconify-icons/mdi/folder-play-outline','@iconify-icons/mdi/folder-plus-outline',
+        '@iconify-icons/mdi/folder-table-outline','@iconify-icons/mdi/form-select','@iconify-icons/mdi/form-textbox',
+        '@iconify-icons/mdi/format-bold','@iconify-icons/mdi/format-header-2','@iconify-icons/mdi/format-italic',
+        '@iconify-icons/mdi/format-list-bulleted','@iconify-icons/mdi/format-list-checks','@iconify-icons/mdi/format-list-numbered',
+        '@iconify-icons/mdi/format-paint','@iconify-icons/mdi/format-quote-close','@iconify-icons/mdi/format-strikethrough',
+        '@iconify-icons/mdi/function-variant','@iconify-icons/mdi/information','@iconify-icons/mdi/language-typescript',
+        '@iconify-icons/mdi/lightning-bolt-outline','@iconify-icons/mdi/link-variant','@iconify-icons/mdi/login',
+        '@iconify-icons/mdi/magnify','@iconify-icons/mdi/memory','@iconify-icons/mdi/message-text-outline',
+        '@iconify-icons/mdi/minus','@iconify-icons/mdi/monitor-lock','@iconify-icons/mdi/numeric',
+        '@iconify-icons/mdi/office-building-outline','@iconify-icons/mdi/open-in-new','@iconify-icons/mdi/palette-outline',
+        '@iconify-icons/mdi/pencil','@iconify-icons/mdi/pencil-outline','@iconify-icons/mdi/play-circle-outline',
+        '@iconify-icons/mdi/play-outline','@iconify-icons/mdi/plus','@iconify-icons/mdi/question-mark',
+        '@iconify-icons/mdi/refresh','@iconify-icons/mdi/restore','@iconify-icons/mdi/shape-outline',
+        '@iconify-icons/mdi/sort-alphabetical-ascending','@iconify-icons/mdi/sort-alphabetical-descending','@iconify-icons/mdi/sort-ascending',
+        '@iconify-icons/mdi/source-merge','@iconify-icons/mdi/storefront-outline','@iconify-icons/mdi/table',
+        '@iconify-icons/mdi/table-search','@iconify-icons/mdi/tag-multiple-outline','@iconify-icons/mdi/toggle-switch-outline',
+        '@iconify-icons/mdi/truck-outline','@iconify-icons/mdi/undo','@iconify-icons/mdi/variable-box',
+        '@iconify-icons/mdi/vector-union','@iconify-icons/mdi/view-grid-outline','@iconify-icons/mdi/wallet-outline',
+        '@iconify-icons/mdi/warehouse','@iconify-icons/mdi/web','@iconify-icons/mdi/web-sync',
+        '@iconify/react','@iconify/react/offline','react',
+        'react-dom','react-dom/client','react/jsx-dev-runtime',
+        'react/jsx-runtime','qrcode/lib/core/qrcode.js',
+        ...(mcp?['@modelcontextprotocol/ext-apps/app-with-deps']:[]),
+    ],needsInterop:['react','react-dom','react-dom/client','react/jsx-runtime','react/jsx-dev-runtime']};
 }
 export interface SelectedVitePolicyOptions {
     root:string;application:string;fullInputs:Record<string,string>;authoringRoots:readonly string[];
@@ -30,6 +73,8 @@ export class SelectedVitePolicy {
     readonly application:string;
     readonly cacheDirectory:string;
     private readonly app:ReturnType<typeof resolveApplication>;
+    private readonly schemaPath:string;
+    private readonly documentImports=new Map<string,{hash:string;imports:{source:string;defaultOnly:boolean;configuration:boolean}[]}>();
     readonly registryFile:string;
     private readonly manifestFiles: ReadonlySet<string>;
     private readonly extraInputs:string[];
@@ -61,6 +106,7 @@ export class SelectedVitePolicy {
         this.registryFile=source.file;
         this.manifestFiles = new Set(catalog.combined.manifests);
         this.app=catalog.resolve(source,'dev',options.application);
+        this.schemaPath=source.registry.schemas[this.app.app.schema].sourcePath;
         const schemas=Object.keys(catalog.combined.registry.schemas).filter(name=>options.authoringRoots.includes(catalog.combined.registry.schemas[name].sourcePath));
         this.extraInputs=solutionInputs(catalog.combined,schemas);
         const declared=schemas.map(name=>catalog.combined.registry.schemas[name].sourcePath);
@@ -85,12 +131,13 @@ export class SelectedVitePolicy {
         this.assertCurrent();
         const lock=JSON.parse(this.readBytes(this.paths.file('package-lock.json')).toString('utf8')) as {packages:Record<string,{version:string}>};
         if(lock.packages['node_modules/vite']?.version!=='8.4.4'||lock.packages['node_modules/postcss']?.version!=='8.5.35'
-            ||lock.packages['node_modules/rolldown']?.version!=='1.5.0')this.refuse('selected_vite_pin_mismatch');
+            ||lock.packages['node_modules/rolldown']?.version!=='1.5.1')this.refuse('selected_vite_pin_mismatch');
         const require=createRequire(this.paths.file('node_modules/vite/package.json'));
         if(path.resolve(require.resolve('postcss')).toLowerCase()!==this.paths.file('node_modules/postcss/lib/postcss.js').toLowerCase())
             this.refuse('selected_postcss_copy_mismatch');
         for(const name of ['vite','rolldown','postcss','react','react-dom','scheduler','@babel/parser','@iconify/react',
-            '@iconify/types','@iconify-icons/mdi','@iconify-icons/bi','@fontsource/roboto'])
+            '@iconify/types','@iconify-icons/mdi','@iconify-icons/bi','@fontsource/roboto','qrcode','dijkstrajs',
+            ...(this.app.app.mcp?['@modelcontextprotocol/ext-apps']:[])])
             this.dependency(this.paths.file('node_modules/'+name+'/package.json'));
         for(const name of ['client','env'])this.dependency(this.paths.file('node_modules/vite/dist/client/'+name+'.mjs'));
         for(const fontImport of this.fontImports){
@@ -243,10 +290,16 @@ export class SelectedVitePolicy {
                 const npm=this.packageFile(file);
                 if(!npm)this.sourceFile(file);
                 if(!/\.(?:[cm]?[jt]sx?|css|json|sql)$/.test(file)||file.endsWith('.d.ts'))this.refuse('selected_vite_source_asset_unsupported');
+                if(query.has('raw')&&!file.endsWith('.sql')){
+                    this.documentText(file,query);return;
+                }
                 if(!npm&&file.endsWith('.json')&&file!==this.paths.file(this.registryFile))this.refuse('selected_vite_source_asset_unsupported');
                 // A non-configurator SQL response is a constant empty module, never the handler text.
                 if(!npm&&file.endsWith('.sql')&&this.app.app.requestMode!=='dba')return;
                 if(npm)this.dependency(file);else this.sourceBytes(file);
+                const relative=path.relative(this.paths.root,file).replaceAll(path.sep,'/');
+                if(relative===this.schemaPath+'/shared-ui/feature-guide.tsx')this.guideAsset(file);
+                if(relative==='src/platform/ui/form/system-forms.tsx')this.dependency(this.paths.file('package.json'));
             }
         }catch(error){if(this.failure)throw error;this.refuse('selected_vite_input_unavailable',error);}
     }
@@ -263,9 +316,63 @@ export class SelectedVitePolicy {
             this.refuse('selected_vite_id_invalid');
         const query=new URLSearchParams(at<0?'':id.slice(at+1));
         for(const key of query.keys())if(!['t','v','import','direct','raw'].includes(key))this.refuse('selected_vite_query_unsupported');
-        if(query.has('raw')&&!clean.endsWith('.sql'))this.refuse('selected_vite_query_unsupported');
+        if(query.has('raw')&&!clean.endsWith('.sql')&&!/\.(?:tsdoc|skd)\.json$/.test(clean)
+            &&path.basename(clean)!=='md-styles.module.css')this.refuse('selected_vite_query_unsupported');
         const file=path.isAbsolute(clean)?path.resolve(clean):path.resolve(this.paths.file(this.app.app.sourcePath),clean);
         return {file,query};
+    }
+    /** The selected model owns its printed forms, reports and (for the configurator) stylesheet source. */
+    private documentText(file:string,query:URLSearchParams,importer?:string):string {
+        const root=this.schemaPath,app=this.app.app;
+        const relative=path.relative(this.paths.file(root),file).replaceAll(path.sep,'/');
+        const template=/^templates\/[a-zA-Z_$][\w$]*\.tsdoc\.json$/.test(relative);
+        // Save-sites strips report schemas and authoring styles from runtime models.
+        const report=app.requestMode==='dba'&&/^reports\/[a-zA-Z_$][\w$]*\.skd\.json$/.test(relative);
+        const stylesheet=app.requestMode==='dba'&&relative==='md-styles.module.css';
+        if(!this.authoring.includes(root)||app.requestMode==='auth'||query.getAll('raw').length!==1
+            ||query.get('raw')!==''||query.has('direct')
+            ||(!template&&!report&&!stylesheet))
+            this.refuse('selected_vite_source_asset_unsupported');
+        try{
+            const entry=this.paths.file(app.sourcePath+'/main.tsx');
+            let md=this.paths.file(root+'/md.tsx');
+            if(app.requestMode!=='dba'){
+                // The entry binds this app to its site. A hot edit must not redirect it to a different site.
+                const declarations=this.importsOf(entry,true).filter(item=>item.configuration);
+                if(declarations.length!==1)this.refuse('selected_vite_document_owner');
+                const specifier=declarations[0].source;
+                if(!/^(?:\.\.\/)+sites\/[a-zA-Z_][\w$]*\$\/md(?:\.tsx)?$/.test(specifier))
+                    this.refuse('selected_vite_document_owner');
+                md=path.resolve(path.dirname(entry),specifier.endsWith('.tsx')?specifier:specifier+'.tsx');
+                if(path.dirname(path.dirname(md))!==this.paths.file(root+'/sites'))this.refuse('selected_vite_document_owner');
+            }
+            if(importer&&path.resolve(importer.split('?')[0])!==md)this.refuse('selected_vite_document_owner');
+            const declared=(app.requestMode==='dba'?'./':'../../')+relative+'?raw';
+            if(!this.importsOf(md).some(item=>item.source===declared&&item.defaultOnly))this.refuse('selected_vite_document_undeclared');
+            const text=new TextDecoder('utf-8',{fatal:true}).decode(this.sourceBytes(file));
+            if(stylesheet)return text;
+            const value=JSON.parse(text);
+            if(template
+                ?value?.schema_version!==1||value.kind!=='template'
+                :value?.version!==1||typeof value.reportCode!=='string'||!value.reportCode)
+                this.refuse('selected_vite_document_invalid');
+            return text;
+        }catch(error){if(this.failure)throw error;this.refuse('selected_vite_document_invalid',error);}
+    }
+    private importsOf(file:string,pinEntry=false) {
+        const bytes=this.sourceBytes(file),hash=this.digest(bytes),known=this.documentImports.get(file);
+        if(pinEntry&&hash!==this.inputs[path.relative(this.paths.root,file).replaceAll(path.sep,'/')])
+            this.refuse('selected_vite_immutable_changed');
+        if(known?.hash===hash)return known.imports;
+        const imports=parse(bytes.toString('utf8'),{sourceType:'module',plugins:['typescript','jsx']}).program.body
+            .filter(node=>node.type==='ImportDeclaration').filter(node=>node.importKind!=='type').map(node=>({
+                source:node.source.value,
+                defaultOnly:node.specifiers.length===1&&node.specifiers[0].type==='ImportDefaultSpecifier',
+                configuration:node.specifiers.some(s=>s.type==='ImportSpecifier'&&s.imported.type==='Identifier'
+                    &&s.imported.name==='configuration'&&s.importKind!=='type'),
+            }));
+        this.documentImports.set(file,{hash,imports});
+        return imports;
     }
     private sourceFile(file:string,resolving=false):boolean {
         const relative=path.relative(this.paths.root,file).replaceAll(path.sep,'/');
@@ -285,35 +392,95 @@ export class SelectedVitePolicy {
         try{this.paths.physical(file);}catch(error){this.refuse('selected_vite_source_path_changed',error);}
         return true;
     }
-    private packageFile(file:string):boolean {
+    private packageFile(file:string,optimizer=false):boolean {
         const relative=path.relative(this.paths.root,file).replaceAll(path.sep,'/');
         if(!relative.startsWith('node_modules/'))return false;
         const rest=relative.slice(13),name=rest.startsWith('@')?rest.split('/').slice(0,2).join('/'):rest.split('/')[0];
-        if(!['react','react-dom','scheduler','@babel/parser','@iconify/react','@iconify/types','@iconify-icons/mdi','@iconify-icons/bi','@fontsource/roboto','vite'].includes(name))
+        // Only the optimizer reads these dependencies. Never expose their package trees as source URLs.
+        const bundled=optimizer&&(/^node_modules\/qrcode\/lib\/core\/[a-z0-9-]+\.js$/.test(relative)
+            ||relative==='node_modules/dijkstrajs/dijkstra.js'
+            ||this.app.app.mcp===true&&relative==='node_modules/@modelcontextprotocol/ext-apps/dist/src/app-with-deps.js');
+        if(!bundled&&!['react','react-dom','scheduler','@babel/parser','@iconify/react','@iconify/types','@iconify-icons/mdi','@iconify-icons/bi','@fontsource/roboto','vite'].includes(name))
             this.refuse('selected_vite_dependency_unsupported');
         try{this.paths.physical(file);}catch(error){this.refuse('selected_vite_dependency_path_changed',error);}
         return true;
     }
-    private validateModule(code:string,file:string):void {
+    private guideAsset(file:string):Buffer {
+        const owner=this.schemaPath+'/shared-ui/feature-guide.tsx',resource=this.schemaPath+'/shared-ui/feature-excerpts.json';
+        if(path.relative(this.paths.root,file).replaceAll(path.sep,'/')!==owner||
+            (this.app.app.requestMode!=='dba'&&this.app.app.sourcePath!==this.schemaPath+'/app')
+            ||!Object.hasOwn(this.inputs,resource))this.refuse('selected_vite_source_asset_unsupported');
+        const bytes=this.sourceBytes(this.paths.file(resource));
+        if(this.digest(bytes)!==this.inputs[resource])this.refuse('selected_vite_immutable_changed');
+        let data:unknown;
+        try{data=JSON.parse(bytes.toString('utf8'));}catch(error){return this.refuse('selected_vite_document_invalid',error);}
+        if(!data||typeof data!=='object'||Array.isArray(data)||Object.values(data).some(lines=>
+            !Array.isArray(lines)||lines.some(line=>typeof line!=='string')))this.refuse('selected_vite_document_invalid');
+        return bytes;
+    }
+    private validateModule(code:string,file:string):string {
         if(/sourceMappingURL\s*=/.test(code))this.refuse('selected_vite_input_map_unsupported');
         const extension=path.extname(file),plugins:('typescript'|'jsx')[]=['typescript'];
         if(extension==='.tsx'||extension==='.jsx')plugins.push('jsx');
         const ast=parse(code,{sourceType:'unambiguous',plugins,allowUndeclaredExports:true});
+        const assets:{start:number;end:number;text:string}[]=[];
         const visit=(node:unknown):void=>{
             if(!node||typeof node!=='object')return;
             if(Array.isArray(node)){node.forEach(visit);return;}
             const value=node as Record<string,unknown>;
-            if(value.type==='ImportExpression')this.refuse('selected_vite_dynamic_import_unsupported');
+            if(value.type==='ImportExpression'){
+                // A deferred edge must have one immutable platform owner and one literal target.
+                const owner=path.relative(this.paths.root,file).replaceAll(path.sep,'/');
+                const edges:Record<string,string>={
+                    'src/platform/query/list-options.ts':'./list-options-form',
+                    'src/platform/ui/form/reference-forms.tsx':'./reference-panels',
+                    'src/platform/ui/field/field-input/FieldInputJSX.tsx':'./MarkdownEditor',
+                    'src/platform/spreadsheet/field.tsx':'./preview',
+                    'src/platform/spreadsheet/preview.tsx':'./xlsx',
+                    'src/platform/spreadsheet/graphics.ts':'qrcode/lib/core/qrcode.js',
+                };
+                const source=value.source as Record<string,unknown>;
+                const literal=source.type==='TSAsExpression'?source.expression as Record<string,unknown>:source;
+                if(!Object.hasOwn(edges,owner)||literal.type!=='StringLiteral'||literal.value!==edges[owner]||value.options!=null)
+                    this.refuse('selected_vite_dynamic_import_unsupported');
+                this.resolveInput(edges[owner],file);
+            }
             if(value.type==='NewExpression'){
                 const callee=value.callee as Record<string,unknown>|undefined;
                 if(callee?.type==='Identifier'&&['Worker','SharedWorker'].includes(String(callee.name)))this.refuse('selected_vite_worker_unsupported');
-                if(callee?.type==='Identifier'&&callee.name==='URL'&&JSON.stringify(value.arguments).includes('"MetaProperty"'))this.refuse('selected_vite_source_asset_unsupported');
+                if(callee?.type==='Identifier'&&callee.name==='URL'&&JSON.stringify(value.arguments).includes('"MetaProperty"')){
+                    // Inline the registered guide's literal asset. No JSON route or filesystem URL is opened.
+                    const args=value.arguments as Record<string,unknown>[];
+                    const base=args[1];
+                    if(args.length!==2||args[0].type!=='StringLiteral'||args[0].value!=='./feature-excerpts.json'
+                        ||base.type!=='MemberExpression'||base.computed||(base.object as {type:string}).type!=='MetaProperty'
+                        ||(base.property as {name:string}).name!=='url')this.refuse('selected_vite_source_asset_unsupported');
+                    const bytes=this.guideAsset(file);
+                    assets.push({start:Number(value.start),end:Number(value.end),text:JSON.stringify('data:application/json;base64,'+bytes.toString('base64'))});
+                }
             }
             if(value.type==='MemberExpression'&&(value.object as Record<string,unknown>|undefined)?.type==='MetaProperty'
                 &&(value.property as Record<string,unknown>|undefined)?.name==='glob')this.refuse('selected_vite_glob_unsupported');
             for(const child of Object.values(value))visit(child);
         };
         visit(ast.program);
+        for(const asset of assets.reverse())code=code.slice(0,asset.start)+asset.text+code.slice(asset.end);
+        // Project the About dialog's two named imports. The root manifest never becomes an HTTP input.
+        if(path.relative(this.paths.root,file).replaceAll(path.sep,'/')==='src/platform/ui/form/system-forms.tsx'){
+            for(const item of ast.program.body){
+                if(item.type!=='ImportDeclaration'||item.source.value!=='../../../../package.json')continue;
+                const bytes=this.dependency(this.paths.file('package.json'));
+                if(bytes.sha256!==this.inputs['package.json'])this.refuse('selected_vite_immutable_changed');
+                const pkg=JSON.parse(bytes.bytes.toString('utf8'));
+                const bindings=item.specifiers.map(s=>{
+                    if(s.type!=='ImportSpecifier'||s.imported.type!=='Identifier'||!['license','version'].includes(s.imported.name)
+                        ||typeof pkg[s.imported.name]!=='string')return this.refuse('selected_vite_source_asset_unsupported');
+                    return s.local.name+'='+JSON.stringify(pkg[s.imported.name]);
+                });
+                return code.slice(0,item.start!)+'const '+bindings.join(',')+';'+code.slice(item.end!);
+            }
+        }
+        return code;
     }
     private map(value:unknown):MapData {
         if(!value||typeof value!=='object'||Array.isArray(value))this.refuse('selected_vite_map_invalid');
@@ -342,12 +509,13 @@ export class SelectedVitePolicy {
             return {code:'export default '+JSON.stringify(this.sourceBytes(file).toString('utf8'))+';'};
         }
         if(!/\.(?:[cm]?[jt]sx?|css|json)$/.test(file)||file.endsWith('.d.ts'))this.refuse('selected_vite_source_asset_unsupported');
+        if(query.has('raw'))return {code:'export default '+JSON.stringify(this.documentText(file,query))+';'};
         if(!npm&&file.endsWith('.json')&&relative!==this.registryFile)this.refuse('selected_vite_source_asset_unsupported');
         const captured=npm?this.dependency(file):{bytes:this.sourceBytes(file)};
         let code=new TextDecoder('utf-8',{fatal:true}).decode(captured.bytes);
         if(/\.[cm]?[jt]sx?$/.test(file)){
             if(npm){if(/sourceMappingURL\s*=/.test(code))this.refuse('selected_vite_input_map_unsupported');}
-            else {this.validateModule(code,file);if(this.app.app.requestMode!=='dba')code=projectClientSql$(code);}
+            else {code=this.validateModule(code,file);if(this.app.app.requestMode!=='dba')code=projectClientSql$(code);}
         }
         if(relative===this.registryFile&&this.digest(captured.bytes)!==this.inputs[relative])this.refuse('selected_vite_immutable_changed');
         return {code};
@@ -389,7 +557,9 @@ export class SelectedVitePolicy {
         if(id.startsWith('\0'))this.refuse('selected_vite_virtual_unsupported');
         if(id==='index.html')id=this.paths.file(this.app.app.sourcePath+'/index.html');
         if(!id.startsWith('.')&&!path.isAbsolute(id)&&!id.startsWith('src/')&&!this.authoring.some(p=>id.startsWith(p+'/'))&&id!=='typeser-apps.json'){
-            const allowed=selectedViteCapabilities().include.concat(this.fontImports);
+            const allowed=selectedViteCapabilities(this.app.app.mcp).include.concat(this.fontImports);
+            if(id==='qrcode/lib/core/qrcode.js'&&(!importer||path.resolve(importer.split('?')[0])!==this.paths.file('src/platform/spreadsheet/graphics.ts')))
+                this.refuse('selected_vite_bare_unsupported');
             if(!allowed.includes(id)&&!(importer?.includes('node_modules')&&id==='scheduler'))this.refuse('selected_vite_bare_unsupported');
             return;
         }
@@ -404,8 +574,9 @@ export class SelectedVitePolicy {
         if(raw.startsWith('src/')||this.authoring.some(p=>raw.startsWith(p+'/')))raw=this.paths.file(raw);
         else if(raw==='typeser-apps.json')raw=this.paths.file(this.registryFile);
         else if(raw.startsWith('.')&&importer)raw=path.resolve(path.dirname(importer.split('?')[0]),raw);
-        const {file}=this.splitId(raw);
+        const {file,query}=this.splitId(raw);
         if(file.startsWith(this.cacheDirectory+path.sep))return;
+        if(query.has('raw')&&!file.endsWith('.sql'))this.documentText(file,query,importer);
         if(!this.packageFile(file))this.sourceFile(file,true);
     }
     private plugin():Plugin {
@@ -413,7 +584,20 @@ export class SelectedVitePolicy {
         const manifest=this.paths.read<{exports?:Record<string,unknown>}>('package.json');
         return {name:'typeser-selected-input',enforce:'pre',
             resolveId:{order:'pre',handler:async function(id,importer,options){
-                if(id==='typeser'||id.startsWith('typeser/')){
+                if(id==='@modelcontextprotocol/ext-apps'&&policy.app.app.mcp){
+                    // Use the package's self-contained browser export. Its Node clients are outside this graph.
+                    id='@modelcontextprotocol/ext-apps/app-with-deps';
+                }
+                if(id==='#typeser/configuration'||id==='#typeser/forms'){
+                    const root=policy.schemaPath;
+                    if(!policy.authoring.includes(root)||!importer||!path.resolve(importer.split('?')[0]).startsWith(policy.paths.file(root)+path.sep))
+                        return policy.refuse('selected_vite_bare_unsupported');
+                    const declared=policy.sourceBytes(policy.paths.file(root+'/package.json'));
+                    const target=id==='#typeser/configuration'?'./md.tsx':'./md-forms.tsx';
+                    if(JSON.parse(declared.toString('utf8'))?.imports?.[id]!==target)
+                        return policy.refuse('selected_vite_bare_unsupported');
+                    id=policy.paths.file(root+'/'+target.slice(2)).replaceAll(path.sep,'/');
+                }else if(id==='typeser'||id.startsWith('typeser/')){
                     const target=manifest.exports?.[id.replace(/^typeser/,'.')];
                     if(typeof target!=='string'||!target.startsWith('./src/platform/'))return policy.refuse('selected_vite_bare_unsupported');
                     id=policy.paths.file(target.slice(2)).replaceAll(path.sep,'/');
@@ -488,7 +672,7 @@ export class SelectedVitePolicy {
                             const npm=this.packageFile(file);
                             if(!npm)this.sourceFile(file);
                             if(!/\.(?:[cm]?[jt]sx?|css|json|sql)$/.test(file))this.refuse('selected_vite_source_asset_unsupported');
-                            if(file.endsWith('.json')&&file!==this.paths.file(this.registryFile))this.refuse('selected_vite_source_asset_unsupported');
+                            if(file.endsWith('.json')&&file!==this.paths.file(this.registryFile))this.documentText(file,query);
                         }
                         const result=await original('/@fs/'+file.replaceAll(path.sep,'/')+parsed.search);
                         if(!result)this.refuse('selected_vite_transform_missing');
@@ -510,7 +694,7 @@ export class SelectedVitePolicy {
     }
     configure(config:UserConfig):InlineConfig {
         this.assertCurrent();
-        const capabilities=selectedViteCapabilities();
+        const capabilities=selectedViteCapabilities(this.app.app.mcp);
         return {...config,configFile:false,envDir:false,root:this.paths.file(this.app.app.sourcePath),tsconfig:this.paths.file('tsconfig.json'),publicDir:false,
             cacheDir:this.cacheDirectory,css:{...config.css,transformer:'postcss',devSourcemap:false,postcss:{map:false,plugins:[this.cssPlugin()]}},
             server:{...config.server,host:'127.0.0.1',strictPort:true,open:false,forwardConsole:false,preTransformRequests:false,warmup:{clientFiles:[],ssrFiles:[]},
@@ -521,7 +705,7 @@ export class SelectedVitePolicy {
                 rolldownOptions:{tsconfig:false,plugins:[{name:'typeser-selected-optimizer-input',
                     load:{order:'pre',handler:id=>{
                         this.active();const file=this.splitId(id).file;
-                        if(!this.packageFile(file)||!/\.[cm]?[jt]sx?$/.test(file))this.refuse('selected_optimizer_input_unsupported');
+                        if(!this.packageFile(file,true)||!/\.[cm]?[jt]sx?$/.test(file))this.refuse('selected_optimizer_input_unsupported');
                         const captured=this.dependency(file),code=captured.bytes.toString('utf8');
                         if(/sourceMappingURL\s*=/.test(code))this.refuse('selected_vite_input_map_unsupported');
                         return {code};
@@ -573,7 +757,7 @@ export class SelectedVitePolicy {
             this.refuse('selected_optimizer_output_scope');
     }
     private captureOptimizer(metadata:DepOptimizationMetadata):void {
-        const include=selectedViteCapabilities().include;
+        const include=selectedViteCapabilities(this.app.app.mcp).include;
         if(Object.keys(metadata.discovered).length||JSON.stringify(Object.keys(metadata.optimized).sort())!==JSON.stringify([...include].sort()))
             this.refuse('selected_optimizer_entry_mismatch');
         if(this.declarationState==='none')this.refuse('selected_optimizer_declaration_missing');

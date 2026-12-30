@@ -64,7 +64,7 @@ public final class RuntimeCompatibility {
     private static Map<String,List<String>> labels(){return Map.of(
         "a_request_mode_enum",List.of("www","auth","dba","dev","corp"),
         "a_auth_vendor_enum",List.of("google","apple","microsoft","debug"),
-        "a_type_typ",List.of("md_boolean","md_number","md_string","md_temporal","md_ref_union","md_scalar_ref_union","md_memory_object","md_site","md_catalog","md_document","md_enum","md_characteristic_type_plan","md_settings","md_info_register","md_accumulation_register","md_turnover_register","md_blob","md_independent_info_register","md_exchange_plan"),
+        "a_type_typ",List.of("md_boolean","md_number","md_string","md_temporal","md_ref_union","md_scalar_ref_union","md_memory_object","md_site","md_catalog","md_document","md_enum","md_characteristic_type_plan","md_settings","md_info_register","md_accumulation_register","md_turnover_register","md_blob","md_independent_info_register","md_exchange_plan","md_chart_of_accounts","md_accounting_register"),
         "a_t_typ",List.of("d","f","u","s","c","r","t"),"a_attr_typ",List.of("s","a","e","t","d","i","r","q"));}
     private static List<Column> columns(){return List.of(
         new Column("a_auth_user",1,"id","a_auth_user_uuid",-1,true),new Column("a_auth_user",2,"email","varchar",258,false),

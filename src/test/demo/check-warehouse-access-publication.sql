@@ -1,4 +1,4 @@
--- A configuration save must preserve the administrator's explicit finance setting.
+-- A configuration save must preserve explicit finance permissions and the seeded journal.
 \set ON_ERROR_STOP on
 BEGIN;
 SET LOCAL search_path = demo_typeser, pg_temp;
@@ -32,6 +32,10 @@ BEGIN
     ASSERT NOT demo_has_all_finance_for(ctx.current_user_ref);
     CREATE TEMP TABLE saved_access AS
         SELECT ref$, account$, version$, finance$ FROM demo_stock_access WHERE account$ = ctx.current_user_ref;
+    CREATE TEMP TABLE saved_entries AS
+        SELECT recorder$, rn$, account_dr$, account_cr$, amount$
+          FROM demo_ledger WHERE active$ AND period$ < date '2025-02-01';
+    ASSERT (SELECT count(*) = 14 AND count(DISTINCT recorder$) = 10 FROM saved_entries);
 END $revoke$;
 
 \i :reinstall_file
@@ -47,6 +51,15 @@ BEGIN
     ASSERT current_access.ref$ = saved.ref$ AND current_access.version$ = saved.version$;
     ASSERT current_access.finance$ = saved.finance$, 'Save to PG changed the saved finance grant';
     ASSERT NOT demo_has_all_finance_for(saved.account$), 'Save to PG restored finance access';
+    ASSERT (SELECT count(*) = 1 AND sum(p.amount$) = 5000 FROM demo_payment p
+             JOIN demo_payment_kind k ON k.ref$ = p.operation$
+             WHERE k.predefined_name$ = 'owner_contribution$' AND p.posted$),
+        'Save to PG changed the opening deposit';
+    ASSERT (SELECT count(*) = 14 FROM demo_ledger WHERE active$ AND period$ < date '2025-02-01')
+       AND NOT EXISTS (TABLE saved_entries EXCEPT ALL
+           SELECT recorder$, rn$, account_dr$, account_cr$, amount$
+             FROM demo_ledger WHERE active$ AND period$ < date '2025-02-01'),
+        'Save to PG changed or duplicated the opening journal';
 END $verify$;
 ROLLBACK;
-\echo PASS Warehouse administrator finance grant, version and effective access preserved across republication
+\echo PASS Warehouse administrator finance grant, version, effective access and opening journal preserved across republication

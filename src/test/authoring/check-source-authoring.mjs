@@ -38,6 +38,31 @@ function checkSiteImports$() {
     assert.equal(authoring$.formMetadataSource$(created$, formFile$), initialCode$)
     assert.ok(created$.slice(0, created$.indexOf("/*<<MD*/")).includes('import {md_form}') && created$.includes("function FormJSX("))
     assert.equal(authoring$.normalizeFormImports$(created$, initialImports$, formFile$), created$)
+    const normalize$ = (source$, required$) => authoring$.normalizeFormImports$(source$, required$, formFile$)
+    const language$ = 'import {q_dynamic_query_language} from "src/platform/query/query-metadata";'
+    const public$ = 'import {q_dynamic_query_language} from "typeser/query/dynamic-view";'
+    const body$ = '/*<<MD*/export class fixture_form {read() {return q_dynamic_query_language.onec$}}/*MD>>*/'
+    for (const line$ of [public$, language$]) {
+        const existing$ = line$ + "\n" + body$
+        assert.equal(normalize$(existing$, language$), existing$)
+        assert.equal(normalize$(existing$, public$), existing$)
+    }
+    const missing$ = normalize$('import {md_form} from "typeser";\n' + body$, language$)
+    assert.ok(missing$.includes(public$))
+    assert.equal(normalize$(missing$, language$), missing$)
+    assert.throws(() => normalize$(public$.replace('dynamic-view', 'other') + "\n" + body$, language$), /expected q_dynamic_query_language/)
+    const uiPeriod$ = 'import {sys_standard_period} from "src/platform/ui/field/field-period/standard-period";'
+    const queryPeriod$ = 'import {sys_standard_period} from "src/platform/query/query-metadata";'
+    const custom$ = '\n/*<<MD*/export class fixture_form {}/*MD>>*/\nexport const period = sys_standard_period;'
+    const managed$ = '\n/*<<MD*/export class fixture_form {read() {return sys_standard_period}}/*MD>>*/'
+    for (const [owner$, other$] of [[uiPeriod$, queryPeriod$], [queryPeriod$, uiPeriod$]]) {
+        for (const imports$ of [owner$ + other$, other$ + owner$]) {
+            assert.equal(normalize$(owner$ + custom$, imports$), owner$ + custom$)
+            assert.throws(() => normalize$(owner$ + managed$, imports$), /incompatible generated import sys_standard_period/)
+            assert.throws(() => normalize$(custom$, imports$), /incompatible generated import sys_standard_period/)
+        }
+        assert.throws(() => normalize$(owner$ + managed$, other$), /expected sys_standard_period/)
+    }
     const draft$ = 'import "./before.css";\n/*<<MD*/export class fixture_form {read() {return fixture_entity}}/*MD>>*/'
     const sources$ = new Map([["src/fixture/md.tsx", "export class fixture_entity {}"],
         ["src/fixture/md-forms.tsx", '/*<<MD*/import {fixture_form} from "./forms/fixture_form"; export const forms = [fixture_form];/*MD>>*/'],
@@ -99,6 +124,18 @@ function checkSiteImports$() {
         assert.ok(fs.existsSync(path.join(root$, targets(relocated, projected)[0] + ".ts")))
     }
 
+    // The document owns a lazy class list. Site projections must never retain server-only references.
+    const previousDoc$ = "class invoice extends md_document { static posting_registers_$() {return [stock, sales]} static spec_$ = {} }"
+    const document$ = "class invoice extends md_document { static spec_$ = {} }"
+    const generateInvoice$ = list$ => document$.replace("static spec_$", "static override readonly posting_registers_$ = () => [" + list$ + "] as const\n static spec_$")
+    const saveDoc$ = (before$, after$) => authoring$.preserveClassExtensions$(before$,after$,undefined,undefined,undefined,undefined,true)
+    const renamedInvoice$ = saveDoc$(previousDoc$,generateInvoice$("renamed_sales, stock"))
+    assert.equal(renamedInvoice$,generateInvoice$("renamed_sales, stock"))
+    assert.equal(saveDoc$(renamedInvoice$, renamedInvoice$),renamedInvoice$)
+    assert.equal(saveDoc$(renamedInvoice$, generateInvoice$("")),generateInvoice$(""))
+    assert.equal(saveDoc$(renamedInvoice$,document$),document$)
+    assert.equal(authoring$.preserveClassExtensions$(renamedInvoice$,document$,undefined,new Set(["posting_registers_$"])),document$)
+    assert.throws(()=>saveDoc$(previousDoc$.replace("[stock, sales]","custom()"),document$),/literal list/)
     const catalogSource$ = `class FixtureCatalog extends md_catalog {
         static spec_$ = {
             static$: () => ({characteristics_binding_$: () => ({value_register$: FixtureValues,
@@ -336,6 +373,7 @@ async function checkPublicTreeWrappers$() {
             alias: {
                 "src/platform": path.join(root$, "src/platform"),
                 "typeser/tree-wrappers": path.join(root$, manifest$.exports["./tree-wrappers"]),
+                "typeser/query/dynamic-view": path.join(root$, manifest$.exports["./query/dynamic-view"]),
             },
         },
     })
@@ -352,6 +390,17 @@ async function checkPublicTreeWrappers$() {
         const md$ = await server$.ssrLoadModule("src/platform/metadata/metadata.ts")
         const init$ = await server$.ssrLoadModule("src/platform/metadata/metadata-init.ts")
         const reg$ = await server$.ssrLoadModule("src/platform/metadata/independent-info-register.ts")
+        const view$ = await server$.ssrLoadModule("typeser/query/dynamic-view")
+        const query$ = await server$.ssrLoadModule("src/platform/query/query-metadata")
+        const period$ = await server$.ssrLoadModule("src/platform/ui/field/field-period/standard-period")
+        assert.equal(typeof query$.q_dynamic_query_language, "function")
+        assert.equal(view$.q_dynamic_query_language, query$.q_dynamic_query_language)
+        for (const key$ of ["sys_standard_period", "sys_standard_period_variant"]) {
+            assert.equal(typeof query$[key$], "function")
+            assert.equal(typeof period$[key$], "function")
+            assert.notEqual(query$[key$], period$[key$])
+        }
+        console.log("PASS: Dynamic View re-export and separate UI and report period classes")
         init$.initRootMetadata()
         class SampleCat extends md$.md_catalog {}
         class SampleDoc extends md$.md_document {}
@@ -369,6 +418,40 @@ async function checkPublicTreeWrappers$() {
             master$: {value: master$},
             main_filter$: {value: main_filter$},
         })
+        const {postingBindings$,PostingDraft$} = await server$.ssrLoadModule("src/platform/configurator/posting-registers.ts")
+        class Other extends md$.md_document { static fields_$ = {} }
+        class NonPostable extends md$.md_document { static fields_$ = {} }
+        class Doc extends md$.md_document {
+            static fields_$ = {posted$:makeField$(md$.attr_standard,md$.sys_bool)}
+            static sites$ = []
+        }
+        class DocUnion extends md$.md_ref_union { static types_$ = [Doc,Other] }
+        class Ledger extends md$.md_accounting_register { static fields_$ = {recorder$:makeField$(md$.attr_standard,Doc)}; static sites$=[] }
+        class Sales extends md$.md_turnover_register { static fields_$ = {recorder$:makeField$(md$.attr_standard,DocUnion)}; static sites$=[] }
+        class Local extends md$.md_info_register { static fields_$ = {recorder$:makeField$(md$.attr_standard,Other)}; static sites$=[] }
+        class Independent extends md$.md_independent_info_register {}
+        class Stock extends md$.md_accumulation_register { static fields_$ = {recorder$:makeField$(md$.attr_standard,Doc)}; static sites$=[] }
+        const types$ = [Doc,Other,NonPostable,Ledger,Sales,Local,Independent,Stock]
+        const draft$ = new PostingDraft$(Doc)
+        const plan$ = () => postingBindings$(types$,new Map([[Doc,draft$]])).get(Doc)
+        assert.deepEqual(plan$(),{explicit$:false,registers$:[Ledger]})
+        draft$.registers$ = []
+        assert.deepEqual(plan$(),{explicit$:true,registers$:[]})
+        draft$.registers$ = [Sales,Stock]
+        assert.deepEqual(plan$(),{explicit$:true,registers$:[Sales,Stock]})
+        assert.throws(()=>postingBindings$(types$.filter(t=>t!==Sales),new Map([[Doc,draft$]])),/available recorder register/)
+        Sales.sites$=[{value$:{ref_guid_$:"00000000-0000-0000-0000-000000020002"}}]
+        assert.throws(plan$,/incompatible site/)
+        draft$.registers$=[Ledger,Ledger]
+        assert.throws(plan$,/duplicate register/)
+        draft$.registers$=[Independent]
+        assert.throws(plan$,/available recorder register/)
+        draft$.registers$=[Local]
+        assert.throws(plan$,/incompatible recorder/)
+        NonPostable.posting_registers_$=()=>[]
+        assert.throws(()=>postingBindings$(types$),/requires a posting field/)
+        console.log("PASS: legacy, empty, explicit, polymorphic and invalid document bindings")
+
         const dim$ = md$.sys_info_register_field_kind.dimension$
         const res$ = md$.sys_info_register_field_kind.resource$
         const attr$ = md$.sys_info_register_field_kind.attribute$

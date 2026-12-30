@@ -194,30 +194,34 @@ BEGIN
     RETURN in_result;
 END $$;
 
-CREATE OR REPLACE FUNCTION a_register_before_write_trigger_dispatch(in_trigger_name text, in_ctx a_ctx, in_result a_result, in_write_ctx a_register_before_write_ctx)
-RETURNS a_result LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION a_register_before_write_trigger_dispatch(in_trigger_name text, in_ctx a_ctx, in_result a_result, in_write_ctx a_register_before_write_ctx,
+    in_old_rows anyarray, INOUT in_new_rows anyarray, OUT result a_result, OUT write_state jsonb)
+RETURNS record LANGUAGE plpgsql AS $$
 DECLARE
     tname text := (SELECT type_name FROM a_type_map WHERE id = in_write_ctx.type_id);
     cnt integer;
     refuse_id text := (SELECT refuse_reg_id FROM pub05_flags);
 BEGIN
-    EXECUTE format('SELECT count(*) FROM %s', in_write_ctx.old_data_rel) INTO cnt;
+    cnt:=cardinality(in_old_rows);
     INSERT INTO pub05_log(entry) VALUES ('RBW:' || tname || ':' || in_write_ctx.operation || ':' || cnt);
     IF refuse_id IS NOT NULL AND in_write_ctx.type_id = refuse_id THEN
         CALL a_log_error(in_result.msg, in_result.failed, 'PUB05 Register BeforeWrite refused ' || tname);
     END IF;
-    RETURN in_result;
+    write_state:=in_write_ctx.write_state;
+    result:=in_result;
 END $$;
 
-CREATE OR REPLACE FUNCTION a_register_on_write_trigger_dispatch(in_trigger_name text, in_ctx a_ctx, in_result a_result, in_write_ctx a_register_on_write_ctx)
-RETURNS a_result LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION a_register_on_write_trigger_dispatch(in_trigger_name text, in_ctx a_ctx, in_result a_result, in_write_ctx a_register_on_write_ctx,
+    in_old_rows anyarray, in_stored_rows anyarray, INOUT in_memory_rows anyarray, OUT result a_result, OUT write_state jsonb)
+RETURNS record LANGUAGE plpgsql AS $$
 DECLARE
     tname text := (SELECT type_name FROM a_type_map WHERE id = in_write_ctx.type_id);
     cnt integer;
 BEGIN
-    EXECUTE format('SELECT count(*) FROM %s', in_write_ctx.stored_data_rel) INTO cnt;
+    cnt:=cardinality(in_stored_rows);
     INSERT INTO pub05_log(entry) VALUES ('ROW:' || tname || ':' || in_write_ctx.operation || ':' || cnt);
-    RETURN in_result;
+    write_state:=in_write_ctx.write_state;
+    result:=in_result;
 END $$;
 
 CREATE FUNCTION pg_temp.pub05_actor() RETURNS a_ctx LANGUAGE plpgsql AS $$
@@ -721,7 +725,7 @@ BEGIN
         CREATE TEMP TABLE p10_bogus(owner$ uuid) ON COMMIT DROP;
         INSERT INTO p10_bogus VALUES (bogus_type);
         BEGIN
-            CALL a_lock_independent_master_refs(any_reg_id, 'pg_temp.p10_bogus'::regclass, false);
+            CALL a_lock_independent_master_refs(any_reg_id, ARRAY[ROW(bogus_type)::pg_temp.p10_bogus], false);
             RAISE EXCEPTION 'Unknown master type must not be masked';
         EXCEPTION WHEN raise_exception THEN
             IF SQLERRM NOT LIKE '%Master object type is unavailable%' THEN RAISE; END IF;

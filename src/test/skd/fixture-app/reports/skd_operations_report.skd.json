@@ -1,0 +1,155 @@
+{
+  "version": 1,
+  "reportCode": "skd_operations_report",
+  "reportName": "Operations",
+  "queryLanguage": "sql",
+  "queryText": "SELECT op_no$, date$ AS operation_date$, product$ AS item$, warehouse$, amount$, quantity$\nFROM skd_operation\nWHERE ($1::jsonb ->> 'StartDate' IS NULL OR date$ >= ($1::jsonb ->> 'StartDate')::date)\n  AND ($1::jsonb ->> 'EndDate' IS NULL OR date$ <= ($1::jsonb ->> 'EndDate')::date)",
+  "autoFill": true,
+  "useQueryGroupIfPossible": false,
+  "recordKeyFields": [
+    "op_no$"
+  ],
+  "hiddenFields": [
+    "ref$"
+  ],
+  "fields": [
+    {
+      "logicalId": 1,
+      "field": "op_no$",
+      "dataPath": "op_no$",
+      "title": "Op No",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 1,
+      "origin": null,
+      "role": null
+    },
+    {
+      "logicalId": 2,
+      "field": "operation_date$",
+      "dataPath": "operation_date$",
+      "title": "Operation Date",
+      "valueType": "date",
+      "scalarKind": "date",
+      "ordinal": 2,
+      "origin": null,
+      "role": null,
+      "appearance": {
+        "dateOnly": true
+      }
+    },
+    {
+      "logicalId": 3,
+      "field": "item$",
+      "dataPath": "item$",
+      "title": "Item",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 3,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 4,
+      "field": "warehouse$",
+      "dataPath": "warehouse$",
+      "title": "Warehouse",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 4,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 5,
+      "field": "amount$",
+      "dataPath": "amount$",
+      "title": "Amount",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 5,
+      "origin": null,
+      "role": null,
+      "appearance": {
+        "decimals": 2
+      }
+    },
+    {
+      "logicalId": 6,
+      "field": "quantity$",
+      "dataPath": "quantity$",
+      "title": "Quantity",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 6,
+      "origin": null,
+      "role": null
+    }
+  ],
+  "parameters": [
+    {
+      "name": "StartDate",
+      "title": "Start Date",
+      "scalarKind": "date",
+      "required": false
+    },
+    {
+      "name": "EndDate",
+      "title": "End Date",
+      "scalarKind": "date",
+      "required": false
+    }
+  ],
+  "totalFields": [
+    {
+      "name": "quantity$",
+      "dataPath": "quantity$",
+      "title": "Quantity",
+      "expression": "Sum(quantity$)",
+      "scope": "*",
+      "scopeKind": "universal"
+    },
+    {
+      "name": "amount$",
+      "dataPath": "amount$",
+      "title": "Amount",
+      "expression": "Sum(amount$)",
+      "scope": "*",
+      "scopeKind": "universal",
+      "appearance": {
+        "decimals": 2
+      }
+    }
+  ],
+  "variants": [
+    {
+      "name": "Default",
+      "presentation": "Default",
+      "settings": {
+        "groupFields": [],
+        "detailMode": "records",
+        "includeDetails": true,
+        "recordKeyFields": [
+          "op_no$"
+        ],
+        "totalsPlacement": "begin",
+        "resources": [
+          "quantity$",
+          "amount$"
+        ]
+      }
+    }
+  ],
+  "fixedSettings": {
+    "filter": [],
+    "parameters": [],
+    "order": [],
+    "selection": []
+  },
+  "rowLimit": 50000,
+  "ttlSeconds": 3600
+}

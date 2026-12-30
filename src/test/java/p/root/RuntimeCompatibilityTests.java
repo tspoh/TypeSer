@@ -16,7 +16,7 @@ import static org.mockito.Mockito.*;
 class RuntimeCompatibilityTests {
     @Test void objectWriterOwnsNormalRefusalRollbackWithoutSwallowingHookSqlErrors() throws Exception {
         var sql=Files.readString(Path.of("src/sql/runtime/2000-core-f.sql"));
-        int start=sql.indexOf("CREATE PROCEDURE a_call_save_obj_rel("),end=sql.indexOf("DROP PROCEDURE IF EXISTS a_call_save_obj CASCADE;",start);
+        int start=sql.indexOf("CREATE PROCEDURE a_save_object_row("),end=sql.indexOf("CREATE PROCEDURE a_write_object_candidate(",start);
         assertThat(start).isGreaterThanOrEqualTo(0);assertThat(end).isGreaterThan(start);
         var writer=sql.substring(start,end);
         var markers=List.of("save_refused boolean := false","execute BeforeWrite trigger chain",
@@ -31,12 +31,28 @@ class RuntimeCompatibilityTests {
         int pipelineEnd=writer.indexOf("END write_pipeline;"),flag=writer.indexOf("save_refused := true;");
         assertThat(writer.substring(pipelineEnd,flag)).contains("IF result.failed THEN");
         assertThat(writer.split(java.util.regex.Pattern.quote("save_refused := true;"),-1)).hasSize(2);
-        int cleanupStart=writer.indexOf("\nEXCEPTION",writer.indexOf("old_data_rel := NULL;"));assertThat(cleanupStart).isGreaterThanOrEqualTo(0);
+        int cleanupStart=writer.indexOf("\nEXCEPTION",flag);assertThat(cleanupStart).isGreaterThanOrEqualTo(0);
         var cleanup=writer.substring(cleanupStart);
-        assertThat(cleanup).contains("DROP TABLE IF EXISTS pg_temp.%I","IF NOT save_refused OR SQLSTATE <> 'R1001' THEN","RAISE;");
+        assertThat(writer).doesNotContain("a_write_old_", "old_data_rel", "old_data_snapshot", "to_jsonb(previous)");
+        assertThat(writer).contains("previous_fields", "write_state := handler.write_state", "in_data_row := handler.in_object_row",
+                "USING trigger_name,ctx,result,on_write_ctx,stored_row")
+                .doesNotContain("CREATE TEMP TABLE", "DROP TABLE", "in_data_rel", "a_write_data_", "a_write_slots");
+        assertThat(cleanup).contains("IF NOT save_refused OR SQLSTATE <> 'R1001' THEN","RAISE;");
         assertThat(cleanup).doesNotContain("IF result.failed","a_log_exception");
         assertThat(writer).doesNotContain("COMMIT;","ROLLBACK;","COMMIT AND CHAIN","ROLLBACK AND CHAIN");
-        assertThat(sql.substring(end)).contains("IF NOT result.failed THEN","data := a_write_temp_row(data_rel, data)");
+        var boundaries=sql.substring(end,sql.indexOf("-- Browser entry points invoke these writers",end));
+        assertThat(boundaries).contains("IF NOT result.failed THEN","INTO STRICT data USING actual_ref",
+                "a_write_object_candidate").doesNotContain("CREATE TEMP TABLE", "DROP TABLE", "a_write_data_");
+        assertThat(boundaries).contains("CALL a_save_object_row(ctx,result,type_id,inserting,actual_ref,version,candidate,")
+                .doesNotContain("a_write_acquire", "a_write_release", "a_write_slots");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings={"2200-independent-info-register.sql","2300-recorder-register.sql","4500-accounting-document.sql"})
+    void registerAndPostingWritersUseValuesWithoutStagingRelations(String file) throws Exception {
+        var sql=Files.readString(Path.of("src/sql/runtime",file));
+        assertThat(sql).doesNotContain("old_data_rel","stored_data_rel","candidate_data_rel","memory_data_rel","sets_rel")
+                .doesNotContainPattern("(?i)\\bCREATE\\s+(?:TEMP|TEMPORARY)\\s+TABLE\\b");
     }
 
     record TypeFixture(String name,String kind,long base,boolean notNull,String expression,int checks) {}
@@ -87,7 +103,7 @@ class RuntimeCompatibilityTests {
     static Map<String,List<String>> fixtureEnums(){return Map.ofEntries(
                 Map.entry("a_request_mode_enum",List.of("www","auth","dba","dev","corp")),
                 Map.entry("a_auth_vendor_enum",List.of("google","apple","microsoft","debug")),
-                Map.entry("a_type_typ",List.of("md_boolean","md_number","md_string","md_temporal","md_ref_union","md_scalar_ref_union","md_memory_object","md_site","md_catalog","md_document","md_enum","md_characteristic_type_plan","md_settings","md_info_register","md_accumulation_register","md_turnover_register","md_blob","md_independent_info_register","md_exchange_plan")),
+                Map.entry("a_type_typ",List.of("md_boolean","md_number","md_string","md_temporal","md_ref_union","md_scalar_ref_union","md_memory_object","md_site","md_catalog","md_document","md_enum","md_characteristic_type_plan","md_settings","md_info_register","md_accumulation_register","md_turnover_register","md_blob","md_independent_info_register","md_exchange_plan","md_chart_of_accounts","md_accounting_register")),
                 Map.entry("a_t_typ",List.of("d","f","u","s","c","r","t")),
                 Map.entry("a_attr_typ",List.of("s","a","e","t","d","i","r","q")));}
     static final class CatalogFixture {
@@ -216,8 +232,8 @@ class RuntimeCompatibilityTests {
     }
     @Test void enumLimitIncludesOneSentinelInBothCatalogGuards() throws Exception {
         int expected = fixtureEnums().values().stream().mapToInt(List::size).sum();
-        assertThat(expected).isEqualTo(43);
-        assertThat(fixtureEnums().get("a_type_typ")).hasSize(19).endsWith("md_exchange_plan");
+        assertThat(expected).isEqualTo(45);
+        assertThat(fixtureEnums().get("a_type_typ")).hasSize(21).endsWith("md_exchange_plan", "md_chart_of_accounts", "md_accounting_register");
         for (int count : new int[]{1, 9, 10, 96, 97, 99})
             assertThat(RuntimeCompatibility.enumRowLimit(count)).isEqualTo(expected * count + 1);
         assertThatThrownBy(() -> RuntimeCompatibility.enumRowLimit(0)).isInstanceOf(IllegalArgumentException.class);
@@ -226,11 +242,11 @@ class RuntimeCompatibilityTests {
         var statement = mock(PreparedStatement.class);
         when(connection.prepareStatement("SELECT 1")).thenReturn(statement);
         var b = budget(List.of(new RuntimeCompatibility.Namespace("empty", 1001)));
-        try (var result = ExistingDatabasePreflight.compatibleQuery(connection,b,"SELECT 1",4258)) {
+        try (var result = ExistingDatabasePreflight.compatibleQuery(connection,b,"SELECT 1",4456)) {
             assertThat(result).isSameAs(statement);
-            verify(statement).setMaxRows(4258);
+            verify(statement).setMaxRows(4456);
         }
-        for (int invalid : new int[]{0, -1, 4259})
+        for (int invalid : new int[]{0, -1, 4457})
             assertThatThrownBy(() -> ExistingDatabasePreflight.compatibleQuery(connection,b,"SELECT 1",invalid))
                     .isInstanceOf(IllegalArgumentException.class).hasMessage("Bounded row limit required");
         verify(connection, times(1)).prepareStatement(anyString());
@@ -240,6 +256,16 @@ class RuntimeCompatibilityTests {
         var old = new CatalogFixture(List.of("empty"));
         old.edits.put("enums",rows -> rows.stream().filter(row -> !"md_exchange_plan".equals(row[1])).toList());
         refuses(old,"runtime_shape_incompatible");
+        var released = new CatalogFixture(List.of("empty"));
+        released.edits.put("enums",rows -> rows.stream().filter(row ->
+                !"md_chart_of_accounts".equals(row[1]) && !"md_accounting_register".equals(row[1])).toList());
+        refuses(released,"runtime_shape_incompatible");
+        var renamed = new CatalogFixture(List.of("empty"));
+        renamed.edits.put("enums",rows -> {
+            for (var row : rows) if ("md_accounting_register".equals(row[1])) row[1]="unexpected";
+            return rows;
+        });
+        refuses(renamed,"runtime_shape_incompatible");
         var reordered = new CatalogFixture(List.of("empty"));
         reordered.edits.put("enums",rows -> {
             var values = rows.stream().filter(r -> r[0].equals(reordered.type(0,"a_type_typ"))).toList();
@@ -250,7 +276,7 @@ class RuntimeCompatibilityTests {
         refuses(reordered,"runtime_shape_incompatible");
         var extra = new CatalogFixture(List.of("empty"));
         extra.edits.put("enums", rows -> {
-            rows.add(new Object[]{extra.type(0,"a_type_typ"),"md_shared_scalar",20D});
+            rows.add(new Object[]{extra.type(0,"a_type_typ"),"md_shared_scalar",22D});
             return rows;
         });
         refuses(extra,"observation_limit_exceeded");
@@ -366,6 +392,12 @@ class RuntimeCompatibilityTests {
         assertThat(sql).contains("CREATE FUNCTION a_runtime_contract() RETURNS text","LANGUAGE sql IMMUTABLE","AS $contract$SELECT 'typeser-v2/0.1/storage-1/runtime-1'::text$contract$;","CREATE DOMAIN pg_temp.a_expected_domain","pg_get_constraintdef");
         assertThat(sql.split("CREATE FUNCTION a_runtime_contract",-1)).hasSize(2);
         assertThat(RuntimeCompatibility.class.getDeclaredFields()).isEmpty();
+        var matcher=java.util.regex.Pattern.compile("\\('a_type_typ',\\s*ARRAY\\[(.*?)\\]\\)").matcher(sql);
+        assertThat(matcher.find()).isTrue();
+        var sqlLabels=java.util.Arrays.stream(matcher.group(1).split(","))
+                .map(s->s.trim().replaceAll("^'|'$",""))
+                .toList();
+        assertThat(sqlLabels).containsExactlyElementsOf(fixtureEnums().get("a_type_typ"));
     }
 }
 

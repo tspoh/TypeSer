@@ -1,0 +1,267 @@
+{
+  "version": 1,
+  "reportCode": "demo_journal",
+  "reportName": "General Journal",
+  "queryLanguage": "sql",
+  "queryText": "SELECT j.rn$, j.recorder$::uuid AS ref$, j.period$::date AS date$, j.document_no$, j.memo$,\n       a.code$ || '  ' || a.description$ AS debit_account$, b.code$ || '  ' || b.description$ AS credit_account$,\n       j.amount$, c.description$ AS party$, wd.description$ AS to_warehouse$, wc.description$ AS from_warehouse$\nFROM demo_ledger j\nINNER JOIN demo_accounts a ON a.ref$ = j.account_dr$\nINNER JOIN demo_accounts b ON b.ref$ = j.account_cr$\nLEFT JOIN demo_counterparty c ON c.ref$ = j.counterparty$\nLEFT JOIN demo_warehouse wd ON wd.ref$ = j.warehouse_dr$\nLEFT JOIN demo_warehouse wc ON wc.ref$ = j.warehouse_cr$\nWHERE j.active$ AND j.period$ >= ($1::jsonb ->> 'begin')::date AND j.period$ < ($1::jsonb ->> 'end')::date + 1\nORDER BY j.period$, j.recorder$, j.rn$",
+  "autoFill": true,
+  "useQueryGroupIfPossible": false,
+  "recordKeyFields": [
+    "ref$",
+    "rn$"
+  ],
+  "hiddenFields": [
+    "ref$",
+    "rn$"
+  ],
+  "fields": [
+    {
+      "logicalId": 1,
+      "field": "date$",
+      "dataPath": "date$",
+      "title": "Date",
+      "valueType": "date",
+      "scalarKind": "date",
+      "ordinal": 1,
+      "origin": null,
+      "role": null,
+      "appearance": {
+        "dateOnly": true
+      }
+    },
+    {
+      "logicalId": 2,
+      "field": "document_no$",
+      "dataPath": "document_no$",
+      "title": "Document",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 2,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 3,
+      "field": "memo$",
+      "dataPath": "memo$",
+      "title": "Memo",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 3,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 4,
+      "field": "debit_account$",
+      "dataPath": "debit_account$",
+      "title": "Debit account",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 4,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 5,
+      "field": "credit_account$",
+      "dataPath": "credit_account$",
+      "title": "Credit account",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 5,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 6,
+      "field": "amount$",
+      "dataPath": "amount$",
+      "title": "Amount (USD)",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 6,
+      "origin": null,
+      "role": null,
+      "appearance": {
+        "decimals": 2
+      }
+    },
+    {
+      "logicalId": 7,
+      "field": "party$",
+      "dataPath": "party$",
+      "title": "Name",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 7,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 8,
+      "field": "to_warehouse$",
+      "dataPath": "to_warehouse$",
+      "title": "Dr warehouse",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 8,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 9,
+      "field": "from_warehouse$",
+      "dataPath": "from_warehouse$",
+      "title": "Cr warehouse",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 9,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 10,
+      "field": "ref$",
+      "dataPath": "ref$",
+      "title": "ref$",
+      "valueType": "ref",
+      "scalarKind": "ref",
+      "ordinal": 10,
+      "origin": null,
+      "role": null,
+      "isHiddenKey": true
+    },
+    {
+      "logicalId": 11,
+      "field": "rn$",
+      "dataPath": "rn$",
+      "title": "rn$",
+      "valueType": "integer",
+      "scalarKind": "integer",
+      "ordinal": 11,
+      "origin": null,
+      "role": null,
+      "isHiddenKey": true
+    }
+  ],
+  "parameters": [
+    {
+      "name": "begin",
+      "title": "From",
+      "scalarKind": "date",
+      "required": true,
+      "viewMode": "quick_access",
+      "defaultValue": {
+        "kind": "date",
+        "raw": "2025-01-01"
+      }
+    },
+    {
+      "name": "end",
+      "title": "Through",
+      "scalarKind": "date",
+      "required": true,
+      "viewMode": "quick_access",
+      "defaultValue": {
+        "kind": "date",
+        "raw": "2025-01-31"
+      }
+    }
+  ],
+  "totalFields": [
+    {
+      "name": "amount$",
+      "dataPath": "amount$",
+      "title": "Amount (USD)",
+      "expression": "Sum(amount$)",
+      "scope": "*",
+      "scopeKind": "universal"
+    }
+  ],
+  "variants": [
+    {
+      "name": "Default",
+      "presentation": "Paired entries",
+      "settings": {
+        "groupFields": [],
+        "detailMode": "records",
+        "includeDetails": true,
+        "totalsPlacement": "begin",
+        "resources": [
+          "amount$"
+        ],
+        "selection": [
+          "date$",
+          "document_no$",
+          "memo$",
+          "debit_account$",
+          "credit_account$",
+          "amount$",
+          "party$",
+          "to_warehouse$",
+          "from_warehouse$"
+        ],
+        "order": []
+      }
+    },
+    {
+      "name": "ByDocument",
+      "presentation": "By document",
+      "settings": {
+        "groupFields": [
+          "document_no$"
+        ],
+        "detailMode": "records",
+        "includeDetails": true,
+        "totalsPlacement": "begin",
+        "resources": [
+          "amount$"
+        ],
+        "selection": [
+          "date$",
+          "document_no$",
+          "memo$",
+          "debit_account$",
+          "credit_account$",
+          "amount$",
+          "party$",
+          "to_warehouse$",
+          "from_warehouse$"
+        ],
+        "order": [
+          {
+            "field": "date$",
+            "dir": "asc"
+          },
+          {
+            "field": "document_no$",
+            "dir": "asc"
+          }
+        ]
+      }
+    }
+  ],
+  "fixedSettings": {
+    "filter": [],
+    "parameters": [],
+    "order": [],
+    "selection": []
+  },
+  "rowLimit": 50000,
+  "ttlSeconds": 3600
+}

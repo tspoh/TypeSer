@@ -36,13 +36,12 @@ export async function ordinaryRow(t){
             BEGIN
                 ASSERT (SELECT count(*)=2 FROM a_type_map WHERE type_name IN ('test_wire','manual_item')
                     AND cardinality(before_write)=0 AND cardinality(on_write)=0);
-                ASSERT a_can_write_object_row(pg_temp.tid('manual_item'));
-                ASSERT a_can_write_object_row(pg_temp.tid('test_wire'));
-                ASSERT NOT a_can_write_object_row(pg_temp.tid('test_partner'));
-                ASSERT NOT a_can_write_object_row(pg_temp.tid('exchange_nodes'));
+                ASSERT (SELECT count(*)=2 FROM a_type_map WHERE type_name IN ('test_partner','exchange_nodes')
+                    AND cardinality(before_write)+cardinality(on_write)>0);
+                ASSERT to_regclass('pg_temp.a_write_slots') IS NULL;
                 ASSERT (SELECT count(*)=9 AND bool_and(NOT has_function_privilege('r1_runtime',oid,'execute'))
                     FROM pg_proc WHERE pronamespace=current_schema()::regnamespace
-                    AND (proname IN ('a_call_save_obj_rel','a_call_json_save_obj','a_can_write_object_row',
+                    AND (proname IN ('a_save_object_row','a_call_json_save_obj','a_write_object_candidate',
                         'a_json_object_version_error','a_exchange_find_by_code','a_exchange_next_version',
                         'a_exchange_check_read_mode','a_exchange_queue_predicate')
                       OR proname='a_number_candidate' AND pronargs=4));
@@ -54,6 +53,10 @@ export async function ordinaryRow(t){
             SELECT jsonb_build_array(:'item'::jsonb,:'original'::jsonb,:'normal'::jsonb,
                 pg_temp.save_returning('test_wire',:'original'::jsonb || '{"-2":"New"}'),
                 pg_temp.save_returning('manual_item',:'item'::jsonb || '{"-2":"Edited","-3":"Changed"}'));
+            DO $$ BEGIN
+                ASSERT NOT EXISTS(SELECT FROM pg_class WHERE relnamespace=pg_my_temp_schema()
+                    AND (relname='a_write_slots' OR relname LIKE 'a_write_data_%'));
+            END $$;
             COMMIT;`));
         const [one,two,normal,edit,change]=saved;
         const y=one[-1],z=two[-1];

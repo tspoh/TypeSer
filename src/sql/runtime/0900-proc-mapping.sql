@@ -1,7 +1,16 @@
--- A configuration may supply a public refusal for a business write by the admitted actor.
-CREATE OR REPLACE FUNCTION a_runtime_write_refusal(ctx a_ctx) RETURNS text
-LANGUAGE sql STABLE AS $$ SELECT NULL::text $$;
-REVOKE ALL ON FUNCTION a_runtime_write_refusal(a_ctx) FROM PUBLIC,r1_runtime;
+-- A publication may replace either default. Reset both after retiring the
+-- previous configuration's handlers, including when the runtime is reused.
+CREATE OR REPLACE PROCEDURE a_reset_publication_bindings() LANGUAGE plpgsql AS $bindings$
+BEGIN
+    CREATE OR REPLACE FUNCTION a_runtime_write_refusal(ctx a_ctx) RETURNS text
+    LANGUAGE sql STABLE AS $$ SELECT NULL::text $$;
+    REVOKE ALL ON FUNCTION a_runtime_write_refusal(a_ctx) FROM PUBLIC,r1_runtime;
+    CREATE OR REPLACE FUNCTION a_characteristic_binding(in_kind text, in_type text) RETURNS jsonb
+    LANGUAGE sql IMMUTABLE AS $$ SELECT NULL::jsonb $$;
+    REVOKE ALL ON FUNCTION a_characteristic_binding(text,text) FROM PUBLIC,r1_runtime;
+END $bindings$;
+REVOKE ALL ON PROCEDURE a_reset_publication_bindings() FROM PUBLIC,r1_runtime;
+CALL a_reset_publication_bindings();
 
 -- Resolve the requested operation and dispatch it to its configuration procedure.
 DROP PROCEDURE IF EXISTS a_prepare_request_dispatch CASCADE;
@@ -20,6 +29,12 @@ BEGIN
         ctx.dispatch_target := 'print_template.' || (in_json->>'action');
     ELSIF ctx.proc = 'register_totals' AND in_json->>'action' IN ('list','recalculate') THEN
         ctx.dispatch_target := 'register_totals.' || (in_json->>'action');
+    ELSIF ctx.proc = 'skd_report' AND in_json->>'action' IN (
+        'execute', 'details_read', 'drilldown', 'close_result', 'close_window', 'fields_expand',
+        'settings_list', 'settings_read', 'settings_save', 'settings_reset', 'settings_delete',
+        'variant_list', 'variant_read', 'variant_save', 'variant_delete'
+    ) THEN
+        ctx.dispatch_target := 'skd_report.' || (in_json->>'action');
     ELSIF ctx.proc = 'web_socket' AND in_json->>'phase' IN ('open','poll','complete') THEN
         ctx.dispatch_target := 'web_socket.' || (in_json->>'phase');
     END IF;
@@ -126,7 +141,7 @@ $$
 BEGIN
     if result.failed then return; end if;
 
-    IF ctx.proc IN ('view', 'choice', 'get_obj', 'save_obj', 'delete_obj', 'edit_lock', 'info_register', 'characteristics', 'reference_tools', 'capabilities', 'print_template', 'register_totals') THEN
+    IF ctx.proc IN ('view', 'choice', 'get_obj', 'save_obj', 'delete_obj', 'edit_lock', 'info_register', 'characteristics', 'reference_tools', 'capabilities', 'print_template', 'register_totals', 'skd_report') THEN
         RETURN;
     END IF;
 
@@ -216,6 +231,8 @@ BEGIN
         out_json := json_build_object('email', ctx.email);
     ELSIF ctx.proc = 'conf-save' THEN
         call a_call_conf(ctx, result, in_json, out_json);
+    ELSIF ctx.proc = 'skd-describe' THEN
+        call a_call_dba_skd_describe(ctx, result, in_json, out_json);
     ELSE
         call a_log_error(result.msg, result.failed, 'Unsupported DBA operation - ' || ctx.proc);
     END IF;

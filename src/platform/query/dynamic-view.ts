@@ -46,6 +46,7 @@ import {isRef$, type Ref} from "src/platform/runtime/impl-ref"
 import {
     q_available_field,
     q_data_parameter_values,
+    q_dynamic_query_language,
     q_parameter,
     q_parameter_value,
     q_field,
@@ -55,6 +56,7 @@ import {
     q_schema_parameter,
     q_settings,
 } from "src/platform/query/query-metadata"
+export {q_dynamic_query_language}
 
 export function customQueryParameterWire$(type$: Md_root | null | undefined, value$: q_parameter_value["value$"]): unknown {
     if (isSharedScalar$(type$)) return [4, type$.adjust_value$(value$).toJSON("0")]
@@ -195,16 +197,6 @@ export class q_dynamic_view_effective_mode extends sys_enum {
         staticFieldValues$: () => ({description$: "Dynamic View effective mode"} as const satisfies SpecStatic<Q_dynamic_view_effective_mode>),
         values$: () => ({flat$: {id$: 0, description$: "Flat"}, source_tree$: {id$: 0, description$: "Source tree"}, grouped$: {id$: 0, description$: "Grouped"}} as const satisfies SpecValues<Q_dynamic_view_effective_mode>),
     } as const satisfies MdModelClassSpec<Q_dynamic_view_effective_mode>)
-}
-
-export class q_dynamic_query_language extends md_enum {
-    static readonly folder_$ = "sys/skd/dynamic_view"
-    declare static readonly sql$: q_dynamic_query_language
-    declare static readonly onec$: q_dynamic_query_language
-    static spec_$ = /* @__PURE__ */ registerType(this, {
-        staticFieldValues$: () => ({code$: -1337, description$: "Dynamic query language"} as const satisfies SpecStaticValues<typeof q_dynamic_query_language>),
-        values$: () => ({sql$: {ref$: 1, description$: "SQL"}, onec$: {ref$: 2, description$: "Register query"}} as const satisfies SpecValues<typeof q_dynamic_query_language>),
-    } as const satisfies MdModelClassSpec<typeof q_dynamic_query_language>)
 }
 
 export class q_search_method extends md_enum {

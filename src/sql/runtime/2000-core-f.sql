@@ -242,11 +242,27 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION a_hierarchy_key(uuid),a_hierarchy_keys(text,uuid) FROM PUBLIC,r1_runtime;
 
+-- A large OnConfigurationSaved backfill can exhaust the shared lock table.
+-- The procedure setting only selects this path. Even if a caller sets it
+-- independently, require the real, transaction-scoped publication fence.
+-- A competing schema reader means we keep all normal per-key locks.
+CREATE OR REPLACE FUNCTION a_tx_publication_exclusive() RETURNS boolean LANGUAGE plpgsql AS $$
+BEGIN
+    IF current_setting('r1.configuration_finalize',true) IS DISTINCT FROM current_schema()::text THEN RETURN false; END IF;
+    RETURN pg_try_advisory_xact_lock(hashtext(current_database()),hashtext(current_schema()));
+END $$;
+REVOKE ALL ON FUNCTION a_tx_publication_exclusive() FROM PUBLIC,r1_runtime;
+
 CREATE OR REPLACE PROCEDURE a_lock_register_recorder(in_type_id text, in_table name, in_recorder uuid, in_touch_guard boolean)
 LANGUAGE plpgsql AS $$
 BEGIN
-    EXECUTE format('LOCK TABLE %I.%I IN ROW EXCLUSIVE MODE',current_schema(),in_table);
-    PERFORM a_tx_lock_pair(hashtext(current_schema() || ':recorder:' || in_type_id),hashtext(in_recorder::text));
+    IF a_tx_publication_exclusive() THEN
+        -- Also exclude direct set readers that do not enter through the Java host.
+        EXECUTE format('LOCK TABLE %I.%I IN ACCESS EXCLUSIVE MODE',current_schema(),in_table);
+    ELSE
+        EXECUTE format('LOCK TABLE %I.%I IN ROW EXCLUSIVE MODE',current_schema(),in_table);
+        PERFORM a_tx_lock_pair(hashtext(current_schema() || ':recorder:' || in_type_id),hashtext(in_recorder::text));
+    END IF;
     IF in_touch_guard THEN
         INSERT INTO a_register_recorder_guard AS guard(register_id,recorder) VALUES(in_type_id,in_recorder)
             ON CONFLICT (register_id,recorder) DO UPDATE SET recorder=excluded.recorder
@@ -354,7 +370,12 @@ BEGIN
             d.typbasetype IN ('text'::regtype,'varchar'::regtype) AS is_text
         FROM a_type_map tm JOIN pg_attribute f ON f.attrelid=tm.class_oid AND f.attname='code$' AND NOT f.attisdropped
         JOIN pg_type d ON d.oid=f.atttypid
-        WHERE tm.numbering_scope IS NOT NULL AND (tm.auto_numbering OR tm.check_unique) AND (in_type_id IS NULL OR tm.id=in_type_id) LOOP
+        JOIN pg_class c ON c.oid=tm.class_oid
+        WHERE tm.numbering_scope IS NOT NULL AND (tm.auto_numbering OR tm.check_unique) AND (in_type_id IS NULL OR tm.id=in_type_id)
+          -- The first loop already excludes writers. A zero-page plain heap
+          -- cannot contribute a number. Planning the SELECT opens every index.
+          AND NOT (c.relkind='r' AND NOT c.relhassubclass AND c.relam=(SELECT oid FROM pg_am WHERE amname='heap')
+                   AND pg_relation_size(c.oid)=0) LOOP
         EXECUTE format('INSERT INTO a_object_number(object_ref,type_id,series_id,scope_key,%I)
             SELECT r."ref$",$1,$2,a_number_scope($3,to_jsonb(r)),%s FROM %I.%I r WHERE %s',
             CASE WHEN t.is_text THEN 'code_text' ELSE 'code_num' END,
@@ -387,7 +408,7 @@ BEGIN
                    array_agg(u) AS refs
             FROM unnest(bfs_frontier) u
             JOIN a_type_map tm ON tm.id = a_www_persistent_type_id(u) AND tm.t_typ = 't'
-             AND tm.typ IN ('md_catalog', 'md_document', 'md_characteristic_type_plan', 'md_exchange_plan')
+             AND tm.typ IN ('md_catalog', 'md_document', 'md_characteristic_type_plan', 'md_chart_of_accounts', 'md_exchange_plan')
             GROUP BY tm.id, tm.type_name
         LOOP
             IF bfs_type.is_hier THEN
@@ -464,7 +485,7 @@ BEGIN
     SELECT array_agg(t.id) INTO recorders
         FROM a_type_map t JOIN a_type_field_map f ON f.owner_id=t.id AND f.field_name='recorder$'
         JOIN a_type_map rt ON rt.id=f.field_type_id
-        WHERE t.typ IN ('md_info_register','md_accumulation_register','md_turnover_register')
+        WHERE t.typ IN ('md_info_register','md_accumulation_register','md_turnover_register','md_accounting_register')
             AND t.t_typ='t' AND t.id ~ '^1[0-9a-f]{4}$' AND (rt.id=ANY(targets) OR rt.reference_type_ids && targets);
     CALL a_exchange_targets(targets||master_ids||recorders);
     IF cardinality(refs)=1 AND masters IS NULL AND recorders IS NULL THEN
@@ -597,7 +618,7 @@ BEGIN
     END IF;
     SELECT tm.* INTO STRICT object_type FROM a_type_map tm
     WHERE tm.id = in_type_id AND tm.t_typ = 't'
-      AND tm.typ IN ('md_catalog', 'md_document', 'md_characteristic_type_plan', 'md_exchange_plan')
+      AND tm.typ IN ('md_catalog', 'md_document', 'md_characteristic_type_plan', 'md_chart_of_accounts', 'md_exchange_plan')
       AND tm.id <> '1f830';
     IF cardinality(object_type.before_delete) = 0 THEN
         CALL a_log_error(result.msg, result.failed, 'Deletion requires a BeforeDelete authorization handler');
@@ -615,6 +636,9 @@ BEGIN
         END IF;
     END IF;
     CALL a_exchange_object(object_type.id,in_object_ref,in_load_mode,true);
+    IF object_type.typ IN ('md_chart_of_accounts','md_characteristic_type_plan') THEN
+        CALL a_accounting_lock_dependencies(object_type.id,false);
+    END IF;
     IF hierarchical THEN PERFORM a_tx_lock(a_hierarchy_key(in_object_ref)); END IF;
     CALL a_lock_written_object(object_type.id, in_object_ref);
     IF object_type.typ='md_exchange_plan' THEN
@@ -902,13 +926,21 @@ BEGIN
         DELETE FROM a_register_master_guard WHERE register_id = ANY(master_reg_ids) AND master_ref = in_object_ref;
     END IF;
     DELETE FROM a_blob WHERE owner = in_object_ref;
+    IF object_type.typ = 'md_chart_of_accounts' THEN
+        DELETE FROM a_accounting_account_ext_dim WHERE coa_type_id = object_type.id AND account_ref = in_object_ref;
+        DELETE FROM a_accounting_account_meta WHERE coa_type_id = object_type.id AND account_ref = in_object_ref;
+    END IF;
+    IF object_type.typ IN ('md_chart_of_accounts','md_characteristic_type_plan') THEN
+        CALL a_accounting_removed(object_type.id,in_object_ref);
+    END IF;
+
     -- A trusted deletion concerns only the object. The sender may omit
     -- movements, send an empty set or replace that set independently.
     FOR register_type IN
         SELECT tm.id, tm.type_name, fm.field_type_name FROM a_type_map tm
         JOIN a_type_field_map fm ON fm.owner_id = tm.id AND fm.field_name = 'recorder$'
         JOIN a_type_map rt ON rt.id = fm.field_type_id
-        WHERE in_load_mode IS NOT TRUE AND tm.typ IN ('md_info_register', 'md_accumulation_register', 'md_turnover_register')
+        WHERE in_load_mode IS NOT TRUE AND tm.typ IN ('md_info_register', 'md_accumulation_register', 'md_turnover_register', 'md_accounting_register')
           AND tm.t_typ = 't' AND tm.id ~ '^1[0-9a-f]{4}$' AND (rt.id = object_type.id OR object_type.id = ANY(rt.reference_type_ids))
         ORDER BY tm.id
     LOOP
@@ -1318,7 +1350,7 @@ BEGIN
                               FROM a_type_map tm
                               JOIN a_type_field_map fm ON fm.owner_id = tm.id AND fm.field_name = 'recorder$'
                               JOIN a_type_map rt ON rt.id = fm.field_type_id
-                             WHERE tm.typ IN ('md_info_register', 'md_accumulation_register', 'md_turnover_register')
+                             WHERE tm.typ IN ('md_info_register', 'md_accumulation_register', 'md_turnover_register', 'md_accounting_register')
                                AND tm.t_typ = 't' AND tm.id ~ '^1[0-9a-f]{4}$'
                                AND (rt.id = check_grp.type_id OR check_grp.type_id = ANY(rt.reference_type_ids))
                         LOOP
@@ -1445,7 +1477,7 @@ BEGIN
                                 '  SELECT tm.class_oid FROM a_type_map tm '
                                 '  JOIN a_type_field_map fm ON fm.owner_id = tm.id AND fm.field_name = ''recorder$'' '
                                 '  JOIN a_type_map rt ON rt.id = fm.field_type_id '
-                                '  WHERE tm.typ IN (''md_info_register'', ''md_accumulation_register'', ''md_turnover_register'') '
+                                '  WHERE tm.typ IN (''md_info_register'', ''md_accumulation_register'', ''md_turnover_register'', ''md_accounting_register'') '
                                 '    AND tm.t_typ = ''t'' AND tm.id ~ ''^1[0-9a-f]{4}$'' '
                                 '    AND (rt.id = $1 OR $1 = ANY(rt.reference_type_ids)) '
                                 ') '
@@ -1514,7 +1546,7 @@ BEGIN
     CALL a_exchange_barrier();
     SELECT tm.* INTO object_type FROM pg_type pt JOIN a_type_map tm ON tm.class_oid = pt.typrelid
     WHERE pt.oid = pg_typeof(data)::oid AND tm.t_typ = 't'
-      AND tm.typ IN ('md_catalog', 'md_document', 'md_characteristic_type_plan', 'md_settings', 'md_exchange_plan')
+      AND tm.typ IN ('md_catalog', 'md_document', 'md_characteristic_type_plan', 'md_chart_of_accounts', 'md_settings', 'md_exchange_plan')
       AND tm.id <> '1f830';
     IF NOT FOUND THEN RAISE EXCEPTION 'Deletion requires a published persistent object composite'; END IF;
     IF object_type.typ = 'md_settings' THEN
@@ -1626,7 +1658,7 @@ LANGUAGE sql VOLATILE AS $$
 $$;
 
 CREATE OR REPLACE PROCEDURE a_number_candidate(IN in_type_id text, IN in_ref uuid,
-    IN in_candidate regclass, IN in_row jsonb)
+    IN in_candidate regclass, INOUT in_row jsonb)
 LANGUAGE plpgsql AS $$
 DECLARE t record; candidate jsonb; scope text; code numeric; code_str text; duplicate boolean;
 BEGIN
@@ -1650,14 +1682,22 @@ BEGIN
         code_str := nullif(rtrim(candidate->>'code$'),'');
         IF code_str IS NULL AND t.auto_numbering THEN
             code_str := a_next_object_code(in_type_id,candidate);
-            EXECUTE format('UPDATE %s SET "code$"=$1',in_candidate) USING code_str;
+            IF in_candidate IS NULL THEN
+                in_row := jsonb_set(candidate,'{code$}',to_jsonb(code_str));
+            ELSE
+                EXECUTE format('UPDATE %s SET "code$"=$1',in_candidate) USING code_str;
+            END IF;
         END IF;
     ELSE
         code := nullif((candidate->>'code$')::numeric,0);
         IF code < 0 OR code <> trunc(code) THEN PERFORM a_raise_error('Object code must be a non-negative integer'); END IF;
         IF code IS NULL AND t.auto_numbering THEN
             code := a_next_object_code(in_type_id,candidate)::numeric;
-            EXECUTE format('UPDATE %s SET "code$"=$1',in_candidate) USING code;
+            IF in_candidate IS NULL THEN
+                in_row := jsonb_set(candidate,'{code$}',to_jsonb(code));
+            ELSE
+                EXECUTE format('UPDATE %s SET "code$"=$1',in_candidate) USING code;
+            END IF;
         END IF;
     END IF;
     IF NOT a_lock_number_change(in_ref,CASE WHEN code IS NOT NULL OR code_str IS NOT NULL THEN
@@ -1676,8 +1716,9 @@ REVOKE ALL ON PROCEDURE a_number_candidate(text,uuid,regclass,jsonb) FROM PUBLIC
 
 CREATE OR REPLACE PROCEDURE a_number_candidate(IN in_type_id text, IN in_ref uuid, IN in_candidate regclass)
 LANGUAGE plpgsql AS $$
+DECLARE scratch jsonb;
 BEGIN
-    CALL a_number_candidate(in_type_id,in_ref,in_candidate,NULL);
+    CALL a_number_candidate(in_type_id,in_ref,in_candidate,scratch);
 END $$;
 
 CREATE OR REPLACE FUNCTION a_conf_scalar_json_expr(in_type_id text, in_expr text, in_array boolean DEFAULT false)
@@ -2310,28 +2351,10 @@ END;
 $$ LANGUAGE plpgsql;
 
 
-DROP FUNCTION IF EXISTS a_write_temp_replace_row(regclass, anyelement) CASCADE;
-
-CREATE FUNCTION a_write_temp_replace_row(
-    in_relation regclass,
-    in_row anyelement
-) RETURNS void
-AS
-$$
-BEGIN
-    IF in_relation IS NULL OR in_row IS NULL THEN
-        RAISE EXCEPTION 'Write temporary relation and replacement row must be initialized';
-    END IF;
-    EXECUTE format('DELETE FROM %s', in_relation);
-    EXECUTE format('INSERT INTO %s SELECT ($1).*', in_relation)
-    USING in_row;
-END;
-$$ LANGUAGE plpgsql;
-
-
 -- UNION bounds the walk even in legacy data. Lock the complete path so a stale
 -- repeatable-read snapshot cannot accept two concurrent reparentings that form a cycle.
-CREATE OR REPLACE FUNCTION a_parent_hierarchy_error(in_table text, in_ref uuid, parent_ref uuid, has_kind boolean)
+CREATE OR REPLACE FUNCTION a_parent_path_error(in_table text, in_ref uuid, parent_ref uuid,
+    has_kind boolean, allow_missing boolean)
 RETURNS text LANGUAGE plpgsql AS $$
 DECLARE
     empty_bound constant uuid := '00000000-0000-0000-0000-00000000ffff';
@@ -2353,10 +2376,12 @@ BEGIN
         complete AS MATERIALIZED (SELECT bool_and(a_hierarchy_key(ref)=ANY($4)) FROM ancestors),
         locked AS MATERIALIZED (SELECT p."ref$", p."parent$", %3$s AS allowed
             FROM %1$I.%2$I p JOIN ancestors a ON p."ref$"=a.ref WHERE (SELECT * FROM complete) FOR SHARE OF p)
-        SELECT bool_or("ref$"=$2), bool_and(allowed) AND bool_or("parent$"::uuid <= $3),
+        SELECT (SELECT bool_or(ref=$2) FROM ancestors),
+            coalesce(bool_and(allowed),true) AND (bool_or("parent$"::uuid <= $3)
+                OR ($5 AND count(*) < (SELECT count(*) FROM ancestors))),
             (SELECT * FROM complete) FROM locked',
         current_schema(), in_table, CASE WHEN has_kind THEN 'p."is_group$"' ELSE 'true' END)
-        INTO cyclic, valid_path, covered USING parent_ref, in_ref, empty_bound, path_ids;
+        INTO cyclic, valid_path, covered USING parent_ref, in_ref, empty_bound, path_ids, allow_missing;
     IF covered IS NOT TRUE THEN
         RAISE EXCEPTION 'The hierarchy changed during path validation. Retry the whole transaction.' USING ERRCODE='40001';
     END IF;
@@ -2368,7 +2393,15 @@ BEGIN
 END;
 $$;
 
-CREATE OR REPLACE FUNCTION a_lock_object_owner_error(in_owner_ref uuid)
+REVOKE ALL ON FUNCTION a_parent_path_error(text,uuid,uuid,boolean,boolean) FROM PUBLIC,r1_runtime;
+
+-- Predefined hierarchies and other object families still require a root.
+CREATE OR REPLACE FUNCTION a_parent_hierarchy_error(in_table text, in_ref uuid, parent_ref uuid, has_kind boolean)
+RETURNS text LANGUAGE sql AS $$
+    SELECT a_parent_path_error(in_table,in_ref,parent_ref,has_kind,false)
+$$;
+
+CREATE OR REPLACE FUNCTION a_lock_object_owner_error(in_owner_ref uuid, dependent_id text)
 RETURNS text LANGUAGE plpgsql AS $$
 DECLARE
     target_type_id text;
@@ -2380,7 +2413,7 @@ BEGIN
     SELECT tm.typ, tm.type_name INTO target_typ, target_table
       FROM a_type_map tm
      WHERE tm.id = target_type_id AND tm.t_typ = 't'
-       AND tm.typ IN ('md_catalog', 'md_document', 'md_characteristic_type_plan', 'md_exchange_plan', 'md_enum', 'md_site');
+       AND tm.typ IN ('md_catalog', 'md_document', 'md_characteristic_type_plan', 'md_chart_of_accounts', 'md_exchange_plan', 'md_enum', 'md_site');
     IF target_table IS NULL THEN
         RETURN 'Owner object type is unavailable';
     END IF;
@@ -2398,15 +2431,24 @@ BEGIN
     EXECUTE format('SELECT 1 FROM %I.%I WHERE "ref$" = $1 FOR KEY SHARE', current_schema(), target_table)
         INTO exists_flag USING in_owner_ref;
     IF exists_flag IS NULL THEN
+        -- A catalog used as a subaccount value accepts a typed owner
+        -- before the owner itself arrives. Keep the lock and owner slot.
+        IF target_typ='md_catalog' AND EXISTS (
+            SELECT FROM a_accounting_coa_binding chart
+            JOIN a_type_map dep ON dep.id=dependent_id AND dep.typ='md_catalog'
+            WHERE chart.plan_type_id IS NOT NULL
+              AND a_characteristic_binding('value_types',chart.plan_type_id) ? right(dep.id,4)
+        ) THEN RETURN NULL; END IF;
         RETURN 'Owner object does not exist';
     END IF;
     RETURN NULL;
 END;
 $$;
-REVOKE ALL ON FUNCTION a_lock_object_owner_error(uuid) FROM PUBLIC, r1_runtime;
+REVOKE ALL ON FUNCTION a_lock_object_owner_error(uuid,text) FROM PUBLIC, r1_runtime;
 
 CREATE OR REPLACE FUNCTION a_object_hierarchy_error(in_type text, in_table text, in_ref uuid,
-    in_candidate regclass, in_previous jsonb, in_load_mode boolean DEFAULT false)
+    in_candidate regclass, in_previous jsonb, in_load_mode boolean DEFAULT false,
+    in_fields jsonb DEFAULT NULL, in_uploads integer[] DEFAULT NULL)
 RETURNS text LANGUAGE plpgsql AS $$
 DECLARE
     has_parent boolean;
@@ -2424,20 +2466,28 @@ BEGIN
     -- Loading checks the type being assigned. It never inspects other
     -- objects or register values already referring to the definition.
     IF in_load_mode IS TRUE AND plan_type THEN
-        EXECUTE format('SELECT "type$"::text FROM %s',in_candidate) INTO STRICT selected_type;
+        IF in_candidate IS NULL THEN selected_type:=in_fields->>'type$';
+        ELSE EXECUTE format('SELECT "type$"::text FROM %s',in_candidate) INTO STRICT selected_type;
+        END IF;
         IF nullif(selected_type,'') IS NOT NULL AND NOT (a_characteristic_binding('value_types',in_type) ? selected_type)
         THEN RETURN 'Characteristic value type is not a member of the plan'; END IF;
     END IF;
     IF NOT (has_parent OR has_kind) THEN RETURN NULL; END IF;
     IF has_kind THEN
-        EXECUTE format('SELECT "is_group$" FROM %s', in_candidate) INTO STRICT candidate_kind;
+        IF in_candidate IS NULL THEN candidate_kind:=(in_fields->>'is_group$')::boolean;
+        ELSE EXECUTE format('SELECT "is_group$" FROM %s', in_candidate) INTO STRICT candidate_kind;
+        END IF;
         IF in_previous IS NOT NULL AND (in_previous ->> 'is_group$')::boolean IS DISTINCT FROM candidate_kind THEN
             RETURN 'An existing item cannot change between item and folder';
         END IF;
         -- A chart folder has no value type. An invalid assignment has
         -- already failed above, before normalization.
         IF candidate_kind AND plan_type THEN
-            EXECUTE format('UPDATE %s SET "type$"=NULL WHERE "type$" IS DISTINCT FROM NULL', in_candidate);
+            IF in_candidate IS NULL THEN
+                in_fields:=in_fields||'{"type$":null}'::jsonb;
+            ELSE
+                EXECUTE format('UPDATE %s SET "type$"=NULL WHERE "type$" IS DISTINCT FROM NULL', in_candidate);
+            END IF;
         END IF;
         IF in_load_mode IS TRUE AND plan_type THEN RETURN NULL; END IF;
         -- A catalog item and a folder expose different attributes even in load mode.
@@ -2450,39 +2500,34 @@ BEGIN
           INTO checks_sql FROM a_type_field_map f JOIN a_type_map ft ON ft.id=f.field_type_id
          WHERE f.owner_id = in_type AND f.use_for IN ('for_item','for_folder');
         IF checks_sql IS NOT NULL THEN
-            EXECUTE format('SELECT CASE %s END FROM %s', checks_sql, in_candidate) INTO invalid_field;
+            IF in_candidate IS NULL THEN
+                EXECUTE format('SELECT CASE %s END FROM jsonb_populate_record(NULL::%I.%I,$1)',
+                    checks_sql,current_schema(),in_table) INTO invalid_field USING in_fields;
+            ELSE
+                EXECUTE format('SELECT CASE %s END FROM %s', checks_sql, in_candidate) INTO invalid_field;
+            END IF;
             IF invalid_field IS NOT NULL THEN RETURN invalid_field; END IF;
         END IF;
         IF to_regclass('pg_temp.a_blob_upload') IS NOT NULL THEN
             SELECT f.field_name INTO invalid_field FROM pg_temp.a_blob_upload u
             JOIN a_type_field_map f ON f.owner_id=in_type AND f.field_id=u.field_id::text
-            WHERE u.candidate_rel=in_candidate AND f.use_for=CASE WHEN candidate_kind THEN 'for_item' ELSE 'for_folder' END
+            WHERE (u.candidate_rel=in_candidate OR in_candidate IS NULL
+                   AND u.candidate_rel='pg_temp.a_blob_upload'::regclass AND u.field_id=ANY(in_uploads))
+              AND f.use_for=CASE WHEN candidate_kind THEN 'for_item' ELSE 'for_folder' END
             ORDER BY f.attnum LIMIT 1;
             IF FOUND THEN RETURN format('Field %s is unavailable for this kind of object',invalid_field); END IF;
         END IF;
     END IF;
     IF in_load_mode IS TRUE OR NOT has_parent THEN RETURN NULL; END IF;
-    EXECUTE format('SELECT "parent$"::uuid FROM %s', in_candidate) INTO STRICT parent_ref;
-    RETURN a_parent_hierarchy_error(in_table, in_ref, parent_ref, has_kind);
+    IF in_candidate IS NULL THEN parent_ref:=(in_fields->>'parent$')::uuid;
+    ELSE EXECUTE format('SELECT "parent$"::uuid FROM %s', in_candidate) INTO STRICT parent_ref;
+    END IF;
+    -- A chart may have a missing terminal parent. The path locks and
+    -- cycle check include that reference, even on the first write.
+    RETURN a_parent_path_error(in_table,in_ref,parent_ref,has_kind,
+        EXISTS (SELECT FROM a_type_map WHERE id=in_type AND typ='md_chart_of_accounts'));
 END;
 $$;
-
--- Without a mutable candidate, snapshot consumer or nested subscriber,
--- a flat catalog can use its own table composite for the entire write.
--- Check published metadata, independently of plans and numbering control.
-CREATE OR REPLACE FUNCTION a_can_write_object_row(in_type text) RETURNS boolean
-LANGUAGE plpgsql STABLE AS $$
-BEGIN
-    RETURN EXISTS (
-        SELECT FROM a_type_map t WHERE t.id=in_type AND t.typ='md_catalog'
-            AND NOT coalesce(t.auto_numbering,false)
-            AND cardinality(t.before_write)=0 AND cardinality(t.on_write)=0
-            AND NOT EXISTS (SELECT FROM a_type_field_map f JOIN a_type_map ft ON ft.id=f.field_type_id
-                WHERE f.owner_id=t.id AND (f.field_id IN ('-6','-7','-8') OR ft.typ='md_blob'))
-    ) AND a_characteristic_binding('object',in_type) IS NULL
-      AND a_characteristic_binding('definition',in_type) IS NULL;
-END $$;
-REVOKE ALL ON FUNCTION a_can_write_object_row(text) FROM PUBLIC,r1_runtime;
 
 CREATE OR REPLACE FUNCTION a_json_object_version_error(v bigint, inserting boolean, loading boolean)
 RETURNS text LANGUAGE sql IMMUTABLE AS $$
@@ -2492,20 +2537,21 @@ RETURNS text LANGUAGE sql IMMUTABLE AS $$
 $$;
 REVOKE ALL ON FUNCTION a_json_object_version_error(bigint,boolean,boolean) FROM PUBLIC,r1_runtime;
 
-DROP PROCEDURE IF EXISTS a_call_save_obj_rel CASCADE;
+DROP PROCEDURE IF EXISTS a_save_object_row CASCADE;
 
-CREATE PROCEDURE a_call_save_obj_rel(
+CREATE PROCEDURE a_save_object_row(
     IN ctx a_ctx,
     INOUT result a_result,
     IN in_table_id text,
     IN in_is_insert boolean,
-    IN in_actual_ref uuid,
+    INOUT in_actual_ref uuid,
     IN in_expected_version bigint,
-    IN in_data_rel regclass,
+    IN in_data_row record,
     IN in_characteristic_changes jsonb DEFAULT NULL,
     IN in_params jsonb DEFAULT NULL,
     IN in_load_mode boolean DEFAULT false,
-    IN in_data_row record DEFAULT NULL
+    IN in_document_write_mode text DEFAULT NULL,
+    IN in_uploads integer[] DEFAULT NULL
 )
 AS
 $$
@@ -2523,23 +2569,32 @@ DECLARE
     affected_rows bigint;
     trigger_name text;
     before_write_ctx a_before_write_ctx;
+    blob_deletions integer[];
     on_write_ctx a_on_write_ctx;
-    temp_token text;
-    old_data_name name;
-    old_data_rel regclass;
-    data_count bigint;
+    handler record;
+    stored record;
+    stored_row record;
+    write_state jsonb := '{}'::jsonb;
+    previous_fields jsonb;
+    previous_columns text;
     data_ref uuid;
     data_version numeric;
-    old_data_snapshot jsonb;
-    current_old_data_snapshot jsonb;
     stored_data_snapshot jsonb;
-    current_stored_data_snapshot jsonb;
     expected_operation text;
     object_binding jsonb;
     audit_presentation text;
     audit_presentation_before text;
     posting_field text;
     marked_and_posted boolean;
+    document_rules jsonb;
+    requested_mode text;
+    document_mode text;
+    previous_mark boolean;
+    visible_posted boolean;
+    subscribers_left integer;
+    old_posted boolean;
+    new_posted boolean;
+    new_mark boolean;
     hierarchy_error text;
     has_parent boolean;
     has_owner boolean;
@@ -2548,23 +2603,27 @@ DECLARE
     owner_error text;
     numbered_candidate jsonb;
     assigned_load_ref boolean := in_load_mode IS TRUE AND NOT in_is_insert;
+    bind_version boolean;
+    version_error text;
     current_version bigint;
     current_tid tid;
     read_tid tid;
     read_rows jsonb;
     stale_instance boolean := false;
     save_refused boolean := false;
-    direct boolean := in_data_rel IS NULL;
     candidate_source text;
-    version_error text;
+    -- Keep the physical composite intact, especially nested arrays and
+    -- discriminated values. Apply only platform-owned column overrides.
+    changes jsonb := '{}'::jsonb;
+    exchange_fields jsonb;
 BEGIN
     IF result.failed THEN RETURN; END IF;
     CALL a_exchange_barrier();
     IF in_table_id = '1f830' THEN
         RAISE EXCEPTION 'Event-log entries cannot be written through the object pipeline';
     END IF;
-    IF direct AND in_data_row IS NOT DISTINCT FROM NULL THEN
-        call a_log_error(result.msg, result.failed, 'Typed candidate relation is not initialized');
+    IF in_data_row IS NOT DISTINCT FROM NULL THEN
+        call a_log_error(result.msg, result.failed, 'Typed candidate is not initialized');
         RETURN;
     END IF;
 
@@ -2636,30 +2695,18 @@ BEGIN
         END;
     END LOOP;
 
-    IF direct THEN
-        IF in_load_mode OR in_characteristic_changes IS NOT NULL OR NOT a_can_write_object_row(in_table_id)
-           OR pg_typeof(in_data_row)<>format('%I.%I',current_schema(),r_type.type_name)::regtype THEN
-            RAISE EXCEPTION 'Unexpected direct object candidate';
-        END IF;
-        -- A record parameter can have different physical types in one session.
-        -- Let each statement bind the actual type instead of caching a field's type.
-        EXECUTE 'SELECT ($1)."ref$",($1)."version$",to_jsonb($1)'
-            INTO STRICT data_ref,data_version,numbered_candidate USING in_data_row;
-        in_expected_version:=data_version;
-        version_error:=a_json_object_version_error(in_expected_version,in_is_insert,false);
-        IF version_error IS NOT NULL THEN
-            CALL a_log_error(result.msg,result.failed,version_error);
-            RETURN;
-        END IF;
-        candidate_source:='(SELECT ($3).*)';
-    ELSE
-        candidate_source:=in_data_rel::text;
-        EXECUTE format('SELECT count(*) FROM %s', in_data_rel) INTO data_count;
-        IF data_count <> 1 THEN
-            call a_log_error(result.msg, result.failed, 'Typed object save requires exactly one candidate row');
-            RETURN;
-        END IF;
+    IF pg_typeof(in_data_row)<>format('%I.%I',current_schema(),r_type.type_name)::regtype THEN
+        RAISE EXCEPTION 'Unexpected object candidate type';
     END IF;
+    -- Bind the physical type on each call. A session can save unrelated types.
+    EXECUTE 'SELECT ($1)."ref$",($1)."version$",to_jsonb($1)'
+        INTO STRICT data_ref,data_version,numbered_candidate USING in_data_row;
+    version_error:=a_json_object_version_error(in_expected_version,in_is_insert,in_load_mode);
+    IF version_error IS NOT NULL THEN
+        CALL a_log_error(result.msg,result.failed,version_error);
+        RETURN;
+    END IF;
+    candidate_source:='(SELECT ($3).*)';
 
     IF in_actual_ref IS NULL OR right(in_actual_ref::text, 4) <> right(in_table_id, 4)
        OR in_actual_ref <= '00000000-0000-0000-0000-00000000ffff'::uuid THEN
@@ -2669,15 +2716,18 @@ BEGIN
     -- A deletion may be waiting for this object's key while holding
     -- its owner. Pin the proposed owner before taking the object key.
     IF has_owner AND in_load_mode IS NOT TRUE THEN
-        EXECUTE format('SELECT "owner$"::uuid FROM %s',in_data_rel) INTO STRICT candidate_owner;
+        candidate_owner:=(numbered_candidate->>'owner$')::uuid;
         IF candidate_owner > '00000000-0000-0000-0000-00000000ffff'::uuid THEN
             PERFORM a_tx_lock(a_tx_key(25,'master',to_jsonb(candidate_owner)),true);
         END IF;
     END IF;
     CALL a_exchange_object(in_table_id,in_actual_ref,in_load_mode,in_is_insert OR assigned_load_ref);
+    IF r_type.typ IN ('md_chart_of_accounts','md_characteristic_type_plan') THEN
+        CALL a_accounting_lock_dependencies(in_table_id,false);
+    END IF;
     IF has_parent THEN
         IF in_load_mode IS NOT TRUE THEN
-            EXECUTE format('SELECT "parent$"::uuid FROM %s',in_data_rel) INTO STRICT candidate_parent;
+            candidate_parent:=(numbered_candidate->>'parent$')::uuid;
         END IF;
         PERFORM a_tx_locks(ARRAY[a_hierarchy_key(in_actual_ref)],a_hierarchy_keys(r_type.type_name,candidate_parent));
     END IF;
@@ -2690,103 +2740,97 @@ BEGIN
         GET DIAGNOSTICS affected_rows = ROW_COUNT;
         in_is_insert := affected_rows = 0;
         SELECT r.snapshot,r.read_tid INTO read_rows,read_tid FROM a_exchange_object_read(in_table_id) r;
+        bind_version:=read_rows IS NOT NULL OR in_is_insert OR in_expected_version IS NULL;
         IF read_rows IS NOT NULL THEN
             -- The receive callback saw a particular instance (or a new object).
             -- A nested save can make it stale, even within this transaction.
             stale_instance := read_tid IS DISTINCT FROM current_tid;
             in_is_insert := read_rows='[]';
             in_expected_version := coalesce((read_rows->0->>'version$')::bigint,0);
-            EXECUTE format('UPDATE %s SET "version$" = $1', in_data_rel) USING in_expected_version;
         ELSIF in_is_insert OR in_expected_version IS NULL THEN
             in_expected_version := CASE WHEN in_is_insert THEN 0 ELSE current_version END;
-            EXECUTE format('UPDATE %s SET "version$" = $1', in_data_rel) USING in_expected_version;
+        END IF;
+        IF bind_version AND data_version IS DISTINCT FROM in_expected_version THEN
+            changes:=jsonb_build_object('version$',in_expected_version);
+            data_version:=in_expected_version;
         END IF;
     END IF;
     expected_operation := CASE WHEN in_is_insert THEN 'insert' ELSE 'update' END;
 
-    -- Materialize a typed OLD relation only when something can read it.
-    -- Ordinary rows still need the locked snapshot for version checks,
-    -- hierarchy, numbering and audit. Fetch it under the same FOR UPDATE.
-    IF cardinality(r_type.before_write)>0 OR cardinality(r_type.on_write)>0
-        OR jsonb_array_length(a_characteristic_bindings('definition',in_table_id))>0
-        OR EXISTS (SELECT FROM a_type_field_map f JOIN a_type_map t ON t.id=f.field_type_id
-            WHERE f.owner_id=in_table_id AND t.typ='md_blob') THEN
-        temp_token := replace(gen_random_uuid()::text, '-', '');
-        old_data_name := ('a_write_old_' || temp_token)::name;
-        EXECUTE format('CREATE TEMP TABLE %I ON COMMIT DROP AS SELECT * FROM %I.%I WITH NO DATA',
-            old_data_name,current_schema(),r_type.type_name);
-        old_data_rel := format('pg_temp.%I', old_data_name)::regclass;
+    IF r_type.typ='md_document' THEN
+        SELECT rules INTO document_rules FROM a_accounting_document_binding WHERE type_id=in_table_id;
     END IF;
-
+    object_binding := a_characteristic_binding('object', in_table_id);
     <<write_pipeline>>
     BEGIN
         IF stale_instance THEN
-            -- Do not expose an intervening row to the old instance's handler.
-            old_data_snapshot := read_rows;
-            IF old_data_rel IS NOT NULL THEN
-                EXECUTE format('INSERT INTO %s SELECT * FROM jsonb_populate_recordset(NULL::%I.%I,$1)',
-                    old_data_rel,current_schema(),r_type.type_name) USING read_rows;
+            -- Reuse the exchange reader's pre-existing instance until conflict handling below.
+            previous_fields := read_rows->0;
+            IF NOT in_is_insert THEN
+                EXECUTE format('SELECT %1$I.presentation(jsonb_populate_record(NULL::%1$I.%2$I,$1))::text',
+                    current_schema(), r_type.type_name) INTO STRICT audit_presentation_before USING previous_fields;
             END IF;
         ELSIF NOT in_is_insert THEN
-            IF old_data_rel IS NOT NULL THEN
-                EXECUTE format('INSERT INTO %s SELECT * FROM %I.%I WHERE %I = $1::%I FOR UPDATE',
-                    old_data_rel,current_schema(),r_type.type_name,r_ref_field.field_name,r_ref_field.ref_type_name)
-                    USING in_actual_ref;
-            ELSE
-                EXECUTE format('SELECT jsonb_build_array(to_jsonb(previous)) FROM %I.%I previous WHERE %I = $1::%I FOR UPDATE',
-                    current_schema(),r_type.type_name,r_ref_field.field_name,r_ref_field.ref_type_name)
-                    INTO old_data_snapshot USING in_actual_ref;
-            END IF;
+            -- Read the old presentation and only the values used by the runtime
+            -- under the same lock. Never copy application rows or table sections.
+            SELECT string_agg(format('p.%I', f.field_name), ', ' ORDER BY f.attnum)
+              INTO previous_columns FROM a_type_field_map f
+             WHERE f.owner_id=in_table_id AND (
+                f.field_name IN ('ref$','parent$','owner$','is_group$')
+                OR f.field_type_typ='md_blob'
+                OR (r_type.typ='md_document' AND f.field_name IN ('is_deleted$','posted$','is_logged$'))
+                OR (r_type.typ='md_characteristic_type_plan' AND f.field_name='type$')
+                OR (r_type.typ='md_exchange_plan' AND f.field_name IN
+                    ('code$','sent_no$','received_no$','exchange_date$'))
+                OR f.field_name IN (SELECT b->>'plan_type_field' FROM
+                    jsonb_array_elements(a_characteristic_bindings('definition',in_table_id)) b)
+                OR f.field_name=object_binding #>> '{applicability,object_kind}'
+                OR f.field_name IN (SELECT m->>'object_field' FROM
+                    jsonb_array_elements(object_binding #> '{applicability,matches}') m)
+             );
+            EXECUTE format('SELECT %1$I.presentation(p)::text,
+                (SELECT to_jsonb(fields) FROM (SELECT %3$s) fields)
+                FROM %1$I.%2$I p WHERE p."ref$"=$1 FOR UPDATE',
+                current_schema(), r_type.type_name, previous_columns)
+                INTO audit_presentation_before,previous_fields USING in_actual_ref;
             GET DIAGNOSTICS affected_rows = ROW_COUNT;
             IF affected_rows <> 1 THEN
                 call a_log_error(result.msg, result.failed, 'Update failed: row not found or identity is not unique. ref=' || in_actual_ref::text);
                 EXIT write_pipeline;
             END IF;
-        ELSE
-            old_data_snapshot := '[]'::jsonb;
         END IF;
 
-        IF old_data_rel IS NOT NULL THEN
-            EXECUTE format(
-                'SELECT coalesce(jsonb_agg(to_jsonb(snapshot_row)), ''[]''::jsonb) FROM %s AS snapshot_row',
-                old_data_rel
-            ) INTO old_data_snapshot;
-        END IF;
-
-        IF NOT in_is_insert THEN
-            EXECUTE format('SELECT %1$I.presentation(jsonb_populate_record(NULL::%1$I.%2$I,$1))::text',
-                current_schema(), r_type.type_name) INTO STRICT audit_presentation_before USING old_data_snapshot->0;
-        END IF;
-
-        CALL a_blob_candidate(in_table_id, in_actual_ref, old_data_rel, in_data_rel, false);
-        hierarchy_error := a_object_hierarchy_error(in_table_id, r_type.type_name, in_actual_ref, in_data_rel, old_data_snapshot -> 0, in_load_mode IS TRUE);
+        CALL a_blob_candidate(in_table_id,previous_fields,false,numbered_candidate,in_uploads,changes);
+        IF changes<>'{}' THEN numbered_candidate:=numbered_candidate||changes; END IF;
+        hierarchy_error := a_object_hierarchy_error(in_table_id,r_type.type_name,in_actual_ref,
+            NULL,previous_fields,in_load_mode IS TRUE,numbered_candidate,in_uploads);
         IF hierarchy_error IS NOT NULL THEN
             CALL a_log_error(result.msg, result.failed, hierarchy_error);
             EXIT write_pipeline;
         END IF;
 
 
+        IF r_type.typ='md_characteristic_type_plan' AND (numbered_candidate->>'is_group$')::boolean
+           AND numbered_candidate->>'type$' IS NOT NULL THEN
+            changes:=changes||'{"type$":null}'::jsonb;
+            numbered_candidate:=numbered_candidate||changes;
+        END IF;
         CALL a_exchange_begin_scope(ctx,in_table_id,in_load_mode,jsonb_build_object('-1',in_actual_ref));
         IF r_type.typ='md_exchange_plan' THEN
-            CALL a_exchange_check_node(in_table_id,in_actual_ref,old_data_snapshot->0,in_data_rel,'start');
+            exchange_fields:=numbered_candidate;
+            CALL a_exchange_check_node(in_table_id,in_actual_ref,previous_fields,NULL,'start',numbered_candidate);
+            IF numbered_candidate IS DISTINCT FROM exchange_fields THEN
+                changes:=changes||jsonb_build_object('sent_no$',numbered_candidate->'sent_no$',
+                    'received_no$',numbered_candidate->'received_no$','predefined_name$',numbered_candidate->'predefined_name$');
+            END IF;
         END IF;
         before_write_ctx.operation := expected_operation;
         before_write_ctx.type_id := in_table_id;
         before_write_ctx.ref := in_actual_ref;
         before_write_ctx.expected_version := in_expected_version;
-        before_write_ctx.old_data_rel := old_data_rel;
-        before_write_ctx.candidate_data_rel := in_data_rel;
         before_write_ctx.params := in_params;
         before_write_ctx.load_mode := in_load_mode IS TRUE;
 
-        IF NOT direct THEN
-            EXECUTE format(
-                'SELECT %I, %I FROM %s',
-                r_ref_field.field_name,
-                r_version_field.field_name,
-                in_data_rel
-            ) INTO STRICT data_ref, data_version;
-        END IF;
         IF data_ref IS DISTINCT FROM in_actual_ref THEN
             call a_log_error(result.msg, result.failed, 'Candidate object ref does not match the save identity');
             EXIT write_pipeline;
@@ -2804,12 +2848,58 @@ BEGIN
                   AND d.field_name = 'is_deleted$' AND d.field_id = '-9')
             ORDER BY (f.field_id = '-10') DESC LIMIT 1;
         END IF;
-        IF posting_field IS NOT NULL AND in_load_mode IS NOT TRUE THEN
-            EXECUTE format('SELECT "is_deleted$" AND %I FROM %s', posting_field, in_data_rel) INTO STRICT marked_and_posted;
+        -- The legacy parameter belongs only to documents with posting events.
+        IF document_rules IS NOT NULL AND jsonb_typeof(in_params)='object' AND in_params ? 'document_write_mode' THEN
+            IF in_document_write_mode IS NOT NULL OR jsonb_typeof(in_params->'document_write_mode') <> 'string' THEN
+                CALL a_log_error(result.msg,result.failed,'Expected a single document write mode');
+                EXIT write_pipeline;
+            END IF;
+            in_document_write_mode:=in_params->>'document_write_mode';
+        END IF;
+        IF in_document_write_mode IS NOT NULL AND
+            (posting_field IS NULL OR in_document_write_mode NOT IN ('save','post','undo')) THEN
+            CALL a_log_error(result.msg,result.failed,'Invalid document write mode or object type');
+            EXIT write_pipeline;
+        END IF;
+        IF document_rules IS NOT NULL OR in_document_write_mode IS NOT NULL THEN
+            IF posting_field IS NULL THEN RAISE EXCEPTION 'Posting field is missing for %',in_table_id; END IF;
+            old_posted:=CASE WHEN in_is_insert THEN false ELSE (previous_fields->>posting_field)::boolean END;
+            new_posted:=(numbered_candidate->>posting_field)::boolean;
+            new_mark:=(numbered_candidate->>'is_deleted$')::boolean;
+            -- Keep the original command separate. Removing a transient mark restores it.
+            requested_mode:=coalesce(in_document_write_mode,
+                CASE WHEN in_load_mode IS TRUE THEN 'save'
+                     WHEN old_posted AND NOT new_posted THEN 'undo'
+                     WHEN NOT old_posted AND new_posted THEN 'post' ELSE 'save' END);
+            document_mode:=requested_mode;
+            IF in_load_mode IS TRUE AND document_mode<>'save' THEN
+                CALL a_log_error(result.msg,result.failed,'This action cannot be performed during data loading');
+                EXIT write_pipeline;
+            ELSIF new_mark AND (document_mode='post' OR in_load_mode IS TRUE AND new_posted) THEN
+                CALL a_log_error(result.msg,result.failed,'A document marked for deletion cannot be posted.');
+                EXIT write_pipeline;
+            END IF;
+            IF in_load_mode IS NOT TRUE THEN
+                IF old_posted AND new_mark THEN document_mode:='undo'; END IF;
+                -- With posting events BeforeWrite sees the original flag. Other
+                -- documents keep their ordinary candidate-visible semantics.
+                new_posted:=CASE WHEN document_rules IS NOT NULL THEN old_posted
+                    WHEN document_mode='post' THEN true WHEN document_mode='undo' THEN false ELSE old_posted END;
+                changes:=changes||jsonb_build_object(posting_field,new_posted);
+                numbered_candidate:=numbered_candidate||changes;
+            END IF;
+            before_write_ctx.document_mode:=document_mode;
+            IF document_rules IS NOT NULL THEN
+                before_write_ctx.sets:=ARRAY(SELECT ROW(value,'[]'::jsonb,false,false,'{}'::jsonb)::a_document_set
+                    FROM jsonb_array_elements_text(document_rules->'registers') WITH ORDINALITY ORDER BY ordinality);
+            END IF;
+        ELSIF posting_field IS NOT NULL AND in_load_mode IS NOT TRUE THEN
+            marked_and_posted:=(numbered_candidate->>'is_deleted$')::boolean AND (numbered_candidate->>posting_field)::boolean;
             IF marked_and_posted THEN
-                IF (old_data_snapshot -> 0 ->> posting_field)::boolean AND
-                    NOT coalesce((old_data_snapshot -> 0 ->> 'is_deleted$')::boolean, false) THEN
-                    EXECUTE format('UPDATE %s SET %I = false', in_data_rel, posting_field);
+                IF (previous_fields ->> posting_field)::boolean AND
+                    NOT coalesce((previous_fields ->> 'is_deleted$')::boolean, false) THEN
+                    changes:=changes||jsonb_build_object(posting_field,false);
+                    numbered_candidate:=numbered_candidate||changes;
                 ELSE
                     CALL a_log_error(result.msg, result.failed, 'A document marked for deletion cannot be posted.');
                     EXIT write_pipeline;
@@ -2817,30 +2907,35 @@ BEGIN
             END IF;
         END IF;
         call a_log_debug(result.msg, ctx.is_debug, 'execute BeforeWrite trigger chain');
+        subscribers_left:=cardinality(r_type.before_write);
         FOREACH trigger_name IN ARRAY r_type.before_write
         LOOP
+            subscribers_left:=subscribers_left-1;
+            before_write_ctx.is_last:=subscribers_left=0;
             IF trigger_name !~ '^event_[a-z][a-z0-9_$]*$' THEN
                 call a_log_error(result.msg, result.failed, 'Invalid BeforeWrite trigger procedure name: ' || trigger_name);
                 EXIT write_pipeline;
             END IF;
-            sql_cmd := format(
-                'SELECT * FROM %I.a_before_write_trigger_dispatch($1, $2, $3, $4)',
-                current_schema()
-            );
-            EXECUTE sql_cmd INTO STRICT result USING trigger_name, ctx, result, before_write_ctx;
-
-            EXECUTE format('SELECT count(*) FROM %s', in_data_rel) INTO data_count;
-            IF data_count <> 1 THEN
-                call a_log_error(result.msg, result.failed, 'BeforeWrite must leave exactly one candidate row. trigger=' || trigger_name);
+            -- Each subscriber receives the row returned by its predecessor.
+            -- Only the writer may override version and posting state.
+            IF changes<>'{}' THEN
+                EXECUTE 'SELECT jsonb_populate_record($1,$2) AS candidate' INTO STRICT handler USING in_data_row,changes;
+                in_data_row:=handler.candidate;
+                changes:='{}';
+            END IF;
+            before_write_ctx.write_state := write_state;
+            EXECUTE format('SELECT * FROM %I.a_before_write_trigger_dispatch($1,$2,$3,$4,$5)',current_schema())
+                INTO STRICT handler USING trigger_name,ctx,result,before_write_ctx,in_data_row;
+            result := handler.result;
+            write_state := handler.write_state;
+            before_write_ctx.sets := handler.sets;
+            in_data_row := handler.in_object_row;
+            IF in_data_row IS NOT DISTINCT FROM NULL THEN
+                CALL a_log_error(result.msg,result.failed,'BeforeWrite must return one candidate. trigger='||trigger_name);
                 EXIT write_pipeline;
             END IF;
-
-            EXECUTE format(
-                'SELECT %I, %I FROM %s',
-                r_ref_field.field_name,
-                r_version_field.field_name,
-                in_data_rel
-            ) INTO STRICT data_ref, data_version;
+            EXECUTE 'SELECT ($1)."ref$",($1)."version$",to_jsonb($1)'
+                INTO STRICT data_ref,data_version,numbered_candidate USING in_data_row;
             IF data_ref IS DISTINCT FROM in_actual_ref THEN
                 IF NOT in_is_insert THEN
                     call a_log_error(result.msg, result.failed, 'BeforeWrite cannot change an existing object ref. trigger=' || trigger_name);
@@ -2869,16 +2964,50 @@ BEGIN
                 EXIT write_pipeline;
             END IF;
 
-            EXECUTE format(
-                'SELECT coalesce(jsonb_agg(to_jsonb(snapshot_row)), ''[]''::jsonb) FROM %s AS snapshot_row',
-                old_data_rel
-            ) INTO current_old_data_snapshot;
-            IF current_old_data_snapshot IS DISTINCT FROM old_data_snapshot THEN
-                call a_log_error(result.msg, result.failed, 'BeforeWrite changed the old object snapshot. trigger=' || trigger_name);
-                EXIT write_pipeline;
-            END IF;
-
             IF result.failed THEN EXIT write_pipeline; END IF;
+            IF handler.clear_blobs IS DISTINCT FROM before_write_ctx.clear_blobs THEN
+                CALL a_request_blob_deletions(in_table_id,in_actual_ref,previous_fields,in_uploads,
+                    before_write_ctx.clear_blobs,handler.clear_blobs,numbered_candidate,blob_deletions,changes);
+                before_write_ctx.clear_blobs:=handler.clear_blobs;
+                numbered_candidate:=numbered_candidate||changes;
+            END IF;
+            IF handler.document_mode IS DISTINCT FROM before_write_ctx.document_mode THEN
+                -- Only an earlier BeforeWrite may change the command. The last
+                -- subscriber checks permissions and locks for the final action.
+                IF requested_mode IS NULL OR in_load_mode IS TRUE OR handler.document_mode IS NULL
+                        OR handler.document_mode NOT IN ('save','post','undo') THEN
+                    CALL a_log_error(result.msg,result.failed,'Invalid BeforeWrite document mode. trigger='||trigger_name);
+                    EXIT write_pipeline;
+                ELSIF before_write_ctx.is_last THEN
+                    CALL a_log_error(result.msg,result.failed,'Change the document mode before the final BeforeWrite check.');
+                    EXIT write_pipeline;
+                END IF;
+                requested_mode:=handler.document_mode;
+            END IF;
+            IF requested_mode IS NOT NULL AND in_load_mode IS NOT TRUE THEN
+                -- Re-evaluate between subscribers, including after the final guard.
+                -- No handler is replayed. The final subscriber cannot authorize one
+                -- action and leave a different deletion mark for the writer.
+                previous_mark:=new_mark;
+                new_mark:=(numbered_candidate->>'is_deleted$')::boolean;
+                visible_posted:=(numbered_candidate->>posting_field)::boolean;
+                IF requested_mode='post' AND new_mark THEN
+                    CALL a_log_error(result.msg,result.failed,'A document marked for deletion cannot be posted.');
+                    EXIT write_pipeline;
+                END IF;
+                IF before_write_ctx.is_last AND new_mark IS DISTINCT FROM previous_mark THEN
+                    CALL a_log_error(result.msg,result.failed,'Change the deletion mark before the final BeforeWrite check.');
+                    EXIT write_pipeline;
+                END IF;
+                document_mode:=CASE WHEN old_posted AND new_mark THEN 'undo' ELSE requested_mode END;
+                before_write_ctx.document_mode:=document_mode;
+                new_posted:=CASE WHEN document_rules IS NOT NULL THEN old_posted
+                    WHEN document_mode='post' THEN true WHEN document_mode='undo' THEN false ELSE old_posted END;
+                IF visible_posted IS DISTINCT FROM new_posted THEN
+                    changes:=changes||jsonb_build_object(posting_field,new_posted);
+                    numbered_candidate:=numbered_candidate||changes;
+                END IF;
+            END IF;
         END LOOP;
 
         IF stale_instance THEN
@@ -2888,7 +3017,13 @@ BEGIN
             EXIT write_pipeline;
         END IF;
         IF cardinality(r_type.before_write) > 0 THEN
-            hierarchy_error := a_object_hierarchy_error(in_table_id, r_type.type_name, in_actual_ref, in_data_rel, old_data_snapshot -> 0, in_load_mode IS TRUE);
+            hierarchy_error := a_object_hierarchy_error(in_table_id,r_type.type_name,in_actual_ref,
+                NULL,previous_fields,in_load_mode IS TRUE,numbered_candidate,in_uploads);
+            IF r_type.typ='md_characteristic_type_plan' AND (numbered_candidate->>'is_group$')::boolean
+               AND numbered_candidate->>'type$' IS NOT NULL THEN
+                changes:=changes||'{"type$":null}'::jsonb;
+                numbered_candidate:=numbered_candidate||changes;
+            END IF;
             IF hierarchy_error IS NOT NULL THEN
                 CALL a_log_error(result.msg, result.failed, hierarchy_error);
                 EXIT write_pipeline;
@@ -2897,69 +3032,88 @@ BEGIN
         -- Loading accepts an empty typed owner and an undefined owner
         -- for a reference union. The declared field still limits its types.
         IF has_owner AND in_load_mode IS NOT TRUE THEN
-            EXECUTE format('SELECT "owner$"::uuid FROM %s', in_data_rel) INTO STRICT candidate_owner;
+            candidate_owner:=(numbered_candidate->>'owner$')::uuid;
             IF candidate_owner IS NULL OR candidate_owner <= '00000000-0000-0000-0000-00000000ffff'::uuid THEN
                 CALL a_log_error(result.msg, result.failed, 'Owner must be filled for a subordinate object');
                 EXIT write_pipeline;
             END IF;
-            IF in_is_insert OR candidate_owner IS DISTINCT FROM (old_data_snapshot -> 0 ->> 'owner$')::uuid THEN
-                owner_error := a_lock_object_owner_error(candidate_owner);
+            IF in_is_insert OR candidate_owner IS DISTINCT FROM (previous_fields ->> 'owner$')::uuid THEN
+                owner_error := a_lock_object_owner_error(candidate_owner,in_table_id);
                 IF owner_error IS NOT NULL THEN
                     CALL a_log_error(result.msg, result.failed, owner_error);
                     EXIT write_pipeline;
                 END IF;
             END IF;
         END IF;
+        IF document_mode IS NOT NULL AND in_load_mode IS NOT TRUE THEN
+            IF document_mode='undo' AND document_rules IS NOT NULL THEN
+                IF changes<>'{}' THEN
+                    EXECUTE 'SELECT jsonb_populate_record($1,$2) AS candidate' INTO STRICT handler USING in_data_row,changes;
+                    in_data_row:=handler.candidate;
+                    changes:='{}';
+                END IF;
+                CALL a_document_accounting_event(ctx,result,'undo',document_rules,in_table_id,
+                    in_actual_ref,NOT in_is_insert,write_state,in_data_row,in_params,before_write_ctx.sets);
+                IF result.failed THEN EXIT write_pipeline; END IF;
+            END IF;
+            new_posted:=CASE document_mode WHEN 'post' THEN true WHEN 'undo' THEN false ELSE old_posted END;
+            changes:=changes||jsonb_build_object(posting_field,new_posted);
+            numbered_candidate:=numbered_candidate||changes;
+        END IF;
         -- A loaded document reaches BeforeWrite unchanged. Check the
         -- resulting document even when no subscriber is installed.
         IF in_load_mode IS TRUE AND r_type.typ='md_document' THEN
-            EXECUTE format('SELECT to_jsonb(r) FROM %s r',in_data_rel) INTO STRICT numbered_candidate;
             IF (numbered_candidate->>'date$')::timestamp=timestamp '0001-01-01' THEN
                 CALL a_log_error(result.msg, result.failed, 'Document date cannot be empty');
                 EXIT write_pipeline;
             END IF;
         END IF;
         IF posting_field IS NOT NULL AND (in_load_mode IS TRUE OR cardinality(r_type.before_write) > 0) THEN
-            EXECUTE format('SELECT "is_deleted$" AND %I FROM %s', posting_field, in_data_rel) INTO STRICT marked_and_posted;
+            marked_and_posted:=(numbered_candidate->>'is_deleted$')::boolean AND (numbered_candidate->>posting_field)::boolean;
             IF marked_and_posted THEN
                 CALL a_log_error(result.msg, result.failed, 'A document marked for deletion cannot be posted.');
                 EXIT write_pipeline;
             END IF;
         END IF;
         IF in_load_mode IS NOT TRUE THEN
-            CALL a_validate_characteristic_definition(in_table_id, in_actual_ref, in_data_rel, old_data_rel);
-            CALL a_number_candidate(in_table_id, in_actual_ref, in_data_rel, numbered_candidate);
+            CALL a_validate_characteristic_definition(in_table_id, in_actual_ref, NULL, previous_fields, numbered_candidate);
+            CALL a_number_candidate(in_table_id, in_actual_ref, NULL, numbered_candidate);
+            IF r_type.auto_numbering AND numbered_candidate ? 'code$' THEN
+                changes:=changes||jsonb_build_object('code$',numbered_candidate->'code$');
+            END IF;
         END IF;
         IF r_type.auto_numbering OR r_type.check_unique THEN
-            IF numbered_candidate IS NULL THEN
-                EXECUTE format('SELECT to_jsonb(r) FROM %s r',in_data_rel) INTO STRICT numbered_candidate;
-            END IF;
             IF in_load_mode THEN
                 PERFORM a_lock_number_change(in_actual_ref,a_number_value(in_table_id,in_actual_ref,r_type.numbering_series_id,
                     a_number_scope(r_type.numbering_scope,numbered_candidate),numbered_candidate),false);
             END IF;
         END IF;
-        CALL a_blob_candidate(in_table_id, in_actual_ref, old_data_rel, in_data_rel, true);
+        IF cardinality(r_type.before_write)>0 THEN
+            CALL a_blob_candidate(in_table_id,previous_fields,true,numbered_candidate,in_uploads||blob_deletions,changes);
+        END IF;
+        IF changes<>'{}' THEN
+            candidate_source:='jsonb_populate_record($3,$4)';
+        END IF;
         IF r_type.typ='md_exchange_plan' THEN
-            CALL a_exchange_check_node(in_table_id,in_actual_ref,old_data_snapshot->0,in_data_rel,'candidate');
+            CALL a_exchange_check_node(in_table_id,in_actual_ref,previous_fields,NULL,'candidate',numbered_candidate);
         END IF;
 
         IF has_parent THEN
-            EXECUTE format('SELECT "parent$"::uuid FROM %s',in_data_rel) INTO STRICT candidate_parent;
+            candidate_parent:=(numbered_candidate->>'parent$')::uuid;
             IF candidate_parent > '00000000-0000-0000-0000-00000000ffff'::uuid
-                AND candidate_parent IS DISTINCT FROM (old_data_snapshot -> 0 ->> 'parent$')::uuid THEN
+                AND candidate_parent IS DISTINCT FROM (previous_fields ->> 'parent$')::uuid THEN
                 INSERT INTO a_hierarchy_membership(parent,slot) VALUES(candidate_parent,a_tx_seat())
                     ON CONFLICT (parent,slot) DO UPDATE SET slot=excluded.slot
                     WHERE a_hierarchy_membership.xmin <> pg_current_xact_id()::xid;
             END IF;
         END IF;
         IF in_load_mode IS NOT TRUE AND candidate_owner IS NOT NULL
-            AND (in_is_insert OR candidate_owner IS DISTINCT FROM (old_data_snapshot -> 0 ->> 'owner$')::uuid)
+            AND (in_is_insert OR candidate_owner IS DISTINCT FROM (previous_fields ->> 'owner$')::uuid)
             AND EXISTS (
                 SELECT FROM a_type_map tm
                  WHERE tm.id = a_www_persistent_type_id(candidate_owner)
                    AND tm.t_typ = 't'
-                   AND tm.typ IN ('md_catalog', 'md_document', 'md_characteristic_type_plan', 'md_exchange_plan')
+                   AND tm.typ IN ('md_catalog', 'md_document', 'md_characteristic_type_plan', 'md_chart_of_accounts', 'md_exchange_plan')
             ) THEN
             INSERT INTO a_owner_membership(owner, slot) VALUES (candidate_owner,a_tx_seat())
                 ON CONFLICT (owner, slot) DO UPDATE SET slot = excluded.slot
@@ -2976,7 +3130,7 @@ BEGIN
                 r_ref_field.field_name,
                 r_version_field.field_name
             );
-            EXECUTE sql_cmd INTO saved_ref, saved_version USING in_actual_ref, in_expected_version, in_data_row;
+            EXECUTE sql_cmd INTO saved_ref, saved_version USING in_actual_ref, in_expected_version, in_data_row, changes;
         ELSE
             sql_cmd := format(
                 'UPDATE %I.%I AS target SET %s FROM %s AS source WHERE target.%I = $1::%I AND target.%I = $2::%I RETURNING target.%I, target.%I',
@@ -2991,7 +3145,7 @@ BEGIN
                 r_ref_field.field_name,
                 r_version_field.field_name
             );
-            EXECUTE sql_cmd USING in_actual_ref, in_expected_version, in_data_row INTO saved_ref, saved_version;
+            EXECUTE sql_cmd USING in_actual_ref, in_expected_version, in_data_row, changes INTO saved_ref, saved_version;
             GET DIAGNOSTICS affected_rows = ROW_COUNT;
 
             IF affected_rows > 1 THEN
@@ -3015,49 +3169,43 @@ BEGIN
             END IF;
         END IF;
 
-        IF direct THEN
-            EXECUTE format('SELECT jsonb_build_array(to_jsonb(r)) FROM %I.%I r WHERE ref$=$1',
-                current_schema(),r_type.type_name) INTO stored_data_snapshot USING saved_ref;
-            GET DIAGNOSTICS affected_rows = ROW_COUNT;
-        ELSE
-            EXECUTE format('DELETE FROM %s', in_data_rel);
-            sql_cmd := format(
-                'INSERT INTO %s SELECT * FROM %I.%I WHERE %I = $1::%I',
-                in_data_rel,
-                current_schema(),
-                r_type.type_name,
-                r_ref_field.field_name,
-                r_ref_field.ref_type_name
-            );
-            EXECUTE sql_cmd USING saved_ref;
-            GET DIAGNOSTICS affected_rows = ROW_COUNT;
-        END IF;
+        -- Keep a typed snapshot for subscribers. A nested save cannot change
+        -- this call's value, including for a recursive save of the same ref.
+        EXECUTE format('SELECT r AS typed, to_jsonb(r) AS fields FROM %I.%I r WHERE ref$=$1',
+            current_schema(),r_type.type_name) INTO stored USING saved_ref;
+        GET DIAGNOSTICS affected_rows = ROW_COUNT;
         IF affected_rows <> 1 THEN
-            call a_log_error(result.msg, result.failed, 'Stored object snapshot could not be loaded after physical write');
+            CALL a_log_error(result.msg,result.failed,'Stored object snapshot could not be loaded after physical write');
             EXIT write_pipeline;
         END IF;
-        IF NOT direct THEN
-            EXECUTE format(
-                'SELECT coalesce(jsonb_agg(to_jsonb(snapshot_row)), ''[]''::jsonb) FROM %s AS snapshot_row',
-                in_data_rel
-            ) INTO stored_data_snapshot;
-        END IF;
+        stored_row:=stored.typed;
+        stored_data_snapshot:=stored.fields;
 
         IF r_type.auto_numbering OR r_type.check_unique THEN
             IF a_number_value(in_table_id,in_actual_ref,r_type.numbering_series_id,
                     a_number_scope(r_type.numbering_scope,numbered_candidate),numbered_candidate) IS DISTINCT FROM
                 a_number_value(in_table_id,saved_ref,r_type.numbering_series_id,
-                    a_number_scope(r_type.numbering_scope,stored_data_snapshot->0),stored_data_snapshot->0) THEN
+                    a_number_scope(r_type.numbering_scope,stored_data_snapshot),stored_data_snapshot) THEN
                 RAISE EXCEPTION 'Stored object number differs from the checked candidate';
             END IF;
-            CALL a_sync_stored_object_number(in_table_id,saved_ref,stored_data_snapshot->0);
+            CALL a_sync_stored_object_number(in_table_id,saved_ref,stored_data_snapshot);
         END IF;
-        CALL a_blob_store(in_table_id, in_actual_ref, in_data_rel);
+        IF cardinality(blob_deletions)>0 THEN
+            CALL a_store_blob_deletions(in_actual_ref,blob_deletions,in_uploads);
+        END IF;
+        CALL a_blob_store(in_table_id,in_actual_ref,stored_data_snapshot,in_uploads);
+        IF r_type.typ = 'md_chart_of_accounts' THEN
+            CALL a_accounting_validate_and_sync_coa_row(in_table_id, saved_ref, previous_fields, stored_data_snapshot, in_load_mode IS TRUE);
+        ELSIF r_type.typ = 'md_characteristic_type_plan'
+           AND (previous_fields->'type$') IS DISTINCT FROM (stored_data_snapshot->'type$') THEN
+            -- The old definition disappears. Defer the branch check so
+            -- replacement sets may follow this edit in the same transaction.
+            CALL a_accounting_removed(in_table_id,saved_ref);
+        END IF;
 
-        object_binding := a_characteristic_binding('object', in_table_id);
         IF object_binding IS NOT NULL OR in_characteristic_changes IS NOT NULL THEN
             CALL a_write_object_characteristics(ctx, result, object_binding, saved_ref,
-                old_data_snapshot -> 0, stored_data_snapshot -> 0, in_characteristic_changes);
+                previous_fields, stored_data_snapshot, in_characteristic_changes);
             IF result.failed THEN EXIT write_pipeline; END IF;
         END IF;
 
@@ -3065,10 +3213,10 @@ BEGIN
         on_write_ctx.type_id := in_table_id;
         on_write_ctx.ref := in_actual_ref;
         on_write_ctx.expected_version := in_expected_version;
-        on_write_ctx.old_data_rel := old_data_rel;
-        on_write_ctx.stored_data_rel := in_data_rel;
         on_write_ctx.params := in_params;
         on_write_ctx.load_mode := in_load_mode IS TRUE;
+        on_write_ctx.document_mode := document_mode;
+        on_write_ctx.sets := before_write_ctx.sets;
 
         call a_log_debug(result.msg, ctx.is_debug, 'execute OnWrite trigger chain');
         FOREACH trigger_name IN ARRAY r_type.on_write
@@ -3077,60 +3225,40 @@ BEGIN
                 call a_log_error(result.msg, result.failed, 'Invalid OnWrite trigger procedure name: ' || trigger_name);
                 EXIT write_pipeline;
             END IF;
-            sql_cmd := format(
-                'SELECT * FROM %I.a_on_write_trigger_dispatch($1, $2, $3, $4)',
-                current_schema()
-            );
-            EXECUTE sql_cmd INTO STRICT result USING trigger_name, ctx, result, on_write_ctx;
-
-            EXECUTE format('SELECT count(*) FROM %s', in_data_rel) INTO data_count;
-            IF data_count <> 1 THEN
-                call a_log_error(result.msg, result.failed, 'OnWrite must leave exactly one stored row. trigger=' || trigger_name);
-                EXIT write_pipeline;
-            END IF;
-
-            EXECUTE format(
-                'SELECT coalesce(jsonb_agg(to_jsonb(snapshot_row)), ''[]''::jsonb) FROM %s AS snapshot_row',
-                old_data_rel
-            ) INTO current_old_data_snapshot;
-            IF current_old_data_snapshot IS DISTINCT FROM old_data_snapshot THEN
-                call a_log_error(result.msg, result.failed, 'OnWrite changed the old object snapshot. trigger=' || trigger_name);
-                EXIT write_pipeline;
-            END IF;
-
-            EXECUTE format(
-                'SELECT coalesce(jsonb_agg(to_jsonb(snapshot_row)), ''[]''::jsonb) FROM %s AS snapshot_row',
-                in_data_rel
-            ) INTO current_stored_data_snapshot;
-            IF current_stored_data_snapshot IS DISTINCT FROM stored_data_snapshot THEN
-                call a_log_error(result.msg, result.failed, 'OnWrite changed the stored object snapshot. trigger=' || trigger_name);
-                EXIT write_pipeline;
-            END IF;
-
+            on_write_ctx.write_state := write_state;
+            EXECUTE format('SELECT * FROM %I.a_on_write_trigger_dispatch($1,$2,$3,$4,$5)',current_schema())
+                INTO STRICT handler USING trigger_name,ctx,result,on_write_ctx,stored_row;
+            result := handler.result;
+            write_state := handler.write_state;
+            on_write_ctx.sets := handler.sets;
             IF result.failed THEN EXIT write_pipeline; END IF;
         END LOOP;
 
-        IF NOT direct THEN
-            -- A nested OnWrite save may legitimately update the same object. Always return
-            -- the canonical physical row that exists after the complete trigger chain.
-            EXECUTE format('DELETE FROM %s', in_data_rel);
-            sql_cmd := format(
-                'INSERT INTO %s SELECT * FROM %I.%I WHERE %I = $1::%I',
-                in_data_rel,
-                current_schema(),
-                r_type.type_name,
-                r_ref_field.field_name,
-                r_ref_field.ref_type_name
-            );
-            EXECUTE sql_cmd USING saved_ref;
+        IF document_rules IS NOT NULL AND document_mode='post' THEN
+            CALL a_document_accounting_event(ctx,result,'post',document_rules,in_table_id,
+                saved_ref,NOT in_is_insert,write_state,stored_row,in_params,on_write_ctx.sets);
+            IF result.failed THEN EXIT write_pipeline; END IF;
+        ELSIF document_rules IS NOT NULL AND document_mode='save'
+              AND (cardinality(r_type.before_write)>0 OR cardinality(r_type.on_write)>0) THEN
+            CALL a_write_document_sets(ctx,result,on_write_ctx);
+            IF result.failed THEN EXIT write_pipeline; END IF;
+        END IF;
+
+        IF cardinality(r_type.on_write)>0 OR document_mode='post' THEN
+            -- Nested saves can update the canonical row after the initial write.
+            EXECUTE format('SELECT r AS typed, to_jsonb(r) AS fields FROM %I.%I r WHERE ref$=$1',
+                current_schema(),r_type.type_name) INTO stored USING saved_ref;
             GET DIAGNOSTICS affected_rows = ROW_COUNT;
             IF affected_rows <> 1 THEN
-                call a_log_error(result.msg, result.failed, 'Canonical stored object could not be loaded after OnWrite');
+                CALL a_log_error(result.msg,result.failed,'Canonical stored object could not be loaded after OnWrite');
                 EXIT write_pipeline;
             END IF;
+            stored_row:=stored.typed;
+            stored_data_snapshot:=stored.fields;
         END IF;
         IF r_type.typ='md_exchange_plan' THEN
-            CALL a_exchange_check_node(in_table_id,saved_ref,old_data_snapshot->0,in_data_rel,'stored');
+            exchange_fields:=stored_data_snapshot;
+            CALL a_exchange_check_node(in_table_id,saved_ref,previous_fields,NULL,'stored',exchange_fields);
         ELSE
             CALL a_exchange_changed(in_table_id,jsonb_build_object('-1',saved_ref));
         END IF;
@@ -3145,38 +3273,57 @@ BEGIN
     END IF;
 
     IF NOT result.failed THEN
-        IF direct THEN
-            EXECUTE format('SELECT %1$I.presentation(jsonb_populate_record(NULL::%1$I.%2$I,$1))::text',
-                current_schema(),r_type.type_name) INTO STRICT audit_presentation USING stored_data_snapshot->0;
-        ELSE
-            EXECUTE format('SELECT %1$I.presentation(jsonb_populate_record(NULL::%1$I.%2$I, to_jsonb(candidate)))::text FROM %3$s candidate',
-                current_schema(), r_type.type_name, in_data_rel) INTO STRICT audit_presentation;
-        END IF;
+        EXECUTE format('SELECT %I.presentation($1)::text',current_schema())
+            INTO STRICT audit_presentation USING stored_row;
         PERFORM a_event_log_emit(ctx,
             CASE WHEN in_is_insert THEN '_$Data$_.New' ELSE '_$Data$_.Update' END,
             in_actual_ref, '', audit_presentation, 3::smallint, audit_presentation_before);
     END IF;
-    IF old_data_rel IS NOT NULL THEN
-        EXECUTE format('DROP TABLE IF EXISTS pg_temp.%I', old_data_name);
-        old_data_rel := NULL;
-    END IF;
 EXCEPTION
     WHEN others THEN
-        -- This procedure's exception block has already rolled back the physical write scope.
-        BEGIN
-            IF old_data_rel IS NOT NULL THEN
-                EXECUTE format('DROP TABLE IF EXISTS pg_temp.%I', old_data_name);
-            END IF;
-        EXCEPTION WHEN others THEN NULL;
-        END;
-        -- Only our own end-of-pipeline marker is a normal refusal. A handler's
-        -- SQL error (even R1001 after setting failed) must retain its error path.
+        -- Roll back a refused save, preserving genuine errors raised by handlers.
         IF NOT save_refused OR SQLSTATE <> 'R1001' THEN
             RAISE;
         END IF;
 END;
 $$ LANGUAGE plpgsql;
 
+
+-- Adapters supply a single physical composite. Pending file bodies stay
+-- in upload staging and each invocation retains its own set of field IDs.
+CREATE PROCEDURE a_write_object_candidate(
+    IN ctx a_ctx, INOUT result a_result, IN type_id text, IN inserting boolean,
+    INOUT actual_ref uuid, IN candidate record, IN omit_version boolean,
+    IN take_uploads boolean, IN characteristic_changes jsonb, IN params jsonb,
+    IN loading boolean, IN document_command text
+) LANGUAGE plpgsql AS $$
+DECLARE
+    version bigint;
+    uploads integer[];
+BEGIN
+    IF result.failed THEN RETURN; END IF;
+    IF NOT omit_version THEN
+        EXECUTE 'SELECT ($1)."version$"::bigint' INTO STRICT version USING candidate;
+    END IF;
+    IF take_uploads AND to_regclass('pg_temp.a_blob_upload') IS NOT NULL THEN
+        -- The primary key is field_id. Reserve just the pending uploads of
+        -- this call and remember their IDs independently of nested writes.
+        WITH claimed AS (
+            UPDATE pg_temp.a_blob_upload SET candidate_rel='pg_temp.a_blob_upload'::regclass
+             WHERE candidate_rel IS NULL RETURNING field_id
+        ) SELECT array_agg(field_id) INTO uploads FROM claimed;
+        IF uploads IS NOT NULL AND EXISTS(SELECT FROM unnest(uploads) u(id)
+            WHERE NOT EXISTS(SELECT FROM a_type_field_map f
+                WHERE f.owner_id=type_id AND f.field_id=u.id::text AND f.field_typ='a' AND f.field_type_typ='md_blob')) THEN
+            RAISE EXCEPTION 'Upload targets an unknown or unsupported blob field';
+        END IF;
+    END IF;
+
+    CALL a_save_object_row(ctx,result,type_id,inserting,actual_ref,version,candidate,
+        characteristic_changes,params,loading,document_command,uploads);
+END $$;
+REVOKE ALL ON PROCEDURE a_write_object_candidate(a_ctx,a_result,text,boolean,uuid,record,boolean,boolean,jsonb,jsonb,boolean,text)
+    FROM PUBLIC,r1_runtime;
 
 DROP PROCEDURE IF EXISTS a_call_save_obj CASCADE;
 
@@ -3185,7 +3332,8 @@ CREATE PROCEDURE a_call_save_obj(
     INOUT result a_result,
     INOUT data anyelement,
     IN in_params jsonb DEFAULT NULL,
-    IN in_load_mode boolean DEFAULT false
+    IN in_load_mode boolean DEFAULT false,
+    IN in_document_write_mode text DEFAULT NULL
 )
 AS
 $$
@@ -3196,10 +3344,6 @@ DECLARE
     actual_ref uuid;
     input_version bigint;
     is_insert boolean;
-    temp_token text;
-    data_name name;
-    data_rel regclass;
-    sql_cmd text;
 BEGIN
     IF result.failed THEN RETURN; END IF;
     CALL a_exchange_barrier();
@@ -3264,57 +3408,21 @@ BEGIN
         END IF;
     END IF;
 
-    temp_token := replace(gen_random_uuid()::text, '-', '');
-    data_name := ('a_write_data_' || temp_token)::name;
-    EXECUTE format(
-        'CREATE TEMP TABLE %I ON COMMIT DROP AS SELECT * FROM %I.%I WITH NO DATA',
-        data_name,
-        current_schema(),
-        r_type.type_name
-    );
-    data_rel := format('pg_temp.%I', data_name)::regclass;
-    EXECUTE format('INSERT INTO %s SELECT ($1).*', data_rel) USING data;
-
     IF is_insert THEN
-        sql_cmd := format(
-            'UPDATE %s SET %I = $1::%I, %I = 0::%I',
-            data_rel,
-            r_ref_field.field_name,
-            r_ref_field.ref_type_name,
-            r_version_field.field_name,
-            r_version_field.version_type_name
-        );
-        EXECUTE sql_cmd USING actual_ref;
+        CALL a_write_object_candidate(ctx,result,r_type.id,true,actual_ref,
+            jsonb_populate_record(data,jsonb_build_object('ref$',actual_ref,'version$',0)),
+            false,false,NULL,in_params,in_load_mode,in_document_write_mode);
+    ELSE
+        CALL a_write_object_candidate(ctx,result,r_type.id,false,actual_ref,data,
+            input_version IS NULL,false,NULL,in_params,in_load_mode,in_document_write_mode);
     END IF;
-
-    CALL a_call_save_obj_rel(
-        ctx,
-        result,
-        r_type.id,
-        is_insert,
-        actual_ref,
-        input_version,
-        data_rel,
-        in_params => in_params,
-        in_load_mode => in_load_mode
-    );
-
     IF NOT result.failed THEN
-        data := a_write_temp_row(data_rel, data);
+        EXECUTE format('SELECT * FROM %I.%I WHERE ref$=$1',current_schema(),r_type.type_name)
+            INTO STRICT data USING actual_ref;
     END IF;
-
-    EXECUTE format('DROP TABLE IF EXISTS pg_temp.%I', data_name);
-    data_rel := NULL;
 EXCEPTION
-    WHEN serialization_failure OR deadlock_detected THEN
-        RAISE;
+    WHEN serialization_failure OR deadlock_detected THEN RAISE;
     WHEN others THEN
-        BEGIN
-            IF data_rel IS NOT NULL THEN
-                EXECUTE format('DROP TABLE IF EXISTS pg_temp.%I', data_name);
-            END IF;
-        EXCEPTION WHEN others THEN NULL;
-        END;
         CALL a_log_exception(result.msg, result.failed, ctx.is_debug, SQLSTATE, SQLERRM);
 END;
 $$ LANGUAGE plpgsql;
@@ -3330,7 +3438,8 @@ CREATE PROCEDURE a_call_json_save_obj(
     INOUT out_data jsonb,
     IN in_characteristic_changes jsonb DEFAULT NULL,
     IN in_params jsonb DEFAULT NULL,
-    IN in_load_mode boolean DEFAULT false
+    IN in_load_mode boolean DEFAULT false,
+    IN in_document_write_mode text DEFAULT NULL
 )
 AS
 $$
@@ -3342,21 +3451,14 @@ DECLARE
     r_field record;
     is_insert boolean;
     actual_ref uuid;
-    input_version bigint;
     ref_value jsonb;
     field_value jsonb;
-    col_sqls text[] := '{}';
     val_sqls text[] := '{}';
     value_expr text;
-    temp_token text;
-    data_name name;
-    data_rel regclass;
     sql_cmd text;
     output_expr text;
     invalid_field_count integer;
-    direct boolean;
     outcome record;
-    version_error text;
 BEGIN
     out_data := NULL;
     IF result.failed THEN RETURN; END IF;
@@ -3431,8 +3533,6 @@ BEGIN
         RETURN;
     END IF;
 
-    direct := in_load_mode IS NOT TRUE AND in_characteristic_changes IS NULL
-        AND to_regclass('pg_temp.a_blob_upload') IS NULL AND a_can_write_object_row(in_table_id);
     FOR r_field IN
         SELECT f.field_typ,
                f.field_id,
@@ -3442,10 +3542,8 @@ BEGIN
         FROM a_type_field_map f
         JOIN a_type_map tm ON tm.id = f.field_type_id
         WHERE f.owner_id = in_table_id
-          AND (direct OR f.field_name <> 'predefined_name$')
         ORDER BY f.attnum
     LOOP
-        col_sqls := col_sqls || format('%I', r_field.field_name);
         IF r_field.field_name = 'predefined_name$' THEN
             value_expr := 'NULL';
         ELSIF r_field.field_name = r_ref_field.field_name THEN
@@ -3474,106 +3572,23 @@ BEGIN
         val_sqls := val_sqls || value_expr;
     END LOOP;
 
-    IF direct THEN
-        -- Keep the decoded values typed. This statement owns the row constructor
-        -- so a second table in this session does not reuse the first row type.
-        sql_cmd := format('CALL %I.a_call_save_obj_rel($1,$2,$3,$4,$5,NULL,NULL,NULL,$6,$7,ROW(%s)::%I.%I)',
-            current_schema(),array_to_string(val_sqls,', '),current_schema(),r_type.type_name);
-        EXECUTE sql_cmd INTO STRICT outcome USING ctx,result,in_table_id,is_insert,actual_ref,in_params,in_load_mode;
-        result:=outcome.result;
-        IF NOT result.failed THEN
-            output_expr:=a_conf_full_json_expr(in_table_id,'r',false);
-            IF r_predefined_field.field_id IS NOT NULL THEN
-                output_expr:=format('(%s) - %L',output_expr,r_predefined_field.field_id);
-            END IF;
-            EXECUTE format('SELECT %s FROM %I.%I AS r WHERE r.ref$=$1',output_expr,current_schema(),r_type.type_name)
-                INTO STRICT out_data USING actual_ref;
-        END IF;
-        RETURN;
-    END IF;
-
-    temp_token := replace(gen_random_uuid()::text, '-', '');
-    data_name := ('a_write_data_' || temp_token)::name;
-    EXECUTE format(
-        'CREATE TEMP TABLE %I ON COMMIT DROP AS SELECT * FROM %I.%I WITH NO DATA',
-        data_name,
-        current_schema(),
-        r_type.type_name
-    );
-    data_rel := format('pg_temp.%I', data_name)::regclass;
-    sql_cmd := format(
-        'INSERT INTO %s (%s) VALUES (%s)',
-        data_rel,
-        array_to_string(col_sqls, ', '),
-        array_to_string(val_sqls, ', ')
-    );
-    EXECUTE sql_cmd;
-
-    EXECUTE format('SELECT %I::bigint FROM %s', r_version_field.field_name, data_rel)
-    INTO STRICT input_version;
-    -- The ordinary wire decoder defaults a missing integer to zero. A load may
-    -- omit its version to update the current row under the writer's row lock.
-    IF in_load_mode AND NOT is_insert AND in_data ->> r_version_field.field_id IS NULL THEN
-        input_version := NULL;
-    END IF;
-    version_error:=a_json_object_version_error(input_version,is_insert,in_load_mode);
-    IF version_error IS NOT NULL THEN
-        CALL a_log_error(result.msg,result.failed,version_error);
-        EXECUTE format('DROP TABLE IF EXISTS pg_temp.%I',data_name);
-        data_rel:=NULL;
-        RETURN;
-    END IF;
-
-    IF to_regclass('pg_temp.a_blob_upload') IS NOT NULL THEN
-        IF EXISTS(SELECT 1 FROM pg_temp.a_blob_upload u WHERE u.candidate_rel IS NULL
-            AND NOT EXISTS(SELECT 1 FROM a_type_field_map fm JOIN a_type_map tm ON tm.id = fm.field_type_id
-                WHERE fm.owner_id = in_table_id AND fm.field_id = u.field_id::text
-                  AND fm.field_typ = 'a' AND tm.typ = 'md_blob')) THEN
-            RAISE EXCEPTION 'Upload targets an unknown or unsupported blob field';
-        END IF;
-        UPDATE pg_temp.a_blob_upload SET candidate_rel = data_rel WHERE candidate_rel IS NULL;
-    END IF;
-
-    CALL a_call_save_obj_rel(
-        ctx,
-        result,
-        in_table_id,
-        is_insert,
-        actual_ref,
-        input_version,
-        data_rel,
-        in_characteristic_changes,
-        in_params,
-        in_load_mode
-    );
-
+    sql_cmd := format('CALL %I.a_write_object_candidate($1,$2,$3,$4,$5,ROW(%s)::%I.%I,$6,true,$7,$8,$9,$10)',
+        current_schema(),array_to_string(val_sqls,', '),current_schema(),r_type.type_name);
+    EXECUTE sql_cmd INTO STRICT outcome USING ctx,result,in_table_id,is_insert,actual_ref,
+        in_load_mode IS TRUE AND NOT is_insert AND in_data->>r_version_field.field_id IS NULL,
+        in_characteristic_changes,in_params,in_load_mode,in_document_write_mode;
+    result:=outcome.result;
     IF NOT result.failed THEN
-        output_expr := a_conf_full_json_expr(in_table_id, 'r', false);
-        IF r_predefined_field.field_id IS NULL THEN
-            sql_cmd := format('SELECT %s FROM %s AS r', output_expr, data_rel);
-        ELSE
-            sql_cmd := format(
-                'SELECT (%s) - %L FROM %s AS r',
-                output_expr,
-                r_predefined_field.field_id,
-                data_rel
-            );
+        output_expr:=a_conf_full_json_expr(in_table_id,'r',false);
+        IF r_predefined_field.field_id IS NOT NULL THEN
+            output_expr:=format('(%s) - %L',output_expr,r_predefined_field.field_id);
         END IF;
-        EXECUTE sql_cmd INTO STRICT out_data;
+        EXECUTE format('SELECT %s FROM %I.%I AS r WHERE r.ref$=$1',output_expr,current_schema(),r_type.type_name)
+            INTO STRICT out_data USING outcome.actual_ref;
     END IF;
-
-    EXECUTE format('DROP TABLE IF EXISTS pg_temp.%I', data_name);
-    data_rel := NULL;
 EXCEPTION
-    WHEN serialization_failure OR deadlock_detected THEN
-        RAISE;
+    WHEN serialization_failure OR deadlock_detected THEN RAISE;
     WHEN others THEN
-        BEGIN
-            IF data_rel IS NOT NULL THEN
-                EXECUTE format('DROP TABLE IF EXISTS pg_temp.%I', data_name);
-            END IF;
-        EXCEPTION WHEN others THEN NULL;
-        END;
         CALL a_log_exception(result.msg, result.failed, ctx.is_debug, SQLSTATE, SQLERRM);
 END;
 $$ LANGUAGE plpgsql;
@@ -3610,9 +3625,8 @@ DECLARE
     col_sqls text[] := '{}';
     val_sqls text[] := '{}';
     input_version numeric;
-    temp_token text;
-    data_name name;
-    data_rel regclass;
+    outcome record;
+    tuple_sql text;
     sql_cmd text;
     output_expr text;
 BEGIN
@@ -3754,52 +3768,24 @@ BEGIN
         RETURN;
     END IF;
 
-    temp_token := replace(gen_random_uuid()::text, '-', '');
-    data_name := ('a_write_data_' || temp_token)::name;
-    EXECUTE format(
-        'CREATE TEMP TABLE %I ON COMMIT DROP AS SELECT * FROM %I.%I WITH NO DATA',
-        data_name,
-        current_schema(),
-        r_type.type_name
-    );
-    data_rel := format('pg_temp.%I', data_name)::regclass;
-    sql_cmd := format(
-        'INSERT INTO %s (%s) VALUES (%s)',
-        data_rel,
-        array_to_string(col_sqls, ', '),
-        array_to_string(val_sqls, ', ')
-    );
-    EXECUTE sql_cmd;
-
-    CALL a_call_save_obj_rel(
-        ctx,
-        result,
-        table_id,
-        is_insert,
-        actual_ref,
-        input_version::bigint,
-        data_rel,
-        in_params => in_params,
-        in_load_mode => in_load_mode
-    );
-
+    -- Legacy positional input is in descending field-ID order, while a
+    -- table composite follows attnum and includes the reserved name column.
+    SELECT string_agg(CASE WHEN f.field_name='predefined_name$' THEN 'NULL'
+               ELSE val_sqls[array_position(col_sqls,format('%I',f.field_name))] END, ', ' ORDER BY f.attnum)
+      INTO tuple_sql FROM a_type_field_map f WHERE f.owner_id=table_id;
+    sql_cmd:=format('CALL %I.a_write_object_candidate($1,$2,$3,$4,$5,ROW(%s)::%I.%I,$6,false,NULL,$7,$8,NULL)',
+        current_schema(),tuple_sql,current_schema(),r_type.type_name);
+    EXECUTE sql_cmd INTO STRICT outcome USING ctx,result,table_id,is_insert,actual_ref,
+        input_version IS NULL,in_params,in_load_mode;
+    result:=outcome.result;
     IF NOT result.failed THEN
-        output_expr := a_conf_full_json_expr(table_id, 'r', true);
-        sql_cmd := format('SELECT %s FROM %s AS r', output_expr, data_rel);
-        EXECUTE sql_cmd INTO STRICT out_json;
+        output_expr:=a_conf_full_json_expr(table_id,'r',true);
+        EXECUTE format('SELECT %s FROM %I.%I AS r WHERE r.ref$=$1',output_expr,current_schema(),r_type.type_name)
+            INTO STRICT out_json USING outcome.actual_ref;
     END IF;
-
-    EXECUTE format('DROP TABLE IF EXISTS pg_temp.%I', data_name);
-    data_rel := NULL;
 EXCEPTION
     WHEN serialization_failure OR deadlock_detected THEN RAISE;
     WHEN others THEN
-        BEGIN
-            IF data_rel IS NOT NULL THEN
-                EXECUTE format('DROP TABLE IF EXISTS pg_temp.%I', data_name);
-            END IF;
-        EXCEPTION WHEN others THEN NULL;
-        END;
         CALL a_log_exception(result.msg, result.failed, ctx.is_debug, SQLSTATE, SQLERRM);
 END;
 $$ LANGUAGE plpgsql;
@@ -3807,9 +3793,9 @@ $$ LANGUAGE plpgsql;
 
 -- Browser entry points invoke these writers as the platform owner. The RLS read
 -- role must not invoke the overloads that accept trusted load mode.
-REVOKE ALL ON PROCEDURE a_call_save_obj_rel(a_ctx,a_result,text,boolean,uuid,bigint,regclass,jsonb,jsonb,boolean,record),
-    a_call_save_obj(a_ctx,a_result,anyelement,jsonb,boolean),
-    a_call_json_save_obj(a_ctx,a_result,text,jsonb,jsonb,jsonb,jsonb,boolean),
+REVOKE ALL ON PROCEDURE a_save_object_row(a_ctx,a_result,text,boolean,uuid,bigint,record,jsonb,jsonb,boolean,text,integer[]),
+    a_call_save_obj(a_ctx,a_result,anyelement,jsonb,boolean,text),
+    a_call_json_save_obj(a_ctx,a_result,text,jsonb,jsonb,jsonb,jsonb,boolean,text),
     a_call_conf_save_obj(a_ctx,a_result,jsonb,jsonb,jsonb,boolean),
     a_delete_obj_node(a_ctx,a_result,text,uuid,bigint,boolean,uuid[],jsonb,uuid,uuid,jsonb,uuid[],regclass),
     a_call_delete_obj(a_ctx,a_result,anyelement,boolean) FROM PUBLIC,r1_runtime;
@@ -3916,6 +3902,30 @@ END;
 $$ LANGUAGE plpgsql
    IMMUTABLE;
 
+
+-- Each item is one compiler-generated SQL expression. Split before formatting:
+-- expressions can contain commas, and each object key must stay with its value.
+CREATE OR REPLACE FUNCTION a_conf_json_projection(args text[], as_object boolean DEFAULT false)
+RETURNS text LANGUAGE plpgsql IMMUTABLE STRICT AS $projection$
+DECLARE
+    constructor constant text := CASE WHEN as_object THEN 'jsonb_build_object' ELSE 'jsonb_build_array' END;
+    width constant integer := 100; -- PostgreSQL FUNC_MAX_ARGS, even for key/value pairs
+    parts text[] := '{}';
+    pos integer;
+BEGIN
+    IF (as_object AND cardinality(args) % 2 <> 0) OR array_position(args, NULL) IS NOT NULL THEN
+        RAISE EXCEPTION 'Incomplete JSON projection';
+    END IF;
+    IF cardinality(args) <= width THEN
+        RETURN format('%s(%s)', constructor, array_to_string(args, ', '));
+    END IF;
+    FOR pos IN array_lower(args, 1)..array_upper(args, 1) BY width LOOP
+        parts := array_append(parts, format('%s(%s)', constructor,
+            array_to_string(args[pos:pos + width - 1], ', ')));
+    END LOOP;
+    RETURN '(' || array_to_string(parts, ' || ') || ')';
+END $projection$;
+REVOKE ALL ON FUNCTION a_conf_json_projection(text[],boolean) FROM PUBLIC, r1_runtime;
 
 DROP FUNCTION IF EXISTS a_conf_full_json_expr(text, text, boolean) CASCADE;
 DROP FUNCTION IF EXISTS a_conf_full_json_expr(text, text, boolean, integer) CASCADE;
@@ -4191,7 +4201,7 @@ BEGIN
         END LOOP;
 
     IF in_ref_first THEN
-        RETURN format('jsonb_build_array(%s)', array_to_string(v_exprs, ', '));
+        RETURN a_conf_json_projection(v_exprs);
     END IF;
 
     /*
@@ -4801,7 +4811,7 @@ BEGIN
             */
             IF v_i < v_segment_count THEN
 
-                IF v_field.field_type_typ NOT IN ('md_site', 'md_catalog', 'md_document', 'md_enum', 'md_characteristic_type_plan', 'md_exchange_plan') THEN
+                IF v_field.field_type_typ NOT IN ('md_site', 'md_catalog', 'md_document', 'md_enum', 'md_characteristic_type_plan', 'md_chart_of_accounts', 'md_exchange_plan') THEN
                     RAISE EXCEPTION
                         'Dot-path segment must be reference field. owner_type_id=%, field_id=%, field_type_typ=%, full_path=%',
                         v_current_type_id,

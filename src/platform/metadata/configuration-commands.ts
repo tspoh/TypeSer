@@ -1,7 +1,7 @@
 import {isSubtype$} from "src/platform/core/utils"
 import {metadataPathFieldByCode$} from "src/platform/metadata/impl-attr"
 import {
-    attr_field, attr_ref, attr_ref_list, attr_ref_union, attr_ref_union_list, attr_scalar_ref_union, attr_standard, md_accumulation_register, md_catalog, md_command, md_command_group,
+    attr_field, attr_ref, attr_ref_list, attr_ref_union, attr_ref_union_list, attr_scalar_ref_union, attr_standard, md_accounting_register, md_accumulation_register, md_catalog, md_command, md_command_group,
     md_info_register, md_independent_info_register, md_persistent, md_root, md_trigger, md_turnover_register, md_union,
     sys_command_group, sys_command_group_category, sys_command_parameter_usage_mode, sys_trigger_type,
     type Md_command, type Md_persistent, type Md_root,
@@ -74,7 +74,7 @@ export function commandFieldAccepts$(command$: Md_command, field$: attr_field, t
 }
 
 export function isCommandListTarget$(type$: Md_root) {
-    return [md_persistent, md_info_register, md_independent_info_register, md_accumulation_register, md_turnover_register]
+    return [md_persistent, md_info_register, md_independent_info_register, md_accumulation_register, md_turnover_register, md_accounting_register]
         .some(base$ => type$.prototype instanceof base$)
 }
 
@@ -112,7 +112,7 @@ export function validateCommand$(command$: Md_command, owner$ = command$.parent_
 export function relatedLists$(configuration$: Md_root, source$: Md_root) {
     return Object.values(configuration$.children).flatMap(type$ => {
         const field$ = type$.prototype instanceof md_catalog ? type$.fields_$.owner$ :
-            [md_info_register, md_accumulation_register, md_turnover_register].some(base$ => type$.prototype instanceof base$)
+            [md_info_register, md_accumulation_register, md_turnover_register, md_accounting_register].some(base$ => type$.prototype instanceof base$)
                 ? type$.fields_$.recorder$ : undefined
         return field$ && fieldAcceptsReference$(field$, source$) ? [{type$, field$}] : []
     })

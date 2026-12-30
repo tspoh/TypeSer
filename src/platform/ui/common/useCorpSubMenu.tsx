@@ -1,5 +1,5 @@
 import type {ButtonHTMLAttributes, FocusEvent, KeyboardEvent, ReactNode, Ref, RefObject} from "react"
-import {createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore} from "react"
+import {createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore} from "react"
 import {flushSync} from "react-dom"
 import type {RuntimeForm} from "src/platform/ui/form/runtime-form"
 import type {UiMenuInteraction$} from "src/platform/ui/contracts/ui-tabs-interaction"
@@ -20,6 +20,29 @@ import {belongsToMenu$, type MenuLevel$} from "src/platform/ui/common/menu-regis
 
 const Scope = createContext<MenuLevel$ | null>(null)
 export function useInCorpMenu$() { return useContext(Scope) !== null }
+
+/** Shared by dynamic lists and report cells. Each invocation owns its menu levels. */
+export function ContextMenuPopup$({anchor$, point$, returnFocus$, close$, dismissOnAnchor$, label$, testId$, children}: {
+    anchor$: HTMLElement
+    point$?: {x: number; y: number}
+    returnFocus$: HTMLElement | null
+    close$: () => void
+    dismissOnAnchor$?: boolean
+    label$?: string
+    testId$?: string
+    children: ReactNode
+}) {
+    const anchorRef$ = useMemo(() => ({current: anchor$}), [anchor$])
+    const focusRef$ = useMemo(() => ({current: returnFocus$}), [returnFocus$])
+    const level$ = useMemo<MenuLevel$>(() => ({
+        buttons$: new Set(), closers$: new Set(), menu$: {current: null}, parent$: null,
+        dismissRegions$: dismissOnAnchor$ ? new Set() : undefined,
+    }), [dismissOnAnchor$])
+    return <DropDownPortal$ point$={point$} elementRef$={anchorRef$} returnFocusRef$={focusRef$}
+        setClosed$={close$} level$={level$} registered_menu_ref$={level$.menu$} label$={label$} testId$={testId$}>
+        <Scope.Provider value={level$}>{children}</Scope.Provider>
+    </DropDownPortal$>
+}
 
 export type MenuVisualProps = {shortcut$?: Shortcut$, picture$?: IconifyIcon|string, checked$?: boolean, label$?: ReactNode, buttonRepresentation$?: ui_enum_button_representation, showInAllActionOnly$?: boolean, link$?: string, isDefault$?: boolean, tooltip$?: string, openOnFocus$?: boolean, closeAction$?: () => void, close_owner_$?: RuntimeForm<any>, portal_host$?: RefObject<HTMLElement | null>}
 
@@ -118,6 +141,7 @@ export function useCorpSubMenu({showInAllActionOnly$, isDefault$, picture$, chec
     const menuRef$ = useRef<HTMLDivElement | null>(null)
     const childLevel$ = useRef<MenuLevel$>({closers$: childClosers, buttons$: new Set(), menu$: menuRef$, parent$: siblings})
     childLevel$.current.parent$ = siblings
+    childLevel$.current.dismissRegions$ = siblings?.dismissRegions$
     childLevel$.current.portal_host$ = siblings?.portal_host$ ?? portal_host$
     const registerButton$ = useMenuButtonRef$(buttonRef)
     useLayoutEffect(() => {

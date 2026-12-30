@@ -270,7 +270,9 @@ END $$;
                 // replaces table row types. Exercise the actual installer SQL.
                 if (!existsSync(reinstall)) {
                     const installer = readFileSync(path.join(rootDir,"src/java/p/root/PgRuntimeInstaller.java"),"utf8")
+                    // Full reinstall uses removeRoutines(statement, false) with an empty retained clause.
                     const reset = installer.match(/DO \$routines\$[\s\S]+?\$routines\$;/)?.[0]
+                        .replace('""" + retained + """', '')
                     assert.ok(reset, "PostgreSQL routine installation step not found")
                     writeFileSync(reinstall, [reset, ...scripts.map(file => readFileSync(file,"utf8"))].join("\n"))
                 }

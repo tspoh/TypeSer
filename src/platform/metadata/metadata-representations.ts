@@ -39,6 +39,15 @@ type PresentationPlanPart$ = {
 
 export type PresentationRuntime$ = {plan_$?: readonly PresentationPlanPart$[]}
 
+/** The implicit document caption joins its number to its date. The
+ * declaration order of standard attributes can vary across imports. */
+export function orderDocumentPresentation$<Part extends {readonly field$: {readonly name$: string}}>(parts$: Part[]): void {
+    const date$ = parts$.findIndex(p$ => p$.field$.name$ in {date$: 1})
+    if (date$ < 0) return
+    const code$ = parts$.findIndex(p$ => p$.field$.name$ in {code$: 1})
+    if (code$ > date$) parts$.splice(date$, 0, ...parts$.splice(code$, 1))
+}
+
 function compilePresentationPlan$(metadata$: PresentationMetadata$, template$?: PresentationTemplate$ | null): readonly PresentationPlanPart$[] {
     const parts$: PresentationPlanPart$[] = []
     const fields$ = metadata$.fields_$ ?? {}
@@ -68,6 +77,7 @@ function compilePresentationPlan$(metadata$: PresentationMetadata$, template$?: 
                 : hasDescription$ ? name$ in {description$: 1} : isDocument$ && name$ in {code$: 1, date$: 1}
             if (included$) add$(field$, implicitPresentationPartSettings$(metadata$, name$))
         }
+        if (isDocument$) orderDocumentPresentation$(parts$)
     }
     return Object.freeze(parts$)
 }

@@ -42,15 +42,47 @@
 .dropdownMenu .shortcut:not(:empty) { padding-inline-start: .75em; }
 .dropdownMenu .menuLabel { grid-column: 2; }
 
+.dropdownMenu .contextLabel {
+    max-inline-size: min(27rem, 75vw);
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.fieldMenuRow {
+    display: flex;
+    min-width: min(13rem, 80vw);
+}
+
+.fieldMenuRow > button {
+    border: none;
+    background: transparent;
+    color: inherit;
+    text-align: left;
+    padding: .25rem .65rem;
+}
+
+.fieldMenuRow > button:first-child {
+    flex: 1;
+    max-inline-size: min(27rem, 75vw);
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+.fieldMenuRow > button:disabled { opacity: .55; }
+.fieldMenuRow > button:enabled:hover,
 .dropdownMenu > button:hover,
 .dropdownMenu > button[data-open] {
     background-color: var(--v-bg-active);
 }
 
+.fieldMenuRow > button:focus-visible,
 .dropdownMenu > button:focus-visible {
     outline: 2px solid var(--v-button-default-border);
     outline-offset: -2px;
     background-color: var(--v-bg-active);
+}
+
+.dropdownMenu[data-cell-menu] button:enabled:is(:hover, :focus-visible, [data-open]) {
+    color: light-dark(var(--v-text-color), white);
 }
 
 .dropdownMenu > button svg,

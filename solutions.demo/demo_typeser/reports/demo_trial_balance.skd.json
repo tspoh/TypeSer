@@ -1,0 +1,231 @@
+{
+  "version": 1,
+  "reportCode": "demo_trial_balance",
+  "reportName": "Trial Balance",
+  "queryLanguage": "sql",
+  "queryText": "SELECT t.account$, greatest(t.opening$, 0) AS opening_dr$, greatest(-t.opening$, 0) AS opening_cr$,\n       t.debit$, t.credit$, greatest(t.closing$, 0) AS closing_dr$, greatest(-t.closing$, 0) AS closing_cr$\nFROM (\n    SELECT g.account$, sum(CASE WHEN g.period$ < ($1::jsonb ->> 'begin')::date THEN g.net$ ELSE 0 END) AS opening$,\n           sum(CASE WHEN g.period$ >= ($1::jsonb ->> 'begin')::date THEN g.debit$ ELSE 0 END) AS debit$,\n           sum(CASE WHEN g.period$ >= ($1::jsonb ->> 'begin')::date THEN g.credit$ ELSE 0 END) AS credit$,\n           sum(g.net$) AS closing$\n    FROM demo_gl_lines g WHERE g.period$ < ($1::jsonb ->> 'end')::date + 1\n    GROUP BY g.account$\n) t",
+  "autoFill": true,
+  "useQueryGroupIfPossible": false,
+  "recordKeyFields": [
+    "account$"
+  ],
+  "hiddenFields": [],
+  "fields": [
+    {
+      "logicalId": 1,
+      "field": "account$",
+      "dataPath": "account$",
+      "title": "Account",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 1,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 2,
+      "field": "opening_dr$",
+      "dataPath": "opening_dr$",
+      "title": "Opening Dr",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 2,
+      "origin": null,
+      "role": null,
+      "appearance": {
+        "decimals": 2
+      }
+    },
+    {
+      "logicalId": 3,
+      "field": "opening_cr$",
+      "dataPath": "opening_cr$",
+      "title": "Opening Cr",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 3,
+      "origin": null,
+      "role": null,
+      "appearance": {
+        "decimals": 2
+      }
+    },
+    {
+      "logicalId": 4,
+      "field": "debit$",
+      "dataPath": "debit$",
+      "title": "Debit",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 4,
+      "origin": null,
+      "role": null,
+      "appearance": {
+        "decimals": 2
+      }
+    },
+    {
+      "logicalId": 5,
+      "field": "credit$",
+      "dataPath": "credit$",
+      "title": "Credit",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 5,
+      "origin": null,
+      "role": null,
+      "appearance": {
+        "decimals": 2
+      }
+    },
+    {
+      "logicalId": 6,
+      "field": "closing_dr$",
+      "dataPath": "closing_dr$",
+      "title": "Ending Dr",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 6,
+      "origin": null,
+      "role": null,
+      "appearance": {
+        "decimals": 2
+      }
+    },
+    {
+      "logicalId": 7,
+      "field": "closing_cr$",
+      "dataPath": "closing_cr$",
+      "title": "Ending Cr",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 7,
+      "origin": null,
+      "role": null,
+      "appearance": {
+        "decimals": 2
+      }
+    }
+  ],
+  "parameters": [
+    {
+      "name": "begin",
+      "title": "From",
+      "scalarKind": "date",
+      "required": true,
+      "viewMode": "quick_access",
+      "defaultValue": {
+        "kind": "date",
+        "raw": "2025-01-01"
+      }
+    },
+    {
+      "name": "end",
+      "title": "Through",
+      "scalarKind": "date",
+      "required": true,
+      "viewMode": "quick_access",
+      "defaultValue": {
+        "kind": "date",
+        "raw": "2025-01-31"
+      }
+    }
+  ],
+  "totalFields": [
+    {
+      "name": "opening_dr$",
+      "dataPath": "opening_dr$",
+      "title": "Opening Dr",
+      "expression": "Sum(opening_dr$)",
+      "scope": "*",
+      "scopeKind": "universal"
+    },
+    {
+      "name": "opening_cr$",
+      "dataPath": "opening_cr$",
+      "title": "Opening Cr",
+      "expression": "Sum(opening_cr$)",
+      "scope": "*",
+      "scopeKind": "universal"
+    },
+    {
+      "name": "debit$",
+      "dataPath": "debit$",
+      "title": "Debit",
+      "expression": "Sum(debit$)",
+      "scope": "*",
+      "scopeKind": "universal"
+    },
+    {
+      "name": "credit$",
+      "dataPath": "credit$",
+      "title": "Credit",
+      "expression": "Sum(credit$)",
+      "scope": "*",
+      "scopeKind": "universal"
+    },
+    {
+      "name": "closing_dr$",
+      "dataPath": "closing_dr$",
+      "title": "Ending Dr",
+      "expression": "Sum(closing_dr$)",
+      "scope": "*",
+      "scopeKind": "universal"
+    },
+    {
+      "name": "closing_cr$",
+      "dataPath": "closing_cr$",
+      "title": "Ending Cr",
+      "expression": "Sum(closing_cr$)",
+      "scope": "*",
+      "scopeKind": "universal"
+    }
+  ],
+  "variants": [
+    {
+      "name": "Default",
+      "presentation": "Opening, activity and closing · USD",
+      "settings": {
+        "groupFields": [
+          "account$"
+        ],
+        "detailMode": "aggregated",
+        "includeDetails": false,
+        "totalsPlacement": "begin",
+        "resources": [
+          "opening_dr$",
+          "opening_cr$",
+          "debit$",
+          "credit$",
+          "closing_dr$",
+          "closing_cr$"
+        ],
+        "selection": [
+          "account$",
+          "opening_dr$",
+          "opening_cr$",
+          "debit$",
+          "credit$",
+          "closing_dr$",
+          "closing_cr$"
+        ],
+        "order": [
+          {
+            "field": "account$",
+            "dir": "asc"
+          }
+        ]
+      }
+    }
+  ],
+  "fixedSettings": {
+    "filter": [],
+    "parameters": [],
+    "order": [],
+    "selection": []
+  },
+  "rowLimit": 50000,
+  "ttlSeconds": 3600
+}

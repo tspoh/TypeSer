@@ -1,11 +1,11 @@
 import {metadataPathFromParts$, metadataPathParts$} from "src/platform/metadata/metadata-path";
 import type {ChoiceFixedInput$, ChoiceLinkInput$, ChoicePathInput$, ChoiceTargetInput$} from "src/platform/types/choice-parameters";
-import {attr_collection_list, attr_memory, attr_memory_union, attr_persistent, attr_ref, attr_ref_union, attr_scalar_ref_union, attr_standard, attr_table, attr_tree, isEmptyUuidValue$, md_boolean, md_independent_info_register, md_number, md_object, md_persistent, md_string, md_temporal, md_memory_union, md_ref_union, md_scalar_ref_union, sys_any_scalar_ref_union, sys_ui_characteristic_value_draft, sys_uuid, type attr_field, type Md_root} from "src/platform/metadata/metadata";
+import {attr_collection_list, attr_memory, attr_memory_union, attr_persistent, attr_ref, attr_ref_union, attr_scalar_ref_union, attr_standard, attr_table, attr_tree, md_boolean, md_independent_info_register, md_number, md_object, md_persistent, md_string, md_temporal, md_memory_union, md_ref_union, md_scalar_ref_union, sys_any_scalar_ref_union, sys_ui_characteristic_value_draft, sys_uuid, type attr_field, type Md_root} from "src/platform/metadata/metadata";
 import {expandUnionMemberTypes$} from "src/platform/metadata/reference-family";
 import {isSubtype$} from "src/platform/core/utils";
 import {getProxyPrototype, valuesIncludingInherited} from "src/platform/core/helpers";
 import {isRef$, strictPersistentGuidForType$} from "src/platform/runtime/impl-ref";
-import {BlobValue$} from "src/platform/runtime/impl-blob";
+import {fieldValueIsFilled$} from "src/platform/runtime/filled-value";
 import {metadataTypeRoot$, metadataPathToJSON$, metadataPathFromJSON$} from "src/platform/metadata/impl-attr";
 import {Tree} from "src/platform/metadata/impl-tree";
 import {fieldAppliesToObject$, objectIsFolder$} from "src/platform/metadata/hierarchy";
@@ -84,16 +84,8 @@ export function rowEditorChoiceLink$(link$: ChoiceLinkInput$, rowType$: Md_root)
 }
 
 export function choiceValueIsFilled$(value$: unknown, type$?: Md_root | null): boolean {
-    if (value$ == null || isEmptyUuidValue$(value$, type$)) return false
-    if (typeof value$ === "boolean") return true
-    if (typeof value$ === "number") return value$ !== 0
-    if (typeof value$ === "string") return value$.trim().length > 0
-    if (value$ instanceof BlobValue$) return value$.changed$ ? value$.pending_data$ != null : value$.version$ > 0
-    if (isRef$(value$)) return value$ !== value$.metadata_$.empty_value_$
-    if (value$ instanceof Date) return value$.getUTCFullYear() !== 1 || value$.getUTCMonth() !== 0 || value$.getUTCDate() !== 1 || value$.getUTCHours() !== 0 || value$.getUTCMinutes() !== 0 || value$.getUTCSeconds() !== 0 || value$.getUTCMilliseconds() !== 0
     if (value$ instanceof Tree) return !value$[Symbol.iterator]().next().done
-    if (Array.isArray(value$)) return value$.length > 0
-    return true
+    return fieldValueIsFilled$(value$, type$)
 }
 
 export function choiceParameterKey$(parameter$: ChoiceTargetInput$): string {

@@ -1,0 +1,215 @@
+{
+  "version": 1,
+  "reportCode": "demo_expense_analysis",
+  "reportName": "Inventory Expenses",
+  "queryLanguage": "sql",
+  "queryText": "SELECT r.rn$, r.recorder$::uuid AS ref$, a.description$ AS category$, w.description$ AS warehouse$, s.description$ AS item$,\n       r.period$::date AS date$, d.code$ AS document_no$, r.quantity$, r.amount$\nFROM demo_expenses r\nINNER JOIN demo_warehouse w ON w.ref$ = r.warehouse$\nINNER JOIN demo_expense_category a ON a.ref$ = r.category$\nINNER JOIN demo_sku s ON s.ref$ = r.sku$\nINNER JOIN demo_source_numbers d ON d.ref$ = r.recorder$\nWHERE r.active$ AND r.period$ >= ($1::jsonb ->> 'begin')::date AND r.period$ < ($1::jsonb ->> 'end')::date + 1",
+  "autoFill": true,
+  "useQueryGroupIfPossible": false,
+  "recordKeyFields": [
+    "ref$",
+    "rn$"
+  ],
+  "hiddenFields": [
+    "ref$",
+    "rn$"
+  ],
+  "fields": [
+    {
+      "logicalId": 1,
+      "field": "category$",
+      "dataPath": "category$",
+      "title": "Expense category",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 1,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 2,
+      "field": "warehouse$",
+      "dataPath": "warehouse$",
+      "title": "Warehouse",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 2,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 3,
+      "field": "item$",
+      "dataPath": "item$",
+      "title": "Item",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 3,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 4,
+      "field": "date$",
+      "dataPath": "date$",
+      "title": "Date",
+      "valueType": "date",
+      "scalarKind": "date",
+      "ordinal": 4,
+      "origin": null,
+      "role": null,
+      "appearance": {
+        "dateOnly": true
+      }
+    },
+    {
+      "logicalId": 5,
+      "field": "document_no$",
+      "dataPath": "document_no$",
+      "title": "Document",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 5,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 6,
+      "field": "quantity$",
+      "dataPath": "quantity$",
+      "title": "Quantity",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 6,
+      "origin": null,
+      "role": null,
+      "appearance": {
+        "decimals": 3
+      }
+    },
+    {
+      "logicalId": 7,
+      "field": "amount$",
+      "dataPath": "amount$",
+      "title": "Amount (USD)",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 7,
+      "origin": null,
+      "role": null,
+      "appearance": {
+        "decimals": 2
+      }
+    },
+    {
+      "logicalId": 8,
+      "field": "ref$",
+      "dataPath": "ref$",
+      "title": "ref$",
+      "valueType": "ref",
+      "scalarKind": "ref",
+      "ordinal": 8,
+      "origin": null,
+      "role": null,
+      "isHiddenKey": true
+    },
+    {
+      "logicalId": 9,
+      "field": "rn$",
+      "dataPath": "rn$",
+      "title": "rn$",
+      "valueType": "integer",
+      "scalarKind": "integer",
+      "ordinal": 9,
+      "origin": null,
+      "role": null,
+      "isHiddenKey": true
+    }
+  ],
+  "parameters": [
+    {
+      "name": "begin",
+      "title": "From",
+      "scalarKind": "date",
+      "required": true,
+      "viewMode": "quick_access",
+      "defaultValue": {
+        "kind": "date",
+        "raw": "2025-01-01"
+      }
+    },
+    {
+      "name": "end",
+      "title": "Through",
+      "scalarKind": "date",
+      "required": true,
+      "viewMode": "quick_access",
+      "defaultValue": {
+        "kind": "date",
+        "raw": "2025-01-31"
+      }
+    }
+  ],
+  "totalFields": [
+    {
+      "name": "amount$",
+      "dataPath": "amount$",
+      "title": "Amount (USD)",
+      "expression": "Sum(amount$)",
+      "scope": "*",
+      "scopeKind": "universal"
+    }
+  ],
+  "variants": [
+    {
+      "name": "Default",
+      "presentation": "Shortages and write-offs",
+      "settings": {
+        "groupFields": [
+          "category$"
+        ],
+        "detailMode": "records",
+        "includeDetails": true,
+        "totalsPlacement": "begin",
+        "resources": [
+          "amount$"
+        ],
+        "selection": [
+          "category$",
+          "warehouse$",
+          "item$",
+          "date$",
+          "document_no$",
+          "quantity$",
+          "amount$"
+        ],
+        "order": [
+          {
+            "field": "category$",
+            "dir": "asc"
+          },
+          {
+            "field": "date$",
+            "dir": "asc"
+          }
+        ]
+      }
+    }
+  ],
+  "fixedSettings": {
+    "filter": [],
+    "parameters": [],
+    "order": [],
+    "selection": []
+  },
+  "rowLimit": 50000,
+  "ttlSeconds": 3600
+}

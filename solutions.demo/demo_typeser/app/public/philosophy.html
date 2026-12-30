@@ -29,7 +29,7 @@
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="manifest" href="/site.webmanifest">
-  <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebPage","@id":"https://typeser.com/philosophy.html#webpage","url":"https://typeser.com/philosophy.html","name":"TypeSer Philosophy · What would you keep if you rebuilt your ERP?","description":"Test business rules before designing forms. See how one TypeScript model connects PostgreSQL, React, custom APIs and MCP tools as you rebuild a workflow.","isPartOf":{"@id":"https://typeser.com/#website"},"author":{"@type":"Person","name":"Mikhail Okhin","url":"https://www.linkedin.com/in/mikhail-okhin-109129148/"},"image":"https://typeser.com/og-typeser.png"}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebPage","@id":"https://typeser.com/philosophy.html#webpage","url":"https://typeser.com/philosophy.html","name":"TypeSer Philosophy · What would you keep if you rebuilt your ERP?","description":"Test business rules before designing forms. See how one TypeScript model connects PostgreSQL, React, custom APIs and MCP tools as you rebuild a workflow.","isPartOf":{"@id":"https://typeser.com/#website"},"author":{"@type":"Person","name":"Mikhail Okhin","url":"https://www.linkedin.com/in/mikhail-okhin/"},"image":"https://typeser.com/og-typeser.png"}</script>
 </head>
 <body>
   <a class="skip" href="#content">Skip to content</a>
@@ -117,8 +117,10 @@
 
         <section aria-labelledby="why-a-platform">
           <h2 id="why-a-platform">Why a platform when agents write code?</h2>
-          <p>You choose how to apply a payment. A coding agent can draft the SQL. What should happen if the payment saves but one of its ledger entries fails?</p>
-          <p>TypeSer is an open-source platform for building custom business applications and internal tools. It gives documents a common way to update a ledger. PostgreSQL commits the document and its entries in one transaction. If a step fails, the previous values stand. <a href="./under-the-hood.html#receipt-posting">Follow a correction through the SQL and its tests</a></p>
+          <p>You choose how to apply a payment. A coding agent can draft the SQL. What should happen if the payment saves but one of its ledger entries fails, or a later change renames a column on live data?</p>
+          <p>When a coding agent builds a 3D scene or a small game, it does not write a renderer or a physics engine from scratch. It defines objects and rules on top of an engine that already handles the underlying mechanics. Business applications have their own mechanics: live schema migrations, transactional document posting, inventory and settlement registers, access boundaries across interfaces, and default lists and forms.</p>
+          <p>TypeSer is an open-source platform for building custom business applications and internal tools with TypeScript and PostgreSQL. It separates that engine layer from your business layer. Your team and coding agent define entities, business rules, access policies and custom screens against one typed model instead of rebuilding database and ledger plumbing for every workflow.</p>
+          <p>Documents share one write path to update a ledger. PostgreSQL commits the document and its entries in one transaction. If a step fails, the previous values stand. <a href="./under-the-hood.html#receipt-posting">Follow a correction through the SQL and its tests</a></p>
         </section>
 
         <section id="ledger" aria-labelledby="more-than-crud">
@@ -188,6 +190,6 @@ Use sample data to describe a normal case and a correction. Ask who can see the 
       </div>
     </article>
   </main>
-  <footer><div class="wrap"><span><a href="./">TypeSer</a> · Philosophy</span><span>Apache 2.0 · <a href="https://github.com/tspoh/TypeSer">GitHub</a> <a href="https://www.npmjs.com/package/typeser">npm</a> <a href="https://github.com/tspoh/TypeSer/blob/main/docs/faq.md">FAQ</a> <a href="https://www.linkedin.com/in/mikhail-okhin-109129148/" target="_blank" rel="noopener">LinkedIn</a></span></div></footer>
+  <footer><div class="wrap"><span><a href="./">TypeSer</a> · Philosophy</span><span>Apache 2.0 · <a href="https://github.com/tspoh/TypeSer">GitHub</a> <a href="https://www.npmjs.com/package/typeser">npm</a> <a href="https://github.com/tspoh/TypeSer/blob/main/docs/faq.md">FAQ</a> <a href="https://www.linkedin.com/in/mikhail-okhin/" target="_blank" rel="noopener">LinkedIn</a></span></div></footer>
 </body>
 </html>

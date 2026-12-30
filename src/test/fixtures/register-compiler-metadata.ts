@@ -141,12 +141,13 @@ export function runRegisterCompilerFixture$(schema$: string, variant$ = 'positiv
         };
     }
     class rq_nonperiodic extends md_info_register {
-        declare active$: boolean; declare rn$: number; declare recorder$: Ref<rq_document>; declare item$: Ref<rq_item>;
+        declare active$: boolean; declare rn$: number; declare recorder$: Ref<rq_document>; declare item$: Ref<rq_item>; declare order$: Ref<rq_document>;
         static spec_$: MdModelClassSpec<typeof rq_nonperiodic> = {
             staticFieldValues$: () => ({code$: 108, description$: 'Nonperiodic fixture control', periodicity$: sys_info_register_periodicity.nonperiodic$} as const satisfies SpecStaticValues<typeof rq_nonperiodic>),
             instanceFields$: () => ({active$: {role: attr_standard, type: sys_bool}, rn$: {role: attr_standard, type: sys_integer},
                 recorder$: {role: attr_standard, type: recorderType$},
                 item$: {role: attr_ref, type: rq_item, code$: 1, info_register_kind$: sys_info_register_field_kind.dimension$},
+                order$: {role: attr_ref, type: rq_document, code$: 2, info_register_kind$: sys_info_register_field_kind.dimension$},
             } as const satisfies SpecFields<typeof rq_nonperiodic>),
         };
     }
@@ -185,6 +186,9 @@ export function runRegisterCompilerFixture$(schema$: string, variant$ = 'positiv
         ['rq_stock', 104], ['rq_sales', 105], ['rq_prices', 106], ['rq_form', 107], ['rq_nonperiodic', 108],
     ], 'Actual materialized class names and codes');
     assert$(classes$.slice(1).every(type$ => type$.parent_$ === configuration), 'Actual root/class-token parents');
+    const orders$ = payload$.types.find(type$ => type$.new_name === 'rq_nonperiodic');
+    same$(orders$?.attributes.find(field$ => field$.new_name === 'order$')?.id, 2,
+        'A register order dimension keeps its positive code, independent of chart ordering');
     const byId$ = new Map(payload$.types.map(type$ => [type$.id, type$]));
     const types$: RegisterQueryType$[] = payload$.types.filter(type$ => type$.t_typ === 't').map(type$ => ({
         id: type$.id, name: type$.new_name, kind: type$.typ, periodicity: type$.register_periodicity,

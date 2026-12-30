@@ -10,6 +10,7 @@ import tools.jackson.databind.ObjectMapper;
 import java.sql.CallableStatement;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
+import java.sql.SQLException;
 import java.sql.Types;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -99,7 +100,7 @@ public class CServicePgDba {
         return objectMapper.writeValueAsString(mergedResult);
     }
 
-    private void appendConfigurationSaveMessages(List<Object> target, Object value) {
+    private static void appendConfigurationSaveMessages(List<Object> target, Object value) {
         if (value == null) return;
         if (!(value instanceof Iterable<?> messages)) {
             throw new IllegalStateException("Configuration-save response msg must be an array");
@@ -141,6 +142,8 @@ public class CServicePgDba {
         boolean rollbackConfirmed = false;
         PublicationReadiness.Witness confirmation = null;
         String mergedResponse;
+        long indexRevision = 0;
+        int pendingIndexes = 0;
         try {
             connection.setAutoCommit(false);
             ConfigurationVersion.lockPublication(connection, schema);
@@ -159,6 +162,11 @@ public class CServicePgDba {
             }
             if (snapshot == null) PgRuntimeInstaller.install(connection);
             else PgRuntimeInstaller.install(connection, snapshot.scripts());
+            if (!firstPublicationOnly) {
+                try (var batches = connection.prepareStatement("SET LOCAL typeser.batch_indexes = 'on'")) {
+                    batches.execute();
+                }
+            }
             String responseJson = invokeDbaCall(connection, entryPoint, input, inputJson);
             if (responseJson == null) {
                 connection.rollback();
@@ -203,8 +211,14 @@ public class CServicePgDba {
             try (var version = connection.prepareStatement("INSERT INTO a_runtime_publication(singleton, pg_version) VALUES(true, 1) ON CONFLICT(singleton) DO UPDATE SET pg_version = a_runtime_publication.pg_version + 1")) {
                 version.executeUpdate();
             }
+            PgRuntimeInstaller.sealPublication(connection);
             Map<String, Object> versionedResponse = PgResponse.read(objectMapper, mergedResponse);
-            versionedResponse.put("configuration_version", ConfigurationVersion.read(connection, entryPoint.getId(), false).json());
+            var version = ConfigurationVersion.read(connection, entryPoint.getId(), false);
+            versionedResponse.put("configuration_version", version.json());
+            if (versionedResponse.remove("pending_representation_indexes") instanceof Number pending && pending.intValue() > 0) {
+                pendingIndexes = pending.intValue();
+                indexRevision = Long.parseLong(version.pgVersion());
+            }
             mergedResponse = objectMapper.writeValueAsString(versionedResponse);
             if (snapshot!=null && firstStartEvidence!=null && managedLifecycle!=null && firstStartEvidence.hasClaim(schema)) {
                 var facts=PublicationReadiness.read(connection);
@@ -271,18 +285,61 @@ public class CServicePgDba {
                 result.put("msg", messages);
                 result.put("pg_snapshot_saved", false);
                 result.put("publication_outcome", "committed_snapshot_failed");
+                if (pendingIndexes > 0) finishIndexes(connection, indexRevision, pendingIndexes, result);
                 return objectMapper.writeValueAsString(result);
             }
         }
-        if (confirmation!=null) {
+        var result = PgResponse.read(objectMapper, mergedResponse);
+        result.put("publication_outcome", "committed");
+        if (confirmation != null) {
             try {
-                firstStartEvidence.confirmed(schema,managedLifecycle.runId(),confirmation);
-                var result=PgResponse.read(objectMapper,mergedResponse);
-                result.put("publication_evidence_id",confirmation.id());result.put("publication_run_id",managedLifecycle.runId());
-                result.put("publication_outcome","committed");return objectMapper.writeValueAsString(result);
-            } catch(Exception error) { ConfigurationPublicationFailure.attach(error,"committed_snapshot_failed");throw error; }
+                firstStartEvidence.confirmed(schema, managedLifecycle.runId(), confirmation);
+                result.put("publication_evidence_id", confirmation.id());
+                result.put("publication_run_id", managedLifecycle.runId());
+            } catch (Exception error) {
+                ConfigurationPublicationFailure.attach(error, "committed_snapshot_failed");
+                throw error;
+            }
         }
-        return withOutcome(mergedResponse, "committed");
+        if (pendingIndexes > 0) finishIndexes(connection, indexRevision, pendingIndexes, result);
+        return objectMapper.writeValueAsString(result);
+    }
+
+    // The publication and snapshot are already committed. Each SELECT has its
+    // own transaction so a failed batch can be resumed without replaying hooks.
+    static void finishIndexes(Connection connection, long revision, int planned, Map<String, Object> result) {
+        var messages = new ArrayList<Object>();
+        appendConfigurationSaveMessages(messages, result.get("msg"));
+        result.put("msg", messages);
+        int built = 0;
+        try {
+            if (!connection.getAutoCommit()) throw new SQLException("Index batches require auto-commit");
+            try (var batch = connection.prepareStatement("SELECT a_build_representation_index_batch(?)")) {
+                batch.setLong(1, revision);
+                while (built < planned) {
+                    try (var rows = batch.executeQuery()) {
+                        if (!rows.next()) throw new SQLException("Missing index batch result");
+                        int count = rows.getInt(1);
+                        if (rows.wasNull() || count < -1 || count > planned - built)
+                            throw new SQLException("Unexpected index batch result");
+                        if (count == -1) {
+                            messages.add("w: Revision " + revision + " was committed and superseded. Check the current publication before deploying.");
+                            result.replace("publication_outcome", "committed", "committed_superseded");
+                            return;
+                        }
+                        if (count == 0) break; // Another runner drained this revision.
+                        built += count;
+                    }
+                }
+            }
+            messages.add("d: Search and ordering indexes ready for revision " + revision + ". Planned after commit: " + planned);
+        } catch (SQLException failure) {
+            log.error("Publication {} committed. Index completion unconfirmed after {} of {} builds", revision, built, planned, failure);
+            messages.add("w: Revision " + revision + " was committed. Index completion is unconfirmed. " +
+                    "Check a_pending_representation_index and resume with a_build_representation_index_batch(" + revision +
+                    "). Do not repeat Save to PG for this error.");
+            result.replace("publication_outcome", "committed", "committed_indexes_pending");
+        }
     }
 
     @SneakyThrows

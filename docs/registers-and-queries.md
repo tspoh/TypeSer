@@ -6,14 +6,33 @@
 | `md_turnover_register` | Activity by period and dimension | Bucket work hours by day or month with Turnovers. |
 | `md_info_register` | Values recorded by a document, optionally periodic | Find the last service target in force or the next change with SliceLast or SliceFirst. |
 | `md_independent_info_register` | Records keyed by dimensions and period without a posting document | Maintain one independently editable tariff per warehouse and day. |
+| `md_accounting_register` | Journal entries with accounts, amounts and optional analytical dimensions | Reconcile opening balances, debits, credits and closing balances in a [trial balance](warehouse-commerce.md#double-entry-accounting). |
 
 The standard `recorder$` field accepts a concrete document or a named `md_ref_union` made entirely of concrete documents. Each movement belongs to one nonempty document reference. In a PL/pgSQL posting hook, assign `movement.recorder$ := entry.ref$::uuid;` so the register's domain checks the document type. At the same millisecond, document boundaries compare the full UUID in PostgreSQL B-tree order.
 
 Each application site that includes a register with a recorder union must also include the union and every document type in it. This rule applies even when a document type has no movements yet.
 
-In a document's On write hook construct a typed array of movements and call `a_call_save_register_set(ctx, result, entry.ref$, movements, 'replace')`. Reposting replaces the old movements, including removed lines. Check `result.failed` before continuing. The register and its totals commit with the recorder. The [work entry posting example](https://github.com/tspoh/TypeSer/blob/main/solutions.demo/demo_typeser/triggers/demo_feat_work_entry%24post-on_write.sql) covers all three recorder-based families.
+In a document's On write hook construct a typed array of movements and call `a_call_save_register_set(ctx, result, entry.ref$, movements, 'replace')`. Reposting replaces the old movements, including removed lines. Check `result.failed` before continuing. The register and its totals commit with the recorder. The [work entry posting example](https://github.com/tspoh/TypeSer/blob/main/solutions.demo/demo_typeser/triggers/demo_feat_work_entry%24post-on_write.sql) covers information, accumulation and turnover registers.
 
-Recorder-owned information, accumulation and turnover registers support `BeforeWrite` and `OnWrite`, including a shared subscription to several registers. A before-write handler can edit, add or remove candidate movements. An on-write handler can check the updated balance, turnover or slices and refuse the entire posting. Both handlers receive the recorder, operation, optional JSONB `params` and Boolean `load_mode`. [SQL trigger authoring](sql-triggers-and-rls.md)
+Independent information registers and recorder-owned information, accumulation, turnover and accounting registers support `BeforeWrite` and `OnWrite`. A shared subscription can serve several registers. BeforeWrite can replace the candidate array. OnWrite sees the affected rows and updated totals. A refusal rolls back the entire write. [Register write handlers and migration](sql-triggers-and-rls.md#register-write-handlers)
+
+## Document movement sets
+
+A posting handler can pass a typed register array to `CALL a_document_set_records(write_ctx, movements, true, true)`. An empty array requests replacement with no movements. To write the selected sets inside the handler, call `a_write_document_sets(ctx, result, write_ctx)` and return immediately if `result.failed`. A successful write updates the local records and clears their selection and modification flags. The automatic write at the end follows the published register order and document write policy.
+
+The collection is local to the posting call. Use the helpers to change it and `unnest(write_ctx.sets)` to inspect its records and flags. Undo posting has no collection. Existing SQL that reads `write_ctx.sets_rel` must migrate to the array. Totals, slices and exchange changes remain part of the transaction.
+
+## Accounting registers
+
+Define a hierarchical chart of accounts (`md_chart_of_accounts`) and link it to the register. Accounting flags determine which fields apply to each account. For analytical dimensions, assign the permitted kinds in the account’s `ext_dimension_types$` rows. The kind determines which member of the typed union can hold the value.
+
+With correspondence enabled, one entry carries both the debit and credit accounts. Without it, use separate debit and credit lines. In a posting handler, read, replace or append the recorder’s set within the document transaction. Accounting entries can refer to a document that has not arrived yet. The recorder must still be a nonempty reference of an allowed document type. Other register families keep their existing document checks.
+
+Use `Balance` for a point in time, `Turnovers` for activity and `BalanceAndTurnovers` for a reconciliation over a period. `DrCrTurnovers` requires correspondence. `RecordsWithExtDimensions` returns the entries with their analytical values. The calculated period range controls stored monthly totals. Current totals have a separate switch.
+
+When every authorized reader may see every row, the chart and the register can each declare a single permissive `SELECT` policy with `USING (true)`. Save to PG verifies both grants. For this configuration, plain `SELECT` and `SELECT ALLOWED` return the same data. Both honor explicit filters, including an organization filter. Keep [scoped policies](sql-triggers-and-rls.md#choosing-a-read-predicate-for-a-list) wherever visibility differs by user.
+
+## Register queries
 
 A virtual register query takes its own dimension filters and date boundary. Push a selected warehouse into the Balance arguments. Filtering the final list alone can calculate totals for many warehouses unnecessarily. Decide whether the boundary includes the end timestamp. In the training example January 15 lies between two service targets. [Warehouse work ledger](https://typeser.com/features-work-turnovers)
 
@@ -77,11 +96,30 @@ Use `IN (&list)`, `NOT IN (&list)`, a list of literals or scalar parameters, or 
 
 ## Periodic register slices and `active$`
 
+For an independent register, `create_record_set_$` accepts a partial key. Filtering by warehouse alone reads its rates for all periods. An empty filter selects all visible records. A replacement removes omitted rows in the selected set, so check the filter before writing. Each submitted row needs its full key and must match the filter.
+
 Both periodic independent registers (`md_independent_info_register`) and periodic recorder-owned information registers (`md_info_register`) support `SliceLast(period, condition)` and `SliceFirst(period, condition)`:
 
 - **`recorder_position$` periodicity:** Only recorder-owned `md_info_register` supports `sys_info_register_periodicity.recorder_position$`. Instead of rounding timestamps to a calendar unit, slice lookup orders active movements by `(period$, recorder$, rn$)` so multiple documents sharing the exact same millisecond have a deterministic latest and earliest record.
 - **Absent slice ≠ `0`:** When no active record exists for a dimension combination on or before (for `SliceLast`) or on or after (for `SliceFirst`) the boundary, the virtual table emits **no row** for that key. In a `LEFT JOIN`, the joined columns evaluate to SQL `NULL` — handle absence explicitly instead of assuming a stored `0` or empty value.
 - **Technical `active$` is not a business tombstone:** On recorder-owned registers (`md_info_register`, `md_accumulation_register`, `md_turnover_register`), `active$` is a technical posting flag. All virtual register tables (`SliceLast`, `SliceFirst`, `Balance`, `Turnovers`, `BalanceAndTurnovers`) automatically filter `active$ = true` and ignore inactive rows. Writing a newer movement with `active$ = false` hides that row from slices rather than clearing the prior value, so an earlier active movement remains the slice winner (or the key disappears if none existed). To model a business termination, deactivation or zero state from a given date, post an **active** movement (`active$ = true`) carrying an explicit business status/flag or zero/empty value.
+
+## Required register dimensions
+
+Set `deny_incomplete_values$: true` on a custom dimension of an independent or recorder-owned information register, an accumulation register, or a turnover register. Republish the configuration to apply the rule. Existing rows stay in place. A normal write that replaces those rows must satisfy the rule.
+
+For example, a warehouse dimension can require a specific warehouse on every stock movement. A register `BeforeWrite` handler can fill it in. The server checks the resulting rows before it changes the stored set or totals. An empty value rejects the write and identifies the register and field.
+
+| Dimension type | Empty value |
+| --- | --- |
+| Reference | An empty reference or no value |
+| Number | Zero or no value |
+| String | Empty, whitespace only, or no value |
+| Date or timestamp | The initial timestamp `0001-01-01 00:00:00` or no value |
+| Boolean | No value. Both `false` and `true` are valid. |
+| Scalar/reference union | No populated member with a value that passes its type's check |
+
+Deletion and writes with `in_load_mode` enabled skip this check. The usual type, key and access checks still apply. Omit the flag or set it to `false` to keep the default behavior.
 
 ## Master dimensions on independent information registers
 

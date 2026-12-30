@@ -63,7 +63,7 @@
         <div>
           <h2 class="try-receipt">How does a receipt change stock?</h2>
           <p class="section-intro">A clerk enters ten cartons, then counts eight. What if someone posts the corrected receipt again? <a href="#receipt-posting">Check the balance and run the test</a> with your agent, then see why a later sale can prevent a price change.</p>
-          <p><a href="#warehouse">Stock ledger</a> · <a href="#example">Field types</a> · <a href="#how-changes-ship">Schema changes</a> · <a href="#configurator">Configurator</a> · <a href="#site-model">Sites</a> · <a href="#exchange-plans">Data exchange plans</a> · <a href="#why-java">Why Java?</a> · <a href="#capabilities">12 interactive examples</a></p>
+          <p><a href="#warehouse">Stock ledger</a> · <a href="#example">Field types</a> · <a href="#how-changes-ship">Schema changes</a> · <a href="#configurator">Configurator</a> · <a href="#site-model">Sites</a> · <a href="#exchange-plans">Data exchange plans</a> · <a href="#why-java">Why Java?</a> · <a href="#capabilities">25 platform examples</a></p>
         </div>
         <div>
           <figure class="panel source prompt">
@@ -133,7 +133,7 @@
       <div class="sites-note">
         <p><strong>Public guest.</strong> <a href="/sku-stock?warehouse=north&amp;sku=oats">Open report</a> for a separate, read-only example. At North warehouse, Rolled oats went through a receipt, a sale, a transfer and an audit. The balance is <strong>100 − 8 − 20 − 1 = 71 kg</strong> against an 80 kg minimum. Matching portal totals alone cannot tell you what another user may see.</p>
         <p><strong>Local Warehouse.</strong> With document editing and Finance access, use <strong>Warehouse → Documents → Purchase receipts</strong> and choose <strong>Post</strong> for each change. Keep the same document number. Use a fresh item, an open date and a later <strong>Sales invoice</strong>. Leave the closed January examples alone. <a href="https://github.com/tspoh/TypeSer/blob/main/docs/warehouse-commerce.md#correct-one-purchase-receipt">Follow the steps and check the reports</a>.</p>
-        <p><strong>Source checkout.</strong> Find the <a href="https://github.com/tspoh/TypeSer/blob/main/src/test/demo/check-warehouse-commerce.sql#L328-L495">receipt correction SQL test</a> in <code>src/test/demo/check-warehouse-commerce.sql</code>. Use a checkout containing <code>$receipt_correction$</code>. The 2.0.14 tag predates it and an npm installation may omit the tests.</p>
+        <p><strong>Source checkout.</strong> Find the <a href="https://github.com/tspoh/TypeSer/blob/main/src/test/demo/check-warehouse-commerce.sql#L345-L512">receipt correction SQL test</a> in <code>src/test/demo/check-warehouse-commerce.sql</code>. Use a checkout containing <code>$receipt_correction$</code>. The 2.0.14 tag predates it and an npm installation may omit the tests.</p>
         <p>Use Node.js 24 or later and PostgreSQL 18. From the checkout root run <code>npm ci</code> once. As an ordinary user, run <code>node src/test/postgres/run-demo-postgres-suite.mjs</code>. The suite starts and removes its own local database cluster. <a href="https://github.com/tspoh/TypeSer/blob/main/docs/warehouse-commerce.md#fresh-disposable-test-database">Check the prerequisites and full output</a>.</p>
         <p>Expect a zero exit code and <code>PASS receipt correction: 10 -&gt; 8 -&gt; 8, sold 2, dependent price change rejected, balances unchanged</code>. The test reads the stock report and checks the saved documents and register entries before and after the refusal.</p>
       </div>
@@ -260,8 +260,8 @@ CALL a_call_save_register_set(ctx, result, doc.ref$::uuid, sett_moves, 'replace'
               <tr>
                 <th scope="row"><code>app$</code></th>
                 <td data-label="Mode &amp; style"><code>corp</code> · ERP workspace</td>
-                <td data-label="Projection">125 types · 42 forms</td>
-                <td data-label="Included in bundle">Purchasing, sales, warehouse, finance, attachments, requests and developer examples</td>
+                <td data-label="Projection">139 types · 43 forms</td>
+                <td data-label="Included in bundle">Purchasing, sales, inventory, financial statements, journal entries, attachments, requests and developer examples</td>
               </tr>
               <tr>
                 <th scope="row"><code>integration$</code></th>
@@ -298,7 +298,7 @@ CALL a_call_save_register_set(ctx, result, doc.ref$::uuid, sett_moves, 'replace'
     <section class="wrap setup" id="why-java" aria-labelledby="java-title">
       <p class="eyebrow">Hosting and maintenance</p>
       <h2 id="java-title">Why is there a Java host?</h2>
-      <p class="section-intro"><strong>Sharing one Java host can lower the cost of running several applications.</strong> In production, <a href="https://typeser.com/">TypeSer</a>, <a href="https://restaurant.typeser.com/home">Restaurant</a>, <a href="https://okhin.typeser.com/">Showroom</a> and <a href="https://local-work.net/">Local Work</a> all run on the same Java instance. We avoid the memory overhead of a separate JVM for each site and have one long-running Java service to patch and monitor.</p>
+      <p class="section-intro"><strong>Sharing one Java host can lower the cost of running several applications.</strong> In production, <a href="https://typeser.com/">TypeSer</a>, <a href="https://restaurant.typeser.com/home">Restaurant</a>, <a href="https://okhin.typeser.com/home?demo=orders">Showroom</a> and <a href="https://local-work.typeser.com/home">Local Work</a> all run on the same Java instance. We avoid the memory overhead of a separate JVM for each site and have one long-running Java service to patch and monitor.</p>
       <figure class="host-map" aria-label="Seven production origins share one Java process and one PostgreSQL database">
         <div>
           <h3>Production sites</h3>
@@ -309,7 +309,7 @@ CALL a_call_save_register_set(ctx, result, doc.ref$::uuid, sett_moves, 'replace'
             <li>mcp.typeser.com</li>
             <li>restaurant.typeser.com</li>
             <li>okhin.typeser.com</li>
-            <li>local-work.net</li>
+            <li>local-work.typeser.com</li>
           </ul>
         </div>
         <div class="host-process">
@@ -347,8 +347,38 @@ CALL a_call_save_register_set(ctx, result, doc.ref$::uuid, sett_moves, 'replace'
     <section class="example" id="capabilities" aria-labelledby="capabilities-title">
       <div class="wrap">
         <h2 id="capabilities-title">Built-in platform capabilities</h2>
-        <p class="section-intro">Try these twelve examples in Warehouse. Each link opens the relevant screen. Some actions require a signed-in user or a writable local project.</p>
+        <p class="section-intro">Explore 25 examples. Open a working screen in Warehouse or follow a walkthrough on this page. Some actions require a signed-in user or a writable local project.</p>
         <div class="capability-grid">
+          <article id="double-entry">
+            <h3>Double-entry accounting</h3>
+            <p>Find the accounts for a $160 sale and its $80 cost in the <a href="/chart-of-accounts">chart of accounts</a>. Compare debits and credits in the <a href="/trial-balance">trial balance</a>.</p>
+            <a href="/general-journal">View journal entries</a>
+          </article>
+          <article id="interactive-reports">
+            <h3>Interactive reports</h3>
+            <p>Group balances by account. Drill down to the original invoice or <a href="/account-reconciliation">reconcile the ledger</a> with inventory and sales.</p>
+            <a href="/balance-sheet">Open the balance sheet</a>
+          </article>
+          <article id="interactive-charts">
+            <h3>Interactive charts</h3>
+            <p>Which warehouse earned more on its January sales? Select a gross profit bar and choose <strong>Show details</strong> to see the invoice and its cost.</p>
+            <a href="/sales-margin?skdVariant=WarehouseChart">Open the sales chart</a>
+          </article>
+          <article>
+            <h3>Visual configuration</h3>
+            <p>See where to set the number of decimal places for stock quantities and control who can read a time entry.</p>
+            <a href="#configurator">Explore the Configurator</a>
+          </article>
+          <article>
+            <h3>Stock and costing</h3>
+            <p>Why did 7 kg of oats cost South $84 when 8 kg cost North just $80? Follow a transfer and a purchase to see how the average cost changed.</p>
+            <a href="#warehouse">Trace the stock ledger</a>
+          </article>
+          <article>
+            <h3>Document corrections</h3>
+            <p>Correct a receipt from ten cartons to eight. See why posting it again leaves eight in stock and when a later sale blocks a correction.</p>
+            <a href="#receipt-posting">Check the receipt and its test</a>
+          </article>
           <article>
             <h3>Stock balances</h3>
             <p>Compare the opening balance, receipts and issues for a period. Check how the closing balance changes with the dates.</p>
@@ -361,17 +391,12 @@ CALL a_call_save_register_set(ctx, result, doc.ref$::uuid, sett_moves, 'replace'
           </article>
           <article>
             <h3>Item characteristics</h3>
-            <p>Compare the fields available for different item kinds. Find where a shelf life belongs on an ingredient.</p>
+            <p>Compare an ingredient with a finished product. Follow the <a href="#example">item kind field</a> to see how it determines which properties appear.</p>
             <a href="/feature-characteristics">Explore item properties</a>
           </article>
           <article>
-            <h3>Access rules</h3>
-            <p>Open a receipt and trace the permissions that let a user see its warehouse and its lines.</p>
-            <a href="/feature-grant-paths">Inspect access</a>
-          </article>
-          <article>
-            <h3>Dynamic lists</h3>
-            <p>Find Practice ticket 9998 in a list of 10,000 rows. See which records the current filter includes.</p>
+            <h3>Lists and spreadsheets</h3>
+            <p>Find Practice ticket 9998 in a dynamic list of 10,000 rows. Compare working in the list with a <a href="/feature-print">printable stock workbook</a>.</p>
             <a href="/feature-dashboard?tab=1">Search the ticket list</a>
           </article>
           <article>
@@ -380,24 +405,49 @@ CALL a_call_save_register_set(ctx, result, doc.ref$::uuid, sett_moves, 'replace'
             <a href="/feature-grouping">Organize a list</a>
           </article>
           <article>
-            <h3>Inline tables</h3>
-            <p>Open Checklist and add a step. Try changing a row without leaving the form.</p>
-            <a href="/feature-lists">Try a checklist</a>
-          </article>
-          <article>
             <h3>Printing and Excel</h3>
             <p>Preview a stock workbook with links back to the items, then compare the printed and XLSX versions.</p>
             <a href="/feature-print">Preview a workbook</a>
           </article>
           <article>
-            <h3>Multiple sites</h3>
-            <p>Compare which features belong to the ERP workspace, Warehouse Portal and integration site.</p>
+            <h3>Input and validation</h3>
+            <p>Try an input mask and check how the form handles missing values. Switch between the Markdown editor and its source.</p>
+            <a href="/feature-text">Try the input fields</a>
+          </article>
+          <article>
+            <h3>Inline tables</h3>
+            <p>Open Checklist and add a step. Try changing a row without leaving the form.</p>
+            <a href="/feature-lists">Try a checklist</a>
+          </article>
+          <article>
+            <h3>Reactive forms</h3>
+            <p>Select a release, then change its lead in the editor. Watch the same value update in the selected row.</p>
+            <a href="/feature-reactive">Try linked fields</a>
+          </article>
+          <article>
+            <h3>Periods and columns</h3>
+            <p>Pick a reporting period and scroll across a wide table. See which columns stay in view.</p>
+            <a href="/feature-erp-controls">Explore ERP controls</a>
+          </article>
+          <article>
+            <h3>Interactive maps</h3>
+            <p>Choose a city below the map, then select a different marker. Compare the two locations and their coordinates.</p>
+            <a href="/feature-map">Open the regional map</a>
+          </article>
+          <article>
+            <h3>Portals and permissions</h3>
+            <p>Compare the ERP workspace, Warehouse Portal and integration site. See how <a href="#site-model">one model</a> gives each site its own screens.</p>
             <a href="/feature-sites">Compare the sites</a>
           </article>
           <article>
-            <h3>Text-to-View</h3>
-            <p>Try “Ingredients sorted by code”. The demo recognizes a fixed set of phrases and checks the proposed fields.</p>
-            <a href="/feature-text-view">Try a text request</a>
+            <h3>Access rules</h3>
+            <p>Open a receipt and trace the permissions that let a user see its warehouse and its lines.</p>
+            <a href="/feature-grant-paths">Inspect access</a>
+          </article>
+          <article>
+            <h3>AI tools and views</h3>
+            <p>Try “Ingredients sorted by code”. The demo recognizes a fixed set of phrases. The <a href="https://okhin.typeser.com/show-ai-workspace?reading_pause_ms=0&amp;tour=ai&amp;play=playing">Showroom AI tour</a> follows an order.</p>
+            <a href="/feature-text-view">Try Text-to-View</a>
           </article>
           <article>
             <h3>MCP tools and widgets</h3>
@@ -409,12 +459,23 @@ CALL a_call_save_register_set(ctx, result, doc.ref$::uuid, sett_moves, 'replace'
             <p>Compare the delivery screen with the event journal to see how to investigate a missing notification.</p>
             <a href="/feature-notifications">Explore event diagnostics</a>
           </article>
+          <article>
+            <h3>PostgreSQL storage</h3>
+            <p>Inspect the columns that store an item and the query plan PostgreSQL uses to find it. Try the edit lock exercise.</p>
+            <a href="/feature-indexing">Inspect storage and locks</a>
+          </article>
+          <article>
+            <h3>Schema changes</h3>
+            <p>Follow a field rename from the TypeScript model to a PostgreSQL column. See what happens to existing records if a conversion fails.</p>
+            <a href="#how-changes-ship">Follow a field rename</a>
+          </article>
+          <article>
+            <h3>Data exchange plans</h3>
+            <p>See how two applications share selected records even when they use different table names and business rules.</p>
+            <a href="#exchange-plans">Explore data exchange</a>
+          </article>
         </div>
         <a href="/demo-features">Browse all interactive examples in Warehouse →</a>
-        <aside id="coming-soon" aria-labelledby="coming-soon-title">
-          <h3 id="coming-soon-title">Coming soon</h3>
-          <p><strong>Double-entry accounting</strong> with a chart of accounts and journal entries.</p>
-        </aside>
       </div>
     </section>
     <section class="warehouse" aria-labelledby="verify-title">

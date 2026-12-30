@@ -186,7 +186,7 @@ assert.equal(pending.length,0)
         commandCategory$:()=>1, sys_command_group_category:{navigation$:1}, commandGroup$:()=>undefined,
         serviceCommand$:()=>false, commandTitle$:()=>"Command", commandRequirement$:cmd=>({command$:cmd.code$}),
         formCommandContext$:form$=>({form$}), md_command:class {}, md_subsystem:class {}, md_form:class {},
-        md_catalog:Catalog, md_document:class {}, md_characteristic_type_plan:class {}, md_persistent:Persistent,
+        md_catalog:Catalog, md_report:class {}, md_document:class {}, md_exchange_plan:class {}, md_chart_of_accounts:class {}, md_characteristic_type_plan:class {}, md_persistent:Persistent,
         isSubtype$:(type,base)=>type.prototype instanceof base, isRegisterClass$:()=>false, isEmptySubsystem$:sub=>!sub,
         includeInNavigation$:()=>true, compareNavigationOrder$:()=>0, listPresentation$:type=>type.name,
         routeForClass$:type=>{
@@ -261,7 +261,20 @@ const object = {object_capabilities_$:{mask:3,reason:"A later inventory closed t
 const ref = {metadata_$:Receipt,get_object_$: async () => {reads++; return object}}
 const session = new LiveCapabilities$(snapshot("current",127),() => "tester",async () => ({epoch:"current"}))
 const list = {form$:{parameters$:{},layout_states_$:{manager$:{capabilities$:session}},lifetime_signal_$:new AbortController().signal},current_data$:{ref$:ref}}
+const modes = {post$: {}, undo$: {}, save$: {}}
+const statusSource = await compile((await Promise.all(["changeObjectStatus$", "documentWriteMode$", "writeObjectStatus$"]
+    .map(name => declaration("runtime/persistent-standard-commands.ts",name)))).join("\n"))
+const writeStatus = Function("sys_document_write_mode","postingField$","attr_standard","md_persistent",
+    statusSource+";return writeObjectStatus$")(modes, () => ({name$: "posted"}), StandardField, {writePending_$: row=>!!row.saving})
+const busy = {metadata_$:Receipt,posted:false,saving:true,async write_$(options){
+    assert.equal(this.posted,false)
+    assert.equal(options.document_write_mode$,modes.post$)
+    throw Error("Another write command is in progress.")
+}}
+await assert.rejects(writeStatus(busy,"post"),/in progress/)
+assert.equal(busy.posted,false)
 const inputs = {
+    writeObjectStatus$: writeStatus, requireFilledForPosting$: () => {},
     standardObjectCommand$: (title$, action$) => ({title$,action$}),
     persistentObjectForm$: () => ({manager$:{run_long_operation_$: load => load()}}),
     withObjectCommandErrors$: async (_, run, title) => {try {await run()} catch (e) {errors.push([title,e.message])}},
@@ -371,31 +384,46 @@ for (const showUnavailable of [false,true]) {
     }
     access.dispose$()
 }
+list.current_data$ = {ref$:ref}
+list.form$.layout_states_$.manager$.capabilities$ = session
+object.posted = true
+object.metadata_$ = Receipt
+object.object_capabilities_$.mask = 127
+let singleMode
+object.write_$ = async options => {singleMode = options.document_write_mode$}
+await rowMenu().post_object$.action$()
+assert.equal(singleMode, modes.post$)
 session.dispose$()
 console.log("PASS row commands load rights on click, explain refusals and preserve confirmation for allowed deletion")
 
 // Exercise the bulk executor against staged records. None of these operations reach a database.
 const bulkSource = await readFile(new URL("../../../platform/query/dynamic-view-bulk-commands.ts",import.meta.url),"utf8")
 const bulkBody = await compile(bulkSource.replace(/^import .*$/gm,"").replace("export function","function"))
-const batchForm = {Form$:{}, parameters$:{}, lifetime_signal_$:new AbortController().signal}
+const skipped = []
+const batchForm = {show_operation_messages_$: messages => skipped.push(...messages), Form$:{}, parameters$:{}, lifetime_signal_$:new AbortController().signal}
 let granted = true, answer = false, failedRow, revokeAfter, processed, failure
 const prompts = [], writes = []
 const filled = []
 const batch = Function("requireFilledForPosting$","allowsAction$","showStandardCommand$","requireAction$","TypeCapability","attr_standard","postingField$","standardObjectCommand$",
-    "confirmObjectAction$","withObjectCommandErrors$","objectMarked$","objectPosted$","changeObjectStatus$","keyNames$",
+    "confirmObjectAction$","withObjectCommandErrors$","objectMarked$","objectPosted$","writeObjectStatus$","keyNames$",
     bulkBody+";return bulkObjectCommands$")(
     obj => filled.push(obj.id), () => granted, () => false, requireAction$, TypeCapability, class Standard {}, () => true,
     (title$,action$) => ({title$,action$}), (_,prompt) => {prompts.push(prompt);return answer},
     async (_,run) => {try {await run()} catch(err){failure = err.message}}, obj => obj.marked, obj => obj.posted,
-    (obj,op) => {const was=obj.posted;obj.posted=op==="post";return () => {obj.posted=was}}, {predefined_name$:"predefined"})
-const records = ["one","two","three"].map(id => ({id, posted:false, async write_$() {
+    writeStatus, {predefined_name$:"predefined"})
+const records = ["one","two","three"].map(id => ({id, metadata_$:Receipt, posted:false, async write_$(options) {
+    assert.equal(options.document_write_mode$,modes.post$)
     if (id === failedRow) throw Error("write failed")
     writes.push(id)
     if (id === revokeAfter) granted=false
 }}))
-const references = records.map(record => ({get_object_$:async () => record, id:record.id}))
+const references = records.map(record => ({get_object_$:async () => record, id:record.id, ref_guid_$:record.id}))
 let listWritable = true
-const options = () => batch(batchForm,{code$:42,fields_$:{}},references, () => listWritable, run => run(), done => {processed=done.map(r=>r.id)})
+let progress
+const options = () => batch(batchForm,{code$:42,fields_$:{}},references, () => listWritable, run => run(), result => {
+    progress=result
+    processed=references.filter(ref=>result.written$.includes(ref)||result.skipped$.includes(ref)).map(ref=>ref.id)
+})
 const post = () => options().find(o=>o.key$==="post").command$.action$()
 assert.ok(!options().some(o=>o.key$==="mark"),"deletion marking remains optional")
 await post()
@@ -416,6 +444,7 @@ failedRow=undefined
 revokeAfter="two"
 await post()
 assert.deepEqual(processed,["one","two"])
+assert.deepEqual(progress,{written$:[references[1]],skipped$:[references[0]],remaining$:[references[2]]})
 assert.deepEqual(writes,["one","two"],"retry skips a record already posted")
 assert.match(failure,/2 of 3 processed.*no longer available/)
 assert.deepEqual(options(),[],"revoked type commands disappear")
@@ -426,6 +455,25 @@ assert.deepEqual(options(),[],"a read-only dynamic list offers no mutating bulk 
 await previouslyOffered.action$()
 assert.deepEqual(writes,["one","two"],"switching the list to read-only also guards a command captured before the switch")
 listWritable=true
+assert(skipped.some(m=>m.text$.includes("Skipped one")))
+const beforeRepost = writes.length
+revokeAfter = undefined
+for (const record of records) record.posted = true
+let remaining = [...references, references[0]]
+const repost = () => batch(batchForm,{code$:42,fields_$:{}},remaining,() => true,run => run(), result => {
+    remaining = result.remaining$
+}).find(o=>o.key$==="repost").command$.action$()
+failedRow="two"
+await repost()
+assert.deepEqual(remaining.map(r=>r.id),["two","three"])
+assert.match(failure,/1 written, 0 skipped, 2 remaining/)
+failedRow=undefined
+await repost()
+assert.deepEqual(writes.slice(beforeRepost),["one","two","three"])
+remaining = references
+records[1].posted=false
+await repost()
+assert.deepEqual(writes.slice(beforeRepost+3),["one","three"])
 const refusals=[]
 for (const record of records) {
     record.posted=false
@@ -435,7 +483,7 @@ processed=undefined
 await post()
 assert.deepEqual(refusals,["one"])
 assert.deepEqual(processed,[])
-assert.equal(failure,"0 of 3 processed. Write refused")
+assert.match(failure,/^0 of 3 processed\. Write refused 0 written, 0 skipped, 3 remaining\./)
 assert(records.every(r=>!r.posted))
 batchForm.Form$.read_only$=true
 assert.deepEqual(options(),[],"read-only forms offer no mutating bulk commands")

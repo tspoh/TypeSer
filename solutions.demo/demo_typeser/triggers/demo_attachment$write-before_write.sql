@@ -4,11 +4,13 @@ DROP PROCEDURE IF EXISTS event_demo_attachment$write CASCADE;
 CREATE PROCEDURE event_demo_attachment$write(
     IN ctx a_ctx,
     INOUT result a_result,
-    IN write_ctx a_before_write_ctx
+    INOUT write_ctx a_before_write_ctx,
+    INOUT object_row anyelement
 ) AS
 --MD>>
 $body$
 DECLARE
+    attachment demo_attachment := object_row;
     candidate record;
     previous record;
     reason text;
@@ -20,8 +22,7 @@ DECLARE
     changed_at demo_attachment.updated_at$%TYPE;
 BEGIN
     IF result.failed THEN RETURN; END IF;
-    EXECUTE format('SELECT owner$::uuid AS owner, file_name$ AS name, file$ AS version FROM %s', write_ctx.candidate_data_rel)
-        INTO STRICT candidate;
+    SELECT (object_row).owner$::uuid AS owner, (object_row).file_name$ AS name, (object_row).file$ AS version INTO STRICT candidate;
     IF nullif(btrim(candidate.name), '') IS NULL OR candidate.owner IS NULL THEN
         CALL a_log_error(result.msg, result.failed, 'Choose an owner and a file name.');
         RETURN;
@@ -30,8 +31,8 @@ BEGIN
     changed_at := statement_timestamp() AT TIME ZONE 'UTC';
     added_at := changed_at;
     IF write_ctx.operation = 'update' THEN
-        EXECUTE format('SELECT owner$::uuid AS owner, file_name$ AS name, file$ AS version, created_by$, created_at$, updated_by$, updated_at$ FROM %s', write_ctx.old_data_rel)
-            INTO STRICT previous;
+        SELECT owner$::uuid AS owner, file_name$ AS name, file$ AS version, created_by$, created_at$, updated_by$, updated_at$ INTO STRICT previous
+            FROM demo_attachment WHERE ref$=write_ctx.ref;
         previous_owner := previous.owner;
         added_by := previous.created_by$;
         added_at := previous.created_at$;
@@ -57,7 +58,11 @@ BEGIN
         END IF;
     END LOOP;
 
-    EXECUTE format('UPDATE %s SET description$ = left(file_name$, 100), created_by$ = $1, created_at$ = $2, updated_by$ = $3, updated_at$ = $4', write_ctx.candidate_data_rel)
-        USING added_by, added_at, changed_by, changed_at;
+    attachment.description$ := left(attachment.file_name$, 100);
+    attachment.created_by$ := added_by;
+    attachment.created_at$ := added_at;
+    attachment.updated_by$ := changed_by;
+    attachment.updated_at$ := changed_at;
+    object_row := attachment;
 END;
 $body$ LANGUAGE plpgsql;

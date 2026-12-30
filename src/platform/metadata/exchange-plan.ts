@@ -2,7 +2,8 @@ import {valuesIncludingInherited} from "src/platform/core/helpers"
 import {
     attr_collection_list, attr_data_path, attr_dynamic_view, attr_field, attr_memory_union, attr_memory_union_list,
     attr_persistent, attr_ref, attr_ref_union, attr_scalar, attr_scalar_ref_union, attr_standard, attr_table, attr_tree, attr_type, attr_type_list,
-    md_accumulation_register, md_blob, md_catalog, md_characteristic_type_plan, md_document,
+    md_accounting_register, md_accumulation_register, md_blob, md_catalog, md_characteristic_type_plan,
+    md_chart_of_accounts, md_document,
     md_exchange_plan, md_independent_info_register, md_info_register, md_memory_object,
     md_settings, md_string, md_trigger, md_turnover_register, sys_allowed_message_no,
     sys_auto_change_record, sys_bool, sys_exchange_number, sys_exchange_operation,
@@ -80,24 +81,31 @@ export function validateExchangeNodeFields$(type$: Md_root, fields$ = valuesIncl
 export function exchangeContentKind$(type$: Md_root) {
     const base$ = typeof type$ === "function" ? Object.getPrototypeOf(type$) : undefined
     return [md_settings, md_characteristic_type_plan, md_catalog, md_document,
-        md_independent_info_register, md_info_register, md_accumulation_register, md_turnover_register].indexOf(base$) + 1
+        md_independent_info_register, md_info_register, md_accumulation_register, md_turnover_register,
+        md_accounting_register, md_chart_of_accounts].indexOf(base$) + 1
+}
+
+// Keep existing dependency numbers. Accounts follow their kinds and precede documents.
+export function exchangeDependencyOrder$(type$: Md_root) {
+    return typeof type$ === "function" && Object.getPrototypeOf(type$) === md_chart_of_accounts
+        ? 35 : exchangeContentKind$(type$) * 10
 }
 
 /** A draft can refer to newly created metadata by token until source IDs are assigned. */
 export function exchangeTarget$(plan$: typeof md_exchange_plan, type$: Md_root, published$: ReadonlySet<Md_root>,
     path$: string, newTypes$?: ReadonlySet<Md_root>) {
-    const order$ = exchangeContentKind$(type$)
+    const order$ = exchangeDependencyOrder$(type$)
     if (!order$ || !published$.has(type$) || type$.parent_$ !== plan$.parent_$ ||
         !(type$.code$ > 0 || type$.code$ === 0 && newTypes$?.has(type$)) ||
         (type$ as typeof md_catalog).reference_only_$ || /^(?:a_|pg_|md_dynamic_view$|sys_event_log_entry$)/.test(type$.name$ || type$.name))
         throw new Error(path$ + ".type$: expected a published application data type")
-    const independent$ = order$ === 5
-    const recorder$ = order$ > 5
+    const independent$ = order$ === 50
+    const recorder$ = order$ > 50
     const filter$ = independent$ ? exchangeMainFilter$(type$ as typeof md_independent_info_register) : []
     if (recorder$ && !(type$.fields_$.recorder$ instanceof attr_standard))
         throw new Error(path$ + ".recorder$: missing recorder")
     checkDataFields$(path$, type$, new Set())
-    return {type$, dependency_order: order$ * 10, key_kind: independent$ ? "info_key" : recorder$ ? "recorder" : "ref", filter$}
+    return {type$, dependency_order: order$, key_kind: independent$ ? "info_key" : recorder$ ? "recorder" : "ref", filter$}
 }
 
 export function validateExchangeContent$(plan$: typeof md_exchange_plan, published$: ReadonlySet<Md_root>,

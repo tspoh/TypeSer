@@ -367,6 +367,190 @@ END;
 $info$;
 REVOKE ALL ON FUNCTION demo_stock_doc_info(uuid) FROM PUBLIC, r1_runtime;
 
+-- Called after the operational sets have been replaced, in the recorder's transaction.
+-- The same path initializes an existing demo from its actual posted costs and sales.
+CREATE OR REPLACE PROCEDURE demo_replace_journal(IN ctx a_ctx, INOUT result a_result, IN doc_ref uuid)
+LANGUAGE plpgsql AS $journal$
+DECLARE
+    doc record;
+    entry demo_ledger;
+    entries demo_ledger[] := '{}';
+    item record;
+    operation uuid;
+    inventory uuid := predefined_value_$('demo_accounts.inventory$');
+    cash uuid := predefined_value_$('demo_accounts.cash$');
+    payable uuid := predefined_value_$('demo_accounts.payable$');
+    receivable uuid := predefined_value_$('demo_accounts.receivable$');
+    empty_wh uuid;
+    empty_cp uuid;
+BEGIN
+    IF result.failed THEN RETURN; END IF;
+    SELECT * INTO STRICT doc FROM demo_stock_doc_info(doc_ref);
+    IF doc.posted THEN
+        SELECT a_accounting_empty_uuid(id) INTO STRICT empty_wh FROM a_type_map WHERE type_name='demo_warehouse' AND t_typ='t';
+        SELECT a_accounting_empty_uuid(id) INTO STRICT empty_cp FROM a_type_map WHERE type_name='demo_counterparty' AND t_typ='t';
+        entry.active$ := true;
+        entry.period$ := doc.doc_date;
+        entry.recorder$ := doc_ref;
+        entry.document_no$ := doc.code;
+        entry.warehouse_dr$ := coalesce(doc.destination_id, doc.warehouse_id, empty_wh);
+        entry.warehouse_cr$ := coalesce(doc.warehouse_id, empty_wh);
+        entry.counterparty$ := coalesce(doc.counterparty_id, empty_cp);
+
+        IF doc.doc_type = 'demo_payment' THEN
+            SELECT operation$ INTO STRICT operation FROM demo_payment WHERE ref$ = doc_ref;
+            CASE operation
+                WHEN predefined_value_$('demo_payment_kind.customer_payment$') THEN
+                    entry.account_dr$ := cash;
+                    entry.account_cr$ := receivable;
+                    entry.memo$ := 'Customer payment';
+                WHEN predefined_value_$('demo_payment_kind.supplier_payment$') THEN
+                    entry.account_dr$ := payable;
+                    entry.account_cr$ := cash;
+                    entry.memo$ := 'Supplier payment';
+                WHEN predefined_value_$('demo_payment_kind.owner_contribution$') THEN
+                    entry.account_dr$ := cash;
+                    entry.account_cr$ := predefined_value_$('demo_accounts.capital$');
+                    entry.memo$ := 'Owner contribution';
+            END CASE;
+            entry.rn$ := 1;
+            entry.amount$ := doc.total_amount;
+            entries := ARRAY[entry];
+        ELSE
+            -- Use the posted line values, including the moving-average rounding on the last unit.
+            -- Only the inbound half of a transfer creates the inventory-to-inventory pair.
+            FOR item IN
+                SELECT c.line_no$, c.is_debit$, c.cost$, s.revenue$, e.category$
+                FROM demo_sku_cost c
+                LEFT JOIN demo_sales s ON s.recorder$ = c.recorder$ AND s.line_no$ = c.line_no$ AND s.active$
+                LEFT JOIN demo_expenses e ON e.recorder$ = c.recorder$ AND e.line_no$ = c.line_no$ AND e.active$
+                WHERE c.recorder$ = doc_ref AND c.active$
+                    AND (doc.doc_type <> 'demo_stock_transfer' OR c.is_debit$)
+                ORDER BY c.rn$
+            LOOP
+                entry.amount$ := item.cost$;
+                entry.memo$ := doc.kind_label || ' · line ' || item.line_no$;
+                CASE doc.doc_type
+                    WHEN 'demo_purchase_receipt' THEN
+                        entry.account_dr$ := inventory;
+                        entry.account_cr$ := payable;
+                    WHEN 'demo_stock_transfer' THEN
+                        entry.account_dr$ := inventory;
+                        entry.account_cr$ := inventory;
+                    WHEN 'demo_sales_invoice' THEN
+                        IF item.revenue$ IS NULL THEN RAISE EXCEPTION 'Missing sales movement for % line %', doc.code, item.line_no$; END IF;
+                        IF item.revenue$ <> 0 THEN
+                            entry.account_dr$ := receivable;
+                            entry.account_cr$ := predefined_value_$('demo_accounts.sales$');
+                            entry.amount$ := item.revenue$;
+                            entry.rn$ := cardinality(entries) + 1;
+                            entries := array_append(entries, entry);
+                        END IF;
+                        entry.account_dr$ := predefined_value_$('demo_accounts.cogs$');
+                        entry.account_cr$ := inventory;
+                        entry.amount$ := item.cost$;
+                        entry.memo$ := 'Cost of sale · line ' || item.line_no$;
+                    WHEN 'demo_warehouse_audit' THEN
+                        IF item.is_debit$ THEN
+                            entry.account_dr$ := inventory;
+                            entry.account_cr$ := predefined_value_$('demo_accounts.overage$');
+                        ELSE
+                            entry.account_dr$ := predefined_value_$('demo_accounts.shrinkage$');
+                            entry.account_cr$ := inventory;
+                        END IF;
+                    WHEN 'demo_stock_write_off' THEN
+                        IF item.category$ IS NULL THEN RAISE EXCEPTION 'Missing expense for % line %', doc.code, item.line_no$; END IF;
+                        entry.account_dr$ := CASE item.category$
+                            WHEN predefined_value_$('demo_expense_category.inventory_shortages$') THEN predefined_value_$('demo_accounts.shrinkage$')
+                            WHEN predefined_value_$('demo_expense_category.customer_samples$') THEN predefined_value_$('demo_accounts.samples$')
+                            WHEN predefined_value_$('demo_expense_category.internal_consumption$') THEN predefined_value_$('demo_accounts.supplies$')
+                            ELSE predefined_value_$('demo_accounts.write_offs$') END;
+                        entry.account_cr$ := inventory;
+                END CASE;
+                IF entry.amount$ <> 0 THEN
+                    entry.rn$ := cardinality(entries) + 1;
+                    entries := array_append(entries, entry);
+                END IF;
+            END LOOP;
+        END IF;
+    END IF;
+    -- A draft, a canceled posting or a count with no variance replaces the set with zero rows.
+    CALL a_call_save_register_set(ctx, result, doc_ref, entries, 'replace');
+END;
+$journal$;
+REVOKE ALL ON PROCEDURE demo_replace_journal(a_ctx, a_result, uuid) FROM PUBLIC, r1_runtime;
+
+-- Expand both legs even when an inter-warehouse transfer uses the same account twice.
+-- All joins run as the report reader. The paired journal stays the sole accounting source.
+CREATE OR REPLACE VIEW demo_gl_lines WITH (security_invoker = true) AS
+SELECT j.recorder$::uuid AS ref$, j.rn$, j.period$, j.document_no$, j.memo$,
+       a.code$ AS number$, a.code$ || '  ' || a.description$ AS account$,
+       other.code$ || '  ' || other.description$ AS offset_account$,
+       w.description$ AS warehouse$, c.description$ AS party$,
+       leg.debit$, leg.credit$, leg.debit$ - leg.credit$ AS net$,
+       CASE left(a.code$, 1)
+           WHEN '1' THEN 'Current assets'
+           WHEN '2' THEN 'Current liabilities'
+           ELSE 'Owner''s equity'
+       END AS section$,
+       CASE left(a.code$, 1)
+           WHEN '4' THEN 'Gross profit'
+           WHEN '5' THEN 'Gross profit'
+           WHEN '6' THEN 'Operating expenses'
+           WHEN '7' THEN 'Other income'
+       END AS income_group$
+FROM demo_ledger j
+CROSS JOIN LATERAL (VALUES
+    (j.account_dr$, j.account_cr$, j.warehouse_dr$, j.amount$, 0::numeric),
+    (j.account_cr$, j.account_dr$, j.warehouse_cr$, 0::numeric, j.amount$)
+) leg(account$, opposite$, location$, debit$, credit$)
+JOIN demo_accounts a ON a.ref$ = leg.account$
+JOIN demo_accounts other ON other.ref$ = leg.opposite$
+LEFT JOIN demo_warehouse w ON w.ref$ = leg.location$
+LEFT JOIN demo_counterparty c ON c.ref$ = j.counterparty$
+WHERE j.active$;
+REVOKE ALL ON demo_gl_lines FROM PUBLIC;
+GRANT SELECT ON demo_gl_lines TO r1_runtime;
+
+CREATE OR REPLACE VIEW demo_source_numbers WITH (security_invoker = true) AS
+    SELECT ref$::uuid, code$ FROM demo_purchase_receipt
+    UNION ALL SELECT ref$::uuid, code$ FROM demo_sales_invoice
+    UNION ALL SELECT ref$::uuid, code$ FROM demo_stock_transfer
+    UNION ALL SELECT ref$::uuid, code$ FROM demo_stock_write_off
+    UNION ALL SELECT ref$::uuid, code$ FROM demo_warehouse_audit
+    UNION ALL SELECT ref$::uuid, code$ FROM demo_payment;
+REVOKE ALL ON demo_source_numbers FROM PUBLIC;
+GRANT SELECT ON demo_source_numbers TO r1_runtime;
+
+-- Reconcile at recorder level so equal and opposite errors can be traced separately.
+CREATE OR REPLACE VIEW demo_control_totals WITH (security_invoker = true) AS
+SELECT x.ref$, x.period$, x.control$, sum(x.gl$) AS gl$, sum(x.subledger$) AS subledger$
+FROM (
+    SELECT g.ref$, g.period$, CASE g.number$ WHEN '1100' THEN 'Accounts receivable' WHEN '1200' THEN 'Inventory'
+           WHEN '2000' THEN 'Accounts payable' WHEN '4000' THEN 'Sales revenue'
+           WHEN '5000' THEN 'Cost of goods sold' ELSE 'Inventory expenses' END AS control$,
+           CASE WHEN g.number$ IN ('2000','4000') THEN -g.net$ ELSE g.net$ END AS gl$, 0::numeric AS subledger$
+    FROM demo_gl_lines g
+    WHERE (g.number$ IN ('1100','1200','2000','4000','5000') OR g.number$ LIKE '6%')
+    UNION ALL
+    SELECT r.recorder$::uuid, r.period$, 'Inventory', 0, CASE WHEN r.is_debit$ THEN r.cost$ ELSE -r.cost$ END
+    FROM demo_sku_cost r WHERE r.active$
+    UNION ALL
+    SELECT r.recorder$::uuid, r.period$,
+           CASE WHEN r.debt_kind$ = predefined_value_$('demo_debt_kind.receivable$') THEN 'Accounts receivable' ELSE 'Accounts payable' END,
+           0, CASE WHEN r.is_debit$ THEN r.amount$ ELSE -r.amount$ END
+    FROM demo_settlement r WHERE r.active$
+    UNION ALL
+    SELECT r.recorder$::uuid, r.period$, 'Sales revenue', 0, r.revenue$ FROM demo_sales r WHERE r.active$
+    UNION ALL
+    SELECT r.recorder$::uuid, r.period$, 'Cost of goods sold', 0, r.cost$ FROM demo_sales r WHERE r.active$
+    UNION ALL
+    SELECT r.recorder$::uuid, r.period$, 'Inventory expenses', 0, r.amount$ FROM demo_expenses r WHERE r.active$
+) x
+GROUP BY x.ref$, x.period$, x.control$;
+REVOKE ALL ON demo_control_totals FROM PUBLIC;
+GRANT SELECT ON demo_control_totals TO r1_runtime;
+
 CREATE OR REPLACE PROCEDURE demo_stock_acquire_locks(
     IN ctx a_ctx,
     INOUT result a_result,
@@ -797,6 +981,7 @@ DECLARE
     allowed jsonb;
 BEGIN
     SELECT coalesce(jsonb_object_agg(t.key, CASE WHEN CASE
+        WHEN m.type_name IN ('demo_accounts','demo_ledger') THEN false
         WHEN 'event_demo_stock_catalog_write' = ANY(m.before_write) OR m.type_name='demo_sku_value' THEN catalogs
         WHEN m.type_name IN (
             'demo_purchase_receipt','demo_sales_invoice','demo_stock_transfer',
@@ -811,6 +996,12 @@ BEGIN
         ELSE true END THEN t.value::int ELSE t.value::int & 1 END),'{}')
         INTO allowed FROM jsonb_each_text(defaults->'types') t JOIN a_type_map m
         ON m.id='1'||a_www_type_suffix_from_code(t.key::int);
+    -- Only these application reports are public. Their SQL runs under the reader's RLS policies.
+    SELECT allowed || coalesce(jsonb_object_agg(r.code, 1), '{}') INTO allowed
+    FROM a_site_reports(ctx.site) r WHERE r.report_code IN (
+        'demo_balance_sheet','demo_trial_balance','demo_income_statement','demo_general_ledger',
+        'demo_journal','demo_inventory_activity','demo_settlement_activity','demo_sales_analysis','demo_expense_analysis','demo_reconciliation'
+    );
     defaults := jsonb_set(defaults,'{types}',allowed);
     defaults := defaults || jsonb_build_object('object_types',(SELECT jsonb_agg(('x'||right(id,4))::bit(16)::int)
         FROM a_type_map WHERE type_name IN (

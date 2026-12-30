@@ -20,6 +20,8 @@ npx skills add tspoh/TypeSer --skill typeser-erp
 
 [Model and types](architecture.md) · [Configuration sources](source-authoring.md) · [Reactive forms](reactive-forms.md) · [SQL triggers and row-level security](sql-triggers-and-rls.md) · [Registers and dynamic queries](registers-and-queries.md) · [Dynamic list settings](dynamic-list-settings.md) · [Tables and hierarchy](table-and-hierarchy-forms.md) · [Printing and XLSX](spreadsheet-documents.md) · [Commands and shortcuts](commands-and-shortcuts.md) · [Platform utilities](platform-utilities.md)
 
+[Open a link through the application manager](reactive-forms.md#open-a-link-through-the-application-manager) · [Where Java and PostgreSQL handle a request](architecture.md#runtime-boundaries)
+
 ## Integrations and multi-site applications
 
 [Site projections, HTTP and MCP](integrations.md) · [Exchange plans and server API](exchange-plans.md) · [Exchange protocol](exchange-protocol.md) · [Interactive examples](demo-features.md) · [Engineering tour](engineering-tour.md)

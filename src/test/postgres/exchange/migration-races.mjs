@@ -6,7 +6,9 @@ import {setTimeout as pause} from 'node:timers/promises';
 import {session,db,lit} from './stand.mjs';
 import {at,facts,publication,use} from './publication.mjs';
 import {materialize} from './materialize.mjs';
-import {added,command,exact,params,runUpgrade,snapshot,usingSchema} from './migration-fixtures.mjs';
+import {accountingTarget} from './migration.mjs';
+import {preAccounting} from './released.mjs';
+import {added,command,exact,migrationFile,params,runUpgrade,snapshot,usingSchema} from './migration-fixtures.mjs';
 
 async function connected(t,callback) {
     const first=await session(t);
@@ -20,16 +22,18 @@ async function connected(t,callback) {
 // Pause the delivered psql file at the transaction boundary. This is only
 // used for fault injection and for controlling which backend acquires first.
 async function hold(c,settings) {
-    const script=readFileSync('src/sql/migrations/add-exchange-plan.sql','utf8').replaceAll('\r\n','\n');
+    const script=readFileSync(migrationFile(settings),'utf8').replaceAll('\r\n','\n');
     const cut=script.indexOf('\nCOMMIT;');
     assert(cut>script.indexOf('END\n$upgrade$;') && cut>0);
     const vars=Object.entries(settings).map(([key,value])=>{
         assert(/^[a-z0-9_]+$/.test(key) && /^[a-zA-Z0-9_.\/-]+$/.test(String(value)));
         return '\\set '+key+' '+value;
     });
+    const label=settings.profile?'md_accounting_register':'md_exchange_plan';
+    if(settings.profile)await c.query("SET typeser.environment='dev';");
     const status=await c.query(vars.join('\n')+'\n'+script.slice(0,cut)+`
         SELECT current_setting('typeser.upgrade_result')::json->>'action',
-          count(*) FROM pg_enum WHERE enumtypid=${settings.type_oid} AND enumlabel='md_exchange_plan';`);
+          count(*) FROM pg_enum WHERE enumtypid=${settings.type_oid} AND enumlabel=${lit(label)};`);
     assert.equal(status,'applied|1');
     return script.slice(cut);
 }
@@ -86,29 +90,35 @@ async function blockedApply(t,settings,pid,release,expected) {
     }
 }
 
-export async function migrationInterrupt(t) {
-    await usingSchema(t,true,async s=>{
-        const apply={...params(t,s),mode:'apply'};
+export async function migrationInterrupt(t,old=true) {
+    const target=old===true?params:accountingTarget;
+    const action=old===true?'append_exchange_plan':'append_accounting_register';
+    await usingSchema(t,old,async s=>{
+        const apply={...target(t,s),mode:'apply'};
         const before=snapshot(t,s,'before interruption');
         await connected(t,async c=>{
             await hold(c,apply);
-            assert.equal(facts(t,s).labels,18);
+            assert.equal(facts(t,s).labels,old===true?18:19);
+            if(old!==true){
+                // A writer cannot cross the enum change, even if it skips the publication lock.
+                at(t,s,"SET lock_timeout='500ms'; UPDATE a_auth_user SET dba=dba;",{error:/lock timeout/});
+            }
             await c.query('ROLLBACK;');
         });
         exact(before,snapshot(t,s,'DDL aborted before commit'));
-        runUpgrade(t,params(t,s),'append_exchange_plan');
+        runUpgrade(t,target(t,s),action);
         // Discard the entire response. Recover from an independent connection,
         // without repeating the write or running the publication handlers.
         const lost=spawnSync('psql',command(t,apply),{windowsHide:true,stdio:['ignore','ignore','pipe'],timeout:60000});
         assert.equal(lost.status,0);
         assert.equal(lost.stdout,null);
-        const result=runUpgrade(t,params(t,s),'already_updated');
+        const result=runUpgrade(t,target(t,s),'already_updated');
         assert.equal(result.publication,0);
         added(before,snapshot(t,s,'response lost after commit'));
     });
-    await usingSchema(t,true,async s=>{
-        const config=params(t,s);
-        runUpgrade(t,config,'append_exchange_plan');
+    await usingSchema(t,old,async s=>{
+        const config=target(t,s);
+        runUpgrade(t,config,action);
         const apply={...config,mode:'apply'};
         const before=snapshot(t,s,'before lock timeout');
         await connected(t,async(c,pid)=>{
@@ -128,20 +138,23 @@ export async function migrationInterrupt(t) {
     });
 }
 
-export async function migrationRaces(t) {
-    const model=await materialize('solutions.demo/empty_template');
+export async function migrationRaces(t,old=true) {
+    const target=old===true?params:accountingTarget;
+    const next=old===true?preAccounting():false;
+    const baseline=await materialize('solutions.demo/empty_template',{release:preAccounting()});
+    const model=next?baseline:await materialize('solutions.demo/empty_template');
     // Same schema waits, another schema finishes while both sessions are
     // outstanding. Only the first commit can add a label.
-    await usingSchema(t,true,s=>usingSchema(t,true,async neighbor=>{
-        const apply={...params(t,s),mode:'apply'};
+    await usingSchema(t,old,s=>usingSchema(t,old,async neighbor=>{
+        const apply={...target(t,s),mode:'apply'};
         const before=snapshot(t,s,'two upgraders');
         const independent=snapshot(t,neighbor,'unrelated');
         await connected(t,async(c,pid)=>{
             const finish=await hold(c,apply);
             const report=await blockedApply(t,apply,pid,async()=>{
-                runUpgrade(t,{...params(t,neighbor),mode:'apply'},'applied');
+                runUpgrade(t,{...target(t,neighbor),mode:'apply'},'applied');
                 added(independent,snapshot(t,neighbor,'finished while other schema held'));
-                assert.equal(facts(t,s).labels,18);
+                assert.equal(facts(t,s).labels,old===true?18:19);
                 const result=JSON.parse(await c.query(finish));
                 assert.equal(result.action,'applied');
                 console.log('First transaction',pid,result.action,result.publication);
@@ -150,14 +163,14 @@ export async function migrationRaces(t) {
         });
         added(before,snapshot(t,s,'both completed'));
     }));
-    await usingSchema(t,true,async s=>{
+    await usingSchema(t,old,async s=>{
         const payload=model.payload(s.name);
-        publication(t,s,payload,{old:true});
-        const apply={...params(t,s),mode:'apply'};
+        publication(t,s,baseline.payload(s.name),{old});
+        const apply={...target(t,s),mode:'apply'};
         const before=snapshot(t,s,'old published');
         await connected(t,async(c,pid)=>{
             const finish=await hold(c,apply);
-            const evidence=await publication(t,s,payload,{interleave:sql=>connectedPublication(t,sql,async waiter=>{
+            const evidence=await publication(t,s,payload,{old:next,interleave:sql=>connectedPublication(t,sql,async waiter=>{
                 await waitFor(t,pid,waiter);
                 const report=JSON.parse(await c.query(finish));
                 assert.equal(report.action,'applied');
@@ -168,11 +181,12 @@ export async function migrationRaces(t) {
         });
         const middle=snapshot(t,s,'upgrade then publish');
         const labels=structuredClone(middle.labels.a_type_typ);
-        assert.equal(labels.splice(18,1)[0][0],'md_exchange_plan');
+        if(old===true)assert.equal(labels.splice(18,1)[0][0],'md_exchange_plan');
+        else assert.deepEqual(labels.splice(19,2).map(([name])=>name),['md_chart_of_accounts','md_accounting_register']);
         assert.deepEqual(labels,before.labels.a_type_typ);
         assert.deepEqual(middle.types.a_type_typ,before.types.a_type_typ);
         assert.deepEqual(middle.data.app_user,before.data.app_user);
-        const evidence=await publication(t,s,payload,{interleave:async sql=>{
+        const evidence=await publication(t,s,payload,{old:next,interleave:async sql=>{
             const c=await session(t);
             try {
                 const pid=Number(await c.query('SELECT pg_backend_pid();'));

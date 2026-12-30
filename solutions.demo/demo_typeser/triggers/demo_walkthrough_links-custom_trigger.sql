@@ -31,7 +31,19 @@ BEGIN
 
     -- The links, summary and drill-down describe the same January snapshot.
     snapshot := a_execute_rls_register_array_query($walk$
-        WITH inv AS (
+        WITH ledger AS (
+            SELECT count(*) / 2 AS journal_count,
+                   coalesce(sum(net$) FILTER (WHERE number$ = '1000'), 0) AS cash,
+                   coalesce(sum(net$) FILTER (WHERE number$ = '1100'), 0) AS receivable,
+                   coalesce(sum(net$) FILTER (WHERE number$ = '1200'), 0) AS inventory,
+                   coalesce(sum(net$) FILTER (WHERE number$ LIKE '1%'), 0) AS assets,
+                   coalesce(-sum(net$) FILTER (WHERE number$ = '2000'), 0) AS payable,
+                   coalesce(-sum(net$) FILTER (WHERE number$ = '3000'), 0) AS capital,
+                   coalesce(-sum(net$) FILTER (WHERE income_group$ IS NOT NULL), 0) AS earnings,
+                   coalesce(-sum(net$) FILTER (WHERE number$ NOT LIKE '1%'), 0) AS claims
+            FROM demo_gl_lines WHERE period$ < timestamp '2025-02-01'
+        ),
+        inv AS (
             SELECT coalesce(sum(CASE WHEN is_debit$ THEN cost$ ELSE -cost$ END), 0) AS val
             FROM demo_sku_cost
             WHERE active$ AND period$ < timestamp '2025-02-01'
@@ -121,6 +133,15 @@ BEGIN
             'payment2$', (SELECT ref$ FROM demo_payment WHERE code$ = 'PAY000002' ORDER BY date$, ref$ LIMIT 1)
         )) || jsonb_build_object(
             'inventory_value$', inv.val,
+            'gl_cash$', ledger.cash,
+            'gl_receivable$', ledger.receivable,
+            'gl_inventory$', ledger.inventory,
+            'gl_assets$', ledger.assets,
+            'gl_payable$', ledger.payable,
+            'gl_capital$', ledger.capital,
+            'gl_earnings$', ledger.earnings,
+            'gl_claims$', ledger.claims,
+            'journal_count$', ledger.journal_count,
             'receivable$', sett.rec,
             'payable$', sett.pay,
             'revenue$', sales.rev,
@@ -129,7 +150,7 @@ BEGIN
             'net_profit$', sales.gp + (SELECT coalesce(sum(other_inc), 0) FROM surplus_doc) - exp.amt,
             'pnl_docs$', (SELECT items FROM doc_rows)
         )
-        FROM inv CROSS JOIN sett
+        FROM inv CROSS JOIN sett CROSS JOIN ledger
         CROSS JOIN (SELECT coalesce(sum(rev), 0) AS rev, coalesce(sum(rev - cogs), 0) AS gp FROM sales_doc) sales
         CROSS JOIN (SELECT coalesce(sum(exp_amt), 0) AS amt FROM exp_doc) exp
     $walk$, current_schema(), ARRAY[]::text[])::jsonb;

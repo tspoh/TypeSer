@@ -15,7 +15,7 @@ BEGIN
         BEGIN
             result := NULL;
             CALL a_call_conf(ctx, result, jsonb_build_object('schema_name', current_schema(), 'types', jsonb_build_array(
-                jsonb_build_object('typ','md_number','t_typ','d','new_name','invalid_number','new_base',base))), response);
+                jsonb_build_object('id','1f100','typ','md_number','t_typ','d','new_name','invalid_number','new_base',base))), response);
             IF result.failed IS DISTINCT FROM true OR position('Invalid md_number domain ' || base IN coalesce(result.msg::text,'')) = 0 THEN
                 RAISE EXCEPTION 'Expected qualifier rejection for %, got %', base, result.msg USING ERRCODE='XX000';
             END IF;

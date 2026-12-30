@@ -49,59 +49,57 @@ END $$;
 
 -- Keep the published dispatchers, their ordering and the original application procedures.
 -- Instrument just the fixture's hooks inside this rolled-back transaction.
-ALTER PROCEDURE event_rrw_validate(a_ctx,a_result,a_register_before_write_ctx) RENAME TO rrw_original_before;
-ALTER PROCEDURE event_rrw_observe(a_ctx,a_result,a_register_on_write_ctx) RENAME TO rrw_original_after;
-ALTER PROCEDURE event_rrw_stock$prepare(a_ctx,a_result,a_register_before_write_ctx) RENAME TO rrw_original_prepare;
-ALTER PROCEDURE event_rrw_stock$balance(a_ctx,a_result,a_register_on_write_ctx) RENAME TO rrw_original_balance;
-CREATE PROCEDURE event_rrw_stock$prepare(IN ctx a_ctx, INOUT result a_result, IN w a_register_before_write_ctx) LANGUAGE plpgsql AS $$
-BEGIN PERFORM nextval('pg_temp.rrw_owner_calls'); CALL rrw_original_prepare(ctx,result,w); END $$;
-CREATE PROCEDURE event_rrw_stock$balance(IN ctx a_ctx, INOUT result a_result, IN w a_register_on_write_ctx) LANGUAGE plpgsql AS $$
-BEGIN PERFORM nextval('pg_temp.rrw_owner_calls'); CALL rrw_original_balance(ctx,result,w); END $$;
+ALTER PROCEDURE event_rrw_validate(a_ctx,a_result,a_register_before_write_ctx,anyarray,anyarray) RENAME TO rrw_original_before;
+ALTER PROCEDURE event_rrw_observe(a_ctx,a_result,a_register_on_write_ctx,anyarray,anyarray,anyarray) RENAME TO rrw_original_after;
+ALTER PROCEDURE event_rrw_stock$prepare(a_ctx,a_result,a_register_before_write_ctx,anyarray,anyarray) RENAME TO rrw_original_prepare;
+ALTER PROCEDURE event_rrw_stock$balance(a_ctx,a_result,a_register_on_write_ctx,anyarray,anyarray,anyarray) RENAME TO rrw_original_balance;
+CREATE PROCEDURE event_rrw_stock$prepare(IN ctx a_ctx, INOUT result a_result, INOUT w a_register_before_write_ctx, IN old_rows anyarray, INOUT new_rows anyarray) LANGUAGE plpgsql AS $$
+BEGIN PERFORM nextval('pg_temp.rrw_owner_calls'); CALL rrw_original_prepare(ctx,result,w,old_rows,new_rows); END $$;
+CREATE PROCEDURE event_rrw_stock$balance(IN ctx a_ctx, INOUT result a_result, INOUT w a_register_on_write_ctx, IN old_rows anyarray, IN stored_rows anyarray, INOUT memory_rows anyarray) LANGUAGE plpgsql AS $$
+BEGIN PERFORM nextval('pg_temp.rrw_owner_calls'); CALL rrw_original_balance(ctx,result,w,old_rows,stored_rows,memory_rows); END $$;
 
-CREATE PROCEDURE event_rrw_validate(IN ctx a_ctx, INOUT result a_result, IN w a_register_before_write_ctx) LANGUAGE plpgsql AS $$
+CREATE PROCEDURE event_rrw_validate(IN ctx a_ctx, INOUT result a_result, INOUT w a_register_before_write_ctx, IN old_rows anyarray, INOUT new_rows anyarray) LANGUAGE plpgsql AS $$
 DECLARE register_name text; action text; foreign_doc uuid; previous jsonb; candidate jsonb;
 BEGIN
-    CALL rrw_original_before(ctx,result,w);
+    CALL rrw_original_before(ctx,result,w,old_rows,new_rows);
     SELECT type_name INTO STRICT register_name FROM a_type_map WHERE id=w.type_id;
     SELECT p.action,p.other INTO action,foreign_doc FROM pg_temp.rrw_probe p WHERE p.reg=register_name;
-    EXECUTE format('SELECT coalesce(jsonb_agg(to_jsonb(r)),''[]'') FROM %s r',w.old_data_rel) INTO previous;
-    IF w.candidate_data_rel IS NOT NULL THEN
-        EXECUTE format('SELECT coalesce(jsonb_agg(to_jsonb(r)),''[]'') FROM %s r',w.candidate_data_rel) INTO candidate;
-    END IF;
+    previous:=to_jsonb(old_rows);
+    candidate:=to_jsonb(new_rows);
     INSERT INTO pg_temp.rrw_trace(phase,reg,operation,recorder,params,load_mode,old_rows,rows,original_keys)
         VALUES('before',register_name,w.operation,w.recorder,w.params,w.load_mode,previous,candidate,w.original_keys);
     IF action IN ('nested','side') THEN INSERT INTO pg_temp.rrw_side VALUES('before'); END IF;
     CASE action
-    WHEN 'old_before' THEN EXECUTE format('UPDATE %s SET quantity$=quantity$+1',w.old_data_rel);
+    WHEN 'old_before' THEN old_rows:=NULL;
     WHEN 'refuse_before' THEN CALL a_log_error(result.msg,result.failed,'Before refused');
     WHEN 'serialization' THEN RAISE serialization_failure USING MESSAGE='Retry recorder transaction';
     WHEN 'deadlock' THEN RAISE deadlock_detected USING MESSAGE='Retry recorder transaction';
     WHEN 'bare_r1001' THEN RAISE EXCEPTION USING ERRCODE='R1001',MESSAGE='Application R1001';
-    WHEN 'empty' THEN EXECUTE format('DELETE FROM %s',w.candidate_data_rel);
-    WHEN 'add' THEN EXECUTE format('INSERT INTO %s (recorder$,rn$,active$,is_debit$,period$,warehouse$,quantity$)
-        VALUES($1,77,true,true,timestamp ''2041-01-07'',''generated'',4)',w.candidate_data_rel) USING w.recorder;
-    WHEN 'renumber' THEN EXECUTE format('UPDATE %s SET rn$=100-rn$',w.candidate_data_rel);
-    WHEN 'other_doc' THEN EXECUTE format('UPDATE %s SET recorder$=$1',w.candidate_data_rel) USING foreign_doc;
-    WHEN 'empty_doc' THEN EXECUTE format('UPDATE %s SET recorder$=$1',w.candidate_data_rel) USING ('00000000-0000-0000-0000-00000000'||right(w.recorder::text,4))::uuid;
-    WHEN 'null_doc' THEN EXECUTE format('UPDATE %s SET recorder$=NULL',w.candidate_data_rel);
-    WHEN 'same_rn' THEN EXECUTE format('UPDATE %s SET rn$=1',w.candidate_data_rel);
-    WHEN 'null_rn' THEN EXECUTE format('UPDATE %s SET rn$=NULL',w.candidate_data_rel);
-    WHEN 'null_active' THEN EXECUTE format('UPDATE %s SET active$=NULL',w.candidate_data_rel);
-    WHEN 'null_period' THEN EXECUTE format('UPDATE %s SET period$=NULL',w.candidate_data_rel);
-    WHEN 'null_debit' THEN EXECUTE format('UPDATE %s SET is_debit$=NULL',w.candidate_data_rel);
-    WHEN 'calendar' THEN EXECUTE format('UPDATE %s SET period$=timestamp ''2041-02-14 12:34:56''',w.candidate_data_rel);
+    WHEN 'empty' THEN new_rows:=new_rows[1:0];
+    WHEN 'add' THEN new_rows:=array_append(new_rows,jsonb_populate_record(new_rows[1],jsonb_build_object(
+        'recorder$',w.recorder,'rn$',77,'active$',true,'is_debit$',true,'period$',timestamp '2041-01-07','warehouse$','generated','quantity$',4)));
+    WHEN 'renumber' THEN new_rows:=ARRAY(SELECT jsonb_populate_record(r,jsonb_build_object('rn$',100-r.rn$)) FROM unnest(new_rows) r);
+    WHEN 'other_doc' THEN new_rows:=ARRAY(SELECT jsonb_populate_record(r,jsonb_build_object('recorder$',foreign_doc)) FROM unnest(new_rows) r);
+    WHEN 'empty_doc' THEN new_rows:=ARRAY(SELECT jsonb_populate_record(r,jsonb_build_object('recorder$',('00000000-0000-0000-0000-00000000'||right(w.recorder::text,4))::uuid)) FROM unnest(new_rows) r);
+    WHEN 'null_doc' THEN new_rows:=ARRAY(SELECT jsonb_populate_record(r,jsonb_build_object('recorder$',NULL)) FROM unnest(new_rows) r);
+    WHEN 'same_rn' THEN new_rows:=ARRAY(SELECT jsonb_populate_record(r,jsonb_build_object('rn$',1)) FROM unnest(new_rows) r);
+    WHEN 'null_rn' THEN new_rows:=ARRAY(SELECT jsonb_populate_record(r,jsonb_build_object('rn$',NULL)) FROM unnest(new_rows) r);
+    WHEN 'null_active' THEN new_rows:=ARRAY(SELECT jsonb_populate_record(r,jsonb_build_object('active$',NULL)) FROM unnest(new_rows) r);
+    WHEN 'null_period' THEN new_rows:=ARRAY(SELECT jsonb_populate_record(r,jsonb_build_object('period$',NULL)) FROM unnest(new_rows) r);
+    WHEN 'null_debit' THEN new_rows:=ARRAY(SELECT jsonb_populate_record(r,jsonb_build_object('is_debit$',NULL)) FROM unnest(new_rows) r);
+    WHEN 'calendar' THEN new_rows:=ARRAY(SELECT jsonb_populate_record(r,jsonb_build_object('period$',timestamp '2041-02-14 12:34:56')) FROM unnest(new_rows) r);
     ELSE NULL;
     END CASE;
 END $$;
 
-CREATE PROCEDURE event_rrw_observe(IN ctx a_ctx, INOUT result a_result, IN w a_register_on_write_ctx) LANGUAGE plpgsql AS $$
+CREATE PROCEDURE event_rrw_observe(IN ctx a_ctx, INOUT result a_result, INOUT w a_register_on_write_ctx, IN old_rows anyarray, IN stored_rows anyarray, INOUT memory_rows anyarray) LANGUAGE plpgsql AS $$
 DECLARE register_name text; action text; previous jsonb; stored jsonb; nested_rows jsonb; amount numeric;
 BEGIN
-    CALL rrw_original_after(ctx,result,w);
+    CALL rrw_original_after(ctx,result,w,old_rows,stored_rows,memory_rows);
     SELECT type_name INTO STRICT register_name FROM a_type_map WHERE id=w.type_id;
     SELECT p.action INTO action FROM pg_temp.rrw_probe p WHERE p.reg=register_name;
-    EXECUTE format('SELECT coalesce(jsonb_agg(to_jsonb(r)),''[]'') FROM %s r',w.old_data_rel) INTO previous;
-    EXECUTE format('SELECT coalesce(jsonb_agg(to_jsonb(r)),''[]'') FROM %s r',w.stored_data_rel) INTO stored;
+    previous:=to_jsonb(old_rows);
+    stored:=to_jsonb(stored_rows);
     INSERT INTO pg_temp.rrw_trace(phase,reg,operation,recorder,params,load_mode,old_rows,rows,original_keys,final_keys)
         VALUES('after',register_name,w.operation,w.recorder,w.params,w.load_mode,previous,stored,w.original_keys,w.final_keys);
     IF w.params ? 'expect' THEN
@@ -116,8 +114,8 @@ BEGIN
         ASSERT amount IS NOT DISTINCT FROM (w.params->>'expect')::numeric, format('Stale auxiliary %s: %s',register_name,amount);
     END IF;
     CASE action
-    WHEN 'old_after' THEN EXECUTE format('UPDATE %s SET quantity$=quantity$+1',w.old_data_rel);
-    WHEN 'stored_after' THEN EXECUTE format('UPDATE %s SET quantity$=quantity$+1',w.stored_data_rel);
+    WHEN 'old_after' THEN old_rows:=NULL;
+    WHEN 'stored_after' THEN stored_rows:=NULL;
     WHEN 'refuse_after' THEN CALL a_log_error(result.msg,result.failed,'After refused');
     WHEN 'recurse' THEN
         CALL a_call_json_register_set(ctx,result,w.type_id,'append',w.recorder,'[]',nested_rows);
@@ -142,11 +140,14 @@ DECLARE
     first_row jsonb:=pg_temp.movement('rrw_stock',a,1,'initial',3); second_row jsonb:=pg_temp.movement('rrw_stock',a,2,'initial',4);
     third_row jsonb:=pg_temp.movement('rrw_stock',a,3,'initial',2); reply jsonb; batch rrw_stock[];
     t rrw_trace; r a_result; choice record; before_count bigint; trace_size bigint; initial jsonb;
+    catalog_inserts bigint;
 BEGIN
     INSERT INTO rrw_document("ref$","code$","date$","version$","is_deleted$") VALUES
         (a,71001,'2041-01-07',1,false),(b,71002,'2041-01-07',1,false);
+    catalog_inserts:=pg_stat_get_xact_tuples_inserted('pg_class'::regclass);
     reply:=pg_temp.save_set('rrw_stock','replace',a,jsonb_build_array(third_row,first_row,second_row),
         '{"compact":true,"warehouse":"grouped","expect":9}',true);
+    ASSERT pg_stat_get_xact_tuples_inserted('pg_class'::regclass)=catalog_inserts,'Recorder write created a relation';
     ASSERT jsonb_array_length(reply)=1 AND (SELECT quantity$=9 FROM rrw_stock WHERE recorder$=a);
     SELECT * INTO STRICT t FROM rrw_trace WHERE phase='before';
     ASSERT t.recorder=a AND t.operation='replace' AND t.load_mode AND t.params->>'warehouse'='grouped' AND t.old_rows='[]';
@@ -195,12 +196,19 @@ BEGIN
     END LOOP;
     PERFORM pg_temp.probe();
     initial:=pg_temp.save_set('rrw_stock','replace',a,jsonb_build_array(first_row));
+    -- Rebinding an input argument cannot change the writer's snapshots.
+    FOR choice IN SELECT * FROM (VALUES ('old_before'),('old_after'),('stored_after')) AS x(action) LOOP
+        PERFORM pg_temp.probe(choice.action);
+        ASSERT pg_temp.save_set('rrw_stock','replace',a,jsonb_build_array(first_row))=initial,choice.action;
+        ASSERT pg_temp.save_set('rrw_stock','read',a,'[]')=initial;
+        SELECT * INTO STRICT t FROM rrw_trace ORDER BY n DESC LIMIT 1;
+        ASSERT t.phase='after' AND t.old_rows=t.rows AND jsonb_array_length(t.rows)=1;
+    END LOOP;
     FOR choice IN SELECT * FROM (VALUES
         ('null_doc','Register row recorder is outside the requested scope'),('null_rn','Duplicate recorder and row number in register set'),
         ('same_rn','Duplicate recorder and row number in register set'),('null_period','Register period$ cannot be null'),
         ('null_active','Register active$ cannot be null'), ('null_debit','Register is_debit$ cannot be null'),
-        ('old_before','BeforeWrite changed the old register snapshot'),('old_after','OnWrite changed the old register snapshot'),
-        ('stored_after','OnWrite changed the stored register snapshot'),('recurse','Recursive write to the same recorder register is not allowed'),
+        ('recurse','Recursive write to the same recorder register is not allowed'),
         ('bare_r1001','Application R1001')) AS x(action,reason)
     LOOP
         PERFORM pg_temp.probe(choice.action,'rrw_stock',b);

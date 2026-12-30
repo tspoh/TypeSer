@@ -1,0 +1,288 @@
+{
+  "version": 1,
+  "reportCode": "demo_balance_sheet",
+  "reportName": "Balance Sheet",
+  "queryLanguage": "sql",
+  "queryText": "SELECT g.debit$ > 0 AS debit_side$, g.rn$, g.ref$, g.section$, CASE WHEN g.income_group$ IS NULL THEN g.account$ WHEN g.period$ < date_trunc('year', ($1::jsonb ->> 'end')::date::timestamp) THEN 'Retained earnings · prior years' ELSE 'Net income · year to date' END AS line$,\n       CASE WHEN g.number$ LIKE '1%' THEN g.net$ ELSE 0 END AS assets$,\n       CASE WHEN g.number$ LIKE '1%' THEN 0 ELSE -g.net$ END AS claims$,\n       g.account$, g.period$::date AS date$, g.document_no$, g.memo$\nFROM demo_gl_lines g\nWHERE g.period$ < ($1::jsonb ->> 'end')::date + 1",
+  "autoFill": true,
+  "useQueryGroupIfPossible": false,
+  "recordKeyFields": [
+    "ref$",
+    "rn$",
+    "debit_side$"
+  ],
+  "hiddenFields": [
+    "ref$",
+    "rn$",
+    "debit_side$"
+  ],
+  "fields": [
+    {
+      "logicalId": 1,
+      "field": "section$",
+      "dataPath": "section$",
+      "title": "Section",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 1,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 2,
+      "field": "line$",
+      "dataPath": "line$",
+      "title": "Balance sheet item",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 2,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 3,
+      "field": "assets$",
+      "dataPath": "assets$",
+      "title": "Assets (USD)",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 3,
+      "origin": null,
+      "role": null,
+      "appearance": {
+        "decimals": 2
+      }
+    },
+    {
+      "logicalId": 4,
+      "field": "claims$",
+      "dataPath": "claims$",
+      "title": "Liabilities & equity (USD)",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 4,
+      "origin": null,
+      "role": null,
+      "appearance": {
+        "decimals": 2
+      }
+    },
+    {
+      "logicalId": 5,
+      "field": "account$",
+      "dataPath": "account$",
+      "title": "Account",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 5,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 6,
+      "field": "date$",
+      "dataPath": "date$",
+      "title": "Date",
+      "valueType": "date",
+      "scalarKind": "date",
+      "ordinal": 6,
+      "origin": null,
+      "role": null,
+      "appearance": {
+        "dateOnly": true
+      }
+    },
+    {
+      "logicalId": 7,
+      "field": "document_no$",
+      "dataPath": "document_no$",
+      "title": "Document",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 7,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 8,
+      "field": "memo$",
+      "dataPath": "memo$",
+      "title": "Memo",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 8,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 9,
+      "field": "ref$",
+      "dataPath": "ref$",
+      "title": "ref$",
+      "valueType": "ref",
+      "scalarKind": "ref",
+      "ordinal": 9,
+      "origin": null,
+      "role": null,
+      "isHiddenKey": true
+    },
+    {
+      "logicalId": 10,
+      "field": "rn$",
+      "dataPath": "rn$",
+      "title": "rn$",
+      "valueType": "integer",
+      "scalarKind": "integer",
+      "ordinal": 10,
+      "origin": null,
+      "role": null,
+      "isHiddenKey": true
+    },
+    {
+      "logicalId": 11,
+      "field": "debit_side$",
+      "dataPath": "debit_side$",
+      "title": "debit_side$",
+      "valueType": "boolean",
+      "scalarKind": "boolean",
+      "ordinal": 11,
+      "origin": null,
+      "role": null,
+      "isHiddenKey": true
+    }
+  ],
+  "parameters": [
+    {
+      "name": "end",
+      "title": "As of",
+      "scalarKind": "date",
+      "required": true,
+      "viewMode": "quick_access",
+      "defaultValue": {
+        "kind": "date",
+        "raw": "2025-01-31"
+      }
+    }
+  ],
+  "totalFields": [
+    {
+      "name": "assets$",
+      "dataPath": "assets$",
+      "title": "Assets (USD)",
+      "expression": "Sum(assets$)",
+      "scope": "*",
+      "scopeKind": "universal"
+    },
+    {
+      "name": "claims$",
+      "dataPath": "claims$",
+      "title": "Liabilities & equity (USD)",
+      "expression": "Sum(claims$)",
+      "scope": "*",
+      "scopeKind": "universal"
+    }
+  ],
+  "variants": [
+    {
+      "name": "Default",
+      "presentation": "Assets, liabilities and equity",
+      "settings": {
+        "groupFields": [
+          "section$",
+          "line$"
+        ],
+        "detailMode": "aggregated",
+        "includeDetails": false,
+        "totalsPlacement": "begin",
+        "resources": [
+          "assets$",
+          "claims$"
+        ],
+        "selection": [
+          "section$",
+          "line$",
+          "assets$",
+          "claims$"
+        ],
+        "order": [
+          {
+            "field": "section$",
+            "dir": "asc"
+          },
+          {
+            "field": "line$",
+            "dir": "asc"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ByAccount",
+      "presentation": "Account detail",
+      "settings": {
+        "groupFields": [
+          "section$",
+          "line$",
+          "account$"
+        ],
+        "detailMode": "records",
+        "includeDetails": true,
+        "totalsPlacement": "begin",
+        "resources": [
+          "assets$",
+          "claims$"
+        ],
+        "selection": [
+          "section$",
+          "line$",
+          "account$",
+          "date$",
+          "document_no$",
+          "memo$",
+          "assets$",
+          "claims$"
+        ],
+        "order": [
+          {
+            "field": "section$",
+            "dir": "asc"
+          },
+          {
+            "field": "line$",
+            "dir": "asc"
+          },
+          {
+            "field": "account$",
+            "dir": "asc"
+          },
+          {
+            "field": "date$",
+            "dir": "asc"
+          },
+          {
+            "field": "document_no$",
+            "dir": "asc"
+          }
+        ]
+      }
+    }
+  ],
+  "fixedSettings": {
+    "filter": [],
+    "parameters": [],
+    "order": [],
+    "selection": []
+  },
+  "rowLimit": 50000,
+  "ttlSeconds": 3600
+}

@@ -7,6 +7,88 @@ export function isWarehousePublication(payload) {
     return payload.types.some(type => type.new_name === 'demo_purchase_receipt');
 }
 
+// Restore the previous wire format only after checking every new parameter slot and each quoted table.
+function beforeWarehouseViewChanges(payload) {
+    const old = structuredClone(payload);
+    const views = old.types.find(type => type.id === '1ffec' && type.new_name === 'md_dynamic_view');
+    let parameters = 0;
+    for (const view of views.predefined_values) {
+        for (const parameter of view.fields[7]) {
+            for (const id of [15, 16, 17]) {
+                assert.equal(parameter[id], null, view.name + '.' + parameter[7] + '.' + id);
+                delete parameter[id];
+            }
+            parameters++;
+        }
+    }
+    assert.equal(parameters, 87);
+    const quoted = {
+        demo_stock_report$rows$: ['FROM "demo_sku"', 'JOIN "demo_warehouse"', 'FROM "demo_sku"', 'FROM "demo_sku"'],
+        demo_inventory_valuation$rows$: ['JOIN "demo_sku"', 'FROM "demo_sku_cost"'],
+        demo_inventory_movements$summary$: ['JOIN "demo_sku"'],
+        demo_sales_profit$summary$: ['JOIN "demo_sku"'],
+        demo_expenses_by_category$summary$: ['JOIN "demo_sku"'],
+    };
+    for (const [name, expected] of Object.entries(quoted)) {
+        const view = old.dynamic_views.find(v => v.view_name === name);
+        const tables = /(?:JOIN|FROM) "demo_\w+"/g;
+        assert.deepEqual(view.query_text.match(tables), expected, name);
+        view.query_text = view.query_text.replace(tables, table => table.replaceAll('"', ''));
+    }
+    return old;
+}
+
+function checkLedger(payload, types, recorders) {
+    const accounts = types.get('demo_accounts'), ledger = types.get('demo_ledger');
+    const {coa, register, document} = payload.accounting_bindings;
+    assert.deepEqual(Object.keys(coa), [accounts.id]);
+    assert.deepEqual(accounts.predefined_values.map(v => v.fields[-3]),
+        ['1000','1100','1200','2000','3000','4000','5000','6100','6200','6300','6400','7000']);
+    assert.deepEqual(Object.keys(register), [ledger.id]);
+    const journal = register[ledger.id];
+    assert.equal(journal.coa_type_id, accounts.id);
+    assert.equal(journal.correspondence, true);
+    assert.deepEqual(journal.resources.map(r => [r.name,r.balance,r.precision]), [['amount$',true,2]]);
+    assert.deepEqual(journal.dimensions.map(d => [d.name,d.balance]), [['warehouse$',false],['counterparty$',true]]);
+    const ids = recorders.map(t => t.id);
+    assert.deepEqual(types.get(journal.recorder_domain).reference_type_ids, ids);
+    assert.deepEqual(Object.keys(document), ids);
+    for (const source of recorders) {
+        assert.deepEqual(document[source.id], {deletion:'AutoDeleteOnUnpost',writing:'WriteSelected',
+            registers:[ledger.id],posting:[],undo_posting:[]});
+        const post = payload.triggers.find(t => t.file_name === source.new_name + '$post-on_write.sql');
+        assert.match(post.sql, /CALL demo_replace_journal\(ctx, result, (?:doc|pay)\.ref\$\)/);
+    }
+    for (const t of [ledger, accounts]) {
+        assert.ok(payload.rls_policies.some(p => p.file_name === t.new_name + '$read-rls_select_permissive.sql'));
+    }
+    const reports = {
+        demo_balance_sheet: [2,0], demo_income_statement: [2,0], demo_trial_balance: [1,0],
+        demo_general_ledger: [2,0], demo_journal: [2,5], demo_inventory_activity: [2,4],
+        demo_settlement_activity: [1,3], demo_sales_analysis: [3,4], demo_expense_analysis: [1,4],
+        demo_reconciliation: [2,1],
+    };
+    const sites = ['00000000-0000-0000-0000-0000000100ca','00000000-0000-0000-0000-0000000200ca'];
+    assert.deepEqual(ledger.sites, sites);
+    assert.equal(payload.reports.length, Object.keys(reports).length * sites.length);
+    for (const [code, [variants, joins]] of Object.entries(reports)) {
+        const definitions = payload.reports.filter(r => r.report_code === code);
+        assert.deepEqual(definitions.map(r => r.site), sites, code);
+        for (const report of definitions) {
+            assert.ok(report.enabled);
+            assert.equal(report.variants.length, variants, code);
+            if (code === 'demo_sales_analysis') assert.deepEqual(report.variants.map(v => v.name), ['Default','ByItem','WarehouseChart']);
+            for (const variant of report.variants) {
+                assert.deepEqual(variant.diagnostics, [], code);
+                assert.equal(variant.compiledSql.match(/\bJOIN\b/gi)?.length ?? 0, joins, code);
+                if (code !== 'demo_trial_balance') {
+                    assert.ok(variant.recordKeyFields.includes('ref$') && report.hidden_fields.includes('ref$'), code);
+                }
+            }
+        }
+    }
+}
+
 export function checkWarehousePublication(payload) {
     const types = new Map(payload.types.map(type => [type.new_name,type]));
     assert.ok(![...types.keys()].some(name => /^demo_(issue|epic|project)($|_)/.test(name)));
@@ -104,10 +186,15 @@ export function checkWarehousePublication(payload) {
     for (const rlsTable of ['demo_purchase_receipt', 'demo_sales_invoice', 'demo_stock_transfer', 'demo_stock_write_off', 'demo_warehouse_audit', 'demo_minimum_stock', 'demo_counterparty', 'demo_expense_category', 'demo_payment', 'demo_sku_cost', 'demo_settlement', 'demo_sales', 'demo_expenses']) {
         assert.ok(payload.rls_policies.some(p => p.file_name === rlsTable + '$read-rls_select_permissive.sql'), 'missing RLS read policy for ' + rlsTable);
     }
-    const fingerprint = createHash('sha256').update(JSON.stringify(beforeSafeNumbersAndUuid(payload)).replaceAll('\\r\\n','\\n')).digest('hex');
+    checkLedger(payload, types, [receipt, sale, transfer, writeOff, audit, payment]);
+    // Run the historic wire-format checks on the pre-accounting projection. Hash the full current payload.
+    const prior = beforeWarehouseViewChanges(payload);
+    prior.accounting_bindings = {coa: {}, register: {}, document: {}};
+    beforeSafeNumbersAndUuid(prior);
+    const fingerprint = createHash('sha256').update(JSON.stringify(payload).replaceAll('\\r\\n','\\n')).digest('hex');
     const snapshots = {
-        demo_typeser: '30d53e04a438e793283cba2d30a870619609e786e5faadb17a5daeedf0d8d6ac',
-        tasks: '7fc96c916bc7b2a0751538cfdba5ad46ba2a68bb20c6f6db0b7d0973e16c7238',
+        demo_typeser: '746e23f28ad77778021e6d67a105fa04dbb6b2351915a404dd830f7668c79110',
+        tasks: '5e0e09c04f4dbd47573e8e1259417150d7552bb202afeead09381904fa35195a',
     };
     assert.equal(fingerprint, snapshots[payload.schema_name], 'Warehouse publication, including SQL, metadata, policies and hook order');
     return {schema:payload.schema_name, policies:payload.rls_policies.length, sha256:fingerprint};

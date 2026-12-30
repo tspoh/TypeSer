@@ -2,28 +2,21 @@ import {standardAttributeIds} from "src/platform/core/constants";
 import {compactPredefinedRef$} from "src/platform/core/guid";
 import {valuesIncludingInherited} from "src/platform/core/helpers";
 import {isSubtype$} from "src/platform/core/utils";
+import {isValidRecorderType$, recorderDocumentMembers$} from "src/platform/metadata/recorder-type"
+export {isValidRecorderType$, recorderDocumentMembers$} from "src/platform/metadata/recorder-type"
+import {validateAccountingRegister$} from "src/platform/metadata/accounting-register";
 import {
     attr_ref, attr_ref_union, attr_scalar, attr_scalar_ref_union, attr_standard,
-    md_accumulation_register, md_blob, md_document, md_info_register, md_independent_info_register, md_number, md_ref_union, md_turnover_register,
+    md_accounting_register, md_accumulation_register, md_blob, md_info_register, md_independent_info_register, md_number, md_ref_union, md_turnover_register,
     isSharedScalar$, sys_register_boundary, sys_register_document_position,
     sys_info_register_field_kind, sys_info_register_periodicity, sys_number_mode,
-    type attr_field, type Md_document, type Md_root,
+    type attr_field, type MetadataScope$, type Md_root, type PostingRegister$,
 } from "src/platform/metadata/metadata";
 import {isRef$, sameRef$, strictPersistentGuidForType$} from "src/platform/runtime/impl-ref";
 
-export function isRecorderRegister$(type$: Md_root): type$ is typeof md_info_register | typeof md_accumulation_register | typeof md_turnover_register {
+export function isRecorderRegister$(type$: Md_root): type$ is PostingRegister$ {
     const base$ = Object.getPrototypeOf(type$)
-    return base$ === md_info_register || base$ === md_accumulation_register || base$ === md_turnover_register
-}
-
-export function recorderDocumentMembers$(type$: Md_root | null | undefined): readonly Md_document[] {
-    const members$ = type$ !== md_ref_union && isSubtype$(type$, md_ref_union) ? type$.types_$ : [type$]
-    return members$?.every((member$): member$ is Md_document =>
-        member$ !== md_document && isSubtype$(member$, md_document)) ? members$ : []
-}
-
-export function isValidRecorderType$(type$: Md_root | null | undefined): boolean {
-    return recorderDocumentMembers$(type$).length > 0
+    return base$ === md_info_register || base$ === md_accumulation_register || base$ === md_turnover_register || base$ === md_accounting_register
 }
 
 function isStoredRegisterRole$(field$: attr_field): boolean {
@@ -31,9 +24,13 @@ function isStoredRegisterRole$(field$: attr_field): boolean {
         field$ instanceof attr_ref_union || field$ instanceof attr_scalar_ref_union
 }
 
-export function validateRecorderRegister$(type$: Md_root, fields$ = valuesIncludingInherited(type$.fields_$ ?? {})): void {
+export function validateRecorderRegister$(type$: Md_root, fields$ = valuesIncludingInherited(type$.fields_$ ?? {}), scope$: MetadataScope$ = "configuration"): void {
     if (!isRecorderRegister$(type$)) return
     const base$ = Object.getPrototypeOf(type$)
+    if (base$ === md_accounting_register) {
+        validateAccountingRegister$(type$, fields$, scope$)
+        return
+    }
     const recorder$ = fields$.find(field$ => field$.name$ in {recorder$: true})
     if (!(recorder$ instanceof attr_standard) || !isValidRecorderType$(recorder$.value_type$)) {
         throw new Error(`${type$.name}.recorder$: declare an attr_standard with a concrete document or a nonempty document-only reference union`)
@@ -50,7 +47,10 @@ export function validateRecorderRegister$(type$: Md_root, fields$ = valuesInclud
     }
     let resources$ = 0
     for (const field$ of fields$) {
-        if (field$.name$ in standardAttributeIds && !(field$.name$ in {posted$: 1})) {
+        // order$ is standard on charts of accounts. On a register it can
+        // identify an ordinary dimension with its own positive field code.
+        const orderField$ = field$.name$ in {order$: 1} && field$.code$ > 0
+        if (field$.name$ in standardAttributeIds && !(field$.name$ in {posted$: 1}) && !orderField$) {
             if (!(field$ instanceof attr_standard)) throw new Error(`${type$.name}.${field$.name$}: register standard field requires attr_standard`)
             continue
         }
@@ -132,7 +132,7 @@ export function registerBoundarySqlValues$(boundary$: sys_register_boundary, reg
     return registerBoundarySqlParts$(boundary$.period$, boundary$.recorder$, inclusive$, registerType$)
 }
 
-function registerBoundarySqlParts$(
+export function registerBoundarySqlParts$(
     period$: Date,
     recorder$: sys_register_boundary["recorder$"],
     inclusive$: boolean,

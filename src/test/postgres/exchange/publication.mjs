@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {readFileSync,readdirSync,appendFileSync} from 'node:fs';
 import {db, createTestSchema, dropTestSchema, ident, lit} from './stand.mjs';
-import {released,releasedSource} from './released.mjs';
+import {preAccounting,releasedSource} from './released.mjs';
 import {materialize} from './materialize.mjs';
 
 const read = file => readFileSync(file, 'utf8').replaceAll('\r\n','\n');
@@ -18,14 +18,21 @@ export function legacySource(file) {
     return before.get(file);
 }
 
+export function runtimeSource(old) {
+    if (typeof old==='string') return name=>releasedSource(name,old);
+    return old ? legacySource : read;
+}
+
 export function scripts(t, old=false) {
     const directory = 'src/sql/runtime';
-    const source = old===released ? releasedSource : old ? legacySource : read;
+    const source = runtimeSource(old);
     const files = old ? execFileSync('git',['--no-optional-locks','ls-tree','--name-only',
-        (old===released?released:legacyRevision())+':'+directory],{encoding:'utf8',windowsHide:true}).trim().split(/\r?\n/) : readdirSync(directory);
+        (typeof old==='string'?old:legacyRevision())+':'+directory],{encoding:'utf8',windowsHide:true}).trim().split(/\r?\n/) : readdirSync(directory);
     const names = files.filter(f=>f.endsWith('.sql')).sort();
     assert(names.every((n,i)=>n.startsWith(String(100*(i+1)).padStart(4,'0')+'-')));
-    const reset = source('src/java/p/root/PgRuntimeInstaller.java').match(/DO \$routines\$[\s\S]*?\$routines\$;/)?.[0];
+    // Full reinstall uses removeRoutines(statement, false) with an empty retained clause.
+    const reset = source('src/java/p/root/PgRuntimeInstaller.java').match(/DO \$routines\$[\s\S]*?\$routines\$;/)?.[0]
+        .replace('""" + retained + """', '');
     assert(reset);
     const sql = `DO $lock$ BEGIN
         PERFORM pg_advisory_xact_lock(hashtext(current_database()), hashtext(current_schema()));
@@ -53,7 +60,7 @@ export function use(s) {
 
 export function bootstrap(t, old=false) {
     const runtime=scripts(t,old);
-    const source=old===released?releasedSource:old?legacySource:read;
+    const source=runtimeSource(old);
     const prepare=[source('src/sql/bootstrap/0300-configuration.sql'),runtime.sql,
         source('src/sql/bootstrap/0400-configuration-admin.sql'),`
         INSERT INTO a_auth_session (id, owner, site_id, token_hash, expire, version)
@@ -106,7 +113,7 @@ export function publication(t,s,payload,{old=false,error=null,interleave}={}) {
         FROM a_runtime_publication p LEFT JOIN a_runtime_site_publication s ON s.entry_point_id=1 WHERE p.singleton;
     COMMIT;`;
     if (interleave) {
-        assert(!old && !error);
+        assert(old!==true && !error);
         return interleave(attempt.slice(0,-'COMMIT;'.length)).then(value=>
             verifyPublication(t,s,runtime,old,pre,value,null));
     }
@@ -157,13 +164,13 @@ function conditionalStorage(t) {
             const state=()=>JSON.parse(at(t,s,inspect));
             const first=state();
             assert.equal(first.declarations,Number(shared));
-            assert.equal(first.total,43+Number(shared));
-            assert.equal(first.labels.length,19+Number(shared));
-            assert.deepEqual(first.labels.slice(18),shared?['md_exchange_plan','md_shared_scalar']:['md_exchange_plan']);
+            assert.equal(first.total,45+Number(shared));
+            assert.equal(first.labels.length,21+Number(shared));
+            assert.deepEqual(first.labels.slice(18),['md_exchange_plan','md_chart_of_accounts','md_accounting_register',...(shared?['md_shared_scalar']:[])]);
             at(t,s,'BEGIN;\n'+runtime.sql+'\nCOMMIT;');
             assert.deepEqual(state(),first);
             at(t,s,'BEGIN;\n'+(shared?remove:declare)+'\n'+runtime.sql+'\nCOMMIT;',
-                {error:/Runtime enum a_type_typ requires configuration schema recreation/});
+                {error:/Runtime enum a_type_typ is incompatible/});
             assert.deepEqual(state(),first);
             console.log('T01 conditional storage reinstall and incompatible switch rollback',JSON.stringify({oid:s.oid,...first}));
         } finally {dropTestSchema(t,s);}
@@ -171,14 +178,14 @@ function conditionalStorage(t) {
 }
 
 export async function compatibility(t) {
-    const empty=await materialize('solutions.demo/empty_template');
     for (const old of [false,true]) {
+        const empty=await materialize('solutions.demo/empty_template',{release:old && preAccounting()});
         const s=bootstrap(t,old);
         try {
             const payload=empty.payload(s.name);
             assert.equal(payload.exchange_plan_bindings.length,0);
             const first=publication(t,s,payload,{old});
-            assert.equal(first.post.labels,old?18:19);
+            assert.equal(first.post.labels,old?18:21);
             const ref=at(t,s,`INSERT INTO app_user(ref$,version$,description$)
                 VALUES(a_uuid_v7('0001'),1,'Retained') RETURNING ref$;`);
             const state=()=>at(t,s,`SELECT to_jsonb(t), (SELECT string_agg(e.enumlabel,',' ORDER BY e.enumsortorder)
@@ -189,7 +196,7 @@ export async function compatibility(t) {
             const saved=state();
             assert.match(saved,/Retained/);
             if (old) {
-                const err=/Runtime enum a_type_typ requires configuration schema recreation/;
+                const err=/Runtime enum a_type_typ is incompatible/;
                 at(t,s,'BEGIN;\n'+scripts(t).sql+'\nCOMMIT;', {error:err});
                 assert.equal(state(),saved);
                 assert.deepEqual(facts(t,s),first.post);

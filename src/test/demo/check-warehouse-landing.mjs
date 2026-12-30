@@ -13,6 +13,33 @@ function demoFile(path) {
     return readFile(new URL("../../../solutions.demo/demo_typeser/" + path, import.meta.url), "utf8")
 }
 
+function platformCards(html) {
+    const section = /<section\b[^>]*\bid="capabilities"[^>]*>([^]*?)<\/section>/.exec(staticMarkup(html))?.[1]
+    const grid = section?.match(/<div class="capability-grid(?: platform-overview)?">([^]*?<\/article>)\s*<\/div>/)?.[1]
+    assert.ok(grid, "Missing platform capabilities grid")
+    const cards = new Map()
+    for (const [article, heading] of grid.matchAll(/<article\b[^>]*>\s*<h3>([^<]+)<\/h3>[^]*?<\/article>/g)) {
+        assert.ok(!cards.has(heading), "Duplicate capability " + heading)
+        assert.match(article, /<a href="[^"]+">/, heading)
+        cards.set(heading, article)
+    }
+    return cards
+}
+
+test("The accounting walkthrough links to the chart, journal, statements and reconciliation", async () => {
+    for (const page of ["landing.html", "under-the-hood.html"]) {
+        const html = await demoFile("app/public/" + page)
+        const cards = platformCards(html)
+        assert.equal(html.match(/id="double-entry"/g)?.length, 1, page)
+        assert.match(cards.get("Double-entry accounting"), /<article id="double-entry">/)
+        const block = [cards.get("Double-entry accounting"), cards.get("Interactive reports")].join("")
+        assert.doesNotMatch(block, /coming soon/i)
+        for (const route of ["chart-of-accounts", "general-journal", "balance-sheet", "trial-balance", "account-reconciliation"]) {
+            assert.ok(block.includes(`href="/${route}"`), `${page} → ${route}`)
+        }
+    }
+})
+
 test("All static pages use a new stylesheet URL when only the CSS changes", async t => {
     const root = await mkdtemp(path.join(tmpdir(), "typeser-pages-"))
     t.after(() => rm(root, {recursive: true, force: true}))
@@ -77,7 +104,7 @@ test("The website, agent overview and npm describe the same platform and retain 
     assert.match(overview, /ERP/)
 })
 
-test("Every Live demos link leads to Warehouse, Restaurant, the creator’s portfolio and Local Work", async () => {
+test("Every Live demos link leads to Warehouse, Restaurant and Local Work", async () => {
     const landing = await demoFile("app/public/landing.html")
     for (const name of ["landing.html", "philosophy.html", "build-your-own-erp.html", "under-the-hood.html"]) {
         const page = await demoFile("app/public/" + name)
@@ -89,12 +116,12 @@ test("Every Live demos link leads to Warehouse, Restaurant, the creator’s port
     }
     assert.ok(landing.includes('href="#demos">Explore live demos ↓</a>'))
     const demos = /<section class="hero wrap"[^]*?<\/section>\s*<section [^>]*id="demos"[^>]*>([^]*?)<\/section>/.exec(landing)[1]
+    assert.doesNotMatch(demos, /portfolio|okhin\.dev/i)
     const cards = [...demos.matchAll(/<article\b[^>]*>([^]*?)<\/article>/g)].map(match => match[1])
     const examples = [
         ["TypeSer Warehouse", "/home", "warehouse-home", "https://github.com/tspoh/TypeSer/tree/main/solutions.demo/demo_typeser"],
         ["TypeSer Restaurant", "https://restaurant.typeser.com/home", "restaurant-home", "https://github.com/tspoh/TypeSer-restaurant"],
-        ["TypeSer creator’s portfolio", "https://okhin.typeser.com/home", "portfolio-home", "https://okhin.typeser.com/show-ai-preview?tour=ai&amp;play=playing"],
-        ["Local Work", "https://local-work.net/home", "local-work-home", "https://local-work.net/find-workers"],
+        ["Local Work", "https://local-work.typeser.com/home", "local-work-home", "https://local-work.typeser.com/find-workers"],
     ]
     assert.equal(cards.length, examples.length)
     for (const [index, [title, url, image, related]] of examples.entries()) {
@@ -108,7 +135,7 @@ test("Every Live demos link leads to Warehouse, Restaurant, the creator’s port
         const bytes = await readFile(new URL("../../../solutions.demo/demo_typeser/app/public/" + asset, import.meta.url))
         assert.equal(bytes.toString("ascii", 8, 12), "WEBP", asset)
     }
-    assert.match(cards[3], /vibe coding with TypeSer/i)
+    assert.match(cards[2], /vibe coding with TypeSer/i)
     const share = /<section [^>]*id="open-source-configurations"[^>]*>([^]*?)<\/section>/.exec(landing)[1]
     assert.doesNotMatch(share, /href="(?:\.\/|\/)?#/)
     assert.ok(share.includes('href="https://typeser.com/customer-balances?period=2025-01&amp;tab=1"'))
@@ -259,11 +286,39 @@ test("The platform cards lead to separate walkthroughs and interactive examples"
         assert.ok(landing.includes(`href="./under-the-hood.html#${id}"`), id)
         assert.ok(guide.includes(`id="${id}"`), id)
     }
-    const cards = /id="capabilities"[^>]*>([^]*?)<\/section>/.exec(guide)[1]
-    const routes = [...cards.matchAll(/href="(\/features?-[^"]+)"/g)].map(match => match[1])
-    assert.equal(new Set(routes).size, 12)
+    const overview = platformCards(landing), full = platformCards(guide)
+    assert.equal(overview.size, 9)
+    assert.equal(full.size, 25)
+    assert.ok(landing.includes(`#capabilities">Explore all ${full.size} platform examples`))
+    assert.ok(guide.includes(`#capabilities">${full.size} platform examples`))
+    assert.ok(guide.includes(`Explore ${full.size} examples.`))
+    assert.ok(!overview.has("Visual configuration"))
+    assert.match(full.get("Visual configuration"), /href="#configurator"/)
+    assert.match(full.get("Interactive reports"), /href="\/balance-sheet"/)
+    assert.match(full.get("Interactive charts"), /href="\/sales-margin\?skdVariant=WarehouseChart"/)
+    for (const title of overview.keys()) assert.ok(full.has(title), "Missing full example for " + title)
     const prompt = await checkPromptClipboard(guide)
     assert.ok(prompt.includes("https://typeser.com/under-the-hood.html"))
+})
+
+test("The full grid covers the overview links and every Warehouse feature route", async () => {
+    const guide = await demoFile("app/public/under-the-hood.html")
+    const links = html => new Set([...platformCards(html).values()].flatMap(card =>
+        [...card.matchAll(/href="([^"]+)"/g)].map(([, url]) => url.replace(/^\.\/under-the-hood\.html#/, "#"))))
+    const full = links(guide)
+    for (const href of links(await demoFile("app/public/landing.html"))) assert.ok(full.has(href), href)
+    const forms = await readdir(new URL("../../../solutions.demo/demo_typeser/sites/app$/forms/", import.meta.url))
+    const files = ["md.tsx", ...forms.filter(name => name.endsWith(".tsx")).map(name => "forms/" + name)]
+    const sources = await Promise.all(files.map(file => demoFile("sites/app$/" + file)))
+    const routes = new Set([...sources.join("\n").matchAll(/route_path\$:\s*"([^"]+)"/g)].map(([, path]) => "/" + path))
+    const destinations = new Set([...full].map(href => href.split("?")[0]))
+    for (const target of destinations) {
+        if (target.startsWith("#")) assert.ok(guide.includes(`id="${target.slice(1)}"`), target)
+        if (target.startsWith("/")) assert.ok(routes.has(target), "Unknown application route " + target)
+    }
+    const examples = [...routes].filter(path => /^\/features?-/.test(path))
+    assert.equal(examples.length, 17)
+    for (const route of examples) assert.ok(destinations.has(route), "Missing demo " + route)
 })
 
 // Only inspect the static markup shipped by these pages. Ignore raw script text

@@ -1,0 +1,907 @@
+/**
+ * Shared TypeSer SKD (Data Composition System) contracts.
+ * All runtime and configurator modules build against these typed structures.
+ */
+
+export type SkdScalarKind$ =
+    | "decimal"
+    | "integer"
+    | "string"
+    | "boolean"
+    | "date"
+    | "timestamp"
+    | "standard_period"
+    | "ref"
+    | "null"
+
+export interface SkdTypedValue$ {
+    kind: SkdScalarKind$
+    /** Exact decimal strings for kind="decimal", ISO date/timestamp strings, UUID strings for ref, null for null. */
+    raw: string | number | boolean | null
+    presentation?: string
+    typeId?: string
+    scale?: number
+}
+
+export interface SkdFieldOrigin$ {
+    sourceAlias: string
+    sourceTypeId: string | null
+    sourceField: string | null
+    relationName?: string | null
+    attributeNumber?: number | null
+}
+
+export interface SkdFieldRole$ {
+    dimension?: boolean
+    dimensionAttribute?: boolean
+    parentDimension?: string | null
+    periodNumber?: number | null
+    periodType?: "main" | "additional" | null
+    periodGrain?: "second" | "minute" | "hour" | "day" | "week" | "ten_days" | "month" | "quarter" | "half_year" | "year" | "custom" | null
+    balance?: boolean
+    balanceType?: "opening" | "closing" | "turnover" | null
+    balanceGroup?: string | null
+    turnover?: boolean
+    turnoverGroup?: string | null
+    /** Accounting chart-of-accounts roles (SKB-13 ОСВ). */
+    account?: boolean
+    accountField?: string | null
+    accountTypeExpression?: string | null
+    accountingBalanceType?: "debit" | "credit" | "none" | null
+    required?: boolean
+    ignoreNullValues?: boolean
+}
+
+export type SkdSettingsViewMode$ = "quick_access" | "normal" | "inaccessible" | "auto"
+export type SkdSettingsItemState$ = "enabled" | "disabled" | "deleted_by_user"
+
+export interface SkdFieldDescriptor$ {
+    logicalId: number
+    pathIds?: number[]
+    field: string
+    dataPath: string
+    title: string
+    valueType: string
+    scalarKind: SkdScalarKind$
+    ordinal: number
+    scale?: number
+    precision?: number
+    origin: SkdFieldOrigin$ | null
+    valueTypeId?: number | null
+    valueTypeHexId?: string | null
+    valueRole?: string | null
+    isUnion?: boolean
+    isEmbedded?: boolean
+    expandable?: boolean
+    shortTitle?: string
+    role: SkdFieldRole$ | null
+    isCalculated?: boolean
+    calcExpression?: string | null
+    calcAst?: unknown
+    isHiddenKey?: boolean
+    folder?: string | null
+    appearance?: {
+        numberFormat?: string
+        decimals?: number
+        dateOnly?: boolean
+    } | null
+    restrictions?: {
+        field?: boolean | null
+        condition?: boolean | null
+        order?: boolean | null
+        group?: boolean | null
+    } | null
+    /** Optional functional option names guarding field visibility/availability (UNF-SKD-04). */
+    functionalOptions?: string[]
+}
+
+export interface SkdJoinDescriptor$ {
+    id: string
+    leftAlias: string
+    rightAlias: string
+    rightSource: string
+    joinType: "left" | "inner" | "right" | "full"
+    cardinality: "0..1" | "0..N" | "1..1" | "unknown"
+    conditionSql: string
+    conditionFields: string[]
+    optionalGroupId: string | null
+    pruned: boolean
+    pruneReason?: string
+}
+
+export interface SkdDerefNode$ {
+    id: string
+    rootAlias: string
+    rootSourceTypeId: string | null
+    /** Sequence of field names from rootAlias, e.g. ["parent$", "parent$", "code$"]. */
+    hops: string[]
+    prefixKey: string
+    joinAlias: string
+    targetTypeId: string | null
+    targetTable: string | null
+    terminalField: string
+    terminalKind: SkdScalarKind$
+    usedBy: ("select" | "filter" | "order" | "group" | "appearance" | "drilldown" | "role")[]
+}
+
+export type SkdFilterPlacement$ =
+    | "virtual_table_param"
+    | "source_where"
+    | "outer_where"
+    | "query_having"
+    | "dataset_filter"
+    | "group_records_filter"
+    | "group_aggregate_filter"
+
+export type SkdComparisonOp$ =
+    | "eq"
+    | "ne"
+    | "lt"
+    | "le"
+    | "gt"
+    | "ge"
+    | "in"
+    | "not_in"
+    | "like"
+    | "not_like"
+    | "contains"
+    | "not_contains"
+    | "begins_with"
+    | "not_begins_with"
+    | "in_hierarchy"
+    | "not_in_hierarchy"
+    | "in_list_by_hierarchy"
+    | "not_in_list_by_hierarchy"
+    | "is_null"
+    | "is_not_null"
+
+export type SkdFilterExpr$ =
+    | {
+        kind: "cond"
+        field: string
+        fieldIds?: number[]
+        op: SkdComparisonOp$
+        value?: SkdTypedValue$ | SkdTypedValue$[]
+        rightField?: string
+        rightFieldIds?: number[]
+        paramName?: string
+        userSettingId?: string
+        userSettingPresentation?: string
+        viewMode?: SkdSettingsViewMode$
+        state?: SkdSettingsItemState$
+        fromFixed?: boolean
+        use?: boolean
+    }
+    | {
+        kind: "group"
+        logic: "and" | "or" | "not"
+        items: SkdFilterExpr$[]
+        /** Ordered half-open intervals generated by a balance period drill-down. */
+        periodGrain?: string
+        userSettingId?: string
+        userSettingPresentation?: string
+        viewMode?: SkdSettingsViewMode$
+        state?: SkdSettingsItemState$
+        fromFixed?: boolean
+        use?: boolean
+    }
+
+export interface SkdScopedFilter$ {
+    placement: SkdFilterPlacement$
+    groupNodeName?: string | null
+    groupFieldPath?: string | null
+    expr: SkdFilterExpr$
+    sql?: string
+    reason: string
+}
+
+export interface SkdBalancePairPlan$ {
+    groupName: string
+    openingField: string
+    closingField: string
+    turnoverField?: string | null
+    accountingBalanceType?: "debit" | "credit" | null
+    accountField?: string | null
+}
+
+export interface SkdAccountingBalanceGroupPlan$ {
+    groupName: string
+    accountField: string
+    accountTypeExpression?: string | null
+    openingDebitField?: string | null
+    openingCreditField?: string | null
+    closingDebitField?: string | null
+    closingCreditField?: string | null
+}
+
+export interface SkdPeriodFieldPlan$ {
+    field: string
+    dataPath: string
+    originalNumber: number
+    effectiveNumber: number
+    periodType: "main" | "additional"
+    grain: "second" | "minute" | "hour" | "day" | "week" | "ten_days" | "month" | "quarter" | "half_year" | "year" | "custom"
+    required: boolean
+    kept: boolean
+}
+
+export interface SkdBalancePlan$ {
+    enabled: boolean
+    sourceKind: "ledger_dataset" | "register_balance_and_turnovers"
+    boundaryMode: "movements" | "movements_and_boundaries"
+    enforceContinuity: boolean
+    dimensionKeys: string[]
+    requiredHiddenFields: string[]
+    periodFields: SkdPeriodFieldPlan$[]
+    pairs: SkdBalancePairPlan$[]
+    calendarAddition?: {
+        field: string
+        grain: SkdPeriodFieldPlan$["grain"]
+        begin?: string | null
+        end?: string | null
+    } | null
+}
+
+export interface SkdLevelFormulaPlan$ {
+    dataPath: string
+    expression: string
+    /** Parsed AST from expression.ts (JSON-serializable). */
+    ast: unknown
+    /** Field path scope (e.g. "Warehouse", "PeriodDay"), "Overall", or "*" for universal. */
+    scope: string
+    scopeKind: "field_path" | "overall" | "universal"
+}
+
+export type SkdGroupType$ = "items" | "hierarchy" | "hierarchy_only"
+
+export interface SkdHierarchyParentEntry$ {
+    parent: string | null
+    title?: string
+    isFolder?: boolean
+    /** Optional chart-of-accounts kind for hierarchy parent nodes (0=Active, 1=Passive, 2=ActivePassive). */
+    accountKind?: 0 | 1 | 2
+    /** Optional trial balance "Развернутое сальдо" flag on an Active-Passive account node. */
+    expandBalance?: boolean
+}
+
+export type SkdChartType$ = "bar" | "stacked_bar" | "line" | "pie" | "funnel"
+
+export interface SkdChartConfig$ {
+    chartType: SkdChartType$
+    seriesField?: string | null
+    pointField: string
+    valueFields: string[]
+    title?: string | null
+    showLegend?: boolean
+    showValues?: boolean
+}
+
+export interface SkdChartDatum$ {
+    seriesKey: string
+    seriesLabel: string
+    pointKey: string
+    pointLabel: string
+    valueField: string
+    value: SkdTypedValue$
+    numericValue: number
+    actionKey: string
+}
+
+export interface SkdChartData$ {
+    chartType: SkdChartType$
+    title?: string | null
+    seriesField?: string | null
+    pointField: string
+    valueFields: string[]
+    showLegend: boolean
+    showValues: boolean
+    points: { key: string; label: string }[]
+    series: { key: string; label: string; valueField: string; color?: string }[]
+    data: SkdChartDatum$[]
+}
+
+export interface SkdStructureNodePlan$ {
+    id: string
+    name: string
+    kind: "group" | "details" | "table" | "chart"
+    groupFields: string[]
+    groupType?: SkdGroupType$
+    hierarchyParentField?: string | null
+    detailMode: "records" | "aggregated"
+    autoGroup?: boolean
+    selection: string[]
+    autoSelection: boolean
+    order: { field: string; dir: "asc" | "desc" }[]
+    autoOrder: boolean
+    recordsFilter: SkdFilterExpr$[]
+    groupFilter: SkdFilterExpr$[]
+    totalsPlacement: "begin" | "end" | "none"
+    periodAddition?: {
+        field: string
+        grain: SkdPeriodFieldPlan$["grain"]
+        begin?: string | null
+        end?: string | null
+    } | null
+    chartConfig?: SkdChartConfig$ | null
+    children?: SkdStructureNodePlan$[]
+    rows?: SkdStructureNodePlan$[]
+    columns?: SkdStructureNodePlan$[]
+    resolvedFormulas?: Record<string, SkdLevelFormulaPlan$>
+}
+
+export interface SkdTemplateParamPlan$ {
+    name: string
+    expression: string
+    isDetails: boolean
+    detailsField?: string | null
+    action?: "none" | "drill_down" | "open_value" | "filter" | "order" | "group" | "apply_appearance"
+    required: boolean
+    expectedType?: SkdScalarKind$ | null
+}
+
+export interface SkdTemplateBindingPlan$ {
+    kind: "field" | "group" | "group_header" | "total_fields"
+    areaRole: "field" | "header" | "footer" | "hierarchy_header" | "hierarchy_footer" | "overall_header" | "overall_footer" | "cross"
+    templateName: string
+    templateCode?: number
+    sectionName: string
+    priority: 1 | 2 | 3 // 3 = explicit node name, 2 = field path, 1 = auto
+    field?: string | null
+    groupName?: string | null
+    groupFields?: string[]
+    groupName2?: string | null
+    groupFields2?: string[]
+    areaRole2?: "header" | "footer" | "overall_header" | "overall_footer" | null
+    parameters: SkdTemplateParamPlan$[]
+}
+
+// Platform intentionally has NO cross-report drillDownTargets (SKB-01).
+// Cross-report navigation lives in configuration code via on_detail_processing$ + details_read + openSkdReportTab$.
+
+export interface SkdDiagnostic$ {
+    code: string
+    severity: "error" | "warning" | "info"
+    message: string
+    field?: string
+    period?: string
+    node?: string
+    variant?: string
+}
+
+export interface SkdUserSettingItem$ {
+    userSettingId: string
+    kind: "parameter" | "filter_item" | "filter_group" | "filter" | "order" | "selection" | "conditional_appearance_item" | "conditional_appearance" | "structure"
+    presentation: string
+    viewMode: SkdSettingsViewMode$
+    effectiveViewMode: "quick_access" | "normal"
+    state: SkdSettingsItemState$
+    use: boolean
+    leftValueReadOnly?: boolean
+    paramId?: number
+    paramName?: string
+    scalarKind?: SkdScalarKind$
+    required?: boolean
+    availableValues?: { value: SkdTypedValue$; presentation?: string }[]
+    fieldIds?: number[]
+    fieldPath?: string
+    op?: SkdComparisonOp$
+    value?: SkdTypedValue$ | SkdTypedValue$[]
+    payload?: unknown
+}
+
+export interface SkdRefreshDiagnostic$ {
+    code: "missing_field" | "missing_parameter" | "missing_user_setting" | "inaccessible_stripped" | "restricted_field" | "invalid_value" | "functional_option_disabled"
+    severity: "warning" | "info"
+    message: string
+    userSettingId?: string
+    pathIds?: number[]
+    functionalOption?: string
+}
+
+export interface SkdUserSettingsItemWire$ {
+    user_setting_id: string
+    kind: SkdUserSettingItem$["kind"]
+    use: boolean
+    state?: SkdSettingsItemState$
+    param_id?: number
+    field_ids?: number[]
+    op?: SkdComparisonOp$
+    value?: SkdTypedValue$ | SkdTypedValue$[]
+    q_payload?: unknown
+}
+
+export interface SkdUserSettingsWire$ {
+    version: 1
+    items: SkdUserSettingsItemWire$[]
+    additional_settings?: {
+        selection_ids?: number[][]
+        order_ids?: { field_ids: number[]; dir: "asc" | "desc" }[]
+        filter_ids?: unknown[]
+        group_filter_ids?: { group_field_ids: number[]; field_ids: number[]; op: SkdComparisonOp$; value?: SkdTypedValue$ | SkdTypedValue$[]; use?: boolean }[]
+        group_field_ids?: number[][]
+        group_type_ids?: { field_ids: number[]; group_type: "items" | "hierarchy" | "hierarchy_only" }[]
+        pivot_ids?: { row_field_ids: number[]; col_field_ids: number[] } | null
+        detail_mode?: "records" | "aggregated"
+        include_details?: boolean
+        show_grand_total?: boolean
+        totals_placement?: "begin" | "end" | "none"
+        resource_ids?: number[][]
+        appearance_ids?: unknown[]
+        parameter_ids?: Record<string, SkdTypedValue$>
+        q_settings?: unknown
+    }
+}
+
+export interface SkdVariantRecord$ {
+    variantKey: string
+    name?: string
+    presentation: string
+    isBuiltIn?: boolean
+    isShared: boolean
+    isOwner?: boolean
+    isOwn?: boolean
+    source?: "schema" | "user" | "shared"
+    baseVariant?: string
+    ownerUserRef?: string | null
+    updatedAt?: string | null
+}
+
+export interface SkdCompiledPlan$ {
+    balanceRole?: "opening" | "turnover" | "closing"
+    reportCode: string
+    reportTypeCode?: number | null
+    reportName: string
+    schemaVersion: number
+    variantName: string
+    language: "sql" | "onec"
+    /** Trusted SQL (developer/test diagnostics only; stripped by sanitizePlanForUser$). */
+    sourceSql?: string
+    compiledSql?: string
+    fields: SkdFieldDescriptor$[]
+    hiddenDependencyFields: string[]
+    recordKeyFields: string[]
+    hasReliableRecordKey: boolean
+    joins: SkdJoinDescriptor$[]
+    derefNodes: SkdDerefNode$[]
+    parameters: Record<string, SkdTypedValue$>
+    parameterDefs: SkdReportSchemaParameterDto$[]
+    fixedFilters?: SkdFilterExpr$[]
+    userSettings?: SkdUserSettingItem$[]
+    variants?: (SkdVariantRecord$ | { name: string; presentation?: string })[]
+    filterScopes: SkdScopedFilter$[]
+    balance: SkdBalancePlan$
+    formulas: SkdLevelFormulaPlan$[]
+    structure: SkdStructureNodePlan$[]
+    templates: SkdTemplateBindingPlan$[]
+    /** Parameter names locked by runtime FixedSettings (e.g. child drill-down tab; SKM-16 #4). */
+    lockedParameters?: string[]
+    /** Active functional options snapshot from a_capabilities(ctx) (UNF-SKD-04). */
+    functionalOptions?: Record<string, boolean>
+    rowLimit: number
+    diagnostics: SkdDiagnostic$[]
+    effectiveSettingsSource: "variant" | "default_settings" | "merged"
+    effectiveSettings?: Record<string, unknown>
+    variantsMismatchDiagnostic?: string | null
+}
+
+/**
+ * Strips SQL, internal joins, hidden keys, and non-public metadata before sending plan info to end users.
+ */
+export function sanitizePlanForUser$(plan: SkdCompiledPlan$, isDeveloper: boolean): SkdCompiledPlan$ {
+    if (isDeveloper) return plan
+    return {
+        ...plan,
+        sourceSql: undefined,
+        compiledSql: undefined,
+        joins: [],
+        derefNodes: [],
+        hiddenDependencyFields: [],
+        recordKeyFields: [],
+        fields: plan.fields.filter(f => !f.isHiddenKey),
+        filterScopes: plan.filterScopes.map(s => ({
+            ...s,
+            sql: undefined,
+        })),
+        diagnostics: plan.diagnostics.map(d => ({
+            code: d.code,
+            severity: d.severity,
+            message: d.code === "sql_error" ? "Report query failed." : d.message,
+            field: d.field,
+            node: d.node,
+        })),
+    }
+}
+
+export interface SkdAppearanceStyle$ {
+    backColor?: string
+    textColor?: string
+    bold?: boolean
+    italic?: boolean
+    numberFormat?: string
+    decimals?: number
+    className?: string
+    namedStyle?: string
+}
+
+export interface SkdCellActionRef$ {
+    localTerminal?: boolean
+    balanceRole?: "opening" | "turnover" | "closing"
+    hasMovement?: boolean
+    token: string
+    kind: "drill_down" | "open_value"
+    resourceField?: string | null
+    recordKey?: SkdTypedValue$ | null
+    availableFields?: string[]
+    drillFields?: string[]
+    /** Present only for genuine persistent reference objects (open_value$). */
+    referenceGuid?: string | null
+}
+
+/** Safe server-verified cell context returned by `details_read` (SKB-09) — never leaks hidden fields. */
+export interface SkdCellDetailsReadResponse$ {
+    sourceReportCode: string
+    sourceReportName: string
+    variantName: string
+    actionKind: "drill_down" | "open_value"
+    resourceField: string | null
+    resourceLogicalId: number | null
+    balanceRole: "opening" | "turnover" | "closing" | null
+    balanceMetric: "opening" | "closing" | "turnover" | "receipt" | "expense" | "debit" | "credit" | null
+    localTerminal: boolean
+    referenceGuid: string | null
+    groupKeys: {
+        field: string
+        logicalId: number | null
+        pathIds: number[]
+        value: SkdTypedValue$
+    }[]
+    activeFilters: SkdFilterExpr$[]
+    activeParameters: Record<string, SkdTypedValue$>
+    periodBounds: {
+        beginParameter?: string | null
+        endParameter?: string | null
+        beginValue?: string | null
+        endValue?: string | null
+        periodField?: string | null
+        periodGrain?: string | null
+    } | null
+    drillFields: string[]
+}
+
+/** All 6 platform DataCompositionDetailsProcess actions (SKB-11). */
+export type SkdDetailsProcessActionKind$ =
+    | "drill_down"
+    | "open_value"
+    | "filter"
+    | "order"
+    | "group"
+    | "apply_appearance"
+
+export interface SkdDetailsNode$ {
+    id: string
+    kind: "group" | "detail" | "total" | "intersection"
+    nodeName: string
+    parentIds: string[]
+    keys: Record<string, SkdTypedValue$>
+    resourceField?: string | null
+    resourceValue?: SkdTypedValue$ | null
+    recordKey?: Record<string, SkdTypedValue$> | null
+    action: SkdCellActionRef$["kind"]
+}
+
+export type SkdStreamItemKind$ =
+    | "header"
+    | "filter_banner"
+    | "group_open"
+    | "group_header"
+    | "group_footer"
+    | "group_close"
+    | "detail"
+    | "pivot_header"
+    | "pivot_row"
+    | "chart"
+    | "total"
+
+export interface SkdStreamItem$ {
+    seq: number
+    kind: SkdStreamItemKind$
+    level: number
+    nodeName: string
+    groupFields: string[]
+    axis?: "row" | "column" | "both" | "none"
+    rowKey?: Record<string, SkdTypedValue$> | null
+    colKey?: Record<string, SkdTypedValue$> | null
+    /** Raw typed values BEFORE formatting (decimal("0") stays distinct from null). */
+    values: Record<string, SkdTypedValue$>
+    /** Optional chart payload when `kind === "chart"` (UNF-SKD-01). */
+    chartData?: SkdChartData$ | null
+    /** Optional per-cell conditional appearance overrides keyed by dataPath (or "*" for full row). */
+    appearance?: Record<string, SkdAppearanceStyle$>
+    /** True when conditional appearance was evaluated server-side on pre-sanitization rows (SKB-08). */
+    serverAppearance?: boolean
+    templateArea?: SkdTemplateBindingPlan$ | null
+    actions?: Record<string, SkdCellActionRef$>
+    detailNodeId?: string | null
+    isEmptyIntersection?: boolean
+    /** Selected columns in display order for this item. */
+    columns?: string[]
+}
+
+export interface SkdResultMetadata$ {
+    resultId: string
+    windowId: string
+    reportCode: string
+    reportName?: string
+    variantName: string
+    schemaVersion: number
+    rowCount: number
+    overflow: boolean
+    overflowMessage?: string
+    rowLimit: number
+    effectiveParameters: Record<string, SkdTypedValue$>
+    effectiveFilters: SkdFilterExpr$[]
+    effectiveSettings?: Record<string, unknown>
+    derefJoinPlan?: { alias: string; leftAlias: string; leftCol: string; targetTable: string; prefixKey: string }[]
+    explainPlan?: string[] | null
+    expiresAt: string
+}
+
+export interface SkdExecuteRequest$ {
+    action: "execute"
+    reportCode: string
+    variantName?: string
+    windowId?: string
+    parameters?: Record<string, SkdTypedValue$>
+    fixedFilters?: SkdFilterExpr$[]
+    fixedParameters?: Record<string, SkdTypedValue$>
+    userSettings?: {
+        selection?: string[]
+        order?: { field: string; dir: "asc" | "desc" }[]
+        filter?: SkdFilterExpr$[]
+        structure?: SkdStructureNodePlan$[]
+        appearance?: unknown[]
+    }
+    includeDeveloperDiagnostics?: boolean
+}
+
+export interface SkdExecuteResponse$ {
+    meta: SkdResultMetadata$
+    plan: SkdCompiledPlan$
+    stream: SkdStreamItem$[]
+    detailsGraph?: Record<string, SkdDetailsNode$>
+    diagnostics: SkdDiagnostic$[]
+}
+
+export interface SkdDrillDownRequest$ {
+    action: "drilldown"
+    actionToken: string
+    targetKind: "same_report" | "open_value"
+    drillField?: string
+    windowId?: string
+}
+
+export interface SkdDrillDownResponse$ {
+    kind: "same_report" | "open_value"
+    referenceGuid?: string
+    result?: SkdExecuteResponse$
+    appliedContext?: {
+        keys: Record<string, SkdTypedValue$>
+        parameters: Record<string, SkdTypedValue$>
+    }
+}
+
+export interface SkdDescribeField$ {
+    ordinal: number
+    name: string
+    typeOid: number
+    typmod: number
+    typeName: string
+    baseTypeName?: string
+    typeId: string | null
+    isArray: boolean
+    precision: number | null
+    scale: number | null
+    sourceTypeId: string | null
+    sourceField: string | null
+    availableAttributes: { name: string; typeId: string | null; fieldId: string | null; title?: string }[]
+    suggestedRoles: string[]
+}
+
+export interface SkdDescribeRequest$ {
+    draftId: string
+    seq: number
+    expectedPgVersion: number
+    language: "sql" | "onec"
+    queryText: string
+    queryHash: string
+    parameters: { name: string; typeId?: string; sqlType?: string }[]
+    /** Optional precompiled register temp-function SQL (produced by shared register-query-compiler). */
+    tempRegisterFunctions?: string[]
+}
+
+export interface SkdReportSchemaResourceDto$ {
+    name: string
+    dataPath?: string
+    title?: string
+    expression: string
+    scope?: string
+    scopeKind?: "field_path" | "overall" | "universal"
+    ast?: unknown
+    appearance?: SkdFieldDescriptor$["appearance"]
+}
+
+export interface SkdReportSchemaParameterDto$ {
+    paramId?: number
+    name: string
+    title?: string
+    scalarKind: SkdScalarKind$
+    valueType?: string
+    domain?: string
+    typeName?: string
+    typeId?: string
+    isArray?: boolean
+    kind?: string
+    required?: boolean
+    defaultValue?: SkdTypedValue$
+    userSettingId?: string
+    userSettingPresentation?: string
+    viewMode?: SkdSettingsViewMode$
+    state?: SkdSettingsItemState$
+    useRestriction?: boolean
+    expression?: string
+    availableAsField?: boolean
+    availableValues?: { value: SkdTypedValue$; presentation?: string }[]
+    valueListAllowed?: boolean
+    /** Optional functional option parameter name from q_schema_parameter.functional_options_parameter$ (UNF-SKD-04). */
+    functionalOptionsParameter?: string
+    functionalOptions?: string[]
+}
+
+export interface SkdReportSchemaBalanceConfigDto$ {
+    sourceKind: "ledger_dataset" | "register_balance_and_turnovers"
+    boundaryMode: "movements" | "movements_and_boundaries"
+    beginParameter?: string
+    endParameter?: string
+    periodGrain?: SkdPeriodFieldPlan$["grain"]
+    validationOptions?: Record<string, unknown>
+    formulas?: { override?: boolean; dataPath: string; scopeKind: "field_path" | "overall" | "universal"; scope: string; expression: string }[]
+    fields?: SkdFieldDescriptor$[]
+    groupLevels?: string[][]
+    calendarAddition?: {
+        field?: string
+        grain: SkdPeriodFieldPlan$["grain"]
+        begin?: string | null
+        end?: string | null
+        preserveExactBoundaries?: boolean
+    } | null
+    displayOrder?: { field: string; dir: "asc" | "desc" }[]
+    movementSourceSql?: string
+    movementFields?: string[]
+}
+
+export interface SkdCalculatedFieldDto$ {
+    dataPath: string
+    expression: string
+    title?: string
+    scalarKind?: SkdScalarKind$
+    logicalId?: number
+    appearance?: SkdFieldDescriptor$["appearance"]
+    restrictions?: SkdFieldDescriptor$["restrictions"]
+}
+
+export type SkdDataSetNode$ =
+    | {
+        kind: "query"
+        name: string
+        queryLanguage?: "sql" | "onec"
+        queryText: string
+        compiledSql?: string
+        paramArity?: 1 | 2
+        fields?: string[]
+    }
+    | {
+        kind: "object"
+        name: string
+        objectName: string
+        fields?: string[]
+    }
+    | {
+        kind: "union"
+        name: string
+        items: SkdDataSetNode$[]
+        fields?: string[]
+    }
+
+export interface SkdDataSetLink$ {
+    sourceDataSet: string
+    destinationDataSet: string
+    sourceExpression: string
+    destinationExpression: string
+    sourceAst?: unknown
+    destinationAst?: unknown
+    linkCondition?: string | null
+    required?: boolean
+}
+
+export interface SkdReportSchemaVariantSettingsDto$ {
+    selection?: string[]
+    order?: { field: string; dir: "asc" | "desc" }[]
+    filter?: SkdFilterExpr$[]
+    groupFilters?: { groupField: string; field: string; op: SkdComparisonOp$; value?: unknown; use?: boolean }[]
+    structure?: SkdStructureNodePlan$[]
+    groupFields?: string[]
+    groupTypes?: Record<string, SkdGroupType$>
+    hierarchyParents?: Record<string, Record<string, SkdHierarchyParentEntry$>>
+    hierarchyParentFields?: Record<string, string>
+    pivot?: { rowField: string; colField: string } | null
+    chartConfig?: SkdChartConfig$ | null
+    detailMode?: "records" | "aggregated"
+    includeDetails?: boolean
+    recordKeyFields?: string[]
+    totalsPlacement?: "begin" | "end" | "none"
+    resources?: string[]
+    parameters?: Record<string, SkdTypedValue$>
+    appearance?: unknown[]
+    templateBindings?: SkdTemplateBindingPlan$[]
+    balanceConfig?: SkdReportSchemaBalanceConfigDto$ | null
+    dataSets?: SkdDataSetNode$[]
+    dataSetLinks?: SkdDataSetLink$[]
+    /** Optional per-variant query override (e.g. Movements vs MovementsAndPeriodBoundaries). */
+    queryLanguage?: "sql" | "onec"
+    queryText?: string
+}
+
+export interface SkdReportSchemaVariantDto$ {
+    name: string
+    presentation?: string
+    settings: SkdReportSchemaVariantSettingsDto$
+}
+
+export interface SkdReportSchemaDto$ {
+    version: 1
+    reportCode: string
+    reportName: string
+    queryLanguage: "sql" | "onec"
+    queryText: string
+    autoFill: boolean
+    useQueryGroupIfPossible: boolean
+    recordKeyFields: string[]
+    hiddenFields: string[]
+    fields: SkdFieldDescriptor$[]
+    calculatedFields?: SkdCalculatedFieldDto$[]
+    dataSets?: SkdDataSetNode$[]
+    dataSetLinks?: SkdDataSetLink$[]
+    folders: { name: string; title: string; parent?: string | null }[]
+    parameters: SkdReportSchemaParameterDto$[]
+    totalFields: SkdReportSchemaResourceDto$[]
+    variants: SkdReportSchemaVariantDto$[]
+    defaultSettings: SkdReportSchemaVariantSettingsDto$
+    fixedSettings: {
+        filter: SkdFilterExpr$[]
+        parameters: { name: string; value: SkdTypedValue$ }[]
+        order: { field: string; dir: "asc" | "desc" }[]
+        selection: string[]
+    }
+    templates: { name: string; sections: { name: string; parameters?: { name: string; required?: boolean; expectedType?: SkdScalarKind$ | null }[] }[] }[]
+    fieldTemplates: SkdTemplateBindingPlan$[]
+    groupTemplates: SkdTemplateBindingPlan$[]
+    groupHeaderTemplates: SkdTemplateBindingPlan$[]
+    totalFieldsTemplates: SkdTemplateBindingPlan$[]
+    /** Server runtime limits (optional override for publication/testing; not part of q_schema). */
+    rowLimit?: number
+    ttlSeconds?: number
+}
+
+export interface SkdDescribeResponse$ {
+    draftId: string
+    seq: number
+    queryHash: string
+    pgVersion: number
+    durationMs?: number
+    code?: "ok" | "version_conflict" | "error" | "forbidden"
+    currentPgVersion?: number
+    fields: SkdDescribeField$[]
+    detectedParameters: { name: string; inferredType: string | null; needsTypeClarification: boolean }[]
+    diagnostics: SkdDiagnostic$[]
+    error?: { code: string; position?: number | null; message: string } | null
+}

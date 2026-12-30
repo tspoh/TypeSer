@@ -1,5 +1,5 @@
 import {attr_scalar, attr_standard, md_boolean, md_catalog, md_exchange_plan, md_document, md_enum, md_settings, md_number, md_string, md_temporal, type attr_field, type Md_root} from "src/platform/metadata/metadata"
-import {assertNoEnumPresentationTemplate$, implicitPresentationPartSettings$} from "src/platform/metadata/metadata-representations"
+import {assertNoEnumPresentationTemplate$, implicitPresentationPartSettings$, orderDocumentPresentation$} from "src/platform/metadata/metadata-representations"
 import type {PresentationTemplatePart$, PresentationTemplate$} from "src/platform/metadata/metadata-representations"
 import {valuesIncludingInherited} from "src/platform/core/helpers"
 
@@ -40,12 +40,14 @@ export function effectivePresentationTemplate$(owner$: Md_root): readonly Effect
             return {field$, settings$}
         })
     }
-    return valuesIncludingInherited(owner$.fields_$ ?? {}).filter(field$ => isRepresentationField$(owner$, field$))
+    const parts$ = valuesIncludingInherited(owner$.fields_$ ?? {}).filter(field$ => isRepresentationField$(owner$, field$))
         .map(field$ => {
             assertRepresentationField$(owner$, field$)
             // The implicit sequence skips empty parts. Required parts belong to explicit templates.
             return {field$, settings$: implicitPresentationPartSettings$(owner$, field$.name$)}
         })
+    if (owner$.prototype instanceof md_document) orderDocumentPresentation$(parts$)
+    return parts$
 }
 
 /** Identity is transported separately; Auto selects only the standard presentation fields. */

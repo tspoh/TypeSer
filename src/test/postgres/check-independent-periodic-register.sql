@@ -170,11 +170,12 @@ BEGIN
     ASSERT NOT coalesce(res.failed,false) AND clock_batch[1].period$='2039-07-01' AND clock_batch[1].price$=23;
 END $$;
 
--- Test hooks are installed only in this transaction. They inspect the same typed relations
+-- Test hooks are installed only in this transaction. They inspect the same typed arrays
 -- and result contract as configuration-owned handlers.
 CREATE TEMP TABLE ipr_events(stage text, operation text, originals jsonb, final_keys jsonb);
 CREATE OR REPLACE FUNCTION a_register_before_write_trigger_dispatch(in_trigger_name text, in_ctx a_ctx,
-    in_result a_result, in_write_ctx a_register_before_write_ctx) RETURNS a_result LANGUAGE plpgsql AS $$
+    in_result a_result, in_write_ctx a_register_before_write_ctx,
+    in_old_rows anyarray, INOUT in_new_rows anyarray, OUT result a_result, OUT write_state jsonb) RETURNS record LANGUAGE plpgsql AS $$
 DECLARE mode text := current_setting('test.ipr_hook',true); nested a_result; ignored jsonb;
 BEGIN
     ASSERT in_write_ctx.recorder IS NULL AND in_write_ctx.params IS NULL AND in_write_ctx.load_mode IS FALSE;
@@ -183,17 +184,21 @@ BEGIN
         nested.failed := false;
         CALL a_call_json_info_register(in_ctx,nested,in_write_ctx.type_id,'write',
             '[{"1":"recursive","2":1,"-13":"2038-06-02"}]','{}',ignored);
-        IF nested.failed THEN RETURN nested; END IF;
+        IF nested.failed THEN result:=nested; RETURN; END IF;
         RAISE EXCEPTION 'Nested same-register write succeeded';
     ELSIF mode = 'move' THEN
-        EXECUTE format('UPDATE %s SET period$ = timestamp ''2038-07-03 21:42:01''',in_write_ctx.candidate_data_rel);
+        in_new_rows:=ARRAY(SELECT jsonb_populate_record(r,jsonb_build_object('period$',timestamp '2038-07-03 21:42:01'))
+            FROM unnest(in_new_rows) r);
     ELSIF mode = 'null' THEN
-        EXECUTE format('UPDATE %s SET period$=NULL',in_write_ctx.candidate_data_rel);
+        in_new_rows:=ARRAY(SELECT jsonb_populate_record(r,'{"period$":null}') FROM unnest(in_new_rows) r);
     END IF;
-    RETURN in_result;
+    ASSERT in_write_ctx.write_state='{}'::jsonb;
+    write_state:='{"before":1}';
+    result:=in_result;
 END $$;
 CREATE OR REPLACE FUNCTION a_register_on_write_trigger_dispatch(in_trigger_name text, in_ctx a_ctx,
-    in_result a_result, in_write_ctx a_register_on_write_ctx) RETURNS a_result LANGUAGE plpgsql AS $$
+    in_result a_result, in_write_ctx a_register_on_write_ctx,
+    in_old_rows anyarray, in_stored_rows anyarray, INOUT in_memory_rows anyarray, OUT result a_result, OUT write_state jsonb) RETURNS record LANGUAGE plpgsql AS $$
 BEGIN
     ASSERT in_write_ctx.recorder IS NULL AND in_write_ctx.params IS NULL AND in_write_ctx.load_mode IS FALSE;
     INSERT INTO pg_temp.ipr_events VALUES ('after',in_write_ctx.operation,in_write_ctx.original_keys,in_write_ctx.final_keys);
@@ -201,21 +206,28 @@ BEGIN
         (SELECT FROM ipr_day$slice_last WHERE item$='hook' AND period$='2038-07-03') THEN
         RAISE EXCEPTION 'OnWrite saw stale slice totals';
     END IF;
-    RETURN in_result;
+    ASSERT in_write_ctx.write_state='{"before":1}'::jsonb;
+    write_state:=in_write_ctx.write_state;
+    result:=in_result;
 END $$;
 UPDATE a_type_map SET before_write=ARRAY['event_ipr_before'], on_write=ARRAY['event_ipr_after'] WHERE type_name='ipr_day';
 DO $$
 DECLARE snapshot jsonb; x jsonb := '{"1":"hook","2":7,"-13":"2038-07-01T08:45:11Z"}'; req jsonb;
+    catalog_inserts bigint;
 BEGIN
     PERFORM set_config('test.ipr_hook','move',true);
     PERFORM pg_temp.ipr_call('ipr_day','write',jsonb_build_array(x,x || '{"-13":"2038-07-02"}'),'duplicate');
+    catalog_inserts:=pg_stat_get_xact_tuples_inserted('pg_class'::regclass);
     PERFORM pg_temp.ipr_call('ipr_day','write',jsonb_build_array(x));
+    ASSERT pg_stat_get_xact_tuples_inserted('pg_class'::regclass)=catalog_inserts,'Independent write created a relation';
     ASSERT EXISTS (SELECT FROM ipr_day WHERE item$='hook' AND period$='2038-07-03');
     ASSERT (SELECT count(*) FROM ipr_events)=2;
     ASSERT (SELECT originals->0->>'-13' FROM ipr_events WHERE stage='before')='2038-07-01T00:00:00.000Z';
     ASSERT (SELECT final_keys->0->>'-13' FROM ipr_events WHERE stage='after')='2038-07-03T00:00:00.000Z';
     PERFORM set_config('test.ipr_hook','',true);
+    catalog_inserts:=pg_stat_get_xact_tuples_inserted('pg_class'::regclass);
     snapshot := pg_temp.ipr_call('ipr_day','create',jsonb_build_object('key',x-'2','expected',NULL,'candidate',x));
+    ASSERT pg_stat_get_xact_tuples_inserted('pg_class'::regclass)=catalog_inserts,'Editor created a relation';
     PERFORM set_config('test.ipr_hook','move',true);
     req := jsonb_build_object('key',snapshot->'key','expected',snapshot->'expected','candidate','{"1":"edited"}'::jsonb);
     snapshot := pg_temp.ipr_call('ipr_day','update',req);
@@ -228,4 +240,34 @@ BEGIN
     ASSERT NOT EXISTS (SELECT FROM ipr_day WHERE item$='recursive');
     ASSERT (SELECT count(*) FROM ipr_events)=6;
 END $$;
+
+-- More than a parser page. One operation and one key list per event.
+DO $many$
+DECLARE
+    batch jsonb;
+    stored jsonb;
+    requested jsonb;
+    canonical jsonb;
+BEGIN
+    PERFORM set_config('test.ipr_hook','',true);
+    SELECT jsonb_agg(jsonb_build_object('1','item'||lpad(i::text,3,'0'),'2',i,
+        '-13','2039-03-04T05:06:07Z') ORDER BY i DESC) INTO batch FROM generate_series(1,513) i;
+    TRUNCATE pg_temp.ipr_events;
+    PERFORM pg_temp.ipr_call('ipr_day','write',jsonb_set(batch,'{512}',batch->0),'duplicate');
+    ASSERT NOT EXISTS(SELECT FROM ipr_events);
+    ASSERT NOT EXISTS(SELECT FROM ipr_day WHERE period$='2039-03-04');
+    stored:=pg_temp.ipr_call('ipr_day','write',batch);
+    SELECT jsonb_agg((r.value-'2')||'{"-13":"2039-03-04T00:00:00.000Z"}' ORDER BY r.ordinality)
+        INTO requested FROM jsonb_array_elements(batch) WITH ORDINALITY r;
+    SELECT jsonb_agg(r.value-'2' ORDER BY r.ordinality) INTO canonical FROM jsonb_array_elements(stored) WITH ORDINALITY r;
+    ASSERT jsonb_array_length(stored)=513 AND stored->0->>'1'='item001' AND stored->512->>'1'='item513';
+    ASSERT (SELECT count(*) FROM ipr_events)=2;
+    ASSERT (SELECT originals=requested FROM ipr_events WHERE stage='before');
+    ASSERT (SELECT originals=requested AND final_keys=canonical FROM ipr_events WHERE stage='after');
+    TRUNCATE pg_temp.ipr_events;
+    PERFORM pg_temp.ipr_call('ipr_day','remove',requested);
+    ASSERT (SELECT count(*) FROM ipr_events)=2;
+    ASSERT (SELECT originals=requested AND final_keys='[]' FROM ipr_events WHERE stage='after');
+    ASSERT NOT EXISTS(SELECT FROM ipr_day WHERE period$='2039-03-04');
+END $many$;
 ROLLBACK;

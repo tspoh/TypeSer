@@ -1,4 +1,4 @@
-// Run against a disposable Tasks publication with install-hierarchy.mjs applied.
+// Run against a disposable demo_typeser publication with install-hierarchy.mjs applied.
 import assert from "node:assert/strict"
 import {spawnSync} from "node:child_process"
 import {readFile, realpath, writeFile} from "node:fs/promises"
@@ -90,7 +90,7 @@ try {
     assert.equal(payload(), "A/<null>/<null>\nB/item/1")
     await change("folders", "for_folder")
     assert.equal(payload(), "A//0\nB/<null>/<null>")
-    sql(`UPDATE hch_catalog SET common_text$='folder',common_rows$=array[null::demo_stock_line] WHERE ref$='${a}';`)
+    sql(`UPDATE hch_catalog SET common_text$='folder',common_rows$=array[null::demo_stock_transfer_line] WHERE ref$='${a}';`)
     await change("folders")
     assert.equal(payload(), "A/folder/1\nB//0")
     await change("folders")
@@ -101,7 +101,7 @@ try {
     assert.equal(count(), "2")
     await change("parents")
     assert.equal(sql(`SELECT parent$ FROM hch_catalog WHERE ref$='${b}';`), a)
-    sql(`UPDATE hch_catalog SET item_text$='legacy parent',item_rows$=array[null::demo_stock_line] WHERE ref$='${a}';`)
+    sql(`UPDATE hch_catalog SET item_text$='legacy parent',item_rows$=array[null::demo_stock_transfer_line] WHERE ref$='${a}';`)
     // Simulate invalid legacy parents from before the hierarchy write invariant.
     sql(`UPDATE hch_catalog SET parent$='${b}' WHERE ref$='${a}';`)
     await change("folders", undefined, /dangling parent or hierarchy cycle/)

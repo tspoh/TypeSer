@@ -7,7 +7,7 @@ DECLARE
 BEGIN
     SELECT t.id,t.type_name AS table_name INTO rel FROM a_type_map t WHERE t.id = a_www_persistent_type_id(target)
         AND t.t_typ = 't' AND ctx.site = ANY(t.sites) AND t.type_name NOT IN ('a_event_log','md_dynamic_view')
-        AND t.typ IN ('md_catalog','md_document','md_characteristic_type_plan','md_settings','md_enum','md_exchange_plan');
+        AND t.typ IN ('md_catalog','md_document','md_characteristic_type_plan','md_chart_of_accounts','md_exchange_plan','md_settings','md_enum');
     IF NOT FOUND OR NOT a_characteristic_reference_visible(rel.id,rel.table_name,'ref$',target) THEN
         RAISE EXCEPTION 'The object is unavailable on this site';
     END IF;
@@ -155,7 +155,7 @@ BEGIN
         SELECT coalesce(jsonb_agg(CASE WHEN request @> '{"include_ids":true}'::jsonb
             THEN jsonb_build_object('id',t.id,'name',t.type_name) ELSE to_jsonb(t.type_name) END ORDER BY t.type_name),'[]') INTO data
         FROM a_type_map t WHERE t.t_typ = 't' AND ctx.site = ANY(t.sites) AND t.type_name NOT IN ('md_dynamic_view','a_event_log')
-            AND t.typ IN ('md_document','md_catalog','md_characteristic_type_plan','md_enum','md_exchange_plan')
+            AND t.typ IN ('md_document','md_catalog','md_characteristic_type_plan','md_chart_of_accounts','md_exchange_plan','md_enum')
             AND (request->>'leaf_type_id' IS NULL OR EXISTS (SELECT FROM a_type_map leaf
                  WHERE leaf.id=request->>'leaf_type_id' AND t.id=ANY(leaf.reference_type_ids)));
     ELSIF action = 'settings' THEN

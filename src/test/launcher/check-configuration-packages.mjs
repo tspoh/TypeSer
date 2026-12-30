@@ -6,6 +6,8 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
 import {pathToFileURL} from 'node:url';
+import {build} from 'vite';
+import {createTypeSerViteConfig} from '../../tooling/vite-config.ts';
 import {releaseDirectory, releaseFile} from '../../../scripts/release-directory.mjs';
 import {allocateTemplateExtraPorts, assertMatchingExistingPlan, assertValidGeneratedRegistry, assignedOffsets, configurationPackages, configurationSitePorts, configurationTemplate, inspectTemplateArchive, makeRegistry, peerVersionMatches, portBase, publishSchema, templateExtraSiteCount, templatePrimaryApplicationKey} from '../../../packages/create-typeser/lib/project.mjs';
 import {addConfigurationPackages, readConfigurationPackage, validateRegistry} from '../../tooling/configuration-packages.ts';
@@ -15,6 +17,45 @@ import {archiveHash, attachedProjectPlan, checkPorts, inspectHost} from '../../.
 import {configurationFixture} from './configuration-fixture.mjs';
 import {compareCopy} from './candidate-packages.mjs';
 import {checkStartCommands} from '../../../scripts/check-start-commands.mjs';
+
+test('a linked application and its platform bundle a single React and React DOM installation', async t => {
+    const projectRoot = path.resolve(import.meta.dirname, '../../..');
+    const temp = mkdtempSync(path.join(realpathSync(tmpdir()), 'typeser-linked-react-'));
+    t.after(() => rmSync(temp, {recursive: true, force: true}));
+    const app = path.join(temp, 'solution/app');
+    mkdirSync(app, {recursive: true});
+    for (const base of [temp, path.dirname(app)]) {
+        for (const name of ['react', 'react-dom', 'scheduler']) {
+            const dep = path.join('node_modules', name);
+            cpSync(path.join(projectRoot, dep), path.join(base, dep), {recursive: true});
+        }
+    }
+    const probe = "export {useState} from 'react'; export {jsx} from 'react/jsx-runtime'; export {createRoot} from 'react-dom/client';";
+    writeFileSync(path.join(temp, 'platform.js'), probe);
+    const entry = path.join(app, 'main.js');
+    writeFileSync(entry, probe + "\nexport * as platform from '../../platform.js';");
+    const cwd = process.cwd();
+    const publish = process.env.TYPESER_PUBLISH;
+    let resolve;
+    try {
+        process.env.TYPESER_PUBLISH = '0';
+        process.chdir(path.join(projectRoot, 'solutions.demo/demo_typeser/app'));
+        ({resolve} = await createTypeSerViteConfig({projectRoot, mode: 'production', environment: 'dev', application: 'demo_typeser.app'}));
+    } finally {
+        process.chdir(cwd);
+        if (publish === undefined) delete process.env.TYPESER_PUBLISH;
+        else process.env.TYPESER_PUBLISH = publish;
+    }
+    const result = await build({root: app, configFile: false, envDir: false, publicDir: false, logLevel: 'error', resolve,
+        build: {write: false, minify: false, lib: {entry, formats: ['es']}}});
+    const modules = [result].flat().flatMap(r => r.output).filter(c => c.type === 'chunk').flatMap(c => Object.keys(c.modules));
+    for (const name of ['react', 'react-dom']) {
+        const marker = '/node_modules/' + name + '/';
+        const roots = new Set(modules.map(id => id.replaceAll('\\', '/').replace(/^\0/, ''))
+            .filter(id => id.includes(marker)).map(id => id.slice(0, id.indexOf(marker))));
+        assert.equal(roots.size, 1, name + ' roots: ' + [...roots].join(', '));
+    }
+});
 
 test('the startup table checks versions, directories and flags without executing Markdown', () => {
     const text = readFileSync(new URL('../../../packages/create-typeser/README.md', import.meta.url), 'utf8');

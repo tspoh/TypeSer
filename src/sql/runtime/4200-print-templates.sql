@@ -29,9 +29,15 @@ BEGIN
         OR NOT EXISTS (SELECT FROM a_auth_user WHERE id=ctx.current_user_ref AND email<>'<undefined>')
         OR NOT EXISTS (SELECT FROM a_print_template_site t WHERE t.site=ctx.site AND t.code=key_code AND
             CASE WHEN t.owner_code IS NULL THEN on_read_shared_print_template(ctx,key_code)
-                 ELSE (coalesce((a_capabilities(ctx)->'types'->>t.owner_code::text)::int,0) & 1)=1 AND EXISTS (
-                     SELECT FROM a_type_map m WHERE m.t_typ='t' AND ctx.site=ANY(m.sites)
-                       AND m.id='1'||a_www_type_suffix_from_code(t.owner_code) AND a_capability_can_read(m.class_oid,true)) END) THEN
+                 ELSE (coalesce((a_capabilities(ctx)->'types'->>t.owner_code::text)::int,0) & 1)=1 AND (
+                     EXISTS (
+                         SELECT FROM a_type_map m WHERE m.t_typ='t' AND ctx.site=ANY(m.sites)
+                           AND m.id='1'||a_www_type_suffix_from_code(t.owner_code) AND a_capability_can_read(m.class_oid,true)
+                     )
+                     OR EXISTS (
+                         SELECT FROM a_capability_report r WHERE r.site=ctx.site AND r.code=t.owner_code
+                     )
+                 ) END) THEN
         CALL a_log_error(result.msg,result.failed,'Print template is unavailable'); RETURN;
     END IF;
     IF op = 'read' THEN

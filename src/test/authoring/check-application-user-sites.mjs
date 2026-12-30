@@ -314,7 +314,7 @@ export class trigger extends md_trigger {
             getComputedStyle() {return {};}, navigator: {userAgent: 'source-only'}, matchMedia() {return {matches: false, addEventListener() {}, removeEventListener() {}};}};
         document.defaultView = window; const storage = {getItem() {return null;}, setItem() {}, removeItem() {}};
         return vm.createContext({window, self: window, document, navigator: window.navigator, sessionStorage: storage, localStorage: storage,
-            console, URL, URLSearchParams, TextEncoder, TextDecoder, AbortController, Blob, performance, crypto: globalThis.crypto,
+            console, URL, URLSearchParams, TextEncoder, TextDecoder, AbortController, Blob, performance, structuredClone, crypto: globalThis.crypto,
             setTimeout, clearTimeout, queueMicrotask, Response, fetch: fetchAdapter});
     }
     async function bundle(entry) {
@@ -323,8 +323,8 @@ export class trigger extends md_trigger {
             resolve: {alias: [...configurations].map(directory => ({find: new RegExp('^' + directory + '(?=/|$)'), replacement: path.join(fixture, directory)})).concat([{find: 'src', replacement: path.join(root, 'src')}])},
             define: {__IS_DEV__: '1', __DEV_TOKEN__: '"application-user-sites-fixture"', 'import.meta.env.TYPESER_ENVIRONMENT': '"dev"', 'process.env.NODE_ENV': '"production"'},
             build: {write: false, minify: false, target: 'esnext',
-                // This fixture combines independent configurations in one chunk. Its dev metadata reads the authored class names.
-                rolldownOptions: {output: {keepNames: entry === 'cross-root.tsx'}},
+                // The CLI keeps authored class names, including names shared by distinct UI and query classes.
+                rolldownOptions: {output: {keepNames: true}},
                 lib: {entry: inside(fixture, entry), name: 'ApplicationUserSites', formats: ['iife']}}}, [...canonicalFiles, ...outputs]);
     }
     async function execute(entry, operation, fetchAdapter = () => {throw new Error('Network forbidden');}) {
@@ -466,7 +466,7 @@ export async function run$(operation$) {
     async function projected(directory, site, {user = true, alias = false, custom = false, request = 'request', integration = false} = {}) {
         const prefix = directory + '/sites/' + site + '$', file = path.basename(directory) + '-' + site + '-materialize.tsx';
         await writeNew(file, `
-import {initMetadata} from 'src/platform/metadata/metadata-init';
+import {initSiteMetadata$} from 'src/platform/metadata/metadata-init';
 import * as md$ from '${prefix}/md';
 import {forms} from '${prefix}/md-forms';
 ${directory.endsWith('/fixture_output') && site === 'app' ? `import {configurationCommands$, commandTypes$} from 'src/platform/metadata/configuration-commands';
@@ -475,7 +475,7 @@ import {md_catalog, attr_standard, sys_string100, md_form} from 'src/platform/me
 import {standardAttributeIds} from 'src/platform/core/constants';
 import {prepareReferencePresentations$, applyPreparedReferencePresentations$} from 'src/platform/runtime/reference-presentation-runtime';
 export async function run$() {
-    initMetadata(md$.configuration, false, forms);
+    initSiteMetadata$(md$.configuration, forms);
     ${directory.endsWith('/fixture_output') && site === 'app' ? runtimeCommandChecks : ''}
     ${user ? `const user$ = md$.app_user;
     if (!user$ || user$.code$ !== 1 || Object.getPrototypeOf(user$) !== md_catalog) throw new Error('Full app_user missing');
@@ -705,19 +705,29 @@ DROP PROCEDURE IF EXISTS ${prefix}event_${source} CASCADE;
 CREATE PROCEDURE ${prefix}event_${source}(
     IN ctx ${prefix}a_ctx,
     INOUT result ${prefix}a_result,
-    IN write_ctx ${prefix}${context}
+    ${context === 'a_delete_ctx' ? 'IN' : 'INOUT'} write_ctx ${prefix}${context}${context === 'a_before_write_ctx' ? ',\n    INOUT object_row anyelement'
+        : context === 'a_register_before_write_ctx' ? ',\n    IN old_rows anyarray,\n    INOUT new_rows anyarray'
+        : context === 'a_register_on_write_ctx' ? ',\n    IN old_rows anyarray,\n    IN stored_rows anyarray,\n    INOUT memory_rows anyarray'
+        : context === 'a_on_write_ctx' ? ',\n    IN object_row anyelement' : ''}
 ) AS
 --MD>>`;
     }
     function expectedLifecycleDispatch(name, context, branches) {
-        return `DROP FUNCTION IF EXISTS ${name}(text, a_ctx, a_result, ${context}) CASCADE;
+        const stateful = ['a_before_write_ctx','a_on_write_ctx'].includes(context);
+        const before = context === 'a_before_write_ctx';
+        const regBefore = context === 'a_register_before_write_ctx';
+        const regAfter = context === 'a_register_on_write_ctx';
+        return `DROP FUNCTION IF EXISTS ${name}(text, a_ctx, a_result, ${context}${regBefore ? ', anyarray, anyarray' : regAfter ? ', anyarray, anyarray, anyarray' : stateful ? ', anyelement' : ''}) CASCADE;
 CREATE FUNCTION ${name}(
     in_trigger_name text,
     in_ctx a_ctx,
     in_result a_result,
-    in_write_ctx ${context}
+    in_write_ctx ${context}${before ? ',\n    INOUT in_object_row anyelement,\n    OUT result a_result,\n    OUT write_state jsonb,\n    OUT document_mode text,\n    OUT sets a_document_set[],\n    OUT clear_blobs integer[]'
+        : regBefore ? ',\n    in_old_rows anyarray,\n    INOUT in_new_rows anyarray,\n    OUT result a_result,\n    OUT write_state jsonb'
+        : regAfter ? ',\n    in_old_rows anyarray,\n    in_stored_rows anyarray,\n    INOUT in_memory_rows anyarray,\n    OUT result a_result,\n    OUT write_state jsonb'
+        : stateful ? ',\n    in_object_row anyelement' : ''}
 )
-RETURNS a_result
+RETURNS ${before || regBefore || regAfter ? 'record' : stateful ? 'a_write_outcome' : 'a_result'}
 AS
 $body$
 DECLARE
@@ -727,19 +737,21 @@ BEGIN
     ELSE
         RAISE EXCEPTION 'Unknown write trigger procedure: %', in_trigger_name;
     END IF;
-    RETURN out_result;
+    ${before ? 'result := out_result;\n    write_state := in_write_ctx.write_state;\n    document_mode := in_write_ctx.document_mode;\n    sets := in_write_ctx.sets;\n    clear_blobs := in_write_ctx.clear_blobs;'
+        : regBefore || regAfter ? 'result := out_result;\n    write_state := in_write_ctx.write_state;'
+        : stateful ? 'RETURN ROW(out_result, in_write_ctx.write_state, in_write_ctx.sets)::a_write_outcome;' : 'RETURN out_result;'}
 END;
 $body$ LANGUAGE plpgsql;`;
     }
     async function checkLifecycle(directory, current) {
         const schema = path.basename(directory), payload = current.first.payload;
         const variants = [
-            ['a_before_write_trigger_dispatch', 'a_before_write_ctx', "IF in_trigger_name = 'event_shared_before' THEN\n        CALL event_shared_before(in_ctx, out_result, in_write_ctx);\n    ELSIF in_trigger_name = 'event_request$before' THEN\n        CALL event_request$before(in_ctx, out_result, in_write_ctx);"],
-            ['a_on_write_trigger_dispatch', 'a_on_write_ctx', "IF in_trigger_name = 'event_request$after' THEN\n        CALL event_request$after(in_ctx, out_result, in_write_ctx);"],
+            ['a_before_write_trigger_dispatch', 'a_before_write_ctx', "IF in_trigger_name = 'event_shared_before' THEN\n        CALL event_shared_before(in_ctx, out_result, in_write_ctx, in_object_row);\n    ELSIF in_trigger_name = 'event_request$before' THEN\n        CALL event_request$before(in_ctx, out_result, in_write_ctx, in_object_row);"],
+            ['a_on_write_trigger_dispatch', 'a_on_write_ctx', "IF in_trigger_name = 'event_request$after' THEN\n        CALL event_request$after(in_ctx, out_result, in_write_ctx, in_object_row);"],
             ['a_before_delete_trigger_dispatch', 'a_delete_ctx', "IF in_trigger_name = 'event_request$before_remove' THEN\n        CALL event_request$before_remove(in_ctx, out_result, in_write_ctx);"],
             ['a_on_delete_trigger_dispatch', 'a_delete_ctx', "IF in_trigger_name = 'event_request$after_remove' THEN\n        CALL event_request$after_remove(in_ctx, out_result, in_write_ctx);"],
-            ['a_register_before_write_trigger_dispatch', 'a_register_before_write_ctx', "IF in_trigger_name = 'event_lifecycle_register$before' THEN\n        CALL event_lifecycle_register$before(in_ctx, out_result, in_write_ctx);"],
-            ['a_register_on_write_trigger_dispatch', 'a_register_on_write_ctx', "IF in_trigger_name = 'event_lifecycle_register$after' THEN\n        CALL event_lifecycle_register$after(in_ctx, out_result, in_write_ctx);"],
+            ['a_register_before_write_trigger_dispatch', 'a_register_before_write_ctx', "IF in_trigger_name = 'event_lifecycle_register$before' THEN\n        CALL event_lifecycle_register$before(in_ctx, out_result, in_write_ctx, in_old_rows, in_new_rows);"],
+            ['a_register_on_write_trigger_dispatch', 'a_register_on_write_ctx', "IF in_trigger_name = 'event_lifecycle_register$after' THEN\n        CALL event_lifecycle_register$after(in_ctx, out_result, in_write_ctx, in_old_rows, in_stored_rows, in_memory_rows);"],
         ];
         for (const [name, context, branches] of variants) {
             const expected = expectedLifecycleDispatch(name, context, branches);
@@ -1754,7 +1766,7 @@ export async function run$(operation$) {
                 initializerPlatform],
             resolve:{alias:[{find:new RegExp('^'+item.directory+'(?=/|$)'),replacement:path.join(item.root,item.directory)},{find:'src',replacement:path.join(root,'src')}]},
             define:{__IS_DEV__:'1',__DEV_TOKEN__:'"initializer-source-fixture"','import.meta.env.TYPESER_ENVIRONMENT':'"dev"','process.env.NODE_ENV':'"production"'},
-            build:{write:false,minify:false,target:'esnext',lib:{entry:inside(item.root,entry),name:'InitializerContext',formats:['iife']}}}, [...item.files, ...item.outputs]);
+            build:{write:false,minify:false,target:'esnext',rolldownOptions:{output:{keepNames:true}},lib:{entry:inside(item.root,entry),name:'InitializerContext',formats:['iife']}}}, [...item.files, ...item.outputs]);
         for(const id of compiled.modules){const normalized=id.replaceAll('\\','/');if(normalized.includes('/solutions.demo/'))assert.ok(path.resolve(id.split('?',1)[0]).startsWith(path.join(item.root,item.directory)+path.sep),'Configuration graph remains in its own physical context: '+id);}
         const sandbox=context(initializerIo(item));compiled.script.runInContext(sandbox,{timeout:20000});return JSON.parse(JSON.stringify(await sandbox.InitializerContext.run$(operation)));
     }

@@ -40,7 +40,7 @@ async function main() {
             getComputedStyle() {return {};}, navigator: {userAgent: 'source-only'}, matchMedia() {return {matches: false, addEventListener() {}, removeEventListener() {}};}};
         document.defaultView = window; const storage = {getItem() {return null;}, setItem() {}, removeItem() {}};
         return vm.createContext({window, self: window, document, navigator: window.navigator, sessionStorage: storage, localStorage: storage,
-            console, URL, URLSearchParams, TextEncoder, TextDecoder, AbortController, Blob, performance, crypto: globalThis.crypto,
+            console, URL, URLSearchParams, TextEncoder, TextDecoder, AbortController, Blob, performance, structuredClone, crypto: globalThis.crypto,
             setTimeout, clearTimeout, queueMicrotask, fetch() {throw new Error('Network forbidden');}});
     }
     try {
@@ -82,7 +82,7 @@ export function run$() {
         const built = await build({root, plugins:[devClassSourcePlugin({sourceRoot:root,ideaProject:'mcp-fixture'}).plugin], configFile: false, envFile: false, logLevel: 'error',
             resolve: {alias: [{find: 'solutions.demo', replacement: path.join(root,'solutions.demo')}, {find: 'src', replacement: path.join(root, 'src')}]},
             define: {__IS_DEV__: '1', __DEV_TOKEN__: '""', 'import.meta.env.TYPESER_ENVIRONMENT': '"dev"', 'process.env.NODE_ENV': '"production"'},
-            build: {write: false, minify: false, target: 'esnext', lib: {entry, name: 'DemoMcpCheck', formats: ['iife']}}});
+            build: {write: false, minify: false, target: 'esnext', rolldownOptions: {output: {keepNames: true}}, lib: {entry, name: 'DemoMcpCheck', formats: ['iife']}}});
         const code = [built].flat().flatMap(item => item.output).find(item => item.type === 'chunk' && item.isEntry).code;
         const sandbox = context(); vm.runInContext(code, sandbox, {timeout: 20000});
         const metadata = JSON.parse(JSON.stringify(sandbox.DemoMcpCheck.run$())), payload = metadata.payload, sql = payload.trigger_dispatch_sql;
@@ -201,7 +201,9 @@ export function run$() {
         const admissionRuntime = await source('src/sql/runtime/3000-mode-site-api.sql');
         assert.ok(admissionRuntime.includes('CALL a_set_user_context(ctx);'));
         const writeRuntime = await source('src/sql/runtime/2000-core-f.sql');
-        assert.ok(writeRuntime.includes('data := a_write_temp_row(data_rel, data);'));
+        assert.ok(writeRuntime.includes('INTO STRICT data USING actual_ref;'));
+        assert.ok(writeRuntime.includes('in_data_row := handler.in_object_row;'));
+        assert.doesNotMatch(writeRuntime,/a_write_(?:data_|slots|acquire)/);
         await checkRequestWidgetSession();
         checkWarehousePublication(payload);
         report.status = 'PASS'; report.metadataChecks = metadata.checks; report.apiContracts = tools;

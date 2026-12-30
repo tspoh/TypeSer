@@ -122,11 +122,17 @@ DECLARE
     format_kind text;
     temporal_value_sql text;
 BEGIN
-    UPDATE a_type_map tm SET reference_family = coalesce((source.value ->> 'reference_family')::boolean, false),
-        reference_type_ids = ARRAY(
-        SELECT jsonb_array_elements_text(source.value -> 'reference_type_ids')
-    ) FROM jsonb_array_elements(in_types) source(value)
-    WHERE tm.id = source.value ->> 'id' AND tm.t_typ IN ('f', 'u');
+    WITH targets AS MATERIALIZED (
+        SELECT source.value ->> 'id' AS id,
+               coalesce((source.value ->> 'reference_family')::boolean, false) AS family,
+               ARRAY(SELECT jsonb_array_elements_text(source.value -> 'reference_type_ids')) AS ids
+        FROM jsonb_array_elements(in_types) source(value)
+        JOIN a_type_map t ON t.id = source.value ->> 'id' AND t.t_typ IN ('f', 'u')
+    )
+    UPDATE a_type_map tm SET reference_family = t.family, reference_type_ids = t.ids
+    FROM targets t
+    WHERE tm.id = t.id AND tm.t_typ IN ('f', 'u')
+      AND (tm.reference_family, tm.reference_type_ids) IS DISTINCT FROM (t.family, t.ids);
     IF EXISTS (
         SELECT 1 FROM a_type_map tm CROSS JOIN unnest(tm.reference_type_ids) target(id)
         LEFT JOIN a_type_map actual ON actual.id = target.id AND actual.t_typ = 't'
@@ -135,9 +141,10 @@ BEGIN
         RAISE EXCEPTION 'Reference target map contains an unavailable table';
     END IF;
     FOR source_type IN
-        SELECT tm.id, tm.typ, tm.type_name, source.value, key_field.field_name AS ref_field_name
+        SELECT tm.id, tm.typ, tm.type_name, c.reltype, source.value, key_field.field_name AS ref_field_name
           FROM jsonb_array_elements(in_types) source(value)
           JOIN a_type_map tm ON tm.id = source.value ->> 'id' AND tm.t_typ = 't'
+          JOIN pg_class c ON c.oid = tm.class_oid
           JOIN a_type_field_map key_field ON key_field.owner_id = tm.id AND key_field.field_id = '-1'
          WHERE source.value ->> 't_typ' = 't'
          ORDER BY tm.id
@@ -265,15 +272,15 @@ BEGIN
         END IF;
         body_sql := format('SELECT CASE WHEN (r).%I IS NULL THEN NULL ELSE (%s) END::%I.sys_string FROM (SELECT ($1).*) AS r',
             source_type.ref_field_name, expression_sql, current_schema());
-        EXECUTE format(
+        function_oid := a_publish_presentation(source_type.reltype,source_type.type_name,format(
             'CREATE OR REPLACE FUNCTION %1$I.presentation(%1$I.%2$I) RETURNS %1$I.sys_string ' ||
             'LANGUAGE sql STABLE SECURITY INVOKER ' ||
             'SET search_path = pg_catalog, %1$I, pg_temp SET DateStyle = %3$L SET TimeZone = %4$L BEGIN ATOMIC %5$s; END',
-            current_schema(), source_type.type_name, 'ISO, YMD', 'UTC', body_sql);
-        function_oid := to_regprocedure(format('%I.presentation(%I.%I)', current_schema(), current_schema(), source_type.type_name));
-        UPDATE a_type_map SET presentation_function_oid = function_oid WHERE id = source_type.id;
-        EXECUTE format('REVOKE ALL ON FUNCTION %1$I.presentation(%1$I.%2$I) FROM PUBLIC', current_schema(), source_type.type_name);
-        EXECUTE format('GRANT EXECUTE ON FUNCTION %1$I.presentation(%1$I.%2$I) TO r1_runtime', current_schema(), source_type.type_name);
+            current_schema(), source_type.type_name, 'ISO, YMD', 'UTC', body_sql));
+        UPDATE a_type_map SET presentation_function_oid = function_oid
+         WHERE id = source_type.id AND presentation_function_oid IS DISTINCT FROM function_oid;
     END LOOP;
+    DELETE FROM a_presentation_cache c
+     WHERE NOT EXISTS (SELECT FROM a_type_map t WHERE t.presentation_function_oid=c.function_oid);
 END;
 $$ LANGUAGE plpgsql;

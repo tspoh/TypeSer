@@ -24,7 +24,7 @@ import type {FForm, RuntimeTreeCell, UiFormItemComponent} from "src/platform/ui/
 import type {Sys_ui_f_group_pages_on_close_page_event, Sys_ui_f_group_pages_on_tab_activated_event} from "src/platform/ui/contracts/types-ui-events";
 import type {attr_tree_wrapper as RuntimeAttrTree} from "src/platform/metadata/tree-wrappers";
 import type {Row, Rows} from "src/platform/metadata/impl-tree";
-import {attr_tree, attr_scalar, attr_scalar_ref_union, attr_unknown, md_catalog, md_exchange_plan, md_characteristic_type_plan, md_document, type Md_form, md_form, md_object, md_memory_object, type Md_root, md_persistent, md_subsystem, registerType, sys_bool, sys_bool_null, sys_include_in_interface, sys_integer, sys_string100, sys_string1000} from "src/platform/metadata/metadata";
+import {attr_tree, attr_scalar, attr_scalar_ref_union, attr_unknown, md_catalog, md_exchange_plan, md_characteristic_type_plan, md_chart_of_accounts, md_document, type Md_form, md_form, md_object, md_memory_object, type Md_root, md_persistent, md_subsystem, registerType, sys_bool, sys_bool_null, sys_include_in_interface, sys_integer, sys_string100, sys_string1000} from "src/platform/metadata/metadata";
 import {sys_ui_pages_mode, ui_enum_button_representation, ui_enum_form_item_addition_type, ui_enum_form_view_mode, ui_enum_form_window_open_lock_mode, ui_enum_row_actions_show_type} from "src/platform/ui/model/ui-enums";
 import type {Sys_ui_form_parameters} from "src/platform/ui/model/ui-forms";
 import {gAllOpenForms, invalidateUI} from "src/platform/runtime/globals";
@@ -34,7 +34,7 @@ import {formJSX, RuntimeForm, type RuntimeFormReinitializeOptions} from "src/pla
 import {effectiveFormTitle$, useFormTitle$} from "src/platform/ui/form/form-title-runtime";
 import type {StandardForms, Sys_ui_default_list_parameters} from "src/platform/ui/form/system-forms";
 import styles from "src/platform/styles/runtime-form.module.css";
-import {initMetadata, initRootMetadata} from "src/platform/metadata/metadata-init";
+import {initSiteMetadata$, initRootMetadata} from "src/platform/metadata/metadata-init";
 import {listPresentation$, metadataPresentation$} from "src/platform/metadata/metadata-representations";
 import {materializedRoutePath$} from "src/platform/metadata/metadata-routes";
 import {FormAddon, FormGroupCommandBar, sys_ui_f_group_command_bar, sys_ui_f_button, sys_ui_f_field, sys_ui_f_field_check_box, sys_ui_f_group_page, sys_ui_f_group_pages, sys_ui_f_group_popup, sys_ui_f_group_usual, sys_ui_f_item, sys_ui_f_tree_view, sys_ui_form_command, sys_ui_picture} from "src/platform/ui/model/ui-items";
@@ -42,6 +42,9 @@ import {console_log} from "src/platform/auth/pre-helpers";
 import type {ApplicationContext$} from "src/platform/runtime/application-context";
 import {avatarPicture$} from "src/platform/auth/auth-intent";
 import {md_metadata} from "src/platform/metadata/metadata";
+import {md_report} from "src/platform/query/report-metadata";
+import {collectReportTemplates$, skdReportCode$} from "src/platform/skd/report-route";
+import sys_ui_skd_report, {type SkdReportFormParams$} from "../skd/report-form";
 import {Decoration} from "src/platform/ui/field/decoration/Decoration";
 import {NavigationResize} from "src/platform/ui/common/NavigationResize";
 import {formTabIndex$, requestedUserFromUrl$, withFormTab$, withNavigationContext$, withRequestedUser$, withResultQuery$} from "src/platform/auth/requested-user";
@@ -96,17 +99,24 @@ function withFormNavigationContext$(route$: string, source$?: URL, previous$?: M
         target$.searchParams.getAll("new").length === 1 && ["", "1"].includes(target$.searchParams.get("new")!))
 }
 
-export function rowRoute$(manager$: FForm<AppManager>, form$: ManagedForm): string {
+function workspaceRouteClass$(form$: ManagedForm): Md_root {
+    // Several reports can share the same form, including a ledger opened from a statement.
+    const report$ = (form$.parameters$ as SkdReportFormParams$).reportClass$
+    if (isSubtype$(report$, md_report)) return report$
     const class$ = form$.form_class_$, owner$ = class$.owner$
     const listed$ = class$ === app_manager.standard_forms_$.sys_ui_default_list
         ? (form$.parameters$ as Sys_ui_default_list_parameters).list_class$ : undefined
-    const routeClass$ = listed$ ?? (owner$ && owner$.prototype instanceof md_persistent && (
+    return listed$ ?? (owner$ && (owner$.prototype instanceof md_persistent || owner$.prototype instanceof md_report) && (
         (owner$ as Md_root & {main_list_form$?: Md_form}).main_list_form$ === class$ ||
         (owner$ as Md_root & {main_object_form$?: Md_form}).main_object_form$ === class$ ||
         (owner$ as Md_root & {main_folder_form$?: Md_form}).main_folder_form$ === class$ ||
         (owner$ as Md_root & {main_folder_choice_form$?: Md_form}).main_folder_choice_form$ === class$ ||
         (owner$ as Md_root & {main_choice_form$?: Md_form}).main_choice_form$ === class$
     ) ? owner$ : class$)
+}
+
+export function rowRoute$(manager$: FForm<AppManager>, form$: ManagedForm): string {
+    const routeClass$ = workspaceRouteClass$(form$)
     return manager$.route_for_$?.(routeClass$) ?? `/${routeClass$.code$}`
 }
 
@@ -304,10 +314,11 @@ function fillNavigation$(form$: FForm<AppManager>, configuration$: Md_root, home
         const isCatalog$ = isSubtype$(class$, md_catalog)
         const isDocument$ = isSubtype$(class$, md_document)
         const isRegister$ = isRegisterClass$(class$)
-        const isPlan$ = class$.prototype instanceof md_characteristic_type_plan || class$.prototype instanceof md_exchange_plan
-        if (!isForm$ && !isCatalog$ && !isDocument$ && !isRegister$ && !isPlan$) return false
+        const isReport$ = isSubtype$(class$, md_report)
+        const isPlan$ = class$.prototype instanceof md_characteristic_type_plan || class$.prototype instanceof md_chart_of_accounts || class$.prototype instanceof md_exchange_plan
+        if (!isForm$ && !isCatalog$ && !isDocument$ && !isRegister$ && !isPlan$ && !isReport$) return false
         const type$ = isForm$ ? (class$ as Md_form).owner$ : class$
-        if (type$ && (type$.prototype instanceof md_persistent || isRegister$) && !typeAllows$(form$,{type$: type$.code$,mask$: TypeCapability.view})) return false
+        if (type$ && (type$.prototype instanceof md_persistent || isRegister$ || isSubtype$(type$, md_report)) && !typeAllows$(form$,{type$: type$.code$,mask$: TypeCapability.view})) return false
         const navigationClass$ = class$ as Md_root & {
             include_in_interface$?: sys_include_in_interface
             sub_system$?: md_subsystem
@@ -682,17 +693,7 @@ function activateForm(manager: AppManagerForm, form: ManagedForm, history$: Form
                 replaceRoute$ = true
             }
         } else if (form.layout_states_$.title_as_tab$) {
-            const owner$ = formClass$.owner$
-            const listedClass$ = formClass$ === app_manager.standard_forms_$.sys_ui_default_list
-                ? (form.parameters$ as Sys_ui_default_list_parameters).list_class$
-                : undefined
-            routeClass$ = listedClass$ ?? (owner$ && owner$.prototype instanceof md_persistent && (
-                (owner$ as Md_root & {main_list_form$?: Md_form}).main_list_form$ === formClass$ ||
-                (owner$ as Md_root & {main_object_form$?: Md_form}).main_object_form$ === formClass$ ||
-                (owner$ as Md_root & {main_folder_form$?: Md_form}).main_folder_form$ === formClass$ ||
-                (owner$ as Md_root & {main_folder_choice_form$?: Md_form}).main_folder_choice_form$ === formClass$ ||
-                (owner$ as Md_root & {main_choice_form$?: Md_form}).main_choice_form$ === formClass$
-            ) ? owner$ : formClass$)
+            routeClass$ = workspaceRouteClass$(form)
         }
         if (routeClass$ && Number.isInteger(routeClass$.code$) && routeClass$.code$ > 0) {
             const route$ = appManager$.route_for_$?.(routeClass$) ?? `/${routeClass$.code$}`
@@ -1440,7 +1441,7 @@ export class app_manager extends md_form {
         }
         const [configuration$, ...injectedChildren$] = form.parameters$.classes$
         if (!configuration$) throw new Error(`Application configuration is unavailable`)
-        if (configuration$.spec_$.children$ !== 1) initMetadata(configuration$, false, injectedChildren$)
+        if (configuration$.spec_$.children$ !== 1) initSiteMetadata$(configuration$, injectedChildren$)
         const homeForm$ = siteHomeForm$(configuration$)
         form.site_home_form_$ = homeForm$
         if (configuration$.prototype instanceof md_metadata) {
@@ -1487,6 +1488,7 @@ export class app_manager extends md_form {
         for (const class$ of configurationClasses$) {
             const routable$ = isSubtype$(class$, md_form) ||
                 isSubtype$(class$, md_persistent) ||
+                isSubtype$(class$, md_report) ||
                 isRegisterClass$(class$)
             if (!routable$) continue
             const configured$ = materializedRoutePath$(class$)
@@ -1561,21 +1563,8 @@ export class app_manager extends md_form {
             access$.dispose$()
         })
         if (!access$.epoch$()) refreshAccess$()
-        const routeClassForForm$ = (openedForm$: ManagedForm) => {
-            const formClass$ = openedForm$.form_class_$
-            if (isRootForm(form, openedForm$)) return formClass$ as Md_root
-            const owner$ = formClass$.owner$
-            const listedClass$ = formClass$ === app_manager.standard_forms_$.sys_ui_default_list
-                ? (openedForm$.parameters$ as Sys_ui_default_list_parameters).list_class$
-                : undefined
-            return listedClass$ ?? (owner$ && owner$.prototype instanceof md_persistent && (
-                (owner$ as Md_root & {main_list_form$?: Md_form}).main_list_form$ === formClass$ ||
-                (owner$ as Md_root & {main_object_form$?: Md_form}).main_object_form$ === formClass$ ||
-                (owner$ as Md_root & {main_folder_form$?: Md_form}).main_folder_form$ === formClass$ ||
-                (owner$ as Md_root & {main_folder_choice_form$?: Md_form}).main_folder_choice_form$ === formClass$ ||
-                (owner$ as Md_root & {main_choice_form$?: Md_form}).main_choice_form$ === formClass$
-            ) ? owner$ : formClass$)
-        }
+        const routeClassForForm$ = (openedForm$: ManagedForm) =>
+            isRootForm(form, openedForm$) ? openedForm$.form_class_$ : workspaceRouteClass$(openedForm$)
         const navigationPathForForm$ = (openedForm$: ManagedForm) => {
             const routeClass$ = routeClassForForm$(openedForm$)
             const navigationPath$: string[] = []
@@ -1611,16 +1600,25 @@ export class app_manager extends md_form {
         const resolveRoute$ = (route$: string) => {
             const {routeUrl$, requestedRoute$, routeClass$, resolvedClass$} = selectRoute$(route$)
             const isForm$ = isSubtype$(resolvedClass$, md_form)
-            const mainListForm$ = isForm$ ? undefined : (resolvedClass$ as Md_root & {main_list_form$?: Md_form}).main_list_form$
+            const isReport$ = !isForm$ && isSubtype$(resolvedClass$, md_report)
+            const reportClass$ = isReport$ ? resolvedClass$ as typeof md_report : undefined
+            const configMeta$ = configuration$ as typeof md_metadata
+            // SKB-09: Resolve report form via report.main_object_form$ -> configuration.default_report_form$ -> sys_ui_skd_report.
+            const reportForm$ = reportClass$
+                ? (reportClass$.main_object_form$ ?? configMeta$.default_report_form$ ?? sys_ui_skd_report)
+                : undefined
+            const reportTemplates$ = collectReportTemplates$(reportClass$)
+            const mainListForm$ = isForm$ || isReport$ ? undefined : (resolvedClass$ as Md_root & {main_list_form$?: Md_form}).main_list_form$
+            const targetForm$ = isForm$ ? resolvedClass$ as Md_form : reportForm$ ?? mainListForm$ ?? app_manager.standard_forms_$.sys_ui_default_list
             const canonicalSourceUrl$ = new URL(routeUrl$)
             if (canonicalSourceUrl$.hash === "#top") canonicalSourceUrl$.hash = ""
             return {
                 route$: routeForClass$(resolvedClass$),
                 history_route$: withFormNavigationContext$(routeForClass$(resolvedClass$), canonicalSourceUrl$),
                 requested_route$: requestedRoute$,
-                form$: isForm$ ? resolvedClass$ as Md_form : mainListForm$ ?? app_manager.standard_forms_$.sys_ui_default_list,
+                form$: targetForm$,
                 parameters$: {
-                    ...form.parameters$.route_parameters_$?.(isForm$ ? resolvedClass$ as Md_form : mainListForm$ ?? app_manager.standard_forms_$.sys_ui_default_list, routeUrl$),
+                    ...form.parameters$.route_parameters_$?.(targetForm$, routeUrl$),
                     ...(routeUrl$.search ? {route_search_$: routeUrl$.search} : {}),
                     tab_index_$: formTabIndex$(routeUrl$),
                     open_row_$: routeUrl$.searchParams.getAll("open").length === 1 &&
@@ -1633,7 +1631,18 @@ export class app_manager extends md_form {
                     owner$: form,
                     close_on_owner_close$: form,
                     view_mode$: ui_enum_form_view_mode.workspace$,
-                    ...(!isForm$ && !mainListForm$ ? {
+                    ...(reportClass$ ? {
+                        title$: metadataPresentation$(reportClass$),
+                        reportCode$: skdReportCode$(reportClass$),
+                        reportCodeNum$: reportClass$.code$,
+                        reportName$: metadataPresentation$(reportClass$),
+                        reportClass$: reportClass$,
+                        configuration$: configMeta$,
+                        composeOptions$: Object.keys(reportTemplates$).length > 0 ? {templates: reportTemplates$} : undefined,
+                        unique$: reportClass$,
+                        autoExecute$: true,
+                    } satisfies Partial<SkdReportFormParams$> : {}),
+                    ...(!isForm$ && !isReport$ && !mainListForm$ ? {
                         list_class$: resolvedClass$,
                         unique$: resolvedClass$,
                     } satisfies Partial<Sys_ui_default_list_parameters> : {}),

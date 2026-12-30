@@ -164,8 +164,8 @@ export async function run$() {
         ['no-role', '', ['request$shared', 'main_form_sites$', 'role']],
         ['home-conflict', '', ['home_app', 'home_portal', 'configuration.main_home_form$', 'portal$']],
         ['owned-home-conflict', '', ['request$portal', 'home_portal', 'configuration.main_home_form$', 'portal$']],
-        ['memory-role', 'main_list_form$', ['row_draft$shared', 'memory object owners support only main_object_form$']],
-        ['memory-role', 'main_choice_form$', ['row_draft$shared', 'memory object owners support only main_object_form$']],
+        ['memory-role', 'main_list_form$', ['row_draft$shared: memory object and report owners support only main_object_form$']],
+        ['memory-role', 'main_choice_form$', ['row_draft$shared: memory object and report owners support only main_object_form$']],
         ['memory-conflict', '', ['row_draft$shared', 'row_draft$portal', 'row_draft.main_object_form$', 'portal$']],
         ...ownerRoles.map(role => ['conflict', role, ['request$shared', 'request$portal', 'request.' + role, 'portal$']]),
     ];

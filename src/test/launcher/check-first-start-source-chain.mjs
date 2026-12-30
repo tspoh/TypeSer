@@ -180,7 +180,7 @@ function context(fetchAdapter) {
                 {...platform.plugin,name:'chain-platform-source',transform(code,id){if(path.resolve(id.split('?',1)[0]).startsWith(path.join(root,'src/platform')+path.sep))return platform.plugin.transform.call(this,code,id);}}],
             resolve:{alias:[{find:new RegExp('^'+item.directory+'(?=/|$)'),replacement:path.join(item.root,item.directory)},{find:'src',replacement:path.join(root,'src')}]},
             define:{__IS_DEV__:'1',__DEV_TOKEN__:'"initializer-source-fixture"','import.meta.env.TYPESER_ENVIRONMENT':'"dev"','process.env.NODE_ENV':'"production"'},
-            build:{write:false,minify:false,target:'esnext',lib:{entry:inside(item.root,entry),name:'SourceChain',formats:['iife']}}});
+            build:{write:false,minify:false,target:'esnext',rolldownOptions:{output:{keepNames:true}},lib:{entry:inside(item.root,entry),name:'SourceChain',formats:['iife']}}});
         const chunk=[built].flat().flatMap(value=>value.output).find(value=>value.type==='chunk'&&value.isEntry);assert.ok(chunk);return chunk.code;
     }
     function server(item,options={}){

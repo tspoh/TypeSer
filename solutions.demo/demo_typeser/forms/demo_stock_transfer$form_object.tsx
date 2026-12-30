@@ -11,6 +11,7 @@ import {attachmentFilesTab$} from "../shared-ui/attachments";
 import {formatUsd$, isReadOnlySession$} from "../shared-ui/commerce-format";
 import {createSkuLoader$, watchValuation$, showLineValuation$, lineCountCaption$, SkuDetail} from "../shared-ui/stock-document-ui";
 import styles from "../shared-ui/work-features.module.css";
+import type {Ref} from "typeser/ref";
 
 // auto code here:
 /*<<MD*/

@@ -1,0 +1,153 @@
+{
+  "version": 1,
+  "reportCode": "skd_register_balance_report",
+  "reportName": "Stock Register Movements",
+  "queryLanguage": "sql",
+  "queryText": "SELECT period$, warehouse$, product$,\n       CASE WHEN is_debit$ THEN quantity$ ELSE 0 END AS receipt_qty$,\n       CASE WHEN NOT is_debit$ THEN quantity$ ELSE 0 END AS expense_qty$,\n       CASE WHEN is_debit$ THEN quantity$ ELSE -quantity$ END AS signed_qty$\nFROM skd_stock_reg\nWHERE active$\n  AND ($1::jsonb ->> 'begin' IS NULL OR period$ >= ($1::jsonb ->> 'begin')::timestamp)\n  AND ($1::jsonb ->> 'end' IS NULL OR period$ <= ($1::jsonb ->> 'end')::timestamp)",
+  "autoFill": true,
+  "useQueryGroupIfPossible": false,
+  "recordKeyFields": [],
+  "hiddenFields": [],
+  "fields": [
+    {
+      "logicalId": 1,
+      "field": "period$",
+      "dataPath": "period$",
+      "title": "Period",
+      "valueType": "timestamp",
+      "scalarKind": "timestamp",
+      "appearance": {
+        "dateOnly": false
+      },
+      "ordinal": 1,
+      "origin": null,
+      "role": null
+    },
+    {
+      "logicalId": 2,
+      "field": "warehouse$",
+      "dataPath": "warehouse$",
+      "title": "Warehouse",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 2,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 3,
+      "field": "product$",
+      "dataPath": "product$",
+      "title": "Product",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 3,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 4,
+      "field": "receipt_qty$",
+      "dataPath": "receipt_qty$",
+      "title": "Receipt",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 4,
+      "origin": null,
+      "role": null
+    },
+    {
+      "logicalId": 5,
+      "field": "expense_qty$",
+      "dataPath": "expense_qty$",
+      "title": "Expense",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 5,
+      "origin": null,
+      "role": null
+    },
+    {
+      "logicalId": 6,
+      "field": "signed_qty$",
+      "dataPath": "signed_qty$",
+      "title": "Net Turnover",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 6,
+      "origin": null,
+      "role": null
+    }
+  ],
+  "parameters": [
+    {
+      "name": "begin",
+      "title": "Begin",
+      "scalarKind": "timestamp",
+      "required": false
+    },
+    {
+      "name": "end",
+      "title": "End",
+      "scalarKind": "timestamp",
+      "required": false
+    }
+  ],
+  "totalFields": [
+    {
+      "name": "receipt_qty$",
+      "dataPath": "receipt_qty$",
+      "title": "Receipt",
+      "expression": "Sum(receipt_qty$)",
+      "scope": "*",
+      "scopeKind": "universal"
+    },
+    {
+      "name": "expense_qty$",
+      "dataPath": "expense_qty$",
+      "title": "Expense",
+      "expression": "Sum(expense_qty$)",
+      "scope": "*",
+      "scopeKind": "universal"
+    },
+    {
+      "name": "signed_qty$",
+      "dataPath": "signed_qty$",
+      "title": "Net Turnover",
+      "expression": "Sum(signed_qty$)",
+      "scope": "*",
+      "scopeKind": "universal"
+    }
+  ],
+  "variants": [
+    {
+      "name": "Default",
+      "presentation": "Movements",
+      "settings": {
+        "groupFields": [
+          "warehouse$"
+        ],
+        "detailMode": "records",
+        "includeDetails": true,
+        "totalsPlacement": "begin",
+        "resources": [
+          "receipt_qty$",
+          "expense_qty$",
+          "signed_qty$"
+        ]
+      }
+    }
+  ],
+  "fixedSettings": {
+    "filter": [],
+    "parameters": [],
+    "order": [],
+    "selection": []
+  },
+  "rowLimit": 50000,
+  "ttlSeconds": 3600
+}

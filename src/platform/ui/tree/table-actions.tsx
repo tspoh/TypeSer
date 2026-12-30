@@ -1,4 +1,4 @@
-import {useLayoutEffect, useMemo, useRef} from "react"
+import {useLayoutEffect} from "react"
 import {Icon} from "@iconify/react/offline"
 import pencil from "@iconify-icons/mdi/pencil"
 import copy from "@iconify-icons/mdi/content-copy"
@@ -8,8 +8,8 @@ import post from "@iconify-icons/mdi/check"
 import undo from "@iconify-icons/mdi/undo"
 import search from "@iconify-icons/mdi/magnify"
 import actionIcon from "@iconify-icons/mdi/play-outline"
-import {DropDownPortal$, closeAllPortals$} from "src/platform/ui/common/DropDownPortal"
-import type {MenuLevel$} from "src/platform/ui/common/menu-registration"
+import {closeAllPortals$} from "src/platform/ui/common/DropDownPortal"
+import {ContextMenuPopup$, RegisteredMenuButton$} from "src/platform/ui/common/useCorpSubMenu"
 import type {Row} from "src/platform/metadata/impl-tree"
 import type {TableCommandOption$} from "src/platform/ui/model/ui-items"
 import type {TreeTableState} from "src/platform/ui/tree/tree"
@@ -21,22 +21,17 @@ export type TableMenu$ = {anchor$: HTMLElement; point$?: {x: number; y: number};
     invoke$(key$: string): void; returnFocus$: HTMLElement | null}
 
 export function TableMenuPopup$({menu$, close$}: {menu$: TableMenu$; close$(): void}) {
-    const anchor$ = useMemo(() => ({current: menu$.anchor$}), [menu$])
-    const focus$ = useMemo(() => ({current: menu$.returnFocus$}), [menu$])
-    const level$ = useRef<MenuLevel$>({buttons$: new Set(), closers$: new Set(), menu$: {current: null}, parent$: null}).current
     useLayoutEffect(() => {
         const trigger$ = menu$.anchor$
         if (trigger$.getAttribute("aria-haspopup") !== "menu") return
         trigger$.setAttribute("aria-expanded", "true")
         return () => trigger$.setAttribute("aria-expanded", "false")
     }, [menu$.anchor$])
-    return <DropDownPortal$ point$={menu$.point$} elementRef$={anchor$} returnFocusRef$={focus$}
-        setClosed$={close$} level$={level$} registered_menu_ref$={level$.menu$}>
-        {menu$.options$.map(({key$, command$, disabled$, shortcut$ = command$.shortcut$}) => <button key={key$} disabled={disabled$} title={command$.tooltip$ || undefined} type="button" role="menuitem" aria-label={command$.title$} aria-keyshortcuts={formatShortcut$(shortcut$, true)}
-            ref={element$ => {if (element$) {level$.buttons$.add(element$); return () => {level$.buttons$.delete(element$)}}}}
+    return <ContextMenuPopup$ point$={menu$.point$} anchor$={menu$.anchor$} returnFocus$={menu$.returnFocus$} close$={close$}>
+        {menu$.options$.map(({key$, command$, disabled$, shortcut$ = command$.shortcut$}) => <RegisteredMenuButton$ key={key$} disabled={disabled$} title={command$.tooltip$ || undefined} type="button" role="menuitem" aria-label={command$.title$} aria-keyshortcuts={formatShortcut$(shortcut$, true)}
             onClick={event$ => {event$.stopPropagation(); closeAllPortals$(); menu$.invoke$(key$)}}><span className={menuStyles.menuLabel}>{command$.title$}</span>
-            <kbd className={menuStyles.shortcut} aria-hidden="true">{formatShortcut$(shortcut$)}</kbd></button>)}
-    </DropDownPortal$>
+            <kbd className={menuStyles.shortcut} aria-hidden="true">{formatShortcut$(shortcut$)}</kbd></RegisteredMenuButton$>)}
+    </ContextMenuPopup$>
 }
 
 function actionPicture$({command$, key$}: TableCommandOption$) {

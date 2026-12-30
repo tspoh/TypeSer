@@ -151,6 +151,7 @@ DECLARE
     register_type record;
     boundary_type record;
     period_field record;
+    padj_field record;
     recorder_field record;
     inclusive_field record;
     registered_recorder record;
@@ -158,24 +159,29 @@ DECLARE
     unknown_id text;
     value_sql text;
     raw_period text;
+    padj_val integer;
+    padj_len integer;
 BEGIN
     SELECT * INTO register_type FROM a_type_map
     WHERE id = in_register_type_id AND t_typ = 't'
-      AND (typ IN ('md_info_register', 'md_accumulation_register', 'md_turnover_register') OR
+      AND (typ IN ('md_info_register', 'md_accumulation_register', 'md_turnover_register', 'md_accounting_register') OR
            typ = 'md_independent_info_register' AND register_periodicity IS NOT NULL AND left(id, 1) = '1');
     IF NOT FOUND THEN RAISE EXCEPTION 'Register boundary has no published register source'; END IF;
     IF in_operation NOT IN ('balance', 'slice', 'turnovers') OR in_operation IS NULL THEN
         RAISE EXCEPTION 'Unknown register boundary operation';
     END IF;
-    IF in_kind NOT IN ('time', 'position', 'boundary') OR in_kind IS NULL THEN
+    IF in_kind NOT IN ('time', 'position', 'boundary', 'accounting_position', 'accounting_boundary') OR in_kind IS NULL THEN
         RAISE EXCEPTION 'Unknown register boundary value kind';
+    END IF;
+    IF in_kind IN ('accounting_position', 'accounting_boundary') AND register_type.typ <> 'md_accounting_register' THEN
+        RAISE EXCEPTION 'Accounting boundary parameter is only valid for accounting registers';
     END IF;
     IF in_value IS NULL OR jsonb_typeof(in_value) = 'null' THEN
         RAISE EXCEPTION 'Register boundary parameter is required';
     END IF;
     SELECT * INTO registered_recorder FROM a_type_field_map
     WHERE owner_id = register_type.id AND field_name = 'recorder$';
-    IF register_type.typ = 'md_independent_info_register' AND (in_operation <> 'slice' OR in_kind = 'position') THEN
+    IF register_type.typ = 'md_independent_info_register' AND (in_operation <> 'slice' OR in_kind IN ('position', 'accounting_position')) THEN
         RAISE EXCEPTION 'Independent register slices accept only time boundaries';
     ELSIF register_type.typ <> 'md_independent_info_register' AND (NOT FOUND OR registered_recorder.field_type_t_typ NOT IN ('f', 'u')) THEN
         RAISE EXCEPTION 'Published register recorder type is unavailable';
@@ -204,30 +210,36 @@ BEGIN
         SELECT * INTO boundary_type FROM a_type_map
         WHERE type_name = CASE in_kind
             WHEN 'position' THEN 'sys_register_document_position'
-            ELSE 'sys_register_boundary' END
+            WHEN 'boundary' THEN 'sys_register_boundary'
+            WHEN 'accounting_position' THEN 'sys_accounting_position'
+            ELSE 'sys_accounting_boundary'
+          END
           AND t_typ = 'c' AND typ = 'md_memory_object';
         IF NOT FOUND THEN RAISE EXCEPTION 'Published register boundary composite is unavailable'; END IF;
         SELECT * INTO period_field FROM a_type_field_map
         WHERE owner_id = boundary_type.id AND field_name = 'period$';
         IF NOT FOUND THEN RAISE EXCEPTION 'Published boundary period field is unavailable'; END IF;
+        SELECT * INTO padj_field FROM a_type_field_map
+        WHERE owner_id = boundary_type.id AND field_name = 'period_adjustment$';
         SELECT * INTO recorder_field FROM a_type_field_map
         WHERE owner_id = boundary_type.id AND field_name = 'recorder$';
         IF NOT FOUND THEN RAISE EXCEPTION 'Published boundary recorder field is unavailable'; END IF;
         SELECT * INTO inclusive_field FROM a_type_field_map
         WHERE owner_id = boundary_type.id AND field_name = 'inclusive$';
-        IF in_kind = 'boundary' AND NOT FOUND THEN
+        IF in_kind IN ('boundary', 'accounting_boundary') AND NOT FOUND THEN
             RAISE EXCEPTION 'Published boundary inclusion field is unavailable';
         END IF;
         IF jsonb_typeof(in_value) <> 'object' OR NOT in_value ? period_field.field_id
            OR jsonb_typeof(in_value -> period_field.field_id) = 'null' THEN
             RAISE EXCEPTION 'Register boundary period is required';
         END IF;
-        IF in_kind = 'position' AND (NOT in_value ? recorder_field.field_id
+        IF in_kind IN ('position', 'accounting_position') AND (NOT in_value ? recorder_field.field_id
            OR jsonb_typeof(in_value -> recorder_field.field_id) = 'null') THEN
             RAISE EXCEPTION 'Register document position requires a recorder';
         END IF;
         allowed_ids := ARRAY[period_field.field_id, recorder_field.field_id];
-        IF in_kind = 'boundary' THEN allowed_ids := allowed_ids || inclusive_field.field_id; END IF;
+        IF padj_field.field_id IS NOT NULL THEN allowed_ids := allowed_ids || padj_field.field_id; END IF;
+        IF in_kind IN ('boundary', 'accounting_boundary') THEN allowed_ids := allowed_ids || inclusive_field.field_id; END IF;
         SELECT key INTO unknown_id FROM jsonb_object_keys(in_value) AS keys(key)
         WHERE key <> ALL(allowed_ids) LIMIT 1;
         IF unknown_id IS NOT NULL THEN
@@ -241,20 +253,52 @@ BEGIN
            date_trunc('milliseconds', raw_period::timestamp) IS DISTINCT FROM raw_period::timestamp THEN
             RAISE EXCEPTION 'Register boundary period exceeds millisecond precision';
         END IF;
+        IF padj_field.field_id IS NOT NULL AND in_value ? padj_field.field_id
+           AND jsonb_typeof(in_value -> padj_field.field_id) <> 'null' THEN
+            IF jsonb_typeof(in_value -> padj_field.field_id) IS DISTINCT FROM 'number'
+               OR (in_value ->> padj_field.field_id) !~ '^-?[0-9]+$' THEN
+                RAISE EXCEPTION 'Register boundary period_adjustment$ must be an integer';
+            END IF;
+        END IF;
         value_sql := a_conf_json_value_sql('record', boundary_type.id, NULL, in_value);
-        IF in_kind = 'boundary' THEN
-            EXECUTE format('SELECT ((%1$s).period$)::timestamp without time zone, '
-                '((%1$s).recorder$)::uuid, ((%1$s).inclusive$)::boolean', value_sql)
-                INTO out_period, out_recorder, out_inclusive;
+        IF in_kind IN ('boundary', 'accounting_boundary') THEN
+            IF padj_field.field_id IS NOT NULL THEN
+                EXECUTE format('SELECT ((%1$s).period$)::timestamp without time zone, '
+                    '((%1$s).recorder$)::uuid, ((%1$s).inclusive$)::boolean, '
+                    '((%1$s).period_adjustment$)::integer', value_sql)
+                    INTO out_period, out_recorder, out_inclusive, padj_val;
+            ELSE
+                EXECUTE format('SELECT ((%1$s).period$)::timestamp without time zone, '
+                    '((%1$s).recorder$)::uuid, ((%1$s).inclusive$)::boolean', value_sql)
+                    INTO out_period, out_recorder, out_inclusive;
+            END IF;
         ELSE
-            EXECUTE format('SELECT ((%1$s).period$)::timestamp without time zone, '
-                '((%1$s).recorder$)::uuid', value_sql)
-                INTO out_period, out_recorder;
+            IF padj_field.field_id IS NOT NULL THEN
+                EXECUTE format('SELECT ((%1$s).period$)::timestamp without time zone, '
+                    '((%1$s).recorder$)::uuid, ((%1$s).period_adjustment$)::integer', value_sql)
+                    INTO out_period, out_recorder, padj_val;
+            ELSE
+                EXECUTE format('SELECT ((%1$s).period$)::timestamp without time zone, '
+                    '((%1$s).recorder$)::uuid', value_sql)
+                    INTO out_period, out_recorder;
+            END IF;
             out_inclusive := in_operation <> 'balance';
+        END IF;
+        IF padj_val IS NOT NULL THEN
+            SELECT b.period_adjustment_length INTO padj_len
+              FROM a_accounting_register_binding b WHERE b.type_id = in_register_type_id;
+            IF padj_val < 0 OR padj_val >= power(10, coalesce(padj_len, 0))::integer THEN
+                RAISE EXCEPTION 'Register boundary period_adjustment$ % is out of range (0..%)',
+                    padj_val, power(10, coalesce(padj_len, 0))::integer - 1;
+            END IF;
         END IF;
     END IF;
     IF out_period IS NULL OR date_trunc('milliseconds', out_period) IS DISTINCT FROM out_period THEN
         RAISE EXCEPTION 'Register boundary period is absent or exceeds millisecond precision';
+    END IF;
+    IF out_recorder IS NOT NULL AND out_recorder <= '00000000-0000-0000-0000-00000000ffff'::uuid THEN
+        IF in_kind IN ('position', 'accounting_position') THEN RAISE EXCEPTION 'Register document position requires a non-empty recorder'; END IF;
+        out_recorder := NULL;
     END IF;
     IF out_recorder IS NOT NULL THEN
         IF register_type.typ = 'md_independent_info_register' THEN RAISE EXCEPTION 'Independent register boundaries have no recorder'; END IF;

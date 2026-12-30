@@ -10,7 +10,7 @@ import {warehousePrint$} from "../../shared-ui/printing/warehouse-print";
 
 
 /*<<MD*/
-import {attr_memory, attr_ref, attr_ref_list, attr_ref_union, attr_ref_union_list, attr_scalar, attr_scalar_ref_union, attr_standard, attr_table, md_accumulation_register, md_blob, md_boolean, md_catalog, md_characteristic_type_plan, md_command, md_document, md_enum, md_independent_info_register, md_info_register, md_memory_object, md_memory_union, md_metadata, md_number, md_ref_union, md_scalar_ref_union, md_settings, md_string, md_style, md_subsystem, md_template, md_temporal, md_trigger, md_turnover_register, sys_any_scalar_ref_union, sys_attribute_use, sys_bool, sys_boolean_mode, sys_codes_series, sys_command_group, sys_command_parameter_usage_mode, sys_data_time, sys_field_indexing, sys_include_in_interface, sys_info_register_field_kind, sys_info_register_periodicity, sys_integer, sys_mime_type, sys_number_mode, sys_string, sys_string100, sys_string_mode, sys_temporal_kind, sys_timestamp, sys_trigger_type, ui_enum_folders_and_items} from "src/platform/metadata/metadata";
+import {attr_memory, attr_ref, attr_ref_list, attr_ref_union, attr_ref_union_list, attr_register_resource, attr_scalar, attr_scalar_ref_union, attr_standard, attr_table, md_accounting_register, md_accumulation_register, md_blob, md_boolean, md_catalog, md_characteristic_type_plan, md_chart_of_accounts, md_command, md_document, md_enum, md_independent_info_register, md_info_register, md_memory_object, md_memory_union, md_metadata, md_number, md_ref_union, md_report, md_scalar_ref_union, md_settings, md_string, md_style, md_subsystem, md_template, md_temporal, md_trigger, md_turnover_register, sys_account_type, sys_any_scalar_ref_union, sys_attribute_use, sys_bool, sys_boolean_mode, sys_codes_series, sys_command_group, sys_command_parameter_usage_mode, sys_data_time, sys_field_indexing, sys_include_in_interface, sys_info_register_field_kind, sys_info_register_periodicity, sys_integer, sys_mime_type, sys_number_mode, sys_string, sys_string100, sys_string_mode, sys_temporal_kind, sys_timestamp, sys_trigger_type, ui_enum_folders_and_items} from "src/platform/metadata/metadata";
 import type {CommandHandler$} from "src/platform/metadata/metadata";
 import type {Ref} from "src/platform/runtime/impl-ref";
 import type {BL, MdModelClassSpec, MU, RU, SpecChildren, SpecFields, SpecStatic, SpecStaticValues, SpecTypes, SpecValues, U} from "src/platform/types/types";
@@ -39,6 +39,7 @@ export class configuration extends md_metadata {
             demo_percent,
             demo_feat_decimal,
             demo_feat_ui_hours,
+            demo_account_number,
             demo_box_phone,
             demo_field_notes,
             demo_field_markdown,
@@ -50,6 +51,7 @@ export class configuration extends md_metadata {
             demo_attachment_file,
             demo_attachment_owner,
             demo_stock_recorder,
+            demo_ledger_recorder,
             demo_warehouse_document_ref,
             demo_settlement_recorder,
             demo_expenses_recorder,
@@ -97,6 +99,16 @@ export class configuration extends md_metadata {
             demo_feat_ui_link,
             demo_feat_erp_line,
             demo_feat_cascade_line,
+            demo_balance_sheet,
+            demo_income_statement,
+            demo_trial_balance,
+            demo_general_ledger,
+            demo_journal,
+            demo_inventory_activity,
+            demo_settlement_activity,
+            demo_sales_analysis,
+            demo_expense_analysis,
+            demo_reconciliation,
             demo_warehouse,
             demo_uom,
             demo_sku_kind,
@@ -124,6 +136,7 @@ export class configuration extends md_metadata {
             demo_feat_entry_kind,
             demo_request_state,
             demo_sku_property,
+            demo_accounts,
             demo_practice_settings,
             demo_feat_service_policy,
             demo_sku_minimum,
@@ -137,6 +150,7 @@ export class configuration extends md_metadata {
             demo_sales,
             demo_expenses,
             demo_feat_time,
+            demo_ledger,
             trigger,
         ] satisfies SpecChildren<Configuration>),
     } as const satisfies MdModelClassSpec<Configuration>
@@ -158,7 +172,7 @@ export class demo_subsystems extends md_subsystem {
     declare static readonly connections$: demo_subsystems
     static spec_$: any = {
         staticFieldValues$: () => ({code$: 2121, description$: "Demo sections"} as const satisfies SpecStaticValues<Demo_subsystems>),
-        values$: () => ({warehouse$: {description$: "Warehouse", navigation_text$: "Inventory, documents, catalogs, valuation, sales margin, and stock balances"}, stock_documents$: {description$: "Documents", navigation_text$: "Purchase receipts, sales invoices, transfers, write-offs, audits, minimums, and payments", parent$: demo_subsystems.warehouse$}, stock_catalogs$: {description$: "Catalogs", navigation_text$: "Warehouses, SKUs, suppliers, customers, expense categories, characteristics, attachments, and permissions", parent$: demo_subsystems.warehouse$}, finance$: {description$: "Finance", navigation_text$: "Receivables, payables, expenses by category, and profit and loss"}, features$: {description$: "Platform features", navigation_text$: "Developer examples and source guides"}, ledger$: {description$: "Documents, registers & print", navigation_text$: "Follow a posted document into balances, turnovers, dated rates and a printable workbook.", parent$: demo_subsystems.features$}, views$: {description$: "Lists, queries & AI views", navigation_text$: "Page through large lists, group records and turn an instruction into checked view settings.", parent$: demo_subsystems.features$}, developer$: {description$: "Multi-site, MCP & real-time", navigation_text$: "Expose a warehouse portal, an MCP tool and a live notification from one configuration.", parent$: demo_subsystems.features$}, security$: {description$: "Access, RLS & files", navigation_text$: "Compare two managers, inspect folder grants and open files owned by a document.", parent$: demo_subsystems.features$}, model$: {description$: "Model, characteristics & PostgreSQL", navigation_text$: "Add a typed item property, inspect storage and reproduce a stale write.", parent$: demo_subsystems.features$}, forms$: {description$: "Managed forms, UX & maps", navigation_text$: "Edit union values, react to a field change, use a shortcut and locate a warehouse on a map.", parent$: demo_subsystems.features$}, connections$: {description$: "Integrations", navigation_text$: "Requests, OAuth and MCP Apps"}} as const satisfies SpecValues<Demo_subsystems>),
+        values$: () => ({warehouse$: {description$: "Warehouse", navigation_text$: "Inventory, documents, catalogs, valuation, sales margin, and stock balances"}, stock_documents$: {description$: "Documents", navigation_text$: "Purchase receipts, sales invoices, transfers, write-offs, audits, minimums, and payments", parent$: demo_subsystems.warehouse$}, stock_catalogs$: {description$: "Catalogs", navigation_text$: "Warehouses, SKUs, suppliers, customers, expense categories, characteristics, attachments, and permissions", parent$: demo_subsystems.warehouse$}, finance$: {description$: "Finance", navigation_text$: "Balance sheet, income statement, trial balance, journal and reconciliations"}, features$: {description$: "Platform features", navigation_text$: "Developer examples and source guides"}, ledger$: {description$: "Documents, registers & print", navigation_text$: "Follow a posted document into balances, turnovers, dated rates and a printable workbook.", parent$: demo_subsystems.features$}, views$: {description$: "Lists, queries & AI views", navigation_text$: "Page through large lists, group records and turn an instruction into checked view settings.", parent$: demo_subsystems.features$}, developer$: {description$: "Multi-site, MCP & real-time", navigation_text$: "Expose a warehouse portal, an MCP tool and a live notification from one configuration.", parent$: demo_subsystems.features$}, security$: {description$: "Access, RLS & files", navigation_text$: "Compare two managers, inspect folder grants and open files owned by a document.", parent$: demo_subsystems.features$}, model$: {description$: "Model, characteristics & PostgreSQL", navigation_text$: "Add a typed item property, inspect storage and reproduce a stale write.", parent$: demo_subsystems.features$}, forms$: {description$: "Managed forms, UX & maps", navigation_text$: "Edit union values, react to a field change, use a shortcut and locate a warehouse on a map.", parent$: demo_subsystems.features$}, connections$: {description$: "Integrations", navigation_text$: "Requests, OAuth and MCP Apps"}} as const satisfies SpecValues<Demo_subsystems>),
     } as const satisfies MdModelClassSpec<Demo_subsystems>
 }
 
@@ -254,6 +268,13 @@ export class demo_feat_ui_hours extends md_number {
     } as const satisfies MdModelClassSpec<Demo_feat_ui_hours>
 }
 
+export type Demo_account_number = typeof demo_account_number
+export class demo_account_number extends md_string {
+    static spec_$: any = {
+        staticFieldValues$: () => ({length$: 4, code$: 3599, description$: "Account number"} as const satisfies SpecStaticValues<Demo_account_number>),
+    } as const satisfies MdModelClassSpec<Demo_account_number>
+}
+
 export type Demo_box_phone = typeof demo_box_phone
 export class demo_box_phone extends md_string {
     static spec_$: any = {
@@ -333,6 +354,15 @@ export class demo_stock_recorder extends md_ref_union {
         staticFieldValues$: () => ({code$: 3546, description$: "Stock and cost recorder"} as const satisfies SpecStaticValues<Demo_stock_recorder>),
         types$: () => ([demo_purchase_receipt, demo_sales_invoice, demo_stock_transfer, demo_stock_write_off, demo_warehouse_audit] as const satisfies SpecTypes<Demo_stock_recorder>),
     } as const satisfies MdModelClassSpec<Demo_stock_recorder>
+}
+
+export type Demo_ledger_recorder = typeof demo_ledger_recorder
+export class demo_ledger_recorder extends md_ref_union {
+    declare static types$: (typeof demo_purchase_receipt | typeof demo_sales_invoice | typeof demo_stock_transfer | typeof demo_stock_write_off | typeof demo_warehouse_audit | typeof demo_payment)
+    static spec_$: any = {
+        staticFieldValues$: () => ({code$: 3585, description$: "Journal source document"} as const satisfies SpecStaticValues<Demo_ledger_recorder>),
+        types$: () => ([demo_purchase_receipt, demo_sales_invoice, demo_stock_transfer, demo_stock_write_off, demo_warehouse_audit, demo_payment] as const satisfies SpecTypes<Demo_ledger_recorder>),
+    } as const satisfies MdModelClassSpec<Demo_ledger_recorder>
 }
 
 export type Demo_warehouse_document_ref = typeof demo_warehouse_document_ref
@@ -725,9 +755,18 @@ export class demo_walkthrough_result extends md_memory_object {
     declare revenue$: number
     declare expenses$: number
     declare pnl_docs$: attr_table_wrapper<demo_profit_loss_doc>
+    declare gl_cash$: number
+    declare gl_receivable$: number
+    declare gl_inventory$: number
+    declare gl_assets$: number
+    declare gl_payable$: number
+    declare gl_capital$: number
+    declare gl_earnings$: number
+    declare gl_claims$: number
+    declare journal_count$: number
     static spec_$: any = {
         staticFieldValues$: () => ({code$: 3515, description$: "Walkthrough links"} as const satisfies SpecStaticValues<Demo_walkthrough_result>),
-        instanceFields$: () => ({receipt1$: {role: attr_ref, type: demo_purchase_receipt, code$: 1}, sale1$: {role: attr_ref, type: demo_sales_invoice, code$: 2}, transfer1$: {role: attr_ref, type: demo_stock_transfer, code$: 3}, audit1$: {role: attr_ref, type: demo_warehouse_audit, code$: 4}, receipt2$: {role: attr_ref, type: demo_purchase_receipt, code$: 5}, sale2$: {role: attr_ref, type: demo_sales_invoice, code$: 6}, writeoff1$: {role: attr_ref, type: demo_stock_write_off, code$: 7}, payment1$: {role: attr_ref, type: demo_payment, code$: 8}, payment2$: {role: attr_ref, type: demo_payment, code$: 9}, inventory_value$: {role: attr_scalar, type: demo_money, code$: 10}, receivable$: {role: attr_scalar, type: demo_money, code$: 11}, payable$: {role: attr_scalar, type: demo_money, code$: 12}, gross_profit$: {role: attr_scalar, type: demo_money, code$: 13}, net_profit$: {role: attr_scalar, type: demo_money, code$: 14}, revenue$: {role: attr_scalar, type: demo_money, code$: 15}, expenses$: {role: attr_scalar, type: demo_money, code$: 16}, pnl_docs$: {role: attr_table, type: demo_profit_loss_doc, code$: 17}} as const satisfies SpecFields<Demo_walkthrough_result>),
+        instanceFields$: () => ({receipt1$: {role: attr_ref, type: demo_purchase_receipt, code$: 1}, sale1$: {role: attr_ref, type: demo_sales_invoice, code$: 2}, transfer1$: {role: attr_ref, type: demo_stock_transfer, code$: 3}, audit1$: {role: attr_ref, type: demo_warehouse_audit, code$: 4}, receipt2$: {role: attr_ref, type: demo_purchase_receipt, code$: 5}, sale2$: {role: attr_ref, type: demo_sales_invoice, code$: 6}, writeoff1$: {role: attr_ref, type: demo_stock_write_off, code$: 7}, payment1$: {role: attr_ref, type: demo_payment, code$: 8}, payment2$: {role: attr_ref, type: demo_payment, code$: 9}, inventory_value$: {role: attr_scalar, type: demo_money, code$: 10}, receivable$: {role: attr_scalar, type: demo_money, code$: 11}, payable$: {role: attr_scalar, type: demo_money, code$: 12}, gross_profit$: {role: attr_scalar, type: demo_money, code$: 13}, net_profit$: {role: attr_scalar, type: demo_money, code$: 14}, revenue$: {role: attr_scalar, type: demo_money, code$: 15}, expenses$: {role: attr_scalar, type: demo_money, code$: 16}, pnl_docs$: {role: attr_table, type: demo_profit_loss_doc, code$: 17}, gl_cash$: {role: attr_scalar, type: demo_money, code$: 18}, gl_receivable$: {role: attr_scalar, type: demo_money, code$: 19}, gl_inventory$: {role: attr_scalar, type: demo_money, code$: 20}, gl_assets$: {role: attr_scalar, type: demo_money, code$: 21}, gl_payable$: {role: attr_scalar, type: demo_money, code$: 22}, gl_capital$: {role: attr_scalar, type: demo_money, code$: 23}, gl_earnings$: {role: attr_scalar, type: demo_money, code$: 24}, gl_claims$: {role: attr_scalar, type: demo_money, code$: 25}, journal_count$: {role: attr_scalar, type: sys_integer, code$: 26}} as const satisfies SpecFields<Demo_walkthrough_result>),
     } as const satisfies MdModelClassSpec<Demo_walkthrough_result>
 }
 
@@ -904,6 +943,76 @@ export class demo_feat_cascade_line extends md_memory_object {
     } as const satisfies MdModelClassSpec<Demo_feat_cascade_line>
 }
 
+export type Demo_balance_sheet = typeof demo_balance_sheet
+export class demo_balance_sheet extends md_report {
+    static spec_$: any = {
+        staticFieldValues$: () => ({sub_system$: demo_subsystems.finance$, include_in_interface$: sys_include_in_interface.yes$, route_path$: "balance-sheet", navigation_text$: "Assets, liabilities and equity", code$: 3588, description$: "Balance Sheet"} as const satisfies SpecStaticValues<Demo_balance_sheet>),
+    } as const satisfies MdModelClassSpec<Demo_balance_sheet>
+}
+
+export type Demo_income_statement = typeof demo_income_statement
+export class demo_income_statement extends md_report {
+    static spec_$: any = {
+        staticFieldValues$: () => ({sub_system$: demo_subsystems.finance$, include_in_interface$: sys_include_in_interface.yes$, route_path$: "income-statement", navigation_text$: "Revenue, costs and net income", code$: 3589, description$: "Income Statement"} as const satisfies SpecStaticValues<Demo_income_statement>),
+    } as const satisfies MdModelClassSpec<Demo_income_statement>
+}
+
+export type Demo_trial_balance = typeof demo_trial_balance
+export class demo_trial_balance extends md_report {
+    static spec_$: any = {
+        staticFieldValues$: () => ({sub_system$: demo_subsystems.finance$, include_in_interface$: sys_include_in_interface.yes$, route_path$: "trial-balance", navigation_text$: "Opening, activity and closing balances", code$: 3590, description$: "Trial Balance"} as const satisfies SpecStaticValues<Demo_trial_balance>),
+    } as const satisfies MdModelClassSpec<Demo_trial_balance>
+}
+
+export type Demo_general_ledger = typeof demo_general_ledger
+export class demo_general_ledger extends md_report {
+    static spec_$: any = {
+        staticFieldValues$: () => ({sub_system$: demo_subsystems.finance$, include_in_interface$: sys_include_in_interface.yes$, route_path$: "general-ledger", navigation_text$: "Debits and credits by account", code$: 3591, description$: "General Ledger"} as const satisfies SpecStaticValues<Demo_general_ledger>),
+    } as const satisfies MdModelClassSpec<Demo_general_ledger>
+}
+
+export type Demo_journal = typeof demo_journal
+export class demo_journal extends md_report {
+    static spec_$: any = {
+        staticFieldValues$: () => ({sub_system$: demo_subsystems.finance$, include_in_interface$: sys_include_in_interface.yes$, route_path$: "general-journal", navigation_text$: "Account pairs by source document", code$: 3592, description$: "General Journal"} as const satisfies SpecStaticValues<Demo_journal>),
+    } as const satisfies MdModelClassSpec<Demo_journal>
+}
+
+export type Demo_inventory_activity = typeof demo_inventory_activity
+export class demo_inventory_activity extends md_report {
+    static spec_$: any = {
+        staticFieldValues$: () => ({sub_system$: demo_subsystems.warehouse$, include_in_interface$: sys_include_in_interface.yes$, route_path$: "inventory-activity", navigation_text$: "Units and cost by warehouse", code$: 3593, description$: "Inventory Activity"} as const satisfies SpecStaticValues<Demo_inventory_activity>),
+    } as const satisfies MdModelClassSpec<Demo_inventory_activity>
+}
+
+export type Demo_settlement_activity = typeof demo_settlement_activity
+export class demo_settlement_activity extends md_report {
+    static spec_$: any = {
+        staticFieldValues$: () => ({sub_system$: demo_subsystems.finance$, include_in_interface$: sys_include_in_interface.yes$, route_path$: "ar-ap-activity", navigation_text$: "Invoices, payments and balances", code$: 3594, description$: "Receivables and Payables"} as const satisfies SpecStaticValues<Demo_settlement_activity>),
+    } as const satisfies MdModelClassSpec<Demo_settlement_activity>
+}
+
+export type Demo_sales_analysis = typeof demo_sales_analysis
+export class demo_sales_analysis extends md_report {
+    static spec_$: any = {
+        staticFieldValues$: () => ({sub_system$: demo_subsystems.finance$, include_in_interface$: sys_include_in_interface.yes$, route_path$: "sales-margin", navigation_text$: "Revenue and cost by customer or item", code$: 3595, description$: "Sales Margin"} as const satisfies SpecStaticValues<Demo_sales_analysis>),
+    } as const satisfies MdModelClassSpec<Demo_sales_analysis>
+}
+
+export type Demo_expense_analysis = typeof demo_expense_analysis
+export class demo_expense_analysis extends md_report {
+    static spec_$: any = {
+        staticFieldValues$: () => ({sub_system$: demo_subsystems.finance$, include_in_interface$: sys_include_in_interface.yes$, route_path$: "inventory-expenses", navigation_text$: "Write-offs and stock shortages", code$: 3596, description$: "Inventory Expenses"} as const satisfies SpecStaticValues<Demo_expense_analysis>),
+    } as const satisfies MdModelClassSpec<Demo_expense_analysis>
+}
+
+export type Demo_reconciliation = typeof demo_reconciliation
+export class demo_reconciliation extends md_report {
+    static spec_$: any = {
+        staticFieldValues$: () => ({sub_system$: demo_subsystems.finance$, include_in_interface$: sys_include_in_interface.yes$, route_path$: "account-reconciliation", navigation_text$: "Compare the ledger with registers", code$: 3597, description$: "Account Reconciliation"} as const satisfies SpecStaticValues<Demo_reconciliation>),
+    } as const satisfies MdModelClassSpec<Demo_reconciliation>
+}
+
 export type Demo_warehouse = typeof demo_warehouse
 export class demo_warehouse extends md_catalog {
     declare description$: string
@@ -1011,10 +1120,11 @@ export class demo_counterparty extends md_catalog {
     declare static readonly west_customer$: demo_counterparty
     declare static readonly east_supplier$: demo_counterparty
     declare static readonly east_customer$: demo_counterparty
+    declare static readonly owner$: demo_counterparty
     static spec_$: any = {
         staticFieldValues$: () => ({object_presentation$: "Counterparty", list_presentation$: "Counterparties", include_in_interface$: sys_include_in_interface.route_only$, route_path$: "counterparties", navigation_text$: "Suppliers and customers for purchases, sales, and settlements", code$: 3516, description$: "Counterparties"} as const satisfies SpecStaticValues<Demo_counterparty>),
         instanceFields$: () => ({description$: {role: attr_standard, type: sys_string100, description$: "Counterparty name", included_in_representation$: true}, code$: {role: attr_standard, type: sys_string100, description$: "Code", indexing$: sys_field_indexing.yes$, included_in_search_representation$: true}, is_deleted$: {role: attr_standard, type: sys_bool, description$: "Marked for deletion"}, is_supplier$: {role: attr_scalar, type: sys_bool, code$: 1, description$: "Supplier"}, is_customer$: {role: attr_scalar, type: sys_bool, code$: 2, description$: "Customer"}, public$: {role: attr_scalar, type: sys_bool, code$: 3, description$: "Public demo counterparty"}, scope_warehouse$: {role: attr_ref, type: demo_warehouse, code$: 4, description$: "Scope warehouse"}} as const satisfies SpecFields<Demo_counterparty>),
-        values$: () => ({meadow_foods$: {ref$: 1}, northside_bakery$: {ref$: 2}, packworks_supply$: {ref$: 3}, west_supplier$: {ref$: 4}, west_customer$: {ref$: 5}, east_supplier$: {ref$: 6}, east_customer$: {ref$: 7}} as const satisfies SpecValues<Demo_counterparty>),
+        values$: () => ({meadow_foods$: {ref$: 1}, northside_bakery$: {ref$: 2}, packworks_supply$: {ref$: 3}, west_supplier$: {ref$: 4}, west_customer$: {ref$: 5}, east_supplier$: {ref$: 6}, east_customer$: {ref$: 7}, owner$: {ref$: 8}} as const satisfies SpecValues<Demo_counterparty>),
     } as const satisfies MdModelClassSpec<Demo_counterparty>
 }
 
@@ -1369,7 +1479,7 @@ export class demo_payment extends md_document {
     declare posted$: boolean
     declare comment$: string
     static spec_$: any = {
-        staticFieldValues$: () => ({object_presentation$: "Payment", list_presentation$: "Payments", include_in_interface$: sys_include_in_interface.yes$, sub_system$: demo_subsystems.stock_documents$, route_path$: "payments", navigation_text$: "Customer receipts and supplier payments", code$: 3519, description$: "Payments"} as const satisfies SpecStaticValues<Demo_payment>),
+        staticFieldValues$: () => ({object_presentation$: "Payment", list_presentation$: "Payments", include_in_interface$: sys_include_in_interface.yes$, sub_system$: demo_subsystems.stock_documents$, route_path$: "payments", navigation_text$: "Customer payments, supplier payments and owner contributions", code$: 3519, description$: "Payments"} as const satisfies SpecStaticValues<Demo_payment>),
         instanceFields$: () => ({code$: {role: attr_standard, type: sys_string100, description$: "Payment number"}, date$: {role: attr_standard, type: sys_data_time, description$: "Date"}, is_deleted$: {role: attr_standard, type: sys_bool, description$: "Marked for deletion"}, operation$: {role: attr_ref, type: demo_payment_kind, code$: 1, description$: "Operation"}, counterparty$: {role: attr_ref, type: demo_counterparty, code$: 2, description$: "Counterparty"}, amount$: {role: attr_scalar, type: demo_money, code$: 3, description$: "Amount (USD)"}, posted$: {role: attr_scalar, type: sys_bool, code$: 4, description$: "Posted"}, comment$: {role: attr_scalar, type: sys_string, code$: 5, description$: "Comment"}} as const satisfies SpecFields<Demo_payment>),
     } as const satisfies MdModelClassSpec<Demo_payment>
 }
@@ -1409,10 +1519,11 @@ export class demo_payment_kind extends md_enum {
     declare description$: string
     declare static readonly customer_payment$: demo_payment_kind
     declare static readonly supplier_payment$: demo_payment_kind
+    declare static readonly owner_contribution$: demo_payment_kind
     static spec_$: any = {
         staticFieldValues$: () => ({code$: 3521, description$: "Payment operation"} as const satisfies SpecStaticValues<Demo_payment_kind>),
         instanceFields$: () => ({description$: {role: attr_standard, type: sys_string100}} as const satisfies SpecFields<Demo_payment_kind>),
-        values$: () => ({customer_payment$: {ref$: 1, description$: "Customer payment"}, supplier_payment$: {ref$: 2, description$: "Supplier payment"}} as const satisfies SpecValues<Demo_payment_kind>),
+        values$: () => ({customer_payment$: {ref$: 1, description$: "Customer payment"}, supplier_payment$: {ref$: 2, description$: "Supplier payment"}, owner_contribution$: {ref$: 3, description$: "Owner contribution"}} as const satisfies SpecValues<Demo_payment_kind>),
     } as const satisfies MdModelClassSpec<Demo_payment_kind>
 }
 
@@ -1466,6 +1577,34 @@ export class demo_sku_property extends md_characteristic_type_plan {
         instanceFields$: () => ({description$: {role: attr_standard, type: sys_string100, description$: "Property", included_in_representation$: true}, type$: {role: attr_standard, type: demo_sku_property_value, description$: "Value type"}} as const satisfies SpecFields<Demo_sku_property>),
         values$: () => ({shelf_life$: {ref$: 1}, origin$: {ref$: 2}, organic$: {ref$: 3}} as const satisfies SpecValues<Demo_sku_property>),
     } as const satisfies MdModelClassSpec<Demo_sku_property>
+}
+
+export type Demo_accounts = typeof demo_accounts
+export class demo_accounts extends md_chart_of_accounts {
+    declare description$: string
+    declare code$: string
+    declare parent$: Ref<demo_accounts>
+    declare order$: string
+    declare account_type$: sys_account_type
+    declare off_balance$: boolean
+    declare is_deleted$: boolean
+    declare static readonly cash$: demo_accounts
+    declare static readonly receivable$: demo_accounts
+    declare static readonly inventory$: demo_accounts
+    declare static readonly payable$: demo_accounts
+    declare static readonly capital$: demo_accounts
+    declare static readonly sales$: demo_accounts
+    declare static readonly cogs$: demo_accounts
+    declare static readonly shrinkage$: demo_accounts
+    declare static readonly samples$: demo_accounts
+    declare static readonly supplies$: demo_accounts
+    declare static readonly write_offs$: demo_accounts
+    declare static readonly overage$: demo_accounts
+    static spec_$: any = {
+        staticFieldValues$: () => ({include_in_interface$: sys_include_in_interface.yes$, sub_system$: demo_subsystems.finance$, auto_numbering$: false, check_unique$: true, code_mask$: "@@@@", auto_order_by_code$: true, order_length$: 100, presentation_template$: {code$: {}, description$: {prefix$: " · "}}, route_path$: "chart-of-accounts", code$: 3586, description$: "Chart of Accounts"} as const satisfies SpecStaticValues<Demo_accounts>),
+        instanceFields$: () => ({description$: {role: attr_standard, type: sys_string100, description$: "Account name", included_in_representation$: true}, code$: {role: attr_standard, type: demo_account_number, description$: "Account no.", included_in_representation$: true}, parent$: {role: attr_standard, type: demo_accounts}, order$: {role: attr_standard, type: sys_string100}, account_type$: {role: attr_standard, type: sys_account_type}, off_balance$: {role: attr_standard, type: sys_bool}, is_deleted$: {role: attr_standard, type: sys_bool}} as const satisfies SpecFields<Demo_accounts>),
+        values$: () => ({cash$: {ref$: 1}, receivable$: {ref$: 2}, inventory$: {ref$: 3}, payable$: {ref$: 4}, capital$: {ref$: 5}, sales$: {ref$: 6}, cogs$: {ref$: 7}, shrinkage$: {ref$: 8}, samples$: {ref$: 9}, supplies$: {ref$: 10}, write_offs$: {ref$: 11}, overage$: {ref$: 12}} as const satisfies SpecValues<Demo_accounts>),
+    } as const satisfies MdModelClassSpec<Demo_accounts>
 }
 
 export type Demo_practice_settings = typeof demo_practice_settings
@@ -1663,6 +1802,27 @@ export class demo_feat_time extends md_turnover_register {
         staticFieldValues$: () => ({route_path$: "-", code$: 2405, description$: "Time movements"} as const satisfies SpecStaticValues<Demo_feat_time>),
         instanceFields$: () => ({active$: {role: attr_standard, type: sys_bool}, rn$: {role: attr_standard, type: sys_integer}, period$: {role: attr_standard, type: sys_timestamp}, recorder$: {role: attr_standard, type: demo_feat_work_entry}, warehouse$: {role: attr_ref, type: demo_warehouse, code$: 1, description$: "Warehouse", info_register_kind$: sys_info_register_field_kind.dimension$}, author$: {role: attr_ref, type: app_user, code$: 2, description$: "Person", info_register_kind$: sys_info_register_field_kind.dimension$}, sku$: {role: attr_ref, type: demo_sku, code$: 3, description$: "SKU", info_register_kind$: sys_info_register_field_kind.dimension$}, hours$: {role: attr_scalar, type: demo_feat_decimal, code$: 4, description$: "Worked hours", info_register_kind$: sys_info_register_field_kind.resource$}} as const satisfies SpecFields<Demo_feat_time>),
     } as const satisfies MdModelClassSpec<Demo_feat_time>
+}
+
+export type Demo_ledger = typeof demo_ledger
+export class demo_ledger extends md_accounting_register {
+    declare active$: boolean
+    declare rn$: number
+    declare period$: Date
+    declare account_dr$: Ref<demo_accounts>
+    declare account_cr$: Ref<demo_accounts>
+    declare recorder$: RU<typeof demo_ledger_recorder>
+    declare warehouse_dr$: Ref<demo_warehouse>
+    declare warehouse_cr$: Ref<demo_warehouse>
+    declare counterparty$: Ref<demo_counterparty>
+    declare amount$: number
+    declare document_no$: string
+    declare memo$: string
+    static spec_$: any = {
+        static$: () => ({accounting_layout_$: {"dimensions$":[[1,2],[3]],"resources$":[[4]],"slots$":[]}} as const satisfies SpecStatic<Demo_ledger>),
+        staticFieldValues$: () => ({route_path$: "-", chart_of_accounts$: demo_accounts, correspondence$: true, code$: 3587, description$: "Journal entries"} as const satisfies SpecStaticValues<Demo_ledger>),
+        instanceFields$: () => ({active$: {role: attr_standard, type: sys_bool}, rn$: {role: attr_standard, type: sys_integer}, period$: {role: attr_standard, type: sys_timestamp}, account_dr$: {role: attr_standard, type: demo_accounts, description$: "Debit account"}, account_cr$: {role: attr_standard, type: demo_accounts, description$: "Credit account"}, recorder$: {role: attr_standard, type: demo_ledger_recorder, description$: "Source document"}, warehouse_dr$: {role: attr_ref, type: demo_warehouse, code$: 1, description$: "Debit warehouse"}, warehouse_cr$: {role: attr_ref, type: demo_warehouse, code$: 2, description$: "Credit warehouse"}, counterparty$: {role: attr_ref, type: demo_counterparty, code$: 3, description$: "Counterparty"}, amount$: {role: attr_register_resource, type: demo_money, code$: 4, description$: "Amount (USD)"}, document_no$: {role: attr_scalar, type: sys_string100, code$: 5, description$: "Document number"}, memo$: {role: attr_scalar, type: sys_string100, code$: 6, description$: "Memo"}} as const satisfies SpecFields<Demo_ledger>),
+    } as const satisfies MdModelClassSpec<Demo_ledger>
 }
 
 export type Trigger = typeof trigger

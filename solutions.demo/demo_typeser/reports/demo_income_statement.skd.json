@@ -1,0 +1,254 @@
+{
+  "version": 1,
+  "reportCode": "demo_income_statement",
+  "reportName": "Income Statement",
+  "queryLanguage": "sql",
+  "queryText": "SELECT g.debit$ > 0 AS debit_side$, g.rn$, g.ref$, g.income_group$, g.account$, -g.net$ AS income$, g.period$::date AS date$, g.document_no$, g.memo$\nFROM demo_gl_lines g\nWHERE g.income_group$ IS NOT NULL AND g.period$ >= ($1::jsonb ->> 'begin')::date AND g.period$ < ($1::jsonb ->> 'end')::date + 1",
+  "autoFill": true,
+  "useQueryGroupIfPossible": false,
+  "recordKeyFields": [
+    "ref$",
+    "rn$",
+    "debit_side$"
+  ],
+  "hiddenFields": [
+    "ref$",
+    "rn$",
+    "debit_side$"
+  ],
+  "fields": [
+    {
+      "logicalId": 1,
+      "field": "income_group$",
+      "dataPath": "income_group$",
+      "title": "Category",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 1,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 2,
+      "field": "account$",
+      "dataPath": "account$",
+      "title": "Account",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 2,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 3,
+      "field": "income$",
+      "dataPath": "income$",
+      "title": "Net income (USD)",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 3,
+      "origin": null,
+      "role": null,
+      "appearance": {
+        "decimals": 2
+      }
+    },
+    {
+      "logicalId": 4,
+      "field": "date$",
+      "dataPath": "date$",
+      "title": "Date",
+      "valueType": "date",
+      "scalarKind": "date",
+      "ordinal": 4,
+      "origin": null,
+      "role": null,
+      "appearance": {
+        "dateOnly": true
+      }
+    },
+    {
+      "logicalId": 5,
+      "field": "document_no$",
+      "dataPath": "document_no$",
+      "title": "Document",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 5,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 6,
+      "field": "memo$",
+      "dataPath": "memo$",
+      "title": "Memo",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 6,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 7,
+      "field": "ref$",
+      "dataPath": "ref$",
+      "title": "ref$",
+      "valueType": "ref",
+      "scalarKind": "ref",
+      "ordinal": 7,
+      "origin": null,
+      "role": null,
+      "isHiddenKey": true
+    },
+    {
+      "logicalId": 8,
+      "field": "rn$",
+      "dataPath": "rn$",
+      "title": "rn$",
+      "valueType": "integer",
+      "scalarKind": "integer",
+      "ordinal": 8,
+      "origin": null,
+      "role": null,
+      "isHiddenKey": true
+    },
+    {
+      "logicalId": 9,
+      "field": "debit_side$",
+      "dataPath": "debit_side$",
+      "title": "debit_side$",
+      "valueType": "boolean",
+      "scalarKind": "boolean",
+      "ordinal": 9,
+      "origin": null,
+      "role": null,
+      "isHiddenKey": true
+    }
+  ],
+  "parameters": [
+    {
+      "name": "begin",
+      "title": "From",
+      "scalarKind": "date",
+      "required": true,
+      "viewMode": "quick_access",
+      "defaultValue": {
+        "kind": "date",
+        "raw": "2025-01-01"
+      }
+    },
+    {
+      "name": "end",
+      "title": "Through",
+      "scalarKind": "date",
+      "required": true,
+      "viewMode": "quick_access",
+      "defaultValue": {
+        "kind": "date",
+        "raw": "2025-01-31"
+      }
+    }
+  ],
+  "totalFields": [
+    {
+      "name": "income$",
+      "dataPath": "income$",
+      "title": "Net income (USD)",
+      "expression": "Sum(income$)",
+      "scope": "*",
+      "scopeKind": "universal"
+    }
+  ],
+  "variants": [
+    {
+      "name": "Default",
+      "presentation": "Revenue and expenses",
+      "settings": {
+        "groupFields": [
+          "income_group$",
+          "account$"
+        ],
+        "detailMode": "aggregated",
+        "includeDetails": false,
+        "totalsPlacement": "begin",
+        "resources": [
+          "income$"
+        ],
+        "selection": [
+          "income_group$",
+          "account$",
+          "income$"
+        ],
+        "order": [
+          {
+            "field": "income_group$",
+            "dir": "asc"
+          },
+          {
+            "field": "account$",
+            "dir": "asc"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ByDocument",
+      "presentation": "By source document",
+      "settings": {
+        "groupFields": [
+          "income_group$",
+          "account$"
+        ],
+        "detailMode": "records",
+        "includeDetails": true,
+        "totalsPlacement": "begin",
+        "resources": [
+          "income$"
+        ],
+        "selection": [
+          "income_group$",
+          "account$",
+          "date$",
+          "document_no$",
+          "memo$",
+          "income$"
+        ],
+        "order": [
+          {
+            "field": "income_group$",
+            "dir": "asc"
+          },
+          {
+            "field": "account$",
+            "dir": "asc"
+          },
+          {
+            "field": "date$",
+            "dir": "asc"
+          },
+          {
+            "field": "document_no$",
+            "dir": "asc"
+          }
+        ]
+      }
+    }
+  ],
+  "fixedSettings": {
+    "filter": [],
+    "parameters": [],
+    "order": [],
+    "selection": []
+  },
+  "rowLimit": 50000,
+  "ttlSeconds": 3600
+}

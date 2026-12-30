@@ -42,7 +42,7 @@ export async function installRecorderRegisterTriggers(root, directory = 'solutio
         const qualifiers = period ? `periodicity$: sys_info_register_periodicity.${period}$, enable_totals_slice_first$: true, enable_totals_slice_last$: true,` : '';
         decls.push(`export class ${name} extends ${family} {
     ${fields.map(([n,t]) => 'declare '+n+': '+t).join('\n    ')}
-    static spec_$ = {staticFieldValues$: () => ({code$: 0, description$: "Record set ${name.slice(4)}", route_path$: "rrw-${name.slice(4)}", sites$: ${sites}, ${qualifiers}}),
+    static spec_$ = {staticFieldValues$: () => ({code$: 0, description$: "Record set ${name.slice(4)}", route_path$: "rrw-${name.slice(4).replaceAll("_","-")}", sites$: ${sites}, ${qualifiers}}),
         instanceFields$: () => ({${fields.map(([n,,role,type,kind]) => `${n}: {role: ${role}, type: ${type}${kind ? ', code$: 0, info_register_kind$: sys_info_register_field_kind.'+kind+'$' : ''}}`).join(', ')}})} as const satisfies MdModelClassSpec<typeof ${name}>
 }`);
     }
@@ -50,34 +50,38 @@ export async function installRecorderRegisterTriggers(root, directory = 'solutio
         ['rrw_reperiod', 'before_write', documents, `BEGIN
     IF write_ctx.params ? 'numbering_test_date' THEN
         IF write_ctx.params @> '{"reserve_before_move":true}' THEN
-            PERFORM a_next_object_code(write_ctx.type_id,write_ctx.candidate_data_rel);
+            PERFORM a_next_object_code(write_ctx.type_id,to_jsonb(object_row));
         END IF;
         IF write_ctx.params @> '{"pause_before_move":true}' THEN PERFORM pg_sleep(2); END IF;
-        EXECUTE format('UPDATE %s SET date$=$1',write_ctx.candidate_data_rel)
-            USING (write_ctx.params->>'numbering_test_date')::timestamp;
+        object_row := jsonb_populate_record(object_row,
+            jsonb_build_object('date$', (write_ctx.params->>'numbering_test_date')::timestamp));
     END IF;
 END;`],
         ['rrw_validate', 'before_write', registerNames, `BEGIN
     IF write_ctx.load_mode IS NULL THEN RAISE EXCEPTION 'Missing load mode'; END IF;
 END;`],
         ['rrw_observe', 'on_write', registerNames, `BEGIN
-    IF write_ctx.stored_data_rel IS NULL THEN RAISE EXCEPTION 'Missing stored record set'; END IF;
+    IF stored_rows IS NULL THEN RAISE EXCEPTION 'Missing stored record set'; END IF;
 END;`],
         ['rrw_stock$prepare', 'before_write', ['rrw_stock'], `BEGIN
-    IF write_ctx.candidate_data_rel IS NULL THEN RETURN; END IF;
+    IF new_rows IS NULL THEN RETURN; END IF;
     IF write_ctx.params ? 'warehouse' THEN
-        EXECUTE format('UPDATE %s SET warehouse$ = $1', write_ctx.candidate_data_rel) USING write_ctx.params->>'warehouse';
+        new_rows := ARRAY(SELECT jsonb_populate_record(r, jsonb_build_object('warehouse$', write_ctx.params->>'warehouse'))
+            FROM unnest(new_rows) r);
     END IF;
     IF write_ctx.params @> '{"compact":true}' THEN
-        EXECUTE format('WITH grouped AS (SELECT min(rn$) AS rn$, sum(quantity$) AS quantity$ FROM %1$s GROUP BY warehouse$, period$, active$, is_debit$),
-            updated AS (UPDATE %1$s r SET quantity$=g.quantity$ FROM grouped g WHERE r.rn$=g.rn$)
-            DELETE FROM %1$s r WHERE NOT EXISTS(SELECT FROM grouped g WHERE g.rn$=r.rn$)', write_ctx.candidate_data_rel);
+        new_rows := ARRAY(
+            WITH grouped AS (
+                SELECT min(rn$) AS rn$, sum(quantity$) AS quantity$ FROM unnest(new_rows)
+                GROUP BY warehouse$, period$, active$, is_debit$)
+            SELECT jsonb_populate_record(r, jsonb_build_object('quantity$', g.quantity$))
+            FROM unnest(new_rows) r JOIN grouped g USING (rn$) ORDER BY r.rn$);
     END IF;
 END;`],
         ['rrw_stock$balance', 'on_write', ['rrw_stock'], `DECLARE negative boolean;
 BEGIN
-    EXECUTE format('SELECT EXISTS(SELECT FROM rrw_stock$balance b WHERE b.quantity$ < 0 AND b.warehouse$ IN
-        (SELECT warehouse$ FROM %s UNION SELECT warehouse$ FROM %s))',write_ctx.old_data_rel,write_ctx.stored_data_rel) INTO negative;
+    SELECT EXISTS(SELECT FROM rrw_stock$balance b WHERE b.quantity$ < 0 AND b.warehouse$ IN
+        (SELECT warehouse$ FROM unnest(old_rows) UNION SELECT warehouse$ FROM unnest(stored_rows))) INTO negative;
     IF negative THEN CALL a_log_error(result.msg,result.failed,'Negative stock'); END IF;
 END;`],
         ...documents.map(name => [name+'$remove', 'before_delete', [name], `BEGIN
@@ -86,8 +90,9 @@ END;`]),
     ];
     for (const register of ['rrw_daily','rrw_position','rrw_turnover']) {
         hooks.push([register+'$prepare','before_write',[register],`BEGIN
-    IF write_ctx.params ? 'warehouse' AND write_ctx.candidate_data_rel IS NOT NULL THEN
-        EXECUTE format('UPDATE %s SET warehouse$=$1', write_ctx.candidate_data_rel) USING write_ctx.params->>'warehouse';
+    IF write_ctx.params ? 'warehouse' AND new_rows IS NOT NULL THEN
+        new_rows := ARRAY(SELECT jsonb_populate_record(r, jsonb_build_object('warehouse$', write_ctx.params->>'warehouse'))
+            FROM unnest(new_rows) r);
     END IF;
 END;`], [register+'$verify','on_write',[register],`BEGIN
     IF write_ctx.operation = 'delete' AND write_ctx.final_keys <> '[]'::jsonb THEN RAISE EXCEPTION 'Unexpected final keys'; END IF;
@@ -103,12 +108,13 @@ END;`]);
         declarations.push(`    declare static readonly ${name}$: trigger`);
         values.push(`${name}$: {code$: 0, trigger_type$: sys_trigger_type.${kind}$, event_source$: [${targets.join(', ')}], sites$: [], handler$: __IS_DEV__ ? ${name}_handler$ : ""}`);
     }
-    const metadataImports = [...source.matchAll(/import\s*\{([^{}]*)\}\s*from\s*["']src\/platform\/metadata\/metadata["']/g)].map(m=>m[1]).join(',').split(',').map(n=>n.trim());
+    const metadataImports = [...source.matchAll(/import\s*\{([^{}]*)\}\s*from\s*["'](?:typeser|src\/platform\/metadata\/metadata)["']/g)].map(m=>m[1]).join(',').split(',').map(n=>n.trim());
     const missing = ['md_document', 'md_document_numerator', ...Object.values(families), 'attr_standard', 'attr_scalar', 'sys_bool', 'sys_string100',
         'sys_integer', 'sys_uuid', 'sys_data_time', 'sys_timestamp', 'sys_codes_periodicity', 'sys_info_register_periodicity', 'sys_info_register_field_kind', 'sys_trigger_type']
         .filter((name,index,all)=>!metadataImports.includes(name) && all.indexOf(name)===index);
     if (missing.length) imports.unshift('import {'+missing.join(', ')+'} from "src/platform/metadata/metadata";');
-    const children = /(export class configuration extends md_metadata \{[\s\S]*?children\$: \(\) => \(\[)/;
+    if (!/import type \{[^{}]*\bRef\b/.test(source)) imports.push('import type {Ref} from "src/platform/runtime/impl-ref";');
+    const children = /(export class configuration extends md_metadata \{[\s\S]*?children\$: \(\) => \(?\[)/;
     assert.match(source, children);
     source = source.replace(children, (_, first) => first+'\n            '+['rrw_numbers',...documents,...registerNames].join(', ')+',')
         .replace('/*<<MD*/', () => '/*<<MD*/\n'+imports.join('\n'))

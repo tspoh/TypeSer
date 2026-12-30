@@ -32,7 +32,7 @@ import styles from "src/platform/styles/table.module.css";
 import alignmentStyles from "src/platform/styles/value-alignment.module.css";
 import {invalidateUI} from "src/platform/runtime/globals";
 import {identifierCaption$} from "src/platform/metadata/metadata-representations"
-import {md_boolean, md_catalog, md_characteristic_type_plan, md_document, md_enum, md_memory_object, md_number, md_object, md_persistent, sys_command_parameter_usage_mode, sys_number_mode, type Md_memory_object, type Md_root} from "src/platform/metadata/metadata";
+import {md_boolean, md_catalog, md_characteristic_type_plan, md_chart_of_accounts, md_document, md_enum, md_memory_object, md_number, md_object, md_persistent, sys_command_parameter_usage_mode, sys_number_mode, type Md_memory_object, type Md_root} from "src/platform/metadata/metadata";
 import {ui_enum_fixing_in_table, ui_enum_current_row_use, ui_enum_column_edit_mode, ui_enum_table_row_input_mode, ui_enum_columns_group, ui_enum_form_view_mode, ui_enum_form_window_open_lock_mode, ui_enum_form_item_addition_type, ui_enum_item_horizontal_location, ui_enum_search_string_location, ui_enum_view_status_location} from "src/platform/ui/model/ui-enums";
 import type {RuntimeTreeCell, Sys_ui_f_tree_row_props, UiTreeCommandActions} from "src/platform/ui/contracts/types-ui";
 import type {Sys_ui_f_tree_view_on_user_click_event} from "src/platform/ui/contracts/types-ui-events";
@@ -2598,7 +2598,7 @@ function TreeTableRow<R extends object>({tableState$, row$, index$}: {tableState
     const pathValues$ = use$(...fields$.map(field$ => field$.path$))
     const fieldValues$ = new Map(fields$.map((field$, index$) => [field$, pathValues$[index$]]))
     const mainTable$ = (item$.data_path$ as {main_table$?: Md_root | null} | undefined)?.main_table$
-    const standardPictureSet$ = typeof mainTable$ === "function" && [md_document, md_catalog, md_enum, md_characteristic_type_plan]
+    const standardPictureSet$ = typeof mainTable$ === "function" && [md_document, md_catalog, md_enum, md_characteristic_type_plan, md_chart_of_accounts]
         .some(base$ => isSubtype$(mainTable$, base$))
     const rowPicturePath$ = item$.row_picture_data_path$ || (standardPictureSet$
         ? (rowPath$ as Record<string, unknown>)[keyNames$.default_picture_$]

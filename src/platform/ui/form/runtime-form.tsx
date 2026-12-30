@@ -8,7 +8,7 @@ import {chooseFieldReference$, findReferencesForm$, openReferenceObject$, type R
 import type {Ref} from "src/platform/runtime/impl-ref"
 import {attr_field, attr_standard} from "src/platform/metadata/metadata"
 import {lockDataForEdit_$, renewEditLocks_$, unlockDataForEdit_$} from "src/platform/runtime/persistent-runtime-api"
-import {changeObjectStatus$, copyPersistentDraft$, objectMarked$, objectPosted$, postingField$, readPersistentObject$, replacePersistentDraft$, savedObject$, standardObjectType$, type ObjectStatusAction$} from "src/platform/runtime/persistent-standard-commands"
+import {changeObjectStatus$, documentWriteMode$, copyPersistentDraft$, objectMarked$, objectPosted$, postingField$, readPersistentObject$, replacePersistentDraft$, savedObject$, standardObjectType$, type ObjectStatusAction$} from "src/platform/runtime/persistent-standard-commands"
 import {confirmObjectAction$, persistentEditorParameters$, standardObjectCommand$, withObjectCommandErrors$} from "src/platform/ui/form/standard-object-actions"
 import {uiElementExposed$} from "src/platform/ui/contracts/ui-exposure"
 import {keyNames$} from "src/platform/core/key-names"
@@ -686,6 +686,7 @@ export class RuntimeForm<T extends RuntimeFormMetadata> {
         balloon_visible$: boolean
         check_request$?: Promise<boolean>
         accept_request$?: Promise<boolean>
+        accept_status$?: ObjectStatusAction$
         pending_table_focus_$?: RuntimeFormFillCheckTableCell$
     } = {
         messages$: [],
@@ -1578,6 +1579,8 @@ export class RuntimeForm<T extends RuntimeFormMetadata> {
             return () => this.listeners_$.delete(update)
         }
     }
+    readonly viewport_ref_$ = createRef<HTMLDivElement>()
+    dismiss_popup_$?: () => boolean
     readonly native_popovers_$ = new Set<HTMLElement>()
     readonly items$: any = {}
     // A distinct root keeps item paths unambiguous even after slicing or copying their segments.
@@ -2672,7 +2675,8 @@ export class RuntimeForm<T extends RuntimeFormMetadata> {
         return request$
     }
     private readonly submit_$ = (close$: boolean, result$?: md_object, status$?: ObjectStatusAction$, options$?: Pick<PersistentWriteOptions$, "params$">) => {
-        if (this.fill_check_state_$.accept_request$) return this.fill_check_state_$.accept_request$
+        if (this.fill_check_state_$.accept_request$) return this.fill_check_state_$.accept_status$ === status$
+            ? this.fill_check_state_$.accept_request$ : Promise.resolve(false)
         const request$ = (async () => {
             const current$ = () => !this.lifetime_signal_$.aborted && gAllOpenForms.has(this)
             if (!current$()) return false
@@ -2707,10 +2711,11 @@ export class RuntimeForm<T extends RuntimeFormMetadata> {
                     const required$ = bit$ | (!savedObject$(value$) || this.modified$ ? write$ : 0)
                     if (!allowsAction$(this,{type$: value$.metadata_$.code$, mask$: required$, object$: value$})) return false
                 }
+                const mode$ = value$ instanceof md_persistent && !this.embedded_object_$ ? documentWriteMode$(value$, status$) : undefined
                 const restore$ = status$ && value$ instanceof md_persistent ? changeObjectStatus$(value$, status$) : undefined
                 let beforeAcceptResult$
                 try {
-                    beforeAcceptResult$ = await parameters$.before_accept$?.(value$, this, options$)
+                    beforeAcceptResult$ = await parameters$.before_accept$?.(value$, this, mode$ ? {...options$, document_write_mode$: mode$} : options$)
                     if (beforeAcceptResult$ === false) restore$?.()
                 } catch (error$) {
                     restore$?.()
@@ -2745,8 +2750,12 @@ export class RuntimeForm<T extends RuntimeFormMetadata> {
             this.modified$ = false
             return close$ || parameters$.close_on_save_$ ? this.close$(value$, {skip_before_close$: true}) : true
         })().finally(() => {
-            if (this.fill_check_state_$.accept_request$ === request$) this.fill_check_state_$.accept_request$ = undefined
+            if (this.fill_check_state_$.accept_request$ === request$) {
+                this.fill_check_state_$.accept_request$ = undefined
+                this.fill_check_state_$.accept_status$ = undefined
+            }
         })
+        this.fill_check_state_$.accept_status$ = status$
         this.fill_check_state_$.accept_request$ = request$
         return request$
     }

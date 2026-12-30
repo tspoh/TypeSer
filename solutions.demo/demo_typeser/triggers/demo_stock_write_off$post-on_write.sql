@@ -4,12 +4,13 @@ DROP PROCEDURE IF EXISTS event_demo_stock_write_off$post CASCADE;
 CREATE PROCEDURE event_demo_stock_write_off$post(
     IN ctx a_ctx,
     INOUT result a_result,
-    IN write_ctx a_on_write_ctx
+    INOUT write_ctx a_on_write_ctx,
+    IN object_row anyelement
 ) AS
 --MD>>
 $body$
 DECLARE
-    doc demo_stock_write_off := a_write_temp_row(write_ctx.stored_data_rel, NULL::demo_stock_write_off);
+    doc demo_stock_write_off := object_row;
     previous demo_stock_write_off;
     line demo_stock_write_off_line;
     stock_row demo_sku_stock;
@@ -26,7 +27,10 @@ DECLARE
 BEGIN
     IF result.failed THEN RETURN; END IF;
     IF write_ctx.operation = 'update' THEN
-        previous := a_write_temp_row(write_ctx.old_data_rel, NULL::demo_stock_write_off);
+        IF NOT (write_ctx.write_state ? 'stock_period') THEN
+            RAISE EXCEPTION 'Missing stock_period state from BeforeWrite';
+        END IF;
+        previous := jsonb_populate_record(NULL::demo_stock_write_off, write_ctx.write_state->'stock_period');
     END IF;
 
     SELECT coalesce(array_agg(l.sku$::uuid ORDER BY l.ordinality), '{}'),
@@ -97,5 +101,7 @@ BEGIN
     CALL a_call_save_register_set(ctx, result, doc.ref$::uuid, cost_moves, 'replace');
     IF result.failed THEN RETURN; END IF;
     CALL a_call_save_register_set(ctx, result, doc.ref$::uuid, exp_moves, 'replace');
+    IF result.failed THEN RETURN; END IF;
+    CALL demo_replace_journal(ctx, result, doc.ref$);
 END;
 $body$ LANGUAGE plpgsql;

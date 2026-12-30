@@ -1,6 +1,6 @@
 import {fetchPost} from "src/platform/core/helpers"
 import {errorMessage$, isSubtype$} from "src/platform/core/utils"
-import {md_accumulation_register} from "src/platform/metadata/metadata"
+import {md_accounting_register, md_accumulation_register} from "src/platform/metadata/metadata"
 import {metadataPresentation$} from "src/platform/metadata/metadata-representations"
 import {configurationRequestContext$} from "src/platform/runtime/configuration-version"
 import {notifyChanged$} from "src/platform/runtime/data-change-notification"
@@ -33,7 +33,7 @@ export function renderRegisterTotals$(form$: FForm<typeof sys_ui_recalculate_tot
     const context$ = configurationRequestContext$(manager$.parameters$.classes$[0])
     const register$ = (id$: string) => {
         const type$ = referenceType$(form$, id$)
-        if (!isSubtype$(type$, md_accumulation_register) || !capabilities$.allows$({type$: type$.code$}))
+        if (!(isSubtype$(type$, md_accumulation_register) || isSubtype$(type$, md_accounting_register)) || !capabilities$.allows$({type$: type$.code$}))
             throw new Error("The register is unavailable. Refresh the list.")
         return type$
     }

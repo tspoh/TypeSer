@@ -1,6 +1,6 @@
 import {isRepresentationField$} from "src/platform/runtime/reference-presentation-policy"
 import {isReferenceFamilyBase$} from "src/platform/metadata/reference-family";
-import {isSharedScalar$, sys_field_indexing, sys_uuid, attr_collection, attr_field, attr_memory, attr_memory_union, attr_persistent, attr_unknown, attr_event, attr_type, attr_data_path, md_catalog, md_boolean, md_number, md_string, md_temporal, md_persistent, md_union, type Md_root} from "src/platform/metadata/metadata";
+import {isSharedScalar$, sys_field_indexing, sys_uuid, attr_collection, attr_field, attr_memory, attr_memory_union, attr_persistent, attr_unknown, attr_event, attr_type, attr_data_path, md_accounting_register, attr_ref, attr_ref_union, attr_scalar, md_catalog, md_document, md_boolean, md_number, md_string, md_temporal, md_persistent, md_union, type Md_root} from "src/platform/metadata/metadata";
 
 /** Explicit publication wire names; authoring uses sys_field_indexing identities. */
 export function fieldIndexingMode$(field$: attr_field): "Auto" | "No" | "Yes" | "WithAdditionalOrdering" {
@@ -51,6 +51,16 @@ export function validateFieldIndexing$(owner$: Md_root, fields$: readonly attr_f
         const shared$ = isSharedScalar$(field$.value_type$)
         if (shared$ && mode$ === sys_field_indexing.with_additional_ordering$)
             throw new Error(`${owner$.name$}.${field$.name$}: shared scalar indexing does not support additional ordering`)
+        if (owner$.prototype instanceof md_accounting_register) {
+            if (mode$ === sys_field_indexing.auto$ || mode$ === sys_field_indexing.no$) continue
+            const bytes$ = fieldIndexBytes$(field$)
+            const extra$ = mode$ === sys_field_indexing.with_additional_ordering$ ? 48 : 0
+            if (!(field$ instanceof attr_scalar || field$ instanceof attr_ref || field$ instanceof attr_ref_union) ||
+                shared$ || bytes$ === undefined || bytes$ + extra$ > 2400) {
+                throw new Error(`${owner$.name$}.${field$.name$}: indexing requires an accounting dimension or attribute of bounded size`)
+            }
+            continue
+        }
         if ((mode$ === sys_field_indexing.yes$ || mode$ === sys_field_indexing.with_additional_ordering$) &&
             (!(owner$.prototype instanceof md_persistent) || !shared$ && fieldIndexBytes$(field$) === undefined))
             throw new Error(`${owner$.name$}.${field$.name$}: indexing is unavailable for this field role or declared type size`)

@@ -8,6 +8,7 @@ import {
     md_catalog,
     md_exchange_plan,
     md_characteristic_type_plan,
+    md_chart_of_accounts,
     md_command_group,
     md_document,
     md_enum,
@@ -53,6 +54,7 @@ function requiresSelectRls$(type$: Md_root | null | undefined): type$ is Md_root
         type$.prototype instanceof md_exchange_plan ||
         type$.prototype instanceof md_document ||
         type$.prototype instanceof md_characteristic_type_plan ||
+        type$.prototype instanceof md_chart_of_accounts ||
         type$.prototype instanceof md_settings
 }
 
@@ -185,7 +187,7 @@ export function buildSiteNavigationPreview$(configuration$: Md_root, site$: md_s
         const isCatalog$ = isSubtype$(class$, md_catalog)
         const isDocument$ = isSubtype$(class$, md_document)
         const isRegister$ = isRegisterClass$(class$)
-        const isPlan$ = class$.prototype instanceof md_characteristic_type_plan || class$.prototype instanceof md_exchange_plan
+        const isPlan$ = class$.prototype instanceof md_characteristic_type_plan || class$.prototype instanceof md_chart_of_accounts || class$.prototype instanceof md_exchange_plan
         if (!isForm$ && !isCatalog$ && !isDocument$ && !isRegister$ && !isPlan$) return false
         const navigationClass$ = class$ as Md_root & {
             include_in_interface$?: sys_include_in_interface

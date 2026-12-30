@@ -12,7 +12,7 @@ Yes. Start with one process and decide which application owns each type of recor
 
 ## Why is there a Java host?
 
-**Sharing one Java host can lower hosting and maintenance costs.** In production, [TypeSer](https://typeser.com/), [TypeSer Restaurant](https://restaurant.typeser.com/home), [Showroom](https://okhin.typeser.com/) and [Local Work](https://local-work.net/) all run on the same Java instance. We avoid the memory overhead of a separate JVM for each site and have one long-running Java service to patch and monitor.
+**Sharing one Java host can lower hosting and maintenance costs.** In production, [TypeSer](https://typeser.com/), [TypeSer Restaurant](https://restaurant.typeser.com/home), [Showroom](https://okhin.typeser.com/home?demo=orders) and [Local Work](https://local-work.typeser.com/home) all run on the same Java instance. We avoid the memory overhead of a separate JVM for each site and have one long-running Java service to patch and monitor.
 
 ```mermaid
 flowchart LR
@@ -25,7 +25,7 @@ flowchart LR
         mcp["mcp.typeser.com"]
         cafe["restaurant.typeser.com"]
         showroomSite["okhin.typeser.com"]
-        localWorkSite["local-work.net"]
+        localWorkSite["local-work.typeser.com"]
     end
     host(["Java host (prod)<br/>Serves JS bundles,<br/>HTML and CSS"])
     subgraph db["One PostgreSQL database"]

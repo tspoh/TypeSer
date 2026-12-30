@@ -11,6 +11,7 @@ async function check$() {
     const method$ = class$.body.body.find(node$ => node$.key?.name === "get_form_extension_commands_$")
     assert.ok(method$, "Exercise the actual standard form command factory")
     const persistentCommands$ = class$.body.body.find(node$ => node$.key?.name === "persistent_commands_$")
+    const submit$ = class$.body.body.find(node$ => node$.key?.name === "submit_$")
     const rules$ = fs.readFileSync("src/platform/runtime/persistent-standard-commands.ts", "utf8")
         .replace(/^import .*$/gm, "").replace(/^export /gm, "")
     const capabilities$ = fs.readFileSync("src/platform/runtime/live-capabilities.ts", "utf8")
@@ -19,14 +20,15 @@ async function check$() {
     const factories$ = parse(actions$, {sourceType: "module", plugins: ["typescript"]}).program.body
         .map(node$ => node$.declaration).filter(node$ => ["formCommand$", "standardObjectCommand$"].includes(node$?.id?.name))
     assert.equal(factories$.length, 2)
-    class md_persistent {}
+    class md_persistent { static writePending_$() { return false } }
     class md_document extends md_persistent {}
     class md_catalog extends md_persistent {}
     class attr_standard {}
     class md_boolean {}
     const identity$ = {adjust_value$: value$ => value$}
-    const context$ = {exports: {}, md_persistent, md_document, md_catalog, md_enum: class extends md_persistent {}, attr_standard, md_boolean,
-        md_characteristic_type_plan: class extends md_persistent {}, sys_ui_form_command: identity$, sys_ui_shortcut: identity$,
+    const modes$ = {post$: {}, undo$: {}, save$: {}}
+    const context$ = {exports: {}, gAllOpenForms: new Set(), invalidateUI() {}, sys_document_write_mode: modes$, md_persistent, md_document, md_catalog, md_enum: class extends md_persistent {}, attr_standard, md_boolean,
+        md_characteristic_type_plan: class extends md_persistent {}, md_exchange_plan: class extends md_persistent {}, md_chart_of_accounts: class extends md_persistent {}, sys_ui_form_command: identity$, sys_ui_shortcut: identity$,
         isRef$: ref$ => typeof ref$ === "object" && ref$ !== null, keyNames$: new Proxy({}, {get: (_target$, key$) => key$})}
     const shortcuts$ = fs.readFileSync("src/platform/ui/common/shortcut.ts", "utf8").replace(/^export /gm, "")
     vm.runInNewContext((await transformWithOxc(`${shortcuts$}
@@ -34,6 +36,7 @@ async function check$() {
         ${capabilities$}
         ${factories$.map(factory$ => actions$.slice(factory$.start, factory$.end)).join("\n")}
         class Subject$ {${source$.slice(persistentCommands$.start, persistentCommands$.end)}
+        ${source$.slice(submit$.start, submit$.end)}
         ${source$.slice(method$.start, method$.end)}}
         exports.Subject$ = Subject$`, "fixture.ts")).code, context$)
     const form$ = new context$.exports.Subject$(), main$ = {}
@@ -69,6 +72,7 @@ async function check$() {
     const doc$ = Object.assign(new Document$(), {metadata_$: Document$, ref$: Document$.empty_value_$})
     form$.Form$ = {}
     form$.parameters$ = {main$: doc$, before_accept$: () => true}
+    const realSubmit$ = form$.submit_$
     form$.submit_$ = async (close$, value$, status$) => ({close$, value$, status$})
     let buttons$ = form$.get_form_extension_commands_$()
     assert.equal(buttons$.accept_object$.title$, "Post and close")
@@ -99,6 +103,36 @@ async function check$() {
     assert.deepEqual(Object.keys(form$.get_form_extension_commands_$()), ["find_references$", "reread_object$"])
     delete form$.layout_states_$
     form$.Form$.read_only$ = false
+    form$.submit_$ = realSubmit$
+    context$.gAllOpenForms.add(form$)
+    Object.assign(form$, {lifetime_signal_$: new AbortController().signal, lifetime_$: {modified_revision$: 0},
+        fill_check_state_$: {messages$: []}, write_capability_$: () => true, finish_input_validation_$: async () => true,
+        invalidate_form_items_$() {}, append_required_errors_$() {}, close$: async () => true})
+    doc$.is_deleted$ = false
+    doc$.posted$ = false
+    const seen$ = []
+    form$.parameters$.before_accept$ = (draft$, owner$, options$) => {
+        assert.equal(draft$, doc$)
+        assert.equal(owner$, form$)
+        seen$.push([draft$.posted$, options$.document_write_mode$, options$.params$])
+        return true
+    }
+    buttons$ = form$.get_form_extension_commands_$()
+    assert.equal(buttons$.save_object$.shortcut$.ctrl$, true)
+    const save$ = buttons$.save_object$.action$()
+    assert.equal(buttons$.save_object$.action$(), save$)
+    assert.equal(await buttons$.post_object$.action$(), false)
+    assert.equal(await save$, true)
+    assert.equal(doc$.posted$, false)
+    assert.equal(await buttons$.accept_object$.action$(), true)
+    assert.equal(await buttons$.post_object$.action$(), true)
+    assert.equal(await realSubmit$(true, doc$, undefined, {params$: [null]}), true)
+    assert.equal(await form$.get_form_extension_commands_$().cancel_posting$.action$(), true)
+    assert.deepEqual(seen$, [[false,modes$.save$,undefined],[true,modes$.post$,undefined],
+        [true,modes$.post$,undefined],[true,modes$.save$,[null]],[false,modes$.undo$,undefined]])
+    form$.parameters$.before_accept$ = () => false
+    assert.equal(await buttons$.post_object$.action$(), false)
+    assert.equal(doc$.posted$, false)
     Document$.fields_$ = {is_deleted$: deletion$}
     assert.equal(form$.get_form_extension_commands_$().accept_object$.title$, "Save and close")
     assert.equal(form$.get_form_extension_commands_$().post_object$, undefined)

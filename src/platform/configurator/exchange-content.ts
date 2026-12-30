@@ -1,12 +1,12 @@
 import {errorMessage$} from "src/platform/core/utils"
 import {md_exchange_plan, sys_auto_change_record, type Md_root} from "src/platform/metadata/metadata"
-import {exchangeContentKind$, validateExchangeContent$, type ExchangePlanContentEntry$} from "src/platform/metadata/exchange-plan"
+import {exchangeDependencyOrder$, validateExchangeContent$, type ExchangePlanContentEntry$} from "src/platform/metadata/exchange-plan"
 import {metadataClassSourceName$} from "./class-source"
 import {exchangeSourceEditable$, type ExchangeSourceBinding$} from "./source-authoring"
 
 // Match the selection's least(dependency_order, 50) in 4300-exchange-plan.sql.
 export function exchangeContentGroup$(type$: Md_root) {
-    return Math.min(5, exchangeContentKind$(type$))
+    return Math.min(50, exchangeDependencyOrder$(type$))
 }
 
 type Content$ = readonly ExchangePlanContentEntry$[]

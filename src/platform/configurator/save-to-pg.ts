@@ -1,8 +1,9 @@
 import {exchangeOperation$, validateExchangePlan$} from "src/platform/metadata/exchange-plan"
+import {compileReportForPublication$, normalizeReportSchema$} from "src/platform/skd/schema-compiler"
 import {expandReferenceMembers$, isReferenceFamilyBase$} from "src/platform/metadata/reference-family";
 import {documentPeriodName$, numberingCodeType$, validateDocumentNumerator$, validateNumerator$} from "src/platform/configurator/document-numbering";
 import {folderCatalog$} from "src/platform/metadata/hierarchy"
-import {sys_attribute_use} from "src/platform/metadata/metadata"
+import {sys_attribute_use, validateDimensionCheck$} from "src/platform/metadata/metadata"
 import {md_api_service, md_api_operation, md_api_resource} from "src/platform/metadata/api-service";
 import {postgresTriggerSource$, apiOperationAnnotations$, apiOperationUiResource$} from "src/platform/configurator/api-settings";
 import {fieldIndexingMode$} from "src/platform/configurator/field-indexing";
@@ -35,12 +36,16 @@ import {
     attr_type,
     attr_type_list,
     attr_unknown,
+    md_accounting_register,
     md_accumulation_register,
     md_blob,
     isSharedScalar$,
     md_boolean,
     md_catalog,
-    md_characteristic_type_plan, md_exchange_plan,
+    md_characteristic_type_plan,
+    md_union,
+    md_chart_of_accounts,
+    md_exchange_plan,
     md_command,
     md_command_group, md_document_numerator, md_template, md_style,
     md_document,
@@ -68,6 +73,7 @@ import {
     md_trigger,
     md_turnover_register,
     sys_bool,
+    sys_any_ref,
     sys_any_type_id,
     sys_data_time,
     sys_integer,
@@ -80,15 +86,20 @@ import {
     sys_multi_line_text,
     sys_mime_type,
     sys_string,
+    sys_string100,
     sys_event_log_entry,
     sys_event_log_object,
     sys_temporal_kind,
     sys_trigger_type,
     sys_register_boundary,
     sys_register_document_position,
+    sys_accounting_boundary,
+    sys_accounting_position,
+    sys_timestamp,
 } from "src/platform/metadata/metadata";
 import type {MdJsonInstance} from "src/platform/types/types";
 import {md_dynamic_view, q_dynamic_list_key_type, q_dynamic_query_language, q_register_virtual_operation} from "src/platform/query/dynamic-view";
+import {md_report} from "src/platform/query/report-metadata";
 import {q_filter, q_parameter_use, q_register_turnover_periodicity} from "src/platform/query/query-metadata";
 import {STORE_PATH, standardAttributeIds} from "src/platform/core/constants";
 import {valuesIncludingInherited} from "src/platform/core/helpers";
@@ -102,12 +113,15 @@ import {assertMetadataGuidType$, compactPredefinedRef$, metadataTypeHex$, predef
 import {metadataClassSourceName$} from "src/platform/configurator/class-source";
 import {assertDynamicViewSettings$, qFieldPathIds$} from "src/platform/query/dynamic-view-settings-context";
 import {validateConfigurationSave$, validateRepresentationFields$, validateRequiredStandardFields$, validateSystemFieldCodes$} from "src/platform/configurator/save-validation";
+import {accountingRegisterBinding$, validateChartOfAccounts$} from "src/platform/metadata/accounting-register";
 import {validateIndependentInfoRegister$} from "src/platform/metadata/independent-info-register";
 import {validateRecorderRegister$} from "src/platform/metadata/recorder-register";
+import {postingBindings$} from "src/platform/configurator/posting-registers"
+import {documentRecordModes$} from "src/platform/metadata/document-records"
 import {isRegisterMetadata$, triggerKind$, triggerManagedSql$, triggerProcedureName$, triggerRegisterContext$, triggerRlsOperation$, triggerSqlFileName$} from "src/platform/configurator/trigger-source";
 import {validateApiServices$} from "src/platform/metadata/api-contract";
 import {apiMemoryObjectContract$, siteHttpContract$} from "src/platform/configurator/api-source";
-import {compileRegisterBaseFunctions$, compileRegisterQuery$, compileTurnoverSource$, type RegisterQueryFunction$,
+import {compileRegisterBaseFunctions$, compileRegisterQuery$, compileTurnoverSource$, type AccountingQueryMeta$, type RegisterQueryFunction$,
     type RegisterQueryType$} from "src/platform/configurator/register-query-compiler";
 import {
     saveDynamicViewInitializersToTs$,
@@ -120,8 +134,8 @@ type PostgresMetadataSuperName$ =
     "md_boolean" | "md_number" | "md_string" | "md_temporal" | "md_blob" | "md_shared_scalar" |
     "md_ref_union" | "md_scalar_ref_union" | "md_memory_object" |
     "md_site" | "md_catalog" | "md_document" | "md_enum" |
-    "md_characteristic_type_plan" | "md_exchange_plan" | "md_settings" |
-    "md_info_register" | "md_independent_info_register" | "md_accumulation_register" | "md_turnover_register"
+    "md_characteristic_type_plan" | "md_exchange_plan" | "md_chart_of_accounts" | "md_settings" |
+    "md_info_register" | "md_independent_info_register" | "md_accumulation_register" | "md_turnover_register" | "md_accounting_register"
 type PostgresAttributeKind$ = "s" | "a" | "e" | "t" | "d" | "i" | "r" | "q"
 type PostgresProjectionPolicy$ = "physical" | "logical-only" | "unsupported"
 
@@ -134,6 +148,7 @@ type PostgresAttributePayload$ = {
     readonly included_in_search_representation?: boolean | null
     readonly use_for?: "for_item" | "for_folder" | "for_folder_and_item"
     readonly is_master?: boolean
+    readonly deny_incomplete_values?: boolean
     readonly exchange?: ReturnType<typeof exchangeFieldSpec$>
     readonly indexing?: ReturnType<typeof fieldIndexingMode$>
 }
@@ -171,6 +186,7 @@ type PostgresTypePayload$ = {
     readonly before_delete: readonly string[]
     readonly on_delete: readonly string[]
     readonly numbering_series_id?: string
+    readonly posting_registers?: readonly string[]
     readonly auto_numbering?: boolean
     readonly check_unique?: boolean
     readonly numbering_scope?: string
@@ -197,7 +213,7 @@ type PostgresDynamicQueryViewPayload$ = {
     readonly query_text: string
     readonly register_functions?: readonly {readonly name: string, readonly signature: string,
         readonly sql: string, readonly sourceTypeId: string, readonly resultTypeId: string,
-        readonly discriminatorName?: string}[]
+        readonly discriminatorName?: string, readonly accessQuery?: string}[]
     readonly auto_fill_available_fields: boolean
     readonly field_overrides: readonly {
         readonly name: string
@@ -265,9 +281,17 @@ type PostgresCustomTrigger$ = {
     readonly httpOutput$?: Readonly<Record<string, string>>
 }
 
+type DocumentRecordBinding$ = ReturnType<typeof documentRecordModes$> & {
+    registers: string[]
+    posting: string[]
+    undo_posting: string[]
+}
+
 type PostgresTriggerProjection$ = {
+    readonly documents$: Record<string, DocumentRecordBinding$>
     readonly procedures$: readonly PostgresTriggerPayload$[]
     readonly rlsPolicies$: readonly PostgresTriggerPayload$[]
+    readonly unconditionalSelect$: ReadonlySet<string>
     readonly configurationSaved$: readonly PostgresTriggerPayload$[]
     readonly configurationPrePolicies$: readonly PostgresTriggerPayload$[]
     readonly onClientApplicationStart$: readonly {readonly procedureName$: string, readonly sites$: readonly string[]}[]
@@ -298,6 +322,11 @@ type PostgresConfigurationPayload$ = {
     readonly rls_policies: readonly PostgresTriggerPayload$[]
     readonly configuration_saved: readonly PostgresTriggerPayload$[]
     readonly configuration_pre_policies: readonly PostgresTriggerPayload$[]
+    readonly accounting_bindings?: {
+        readonly coa: Readonly<Record<string, unknown>>
+        readonly register: Readonly<Record<string, unknown>>
+        readonly document?: Readonly<Record<string, DocumentRecordBinding$>>
+    }
     readonly trigger_dispatch_sql: string
 }
 
@@ -323,6 +352,7 @@ type MutablePostgresTypePayload$ = {
     before_delete: string[]
     on_delete: string[]
     numbering_series_id?: string
+    posting_registers?: string[]
     auto_numbering?: boolean
     check_unique?: boolean
     numbering_scope?: string
@@ -347,6 +377,7 @@ type PostgresPayloadContext$ = {
 type PostgresConfigurationBuild$ = {
     readonly payload$: PostgresConfigurationPayload$
     readonly dynamicQueryValueRoleByKey$: ReadonlyMap<string, Attr_field>
+    readonly registerQueryTypes$: readonly RegisterQueryType$[]
 }
 
 type PredefinedSqlValueResolver$ = (sql$: string, source$: string) => string
@@ -369,11 +400,13 @@ function directMetadataBase$(type$: Md_root): Md_root | undefined {
         base$ === md_enum ||
         base$ === md_characteristic_type_plan ||
         base$ === md_exchange_plan ||
+        base$ === md_chart_of_accounts ||
         base$ === md_settings ||
         base$ === md_info_register ||
         base$ === md_independent_info_register ||
         base$ === md_accumulation_register ||
-        base$ === md_turnover_register
+        base$ === md_turnover_register ||
+        base$ === md_accounting_register
     ) return base$
 }
 
@@ -388,6 +421,7 @@ function postgresProjectionPolicy$(type$: Md_root): PostgresProjectionPolicy$ {
         type$.prototype instanceof md_trigger ||
         base$ === md_command || base$ === md_command_group || base$ === md_document_numerator || base$ === md_template || base$ === md_style ||
         base$ === md_dynamic_view ||
+        base$ === md_report ||
         base$ === md_memory_union
     ) return "logical-only"
     return "unsupported"
@@ -501,11 +535,13 @@ function postgresMetadataSuperName$(type$: Md_root): PostgresMetadataSuperName$ 
     if (base$ === md_enum) return "md_enum"
     if (base$ === md_characteristic_type_plan) return "md_characteristic_type_plan"
     if (base$ === md_exchange_plan) return "md_exchange_plan"
+    if (base$ === md_chart_of_accounts) return "md_chart_of_accounts"
     if (base$ === md_settings) return "md_settings"
     if (base$ === md_info_register) return "md_info_register"
     if (base$ === md_independent_info_register) return "md_independent_info_register"
     if (base$ === md_accumulation_register) return "md_accumulation_register"
     if (base$ === md_turnover_register) return "md_turnover_register"
+    if (base$ === md_accounting_register) return "md_accounting_register"
     throw new Error(`PostgreSQL metadata superclass is not defined for ${metadataTypeName$(type$)}`)
 }
 
@@ -527,11 +563,13 @@ function postgresTypeStorage$(type$: Md_root): PostgresTypeStorage$ {
         base$ === md_site ||
         base$ === md_characteristic_type_plan ||
         base$ === md_exchange_plan ||
+        base$ === md_chart_of_accounts ||
         base$ === md_settings ||
         base$ === md_info_register ||
         base$ === md_independent_info_register ||
         base$ === md_accumulation_register ||
-        base$ === md_turnover_register
+        base$ === md_turnover_register ||
+        base$ === md_accounting_register
     ) return "t"
     if (base$ === md_memory_object && isSingleFieldMemoryObject$(type$)) return "s"
     return "c"
@@ -804,6 +842,17 @@ function postgresMetadataTypes$(root$: Md_root) {
 
 function postgresAttributeKind$(owner$: Md_root, field$: attr_field): PostgresAttributeKind$ {
     const base$ = Object.getPrototypeOf(owner$)
+    if (base$ === md_accounting_register) {
+        if (field$ instanceof attr_standard) return "s"
+        const binding$ = accountingRegisterBinding$(owner$)
+        if (binding$.dimensions$.some(d$ => d$.balance$ && d$.field$ === field$ || !(owner$ as typeof md_accounting_register).correspondence$ && d$.field$ === field$)) {
+            return "d"
+        }
+        if (binding$.resources$.some(r$ => r$.field$ === field$ || r$.dr$ === field$ || r$.cr$ === field$)) {
+            return "r"
+        }
+        return "a"
+    }
     if (base$ === md_independent_info_register || base$ === md_info_register ||
         base$ === md_accumulation_register || base$ === md_turnover_register) {
         if (field$ instanceof attr_standard) return "s"
@@ -1006,7 +1055,8 @@ function exchangeFieldSpec$(owner$: Md_root, field$: attr_field, context$: Postg
             [...context$.mainTypeByToken$.keys()].filter(t$ => (t$ === type$ || t$.prototype instanceof type$) &&
                 t$ !== sys_event_log_entry && t$ !== md_dynamic_view && !(t$ as typeof md_persistent).reference_only_$ &&
                 (t$.code$ > 0 && (t$.prototype instanceof md_catalog || t$.prototype instanceof md_document ||
-                    t$.prototype instanceof md_characteristic_type_plan || t$.prototype instanceof md_enum || t$.prototype instanceof md_exchange_plan) ||
+                    t$.prototype instanceof md_characteristic_type_plan || t$.prototype instanceof md_chart_of_accounts ||
+                    t$.prototype instanceof md_enum || t$.prototype instanceof md_exchange_plan) ||
                     t$.prototype instanceof md_number || t$.prototype instanceof md_string ||
                     t$.prototype instanceof md_temporal || t$.prototype instanceof md_boolean)) : undefined
     return {
@@ -1021,6 +1071,7 @@ function exchangeFieldSpec$(owner$: Md_root, field$: attr_field, context$: Postg
 }
 
 function postgresFieldPayload$(owner$: Md_root, field$: attr_field, context$: PostgresPayloadContext$): PostgresAttributePayload$ | undefined {
+    validateDimensionCheck$(field$, owner$)
     if (isRuntimeOnlyField$(field$)) return
     const name$ = assertPostgresIdentifier$(field$.name$, `${metadataTypeName$(owner$)}.${field$.name$}`)
     return {
@@ -1041,6 +1092,7 @@ function postgresFieldPayload$(owner$: Md_root, field$: attr_field, context$: Po
             (field$.master$ === true || context$.characteristicMasterFields$?.has(field$)) ? {
             is_master: true as const,
         } : {},
+        ...field$.deny_incomplete_values$ === true ? {deny_incomplete_values: true} : {},
         included_in_search_representation: typeof field$.included_in_search_representation$ === "boolean" ? field$.included_in_search_representation$ : null,
     }
 }
@@ -1161,6 +1213,14 @@ function postgresPredefinedFieldValue$(
         (valueType$ === md_boolean || valueType$.prototype instanceof md_boolean)) {
         return value$ ? 1 : 0
     }
+    if ((field$.value_type$ as {prototype?: unknown} | undefined)?.prototype instanceof sys_enum) {
+        const rawId$ = (value$ as {readonly id$?: unknown} | null)?.id$
+        if (typeof rawId$ === "number") return rawId$
+        const jsonVal$ = field$.valueToJSON$(value$) as {readonly id$?: unknown} | number | null | undefined
+        if (typeof jsonVal$ === "number") return jsonVal$
+        if (jsonVal$ && typeof jsonVal$ === "object" && typeof jsonVal$.id$ === "number") return jsonVal$.id$
+        throw new Error(`${field$.name$} sys_enum value has invalid id$`)
+    }
     if (valueType$ && Object.getPrototypeOf(valueType$) === md_scalar_ref_union) {
         const serialized$ = field$.valueToJSON$(value$)
         return field$ instanceof attr_collection
@@ -1259,24 +1319,31 @@ function postgresPredefinedFields$(
     return fields$
 }
 
-function registerQueryTypes$(context$: PostgresPayloadContext$): RegisterQueryType$[] {
+function registerQueryTypes$(
+    context$: PostgresPayloadContext$,
+    accountingMetaByTypeId$: ReadonlyMap<string, AccountingQueryMeta$> = new Map(),
+): RegisterQueryType$[] {
     return [...context$.typeById$.values()]
         .filter(type$ => type$.t_typ === "t")
-        .map(type$ => ({
-            id: type$.id, name: type$.new_name, kind: type$.typ,
-            periodicity: type$.register_periodicity,
-            attributes: type$.attributes.map(attribute$ => {
-                const attributeType$ = context$.typeById$.get(attribute$.new_type)
-                return {
-                    name: attribute$.new_name, kind: attribute$.typ,
-                    typeId: attribute$.new_type,
-                    memberTypeIds: attributeType$?.reference_type_ids?.map(id$ => id$.slice(-4)),
-                    typeName: attributeType$?.new_name ?? "",
-                    typeSchema: attributeType$?.typ === "md_shared_scalar" ? "app" : undefined,
-                    baseType: attributeType$?.new_base,
-                }
-            }),
-        }))
+        .map(type$ => {
+            const accounting$ = accountingMetaByTypeId$.get(type$.id)
+            return {
+                id: type$.id, name: type$.new_name, kind: type$.typ,
+                periodicity: type$.register_periodicity,
+                attributes: type$.attributes.map(attribute$ => {
+                    const attributeType$ = context$.typeById$.get(attribute$.new_type)
+                    return {
+                        name: attribute$.new_name, kind: attribute$.typ,
+                        typeId: attribute$.new_type,
+                        memberTypeIds: attributeType$?.reference_type_ids?.map(id$ => id$.slice(-4)),
+                        typeName: attributeType$?.new_name ?? "",
+                        typeSchema: attributeType$?.typ === "md_shared_scalar" ? "app" : undefined,
+                        baseType: attributeType$?.new_base,
+                    }
+                }),
+                ...(accounting$ ? {accounting: accounting$} : {}),
+            }
+        })
 }
 
 function postgresDynamicViewValues$(
@@ -1289,6 +1356,7 @@ function postgresDynamicViewValues$(
     queryViewSources$: PostgresDynamicViewSource$[],
     adminSiteGuid$: string,
     resolvePredefinedSqlValue$: PredefinedSqlValueResolver$,
+    accountingMetaByTypeId$: ReadonlyMap<string, AccountingQueryMeta$>,
 ): PostgresPredefinedValuePayload$[] {
     const result$: PostgresPredefinedValuePayload$[] = []
     const seenTypes$ = new Set<Md_root>()
@@ -1403,7 +1471,7 @@ function postgresDynamicViewValues$(
                     const filterName$ = parameterName$ === "filter"
                     const periodicityName$ = parameterName$ === "periodicity"
                     if (!parameterName$ || seenParameterNames$.has(parameterName$) || !physicalParameterType$ ||
-                        boundaryName$ && parameterType$ !== sys_register_boundary ||
+                        boundaryName$ && parameterType$ !== sys_register_boundary && parameterType$ !== sys_accounting_boundary ||
                         filterName$ && parameterType$ !== q_filter ||
                         periodicityName$ && parameterType$ !== q_register_turnover_periodicity ||
                         !boundaryName$ && !filterName$ && !periodicityName$) {
@@ -1426,7 +1494,9 @@ function postgresDynamicViewValues$(
                     const reference$ = parameterType$?.prototype instanceof md_persistent
                     const physical$ = parameterType$ && context$.mainTypeByToken$.get(parameterType$)
                     const boundary$ = parameterType$ === sys_register_boundary ||
-                        parameterType$ === sys_register_document_position
+                        parameterType$ === sys_register_document_position ||
+                        parameterType$ === sys_accounting_boundary ||
+                        parameterType$ === sys_accounting_position
                     const parameterTypeId$ = reference$ ? referenceDomainId$(parameterType$)
                         : physical$ && (physical$.t_typ === "u" || physical$.t_typ === "d" && physical$.typ !== "md_blob" || boundary$ && !parameter$.value_list_allowed$) ? physical$.id : undefined
                     if (!parameterName$ || !/^[a-z][a-z0-9_]{0,31}$/.test(parameterName$) ||
@@ -1487,7 +1557,7 @@ function postgresDynamicViewValues$(
                             : {}),
                     })
                 }
-                const registerTypes$ = registerQueryTypes$(context$)
+                const registerTypes$ = registerQueryTypes$(context$, accountingMetaByTypeId$)
                 const intervalPlan$ = intervalOperation$ && registerSourcePhysical$
                     ? compileTurnoverSource$(schemaName$,registerTypes$.find(type$ => type$.id === registerSourcePhysical$.id)!,
                         intervalOperation$,registerTypes$,parameterSchema$.some(p$ => p$.name === "periodicity"),
@@ -1507,7 +1577,8 @@ function postgresDynamicViewValues$(
                     const sources$ = compiled$?.boundarySources.get(parameter$.name)
                     if (sources$?.length) parameter$.register_sources = sources$
                     const typeName$ = context$.typeById$.get(parameter$.type_id)?.new_name
-                    if ((typeName$ === "sys_register_boundary" || typeName$ === "sys_register_document_position") && !sources$?.length)
+                    if ((typeName$ === "sys_register_boundary" || typeName$ === "sys_register_document_position" ||
+                         typeName$ === "sys_accounting_boundary" || typeName$ === "sys_accounting_position") && !sources$?.length)
                         throw new Error(`${name$} boundary parameter ${parameter$.name} needs a compiled register source`)
                 }
 
@@ -1521,7 +1592,7 @@ function postgresDynamicViewValues$(
                         name: function$.name, signature: function$.signature, sql: function$.sql,
                         sourceTypeId: function$.sourceTypeId,
                         resultTypeId: function$.resultTypeId,
-                        discriminatorName: function$.discriminatorName,
+                        discriminatorName: function$.discriminatorName, accessQuery: function$.accessQuery,
                     }))} : {}),
                     auto_fill_available_fields: target$.auto_fill_enabled_$,
                     field_overrides: fieldOverrides$,
@@ -1673,7 +1744,7 @@ function infoRegisterPeriodicityName$(type$: Md_root): MutablePostgresTypePayloa
 }
 
 function persistentNumberingScope$(type$: Md_root): string | undefined {
-    if (!(type$.prototype instanceof md_catalog || type$.prototype instanceof md_document || type$.prototype instanceof md_characteristic_type_plan)) return
+    if (!(type$.prototype instanceof md_catalog || type$.prototype instanceof md_document || type$.prototype instanceof md_characteristic_type_plan || type$.prototype instanceof md_chart_of_accounts)) return
     const field$ = type$.fields_$.code$
     if (!field$) return
     const numberType$ = field$.value_type$
@@ -1824,6 +1895,7 @@ function postgresTriggers$(
     mainTypeByToken$: ReadonlyMap<Md_root, MutablePostgresTypePayload$>,
     adminSiteGuid$: string,
     resolvePredefinedSqlValue$: PredefinedSqlValueResolver$,
+    documents$: Record<string, DocumentRecordBinding$>,
 ): PostgresTriggerProjection$ {
     const procedures$: PostgresTriggerPayload$[] = []
     const rlsPolicies$: PostgresTriggerPayload$[] = []
@@ -1838,6 +1910,7 @@ function postgresTriggers$(
     const fileNames$ = new Set<string>()
     const triggerCodes$ = new Map<number, string>()
     const explicitSelectRlsOwners$ = new Set<Md_root>()
+    const unconditionalSelect$ = new Set<string>()
     const configurationTypes$ = Object.values(root$.children ?? {})
         .filter(type$ => type$.parent_$ === root$)
     for (const child$ of Object.values(root$.children ?? {})) {
@@ -1910,13 +1983,16 @@ function postgresTriggers$(
 
             const objectWriteTrigger$ = !(candidate$ instanceof md_api_operation) && (kind$ === sys_trigger_type.before_write$ || kind$ === sys_trigger_type.on_write$ ||
                 kind$ === sys_trigger_type.before_delete$ || kind$ === sys_trigger_type.on_delete$)
+            const posting$ = kind$ === sys_trigger_type.posting$ || kind$ === sys_trigger_type.undo_posting$
+            if (posting$ && !owner$ && !declaredSourceTypes$.length)
+                throw new Error(`Trigger ${sourceName$} requires a document source`)
             const sourceTypes$ = owner$
                 ? [owner$]
                 : declaredSourceTypes$.length || !objectWriteTrigger$
                     ? declaredSourceTypes$
                     : configurationTypes$.filter(type$ => {
                         const target$ = mainTypeByToken$.get(type$)
-                        return !!target$ && ["md_catalog", "md_document", "md_characteristic_type_plan", "md_exchange_plan", "md_settings"].includes(target$.typ)
+                        return !!target$ && ["md_catalog", "md_document", "md_characteristic_type_plan", "md_exchange_plan", "md_chart_of_accounts", "md_settings"].includes(target$.typ)
                     })
             if (rlsPolicy$) {
                 const targetType$ = owner$ ? mainTypeByToken$.get(owner$) : undefined
@@ -1953,7 +2029,16 @@ function postgresTriggers$(
                 continue
             }
             if (rlsPolicy$) {
-                if (rlsSelect$) explicitSelectRlsOwners$.add(owner$!)
+                if (rlsSelect$) {
+                    // Recognise only a single managed, literal allow. PostgreSQL
+                    // verifies the installed policies before publishing this plan.
+                    const id$ = mainTypeByToken$.get(owner$!)!.id
+                    const body$ = publishedSql$.slice(publishedSql$.indexOf("--MD>>") + "--MD>>".length)
+                    if (!explicitSelectRlsOwners$.has(owner$!) && kind$ === sys_trigger_type.rls_select_permissive$ &&
+                        /^\s*USING\s*\(\s*true\s*\)\s*;\s*$/iu.test(body$)) unconditionalSelect$.add(id$)
+                    else unconditionalSelect$.delete(id$)
+                    explicitSelectRlsOwners$.add(owner$!)
+                }
                 rlsPolicies$.push({file_name: fileName$, sql: publishedSql$})
                 continue
             }
@@ -2040,12 +2125,17 @@ function postgresTriggers$(
                 if (!targetType$ || targetType$.t_typ !== "t") {
                     throw new Error(`Trigger ${sourceName$} targets unavailable PostgreSQL table ${metadataTypeName$(sourceType$)}`)
                 }
-                if (kind$ === sys_trigger_type.before_write$ || kind$ === sys_trigger_type.on_write$) {
-                    if (!["md_catalog", "md_document", "md_characteristic_type_plan", "md_exchange_plan", "md_settings"].includes(targetType$.typ) &&
+                if (posting$) {
+                    const binding$ = documents$[targetType$.id]
+                    if (!binding$ || targetType$.typ !== "md_document")
+                        throw new Error(`Trigger ${sourceName$} requires a document with a posting binding`)
+                    binding$[kind$ === sys_trigger_type.posting$ ? "posting" : "undo_posting"].push(procedureName$)
+                } else if (kind$ === sys_trigger_type.before_write$ || kind$ === sys_trigger_type.on_write$) {
+                    if (!["md_catalog", "md_document", "md_characteristic_type_plan", "md_exchange_plan", "md_chart_of_accounts", "md_settings"].includes(targetType$.typ) &&
                         !isRegisterMetadata$(sourceType$)) throw new Error(`Trigger ${sourceName$} cannot write ${metadataTypeName$(sourceType$)}`)
                     targetType$[kind$ === sys_trigger_type.before_write$ ? "before_write" : "on_write"].push(procedureName$)
                 } else if (kind$ === sys_trigger_type.before_delete$ || kind$ === sys_trigger_type.on_delete$) {
-                    if (!["md_catalog", "md_document", "md_characteristic_type_plan", "md_exchange_plan", "md_settings"].includes(targetType$.typ)) {
+                    if (!["md_catalog", "md_document", "md_characteristic_type_plan", "md_exchange_plan", "md_chart_of_accounts", "md_settings"].includes(targetType$.typ)) {
                         throw new Error(`Trigger ${sourceName$} cannot delete ${metadataTypeName$(sourceType$)}`)
                     }
                     targetType$[kind$ === sys_trigger_type.before_delete$ ? "before_delete" : "on_delete"].push(procedureName$)
@@ -2071,7 +2161,7 @@ TO r1_runtime
 USING (true);`,
         })
     }
-    return {procedures$, rlsPolicies$, configurationSaved$, configurationPrePolicies$, onClientApplicationStart$, onUserRequest$, beforeView$, custom$, api$}
+    return {documents$, procedures$, rlsPolicies$, unconditionalSelect$, configurationSaved$, configurationPrePolicies$, onClientApplicationStart$, onUserRequest$, beforeView$, custom$, api$}
 }
 
 function postgresTriggerDispatchSql$(
@@ -2080,24 +2170,44 @@ function postgresTriggerDispatchSql$(
     triggers$: PostgresTriggerProjection$,
 ) {
     const dispatchSql$ = (
-        phase$: "before_write" | "on_write" | "before_delete" | "on_delete",
-        contextType$: "a_delete_ctx" | "a_before_write_ctx" | "a_on_write_ctx" | "a_register_before_write_ctx" | "a_register_on_write_ctx",
+        phase$: "before_write" | "on_write" | "before_delete" | "on_delete" | "posting" | "undo_posting",
+        contextType$: "a_document_post_ctx" | "a_delete_ctx" | "a_before_write_ctx" | "a_on_write_ctx" | "a_register_before_write_ctx" | "a_register_on_write_ctx",
         registerContext$ = false,
     ) => {
-        const procedureNames$ = [...new Set(physicalTypes$
-            .filter(type$ => ["md_independent_info_register", "md_info_register", "md_accumulation_register", "md_turnover_register"].includes(type$.typ) === registerContext$)
-            .flatMap(type$ => type$[phase$]))]
+        const stateful$ = !registerContext$ && contextType$ !== "a_delete_ctx"
+        const editable$ = contextType$ === "a_before_write_ctx"
+        const posting$ = contextType$ === "a_document_post_ctx"
+        const registerBefore$ = contextType$ === "a_register_before_write_ctx"
+        const args$ = registerContext$ ? registerBefore$ ? ", in_old_rows, in_new_rows" : ", in_old_rows, in_stored_rows, in_memory_rows"
+            : stateful$ ? ", in_object_row" : ""
+        const signature$ = registerContext$ ? registerBefore$ ? ", anyarray, anyarray" : ", anyarray, anyarray, anyarray"
+            : stateful$ ? ", anyelement" : ""
+        const parameters$ = registerContext$ ? registerBefore$ ?
+            ",\n    in_old_rows anyarray,\n    INOUT in_new_rows anyarray,\n    OUT result a_result,\n    OUT write_state jsonb" :
+            ",\n    in_old_rows anyarray,\n    in_stored_rows anyarray,\n    INOUT in_memory_rows anyarray,\n    OUT result a_result,\n    OUT write_state jsonb"
+            : editable$ ? ",\n    INOUT in_object_row anyelement,\n    OUT result a_result,\n    OUT write_state jsonb,\n    OUT document_mode text,\n    OUT sets a_document_set[],\n    OUT clear_blobs integer[]"
+            : stateful$ ? ",\n    in_object_row anyelement" : ""
+        const returns$ = registerContext$ || editable$ ? "record" : posting$ ? "a_document_post_outcome" : stateful$ ? "a_write_outcome" : "a_result"
+        const finish$ = registerContext$ ? "result := out_result;\n    write_state := in_write_ctx.write_state;"
+            : editable$ ? "result := out_result;\n    write_state := in_write_ctx.write_state;\n    document_mode := in_write_ctx.document_mode;\n    sets := in_write_ctx.sets;\n    clear_blobs := in_write_ctx.clear_blobs;"
+            : posting$ ? "RETURN ROW(out_result, in_write_ctx.write_state, in_write_ctx.sets)::a_document_post_outcome;"
+            : stateful$ ? "RETURN ROW(out_result, in_write_ctx.write_state, in_write_ctx.sets)::a_write_outcome;" : "RETURN out_result;"
+        const procedureNames$ = [...new Set(phase$ === "posting" || phase$ === "undo_posting"
+            ? Object.values(triggers$.documents$).flatMap(doc$ => doc$[phase$])
+            : physicalTypes$
+                .filter(type$ => ["md_independent_info_register", "md_info_register", "md_accumulation_register", "md_turnover_register", "md_accounting_register"].includes(type$.typ) === registerContext$)
+                .flatMap(type$ => type$[phase$]))]
         const dispatchName$ = `a_${registerContext$ ? "register_" : ""}${phase$}_trigger_dispatch`
         const branches$ = procedureNames$.map((procedureName$, index$) => `${index$ ? "ELS" : ""}IF in_trigger_name = '${procedureName$}' THEN
-        CALL ${procedureName$}(in_ctx, out_result, in_write_ctx);`).join("\n    ")
-        return `DROP FUNCTION IF EXISTS ${dispatchName$}(text, a_ctx, a_result, ${contextType$}) CASCADE;
+        CALL ${procedureName$}(in_ctx, out_result, in_write_ctx${args$});`).join("\n    ")
+        return `DROP FUNCTION IF EXISTS ${dispatchName$}(text, a_ctx, a_result, ${contextType$}${signature$}) CASCADE;
 CREATE FUNCTION ${dispatchName$}(
     in_trigger_name text,
     in_ctx a_ctx,
     in_result a_result,
-    in_write_ctx ${contextType$}
+    in_write_ctx ${contextType$}${parameters$}
 )
-RETURNS a_result
+RETURNS ${returns$}
 AS
 $body$
 DECLARE
@@ -2107,7 +2217,7 @@ BEGIN
     ELSE
         RAISE EXCEPTION 'Unknown write trigger procedure: %', in_trigger_name;
     END IF;
-    RETURN out_result;
+    ${finish$}
 END;
 $body$ LANGUAGE plpgsql;`
     }
@@ -2257,6 +2367,8 @@ $body$ LANGUAGE plpgsql;`
         dispatchSql$("on_write", "a_on_write_ctx"),
         dispatchSql$("before_delete", "a_delete_ctx"),
         dispatchSql$("on_delete", "a_delete_ctx"),
+        dispatchSql$("posting", "a_document_post_ctx"),
+        dispatchSql$("undo_posting", "a_document_post_ctx"),
         dispatchSql$("before_write", "a_register_before_write_ctx", true),
         dispatchSql$("on_write", "a_register_on_write_ctx", true),
         triggerListSql$("on_client_application_start", triggers$.onClientApplicationStart$),
@@ -2442,6 +2554,7 @@ export function buildPostgresConfigurationPayload$(
     })
     for (const type$ of metadataTypes$) {
         validateRequiredStandardFields$(type$)
+        validateChartOfAccounts$(type$)
         validateIndependentInfoRegister$(type$)
         validateRecorderRegister$(type$)
         validateRepresentationFields$(type$, [...valuesIncludingInherited(type$.fields_$ ?? {})])
@@ -2630,6 +2743,18 @@ export function buildPostgresConfigurationPayload$(
         physicalType$.predefined_values = postgresPredefinedValues$(metadataType$, physicalType$, context$)
     }
     const resolvePredefinedSqlValue$ = predefinedSqlValueResolver$(physicalTypes$)
+    const accountingProjection$ = postgresAccountingBindings$(context$)
+    const triggers$ = postgresTriggers$(
+        root$, mainTypeByToken$, adminSiteGuid$, resolvePredefinedSqlValue$, accountingProjection$.bindings$.document,
+    )
+    // The grouped read compares the journal and account projections. Only
+    // the two explicit grants together make this comparison redundant.
+    for (const [id$, meta$] of accountingProjection$.queryMetaByTypeId$) {
+        if (triggers$.unconditionalSelect$.has(id$) && triggers$.unconditionalSelect$.has(meta$.coaTypeId)) {
+            accountingProjection$.bindings$.register[id$].unconditional_read = true
+            accountingProjection$.queryMetaByTypeId$.set(id$, {...meta$, unconditionalRead: true})
+        }
+    }
     const dynamicViewPhysicalType$ = mainTypeByToken$.get(md_dynamic_view)
     if (!dynamicViewPhysicalType$) throw new Error("md_dynamic_view is absent from PostgreSQL payload")
     const activeDynamicViews$: PostgresActiveDynamicViewPayload$[] = []
@@ -2644,8 +2769,10 @@ export function buildPostgresConfigurationPayload$(
         queryViewSources$,
         adminSiteGuid$,
         resolvePredefinedSqlValue$,
+        accountingProjection$.queryMetaByTypeId$,
     )
-    const registerFunctions$ = compileRegisterBaseFunctions$(schemaName$, registerQueryTypes$(context$))
+    const registerQueryTypesList$ = registerQueryTypes$(context$, accountingProjection$.queryMetaByTypeId$)
+    const registerFunctions$ = compileRegisterBaseFunctions$(schemaName$, registerQueryTypesList$)
     const registerFunctionBySignature$ = new Map<string, string>()
     for (const function$ of registerFunctions$) {
         registerFunctionBySignature$.set(function$.signature, function$.sql)
@@ -2658,13 +2785,290 @@ export function buildPostgresConfigurationPayload$(
         registerFunctionBySignature$.set(function$.signature, function$.sql)
     }
 
-    const triggers$ = postgresTriggers$(
-        root$, mainTypeByToken$, adminSiteGuid$, resolvePredefinedSqlValue$,
-    )
     const printTemplates$ = Object.values(root$.children).flatMap(type$ => type$.prototype instanceof md_template ? [type$]
         : Object.values(type$.children ?? {}).filter(child$ => child$.prototype instanceof md_template)).flatMap(type$ =>
         postgresTypeSites$(type$, adminSiteGuid$, false).map(site$ => ({site: site$, code: metadataCode$(type$),
-            owner_code: type$.parent_$?.prototype instanceof md_persistent ? metadataCode$(type$.parent_$) : (type$ as typeof md_template).read_type$?.code$ ?? null})))
+            owner_code: type$.parent_$?.prototype instanceof md_persistent || type$.parent_$?.prototype instanceof md_report
+                ? metadataCode$(type$.parent_$)
+                : (type$ as typeof md_template).read_type$?.code$ ?? null})))
+    const reportTypes$ = Object.values(root$.children).filter(type$ => type$.prototype instanceof md_report)
+    const metadataByName$ = new Map<string, Md_root>()
+    for (const child$ of Object.values(root$.children)) {
+        metadataByName$.set(metadataTypeName$(child$), child$)
+    }
+    const enrichReportFields$ = (fields$: readonly any[], querySql$: string) => {
+        // SKV-10: Resolve field metadata (valueTypeHexId / isUnion / isEmbedded) from:
+        // 1) Explicit origin (sourceTypeId + sourceField) from compiler/describe metadata,
+        // 2) Alias-qualified SELECT projections & FROM/JOIN table bindings (including register virtual table helpers),
+        // 3) Unambiguous fallback against primary FROM/JOIN tables (only when column owner is unambiguous).
+        const aliasToOwner$ = new Map<string, Md_root>()
+        const candidateOwners$: Md_root[] = []
+        const registerBaseName$ = (rawTbl$: string): Md_root | undefined => {
+            const direct$ = metadataByName$.get(rawTbl$)
+            if (direct$) return direct$
+            const baseName$ = rawTbl$.split("$")[0]
+            return baseName$ ? metadataByName$.get(baseName$) : undefined
+        }
+        const tblAliasRegex$ = /\b(?:FROM|JOIN)\s+(?:[a-z_][a-z0-9_$]*\.)?"?([a-z_][a-z0-9_$]*)"?(?:\s+(?:AS\s+)?(?!(?:ON|WHERE|LEFT|RIGHT|INNER|OUTER|CROSS|FULL|JOIN|GROUP|ORDER|HAVING|LIMIT|UNION|EXCEPT|INTERSECT|WINDOW|FETCH)\b)"?([a-z_][a-z0-9_$]*)"?)?/gi
+        for (const m$ of querySql$.matchAll(tblAliasRegex$)) {
+            const tblName$ = m$[1]
+            const aliasName$ = m$[2] || tblName$
+            const owner$ = registerBaseName$(tblName$)
+            if (owner$) {
+                aliasToOwner$.set(aliasName$.toLowerCase(), owner$)
+                aliasToOwner$.set(tblName$.toLowerCase(), owner$)
+                if (!candidateOwners$.includes(owner$)) candidateOwners$.push(owner$)
+            }
+        }
+        // Parse outer SELECT projection list to map output alias -> { ownerAlias?, sourceCol }
+        const projectionMap$ = new Map<string, {ownerAlias?: string; sourceCol: string}>()
+        const selectMatch$ = /\bSELECT\b(?:\s+DISTINCT)?\s+([\s\S]*?)\bFROM\b/i.exec(querySql$)
+        if (selectMatch$) {
+            const selectList$ = selectMatch$[1]
+            let depth$ = 0
+            let inStr$: string | null = null
+            const items$: string[] = []
+            let start$ = 0
+            for (let i = 0; i < selectList$.length; i++) {
+                const ch = selectList$[i]
+                if (inStr$) { if (ch === inStr$) inStr$ = null; continue }
+                if (ch === "'" || ch === '"') { inStr$ = ch; continue }
+                if (ch === "(") depth$++
+                else if (ch === ")") depth$ = Math.max(0, depth$ - 1)
+                else if (ch === "," && depth$ === 0) {
+                    items$.push(selectList$.slice(start$, i).trim())
+                    start$ = i + 1
+                }
+            }
+            const tail$ = selectList$.slice(start$).trim()
+            if (tail$) items$.push(tail$)
+            for (const item$ of items$) {
+                const qm$ = /^"?([a-z_][a-z0-9_$]*)"?\s*\.\s*"?([a-z_][a-z0-9_$]*)"?(?:\s+AS\s+"?([a-z_][a-z0-9_$]*)"?|\s+"?([a-z_][a-z0-9_$]*)"?)?$/i.exec(item$)
+                if (qm$) {
+                    const outAlias$ = (qm$[3] || qm$[4] || qm$[2]).toLowerCase()
+                    projectionMap$.set(outAlias$, {ownerAlias: qm$[1].toLowerCase(), sourceCol: qm$[2]})
+                    continue
+                }
+                const sm$ = /^"?([a-z_][a-z0-9_$]*)"?(?:\s+AS\s+"?([a-z_][a-z0-9_$]*)"?|\s+"?([a-z_][a-z0-9_$]*)"?)?$/i.exec(item$)
+                if (sm$) {
+                    const outAlias$ = (sm$[2] || sm$[3] || sm$[1]).toLowerCase()
+                    projectionMap$.set(outAlias$, {sourceCol: sm$[1]})
+                }
+            }
+        }
+        return fields$.map(f => {
+            const out = {...f}
+            let attr$: attr_field | undefined
+            let resolvedOwner$: Md_root | undefined
+            let resolvedCol$: string | undefined
+            // Tier 1: Exact origin metadata
+            if (out.origin?.sourceTypeId && out.origin?.sourceField) {
+                const ownerMd$ = metadataTypeByPostgresId$.get(String(out.origin.sourceTypeId))
+                const hit$ = ownerMd$?.fields_$?.[String(out.origin.sourceField) as keyof typeof ownerMd$.fields_$] as attr_field | undefined
+                if (hit$) {
+                    attr$ = hit$
+                    resolvedOwner$ = ownerMd$
+                    resolvedCol$ = String(out.origin.sourceField)
+                }
+            }
+            // Tier 2: Alias-qualified SELECT projection resolution
+            if (!attr$) {
+                const colKey$ = String(out.field ?? out.dataPath ?? "").toLowerCase()
+                const proj$ = projectionMap$.get(colKey$)
+                if (proj$) {
+                    if (proj$.ownerAlias) {
+                        const owner$ = aliasToOwner$.get(proj$.ownerAlias)
+                        const hit$ = owner$?.fields_$?.[proj$.sourceCol as keyof typeof owner$.fields_$] as attr_field | undefined
+                        if (hit$) {
+                            attr$ = hit$
+                            resolvedOwner$ = owner$
+                            resolvedCol$ = proj$.sourceCol
+                        }
+                    } else if (candidateOwners$.length > 0) {
+                        const hits$ = candidateOwners$
+                            .map(owner$ => ({owner$, hit$: owner$.fields_$?.[proj$.sourceCol as keyof typeof owner$.fields_$] as attr_field | undefined}))
+                            .filter((x): x is {owner$: Md_root; hit$: attr_field} => Boolean(x.hit$))
+                        if (hits$.length === 1) {
+                            attr$ = hits$[0].hit$
+                            resolvedOwner$ = hits$[0].owner$
+                            resolvedCol$ = proj$.sourceCol
+                        }
+                    }
+                }
+            }
+            // Tier 3: Last-resort fallback against primary FROM/JOIN tables (preferring unambiguous or primary table)
+            if (!attr$ && candidateOwners$.length > 0) {
+                const colName = String(out.field ?? out.dataPath ?? "")
+                for (const owner$ of candidateOwners$) {
+                    const hit$ = owner$.fields_$?.[colName as keyof typeof owner$.fields_$] as attr_field | undefined
+                    if (hit$) {
+                        attr$ = hit$
+                        resolvedOwner$ = owner$
+                        resolvedCol$ = colName
+                        break
+                    }
+                }
+            }
+            if (attr$) {
+                if (!out.origin && resolvedOwner$ && resolvedCol$) {
+                    out.origin = {sourceTypeId: physicalTypeId$(resolvedOwner$), sourceField: resolvedCol$}
+                }
+                const vt$ = attr$.value_type$ as Md_root | null | undefined
+                const isUnion$ = attr$ instanceof attr_ref_union || attr$ instanceof attr_scalar_ref_union
+                    || !!(vt$ && vt$.prototype instanceof md_union)
+                const isEmbedded$ = attr$ instanceof attr_memory || !!(vt$ && vt$.prototype instanceof md_memory_object)
+                const isRef$ = !isUnion$ && !isEmbedded$ && (attr$ instanceof attr_ref || attr$ instanceof attr_standard)
+                    && !!(vt$ && vt$.prototype instanceof md_persistent)
+                out.valueRole = out.valueRole ?? (
+                    isUnion$ ? (attr$ instanceof attr_scalar_ref_union ? "attr_scalar_ref_union" : "attr_ref_union")
+                    : isEmbedded$ ? "attr_memory"
+                    : isRef$ ? (attr$ instanceof attr_standard ? "attr_standard" : "attr_ref")
+                    : "attr_scalar"
+                )
+                if (isUnion$) {
+                    out.isUnion = true
+                    out.expandable = false
+                }
+                if (isEmbedded$) {
+                    out.isEmbedded = true
+                    out.expandable = false
+                }
+                if (isRef$ && vt$) {
+                    out.valueTypeId = metadataCode$(vt$)
+                    out.valueTypeHexId = physicalTypeId$(vt$)
+                    out.scalarKind = "ref"
+                    out.kind = "ref"
+                    out.expandable = true
+                } else {
+                    out.expandable = false
+                }
+            }
+            return out
+        })
+    }
+    const resolveReportSchemaSource$ = (report$: typeof md_report, reportCode: string, reportName?: string) => {
+        if (report$.schema$) {
+            const fromSchema$ = normalizeReportSchema$(report$.schema$, reportCode, reportName)
+            if (fromSchema$.queryText.trim()) return report$.schema$
+        }
+        return report$.build_schema$?.() ?? report$.schema$ ?? {}
+    }
+    const reportsPayload$ = reportTypes$
+        .flatMap(type$ => {
+            const report$ = type$ as typeof md_report
+            const reportCode$ = metadataTypeName$(report$)
+            const reportName$ = report$.description$ || reportCode$
+            const specData$ = resolveReportSchemaSource$(report$, reportCode$, reportName$) as Record<string, unknown>
+            const sites$ = postgresTypeSites$(report$, adminSiteGuid$, true)
+            const rawQuerySql$ = String(specData$.queryText ?? specData$.querySql ?? (specData$ instanceof Object ? normalizeReportSchema$(specData$, reportCode$, reportName$).queryText : ""))
+            if (!rawQuerySql$.trim()) return []
+            const compileQuery$ = (lang$: "sql" | "onec", qSql$: string, params$: readonly {name: string; scalarKind?: string; typeId?: string; typeName?: string; domain?: string; isArray?: boolean; required?: boolean}[]) => {
+                if (lang$ !== "onec") return { sql: qSql$ }
+                const resolveParamType$ = (p: {scalarKind?: string; typeId?: string; typeName?: string; domain?: string}) => {
+                    if (typeof p.typeId === "string" && p.typeId) {
+                        const found$ = typeById$.get(p.typeId)
+                        return {
+                            typeId: p.typeId,
+                            typeName: (typeof p.typeName === "string" && p.typeName) || found$?.new_name || (typeof p.domain === "string" && p.domain) || "sys_timestamp",
+                            ...(found$?.typ === "md_shared_scalar" ? {typeSchema: "app"} : {}),
+                        }
+                    }
+                    const named$ = (typeof p.typeName === "string" && p.typeName.trim()) || (typeof p.domain === "string" && p.domain.trim()) || ""
+                    if (named$) {
+                        for (const candidate$ of typeById$.values()) {
+                            if (candidate$.new_name === named$) {
+                                return {
+                                    typeId: candidate$.id,
+                                    typeName: candidate$.new_name,
+                                    ...(candidate$.typ === "md_shared_scalar" ? {typeSchema: "app"} : {}),
+                                }
+                            }
+                        }
+                    }
+                    const fallbackType$: Md_root =
+                        p.scalarKind === "string" ? sys_string100
+                        : p.scalarKind === "decimal" ? sys_number
+                        : p.scalarKind === "integer" ? sys_integer
+                        : p.scalarKind === "boolean" ? sys_bool
+                        : p.scalarKind === "date" ? sys_data_time
+                        : p.scalarKind === "ref" ? sys_any_ref
+                        : sys_timestamp
+                    const fallbackId$ = physicalTypeId$(fallbackType$)
+                    const found$ = typeById$.get(fallbackId$)
+                    return {
+                        typeId: fallbackId$,
+                        typeName: named$ || found$?.new_name || fallbackType$.name,
+                        ...(found$?.typ === "md_shared_scalar" ? {typeSchema: "app"} : {}),
+                    }
+                }
+                const paramDefs$ = params$.map(p => ({
+                    name: String(p.name ?? ""),
+                    ...resolveParamType$(p),
+                    ...(p.isArray === true ? {isList: true} : {}),
+                    required: p.required === true,
+                }))
+                const compiled$ = compileRegisterQuery$(qSql$, schemaName$, paramDefs$, registerQueryTypesList$, false, "report")
+                for (const fn$ of compiled$.functions) {
+                    const existing$ = registerFunctionBySignature$.get(fn$.signature)
+                    if (existing$ && existing$ !== fn$.sql) {
+                        throw new Error(`SKD register operation overload ${fn$.signature} has conflicting SQL`)
+                    }
+                    if (!existing$) {
+                        registerFunctionBySignature$.set(fn$.signature, fn$.sql)
+                        registerFunctions$.push(fn$)
+                    }
+                }
+                return {
+                    sql: compiled$.query,
+                    ...(compiled$.movementQuery ? { movementSourceSql: compiled$.movementQuery } : {}),
+                }
+            }
+            const templateCodes$ = new Map<string, number>()
+            for (const [key$, template$] of Object.entries(report$.templates_$)) {
+                const code$ = metadataCode$(template$)
+                templateCodes$.set(metadataTypeName$(template$), code$)
+                templateCodes$.set(key$.replace(/\$$/, ""), code$)
+            }
+            for (const child$ of Object.values(report$.children ?? {})) {
+                if (child$.prototype instanceof md_template) templateCodes$.set(metadataTypeName$(child$), metadataCode$(child$))
+            }
+            const published$ = compileReportForPublication$(specData$, {
+                templateCodes: templateCodes$,
+                reportCode: reportCode$,
+                reportName: reportName$,
+                compileQuery: compileQuery$,
+            })
+            const enrichedFields$ = enrichReportFields$(published$.public_fields, published$.query_sql)
+            const reportTypeCode$ = metadataCode$(report$)
+            const composeHook$ = typeof report$.on_compose_result$ === "string" && report$.on_compose_result$.trim()
+                ? report$.on_compose_result$.trim()
+                : null
+            if (composeHook$ && !/^(?!a_)[a-z_][a-z0-9_$]{0,62}$/.test(composeHook$))
+                throw new Error("Invalid report composition hook for " + reportCode$)
+            return sites$.map(site$ => ({
+                site: site$,
+                report_code: published$.report_code,
+                type_code: reportTypeCode$,
+                report_name: published$.report_name,
+                query_sql: published$.query_sql,
+                public_fields: enrichedFields$,
+                parameters: published$.parameters,
+                fixed_settings: published$.fixed_settings,
+                drilldown_targets: [],
+                templates: published$.templates,
+                template_defs: published$.template_defs,
+                row_limit: published$.row_limit,
+                ttl_seconds: published$.ttl_seconds,
+                enabled: published$.enabled,
+                variants: published$.variants,
+                default_settings: {
+                    ...(published$.default_settings as Record<string, unknown>),
+                    ...(composeHook$ ? {onComposeResultHook: composeHook$} : {}),
+                },
+                hidden_fields: published$.hidden_fields,
+                schema_hash: published$.schema_hash,
+            }))
+        })
     const commands$ = configurationCommands$(root$)
     for (const command$ of commands$) validateCommand$(command$)
     const commandSites$ = commands$.flatMap(command$ =>
@@ -2721,6 +3125,7 @@ export function buildPostgresConfigurationPayload$(
             numerators,
             sites: configurationSites$,
             ...(printTemplates$.length ? {print_templates: printTemplates$} : {}),
+            ...(reportsPayload$.length ? {reports: reportsPayload$} : {}),
             ...(commandSites$.length ? {capability_commands: commandSites$} : {}),
             active_dynamic_views: activeDynamicViews$,
             dynamic_views: dynamicViews$,
@@ -2730,12 +3135,14 @@ export function buildPostgresConfigurationPayload$(
             rls_policies: triggers$.rlsPolicies$,
             configuration_saved: triggers$.configurationSaved$,
             configuration_pre_policies: triggers$.configurationPrePolicies$,
+            accounting_bindings: accountingProjection$.bindings$,
             trigger_dispatch_sql: postgresTriggerDispatchSql$(schemaName$, physicalTypes$, triggers$) +
                 "\n\n" + postgresBlobStorageSql$(metadataTypes$) +
                 "\n\n" + postgresViewFieldMetadataSql$(schemaName$, context$) +
                 "\n\n" + postgresCharacteristicBindingsSql$(schemaName$, context$),
         },
         dynamicQueryValueRoleByKey$,
+        registerQueryTypes$: registerQueryTypesList$,
     }
 }
 
@@ -3325,6 +3732,221 @@ RETURNS jsonb LANGUAGE sql IMMUTABLE AS $body$
 SELECT ${sqlStringLiteral$(JSON.stringify({object: objects$, definition: compactMap$(definitions$), register: compactMap$(registers$), value_types: valueTypes$}))}::jsonb #> ARRAY[in_kind,in_type];
 $body$;
 REVOKE ALL ON FUNCTION ${schemaName$}.a_characteristic_binding(text,text) FROM PUBLIC,r1_runtime;`
+}
+
+function postgresAccountingBindings$(context$: PostgresPayloadContext$) {
+    const coaBindings$: Record<string, Record<string, unknown>> = {}
+    const registerBindings$: Record<string, Record<string, unknown>> = {}
+    const documentBindings$: Record<string, DocumentRecordBinding$> = {}
+    const queryMetaByTypeId$ = new Map<string, AccountingQueryMeta$>()
+
+    for (const [document$, binding$] of postingBindings$([...context$.mainTypeByToken$.keys()])) {
+        const type$ = context$.mainTypeByToken$.get(document$)!
+        const registers = binding$.registers$.map(register$ => context$.mainTypeByToken$.get(register$)!.id)
+        if (binding$.explicit$) type$.posting_registers = [...registers]
+        documentBindings$[type$.id] = {...documentRecordModes$(document$), registers, posting: [], undo_posting: []}
+    }
+    for (const [owner$, table$] of context$.mainTypeByToken$) {
+        if (Object.getPrototypeOf(owner$) !== md_chart_of_accounts) continue
+        const coa$ = owner$ as typeof md_chart_of_accounts
+        const maxExt$ = Number(coa$.max_ext_dimension_count$ ?? 0)
+        const plan$ = coa$.ext_dimension_types_plan$
+        const planTable$ = plan$ ? context$.mainTypeByToken$.get(plan$) : undefined
+        const planRefType$ = plan$ ? context$.typeById$.get(referenceDomainId$(plan$)) : undefined
+        const extDimAttr$ = owner$.fields_$?.ext_dimension_types$
+        const extDimRow$ = extDimAttr$?.value_type$
+        const accountingFlags$ = (coa$.accounting_flags_$?.() ?? []).map(f$ => ({
+            name: f$.name$,
+            col: f$.name$,
+            id: String(postgresFieldId$(owner$, f$)),
+        }))
+        const extDimFlags$ = (coa$.ext_dimension_accounting_flags_$?.() ?? []).map(f$ => ({
+            name: f$.name$,
+            col: f$.name$,
+            id: extDimRow$ ? String(postgresFieldId$(extDimRow$, f$)) : "",
+        }))
+        coaBindings$[table$.id] = {
+            type_id: table$.id,
+            table_name: table$.new_name,
+            ref_domain: referenceDomainName$(owner$),
+            code_mask: coa$.code_mask$ ?? "",
+            auto_order_by_code: Boolean(coa$.auto_order_by_code$),
+            order_length: Number(coa$.order_length$ ?? 10),
+            max_ext_dimension_count: maxExt$,
+            plan_type_id: planTable$?.id ?? null,
+            plan_table: planTable$?.new_name ?? null,
+            plan_ref_domain: planRefType$?.new_name ?? null,
+            ext_dim_field: extDimAttr$?.name$ ?? null,
+            ext_dim_kind_field: "ext_dimension_type$",
+            ext_dim_to_field: "turnovers_only$",
+            accounting_flags: accountingFlags$,
+            ext_dimension_accounting_flags: extDimFlags$,
+        }
+    }
+
+    for (const [owner$, table$] of context$.mainTypeByToken$) {
+        if (Object.getPrototypeOf(owner$) !== md_accounting_register) continue
+        const reg$ = owner$ as typeof md_accounting_register
+        const coa$ = reg$.chart_of_accounts$
+        const coaTable$ = context$.mainTypeByToken$.get(coa$)
+        const coaRefType$ = context$.typeById$.get(referenceDomainId$(coa$))
+        if (!coaTable$ || !coaRefType$) {
+            throw new Error(`${metadataTypeName$(owner$)}: chart_of_accounts$ is absent from PostgreSQL payload`)
+        }
+        const plan$ = coa$.ext_dimension_types_plan$
+        const planTable$ = plan$ ? context$.mainTypeByToken$.get(plan$) : undefined
+        const planRefType$ = plan$ ? context$.typeById$.get(referenceDomainId$(plan$)) : undefined
+        const planUnion$ = plan$?.fields_$?.type$?.value_type$
+        const planUnionPhysical$ = planUnion$ ? context$.mainTypeByToken$.get(planUnion$) : undefined
+        const planField$ = plan$?.fields_$?.type$
+        const extDimBranches$ = planField$ && isCharacteristicTypeField$(planField$) && planUnionPhysical$
+            ? Object.fromEntries(characteristicTypeChoices$(planField$).map(member$ => {
+                const physical$ = context$.mainTypeByToken$.get(member$)
+                if (!physical$) throw new Error(`${table$.new_name} includes an unpublished dimension type`)
+                if (physical$.t_typ === "t") return [referenceDomainId$(member$), "r"]
+                const branch$ = planUnionPhysical$.attributes.find(a$ => a$.new_type === physical$.id)?.new_name ??
+                    (physical$.typ === "md_string" ? "s" : physical$.typ === "md_number" ? "n" : undefined)
+                if (!branch$ || !planUnionPhysical$.attributes.some(a$ => a$.new_name === branch$))
+                    throw new Error(`${table$.new_name} has no dimension branch for ${physical$.new_name}`)
+                return [physical$.id, branch$]
+            })) : undefined
+        const recorderAttr$ = table$.attributes.find(a$ => a$.new_name === "recorder$")
+        const recorderDomain$ = recorderAttr$ ? context$.typeById$.get(recorderAttr$.new_type)?.new_name ?? "uuid" : "uuid"
+        const binding$ = accountingRegisterBinding$(owner$)
+        const corr$ = Boolean(reg$.correspondence$)
+        const padjLen$ = Number(reg$.period_adjustment_length$ ?? 0)
+        const maxExt$ = Number(coa$.max_ext_dimension_count$ ?? 0)
+        const enableSplit$ = Boolean(reg$.enable_totals_splitting$)
+
+        const fieldTypeMeta$ = (field$: attr_field) => {
+            const typeId$ = postgresFieldTypeId$(field$, context$)
+            const pt$ = context$.typeById$.get(typeId$)
+            return {
+                typeId: typeId$,
+                typeName: pt$?.new_name ?? "",
+                typeSchema: pt$?.typ === "md_shared_scalar" ? "app" : undefined,
+                memberTypeIds: pt$?.reference_type_ids?.map(id$ => id$.slice(-4)),
+                baseType: pt$?.new_base,
+            }
+        }
+
+        const dimensions$ = binding$.dimensions$.map(dim$ => {
+            const refField$ = dim$.field$ ?? dim$.dr$!
+            const meta$ = fieldTypeMeta$(refField$)
+            return {
+                name: dim$.name$,
+                balance: Boolean(dim$.balance$),
+                col: !corr$ || dim$.balance$ ? dim$.field$!.name$ : undefined,
+                drCol: corr$ && !dim$.balance$ ? dim$.dr$!.name$ : undefined,
+                crCol: corr$ && !dim$.balance$ ? dim$.cr$!.name$ : undefined,
+                accountingFlag: dim$.accounting_flag$?.name$,
+                denyIncompleteValues: dim$.deny_incomplete_values$ ?? false,
+                ...meta$,
+            }
+        })
+
+        const resources$ = binding$.resources$.map(res$ => {
+            const refField$ = res$.field$ ?? res$.dr$!
+            const meta$ = fieldTypeMeta$(refField$)
+            const numType$ = refField$.value_type$ as typeof md_number
+            const precision$ = effectiveNumberQualifiers$(numType$).precision$
+            return {
+                name: res$.name$,
+                balance: Boolean(res$.balance$),
+                col: !corr$ || res$.balance$ ? res$.field$!.name$ : undefined,
+                drCol: corr$ && !res$.balance$ ? res$.dr$!.name$ : undefined,
+                crCol: corr$ && !res$.balance$ ? res$.cr$!.name$ : undefined,
+                accountingFlag: res$.accounting_flag$?.name$,
+                extDimFlag: res$.ext_dimension_accounting_flag$?.name$,
+                precision: precision$,
+                ...meta$,
+            }
+        })
+
+        const mapSlots$ = (slots$?: readonly {kind$: attr_field, value$: attr_field}[]) =>
+            (slots$ ?? []).map((slot$, idx$) => ({
+                slot: idx$ + 1,
+                kindCol: slot$.kind$.name$,
+                valCol: slot$.value$.name$,
+            }))
+
+        const extSlotsDr$ = mapSlots$(corr$ ? binding$.ext_dimensions_dr$ : undefined)
+        const extSlotsCr$ = mapSlots$(corr$ ? binding$.ext_dimensions_cr$ : undefined)
+        const extSlotsSingle$ = mapSlots$(!corr$ ? binding$.ext_dimensions$ : undefined)
+
+        registerBindings$[table$.id] = {
+            type_id: table$.id,
+            hex: table$.id.slice(1),
+            table_name: table$.new_name,
+            coa_type_id: coaTable$.id,
+            coa_table: coaTable$.new_name,
+            coa_ref_domain: coaRefType$.new_name,
+            plan_type_id: planTable$?.id ?? null,
+            plan_table: planTable$?.new_name ?? null,
+            plan_ref_domain: planRefType$?.new_name ?? null,
+            ext_dim_union_type_id: planUnionPhysical$?.id ?? null,
+            ext_dim_union_type_name: planUnionPhysical$?.new_name ?? null,
+            recorder_domain: recorderDomain$,
+            correspondence: corr$,
+            period_adjustment_length: padjLen$,
+            max_ext_dimension_count: maxExt$,
+            enable_totals_splitting: enableSplit$,
+            dimensions: dimensions$.map(d$ => ({
+                name: d$.name,
+                balance: d$.balance,
+                col: d$.col ?? d$.name,
+                dr_col: d$.drCol ?? null,
+                cr_col: d$.crCol ?? null,
+                type_id: d$.typeId,
+                type_name: d$.typeName,
+                accounting_flag: d$.accountingFlag ?? null,
+                deny_incomplete_values: d$.denyIncompleteValues,
+            })),
+            resources: resources$.map(r$ => ({
+                name: r$.name,
+                balance: r$.balance,
+                col: r$.col ?? r$.name,
+                dr_col: r$.drCol ?? null,
+                cr_col: r$.crCol ?? null,
+                type_id: r$.typeId,
+                type_name: r$.typeName,
+                precision: r$.precision,
+                accounting_flag: r$.accountingFlag ?? null,
+                ext_dim_flag: r$.extDimFlag ?? null,
+            })),
+            ext_slots_dr: extSlotsDr$.map(s$ => ({slot: s$.slot, kind_col: s$.kindCol, val_col: s$.valCol})),
+            ext_slots_cr: extSlotsCr$.map(s$ => ({slot: s$.slot, kind_col: s$.kindCol, val_col: s$.valCol})),
+            ext_slots_single: extSlotsSingle$.map(s$ => ({slot: s$.slot, kind_col: s$.kindCol, val_col: s$.valCol})),
+        }
+
+        queryMetaByTypeId$.set(table$.id, {
+            coaTypeId: coaTable$.id,
+            coaName: coaTable$.new_name,
+            coaRefTypeId: coaRefType$.id,
+            coaRefTypeName: coaRefType$.new_name,
+            planTypeId: planTable$?.id ?? "",
+            planName: planTable$?.new_name ?? "",
+            planRefTypeId: planRefType$?.id ?? "",
+            planRefTypeName: planRefType$?.new_name ?? "",
+            extDimUnionTypeId: planUnionPhysical$?.id ?? "",
+            extDimUnionTypeName: planUnionPhysical$?.new_name ?? "",
+            extDimBranches: extDimBranches$,
+            correspondence: corr$,
+            periodAdjustmentLength: padjLen$,
+            maxExtDimensionCount: maxExt$,
+            enableTotalsSplitting: enableSplit$,
+            dimensions: dimensions$,
+            resources: resources$,
+            extSlotsDr: extSlotsDr$,
+            extSlotsCr: extSlotsCr$,
+            extSlotsSingle: extSlotsSingle$,
+        })
+    }
+
+    return {
+        bindings$: {coa: coaBindings$, register: registerBindings$, document: documentBindings$},
+        queryMetaByTypeId$,
+    }
 }
 
 /** Ordered, static procedure calls. A continuation saves the current subscriber ordinal. */

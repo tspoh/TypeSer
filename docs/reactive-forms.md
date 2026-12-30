@@ -78,7 +78,39 @@ For a setting that should follow same-tab menu navigation, pass its query key in
 
 On desktop, the standard navigation panel starts in automatic mode (`nav_tree_open$ = null`). It stays hidden on the site's Home form and opens on other forms. Using the header toggle or **Settings** fixes the panel open or closed across pages and workspace tabs until the application reloads. The compact menu closes after a menu selection and leaves the desktop choice intact.
 
-Other router links keep their existing query context by default. When the pathname changes, `Link$` drops the source `row`, `open` and `tab` and honors parameters supplied by the destination. For custom per-form state, read query values in `route_parameters_$` and manage history updates explicitly. Use `unique$` when multiple contexts can stay open together.
+For custom per-form state, read query values in `route_parameters_$` and manage history updates explicitly. Use `unique$` when multiple contexts can stay open together.
+
+## Open a link through the application manager
+
+Suppose a user has an unsaved edit and follows a link to **Stock write-offs**. Pass the owning manager's navigation callback to `Link$` so the manager can check whether the current form may close. The two links below use the same Warehouse route. The first leaves navigation to the browser. The second asks the manager to open the list in the running application.
+
+```tsx
+import type {AppManagerShellContext} from "typeser/app-manager"
+import {Link$} from "src/platform/ui/common/Link"
+
+function stockLinks(context$: AppManagerShellContext) {
+    const to$ = "/stock-write-offs"
+    return (
+        <nav>
+            <Link$ to$={to$} inherit_query$={false}>Open with the browser</Link$>
+            <Link$ to$={to$} inherit_query$={false}
+                   onNavigate$={route$ => void context$.navigate_$(route$)}>
+                Open in the application
+            </Link$>
+        </nav>
+    )
+}
+```
+
+Both links render an anchor with a real `href`. Here `inherit_query$={false}` keeps the active `by_user` and leaves behind the source form's filters and fragment. With the default setting, `Link$` carries the current query and fragment forward. A different pathname drops the source `row`, `open` and `tab`. Destination parameters take precedence.
+
+`Link$` runs any `onClick` handler first. It intercepts a click only when all these conditions hold.
+
+- The link has an `onNavigate$` callback. The user made a primary click without Alt, Ctrl, Meta or Shift, and no handler has called `preventDefault()`.
+- `to$` starts with `/`. The resolved URL has the same origin and the same `by_user` value as the current page.
+- The link has no active `download` attribute and its target is absent, empty or `_self`.
+
+On interception, `Link$` prevents browser navigation and passes the resolved path, query and fragment to the callback once. Let the manager handle the result, including a declined close. Avoid triggering a second navigation in `onClick`. To check the example, click the second link normally, then Ctrl-click or Command-click it. Only the first click should reach the manager. [Warehouse links](../solutions.demo/demo_typeser/forms/demo_home.tsx) · [Click handling](../src/platform/ui/common/Link.tsx)
 
 ## Spacing between form items
 

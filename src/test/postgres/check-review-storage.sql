@@ -1,4 +1,4 @@
--- Run against a disposable published Tasks schema. All changes are transactional.
+-- Publish a disposable demo_typeser with install-independent-periodic-registers.mjs and install-hierarchy.mjs applied.
 \set ON_ERROR_STOP on
 BEGIN;
 SET LOCAL search_path=demo_typeser,pg_catalog;
@@ -96,6 +96,12 @@ BEGIN
     ASSERT NOT res.failed AND (SELECT price$=7 FROM numeric_set_test WHERE units$=10 AND ratio$=1.25),res.msg::text;
     CALL a_call_info_register_set(ctx,res,'13aa0','{"operation":"write_set","filter":{"2":"1.2500"},"replace":true,"expected":null,"rows":[{"1":10,"2":1.25,"3":9}]}',reply);
     ASSERT NOT res.failed AND (SELECT price$=9 FROM numeric_set_test WHERE units$=10 AND ratio$=1.25),res.msg::text;
+    CALL a_call_info_register_set(ctx,res,'13aa0','{"operation":"read_set","filter":{"2":"1.2500"}}',reply);
+    ASSERT NOT res.failed AND jsonb_array_length(reply->'rows')=1 AND (reply#>>'{rows,0,3}')::int=9,reply::text;
+    BEGIN
+        PERFORM a_info_register_editor_key('13aa0','{"2":"1.2500"}');
+        ASSERT false,'A partial filter must not be accepted as a row key';
+    EXCEPTION WHEN raise_exception THEN ASSERT SQLERRM='Register operation requires one complete dimension key',SQLERRM; END;
 END $numeric_set$;
 ROLLBACK;
 
@@ -115,19 +121,25 @@ BEGIN
     CALL a_call_info_register_set(ctx,res,reg,jsonb_build_object('operation','write_set','rows',rows,'filter',scope,'replace',true,'expected',null),reply);
     ASSERT NOT res.failed,res.msg::text; ASSERT jsonb_array_length(reply->'rows')=2;
     snapshot := reply;
-    rows := jsonb_build_array((rows->0)||'{"2":21}'::jsonb,(rows->1)||'{"1":"wrong-scope"}'::jsonb);
-    BEGIN
-        CALL a_call_info_register_set(ctx,res,reg,jsonb_build_object('operation','write_set','rows',rows,'filter',scope,'replace',true,'expected',snapshot->'expected'),reply);
-        ASSERT false,'Expected a scope refusal';
-    EXCEPTION WHEN raise_exception THEN ASSERT SQLERRM='Register row is outside the record set filter',SQLERRM; END;
     CALL a_call_info_register_set(ctx,res,reg,jsonb_build_object('operation','read_set','filter',scope),reply);
-    ASSERT reply=snapshot,'Partial register writes survived a failed batch';
+    ASSERT NOT res.failed AND reply=snapshot,'Dimension-only read must match both periods';
+    CALL a_call_info_register_set(ctx,res,reg,jsonb_build_object('operation','read_set','filter',scope||'{"-13":"2039-01-02T15:00:00Z"}'),reply);
+    ASSERT NOT res.failed AND jsonb_array_length(reply->'rows')=1 AND (reply#>>'{rows,0,2}')::numeric=19,reply::text;
+    CALL a_call_info_register_set(ctx,res,reg,'{"operation":"read_set","filter":{}}',reply);
+    ASSERT NOT res.failed AND reply->'rows' @> (snapshot->'rows'),'Unfiltered set omitted matching records';
+    rows := jsonb_build_array((rows->0)||'{"2":21}'::jsonb,(rows->1)||'{"1":"wrong-scope"}'::jsonb);
+    CALL a_call_info_register_set(ctx,res,reg,jsonb_build_object('operation','write_set','rows',rows,'filter',scope,'replace',true,'expected',snapshot->'expected'),reply);
+    ASSERT res.failed AND reply IS NULL AND a_message_wire('e','Register row is outside the record set filter')=ANY(res.msg),res.msg::text;
+    res:=NULL; res.failed:=false;
+    CALL a_call_info_register_set(ctx,res,reg,jsonb_build_object('operation','read_set','filter',scope),reply);
+    ASSERT NOT res.failed AND reply=snapshot,'Partial register writes survived a failed batch';
     CALL a_call_info_register_set(ctx,res,reg,jsonb_build_object('operation','write_set','rows',jsonb_build_array(snapshot->'rows'->0),'filter',scope,'replace',true,'expected',snapshot->'expected'),reply);
     ASSERT NOT res.failed,res.msg::text; ASSERT jsonb_array_length(reply->'rows')=1;
-    BEGIN
-        CALL a_call_info_register_set(ctx,res,reg,jsonb_build_object('operation','write_set','rows','[]'::jsonb,'filter',scope,'replace',true,'expected',snapshot->'expected'),reply);
-        ASSERT false,'Expected a stale record set refusal';
-    EXCEPTION WHEN raise_exception THEN ASSERT SQLERRM LIKE 'Register record set changed%',SQLERRM; END;
+    CALL a_call_info_register_set(ctx,res,reg,jsonb_build_object('operation','write_set','rows','[]'::jsonb,'filter',scope,'replace',true,'expected',snapshot->'expected'),reply);
+    ASSERT res.failed AND reply IS NULL AND a_message_wire('e','Register record set changed. Reload before writing.')=ANY(res.msg),res.msg::text;
+    res:=NULL; res.failed:=false;
+    CALL a_call_info_register_set(ctx,res,reg,jsonb_build_object('operation','read_set','filter',scope),reply);
+    ASSERT NOT res.failed AND reply->'rows'=jsonb_build_array(snapshot->'rows'->0),'Stale replacement removed the remaining row';
 END $sets$;
 ROLLBACK;
 
@@ -155,11 +167,19 @@ BEGIN
     CALL event_demo_stock_balance(actor,request,res,data);
     SELECT r.quantity$ INTO STRICT planned FROM unnest(data.rows$) r WHERE r.sku$=item;
     ASSERT planned=quantity,'Exact inventory date must be inclusive';
-    SELECT recorder$ INTO request.audit$ FROM demo_sku_stock WHERE active$ AND period$=first_date AND sku$=item AND warehouse$=request.warehouse$ LIMIT 1;
+    -- The first movement can be a receipt. A saved audit requires its own typed reference.
+    SELECT a.ref$,s.warehouse$,s.sku$,s.period$ INTO STRICT request.audit$,request.warehouse$,item,first_date
+    FROM demo_sku_stock s JOIN demo_warehouse_audit a ON a.ref$::uuid=s.recorder$::uuid
+    WHERE s.active$ AND a.posted$ AND s.quantity$<>0
+    ORDER BY s.period$,a.ref$,s.rn$ LIMIT 1;
+    request.as_of$:=first_date;
+    SELECT coalesce(sum(CASE WHEN is_debit$ THEN quantity$ ELSE -quantity$ END),0) INTO quantity
+    FROM demo_sku_stock WHERE active$ AND warehouse$=request.warehouse$ AND sku$=item
+        AND (period$,recorder$::uuid)<(first_date,request.audit$::uuid);
     CALL event_demo_stock_balance(actor,request,res,data);
+    ASSERT NOT res.failed,res.msg::text;
     SELECT r.quantity$ INTO STRICT planned FROM unnest(data.rows$) r WHERE r.sku$=item;
-    ASSERT planned=quantity-(SELECT sum(CASE WHEN is_debit$ THEN quantity$ ELSE -quantity$ END) FROM demo_sku_stock
-        WHERE active$ AND period$=first_date AND sku$=item AND warehouse$=request.warehouse$ AND recorder$=request.audit$);
+    ASSERT planned=quantity,'The saved audit must use the balance just before its recorder';
     SELECT ARRAY[d.ref$::demo_warehouse_document_ref] INTO STRICT print_request.documents$ FROM demo_purchase_receipt d WHERE cardinality(d.lines$)>0 LIMIT 1;
     CALL event_demo_stock_print(actor,print_request,res,printed);
     ASSERT NOT res.failed AND cardinality(printed.documents$)=1;
@@ -195,8 +215,10 @@ BEGIN
     PERFORM pg_temp.hch_save(parent,'review_file$ is unavailable');
     ASSERT (SELECT "review_file$" IS NULL FROM hch_catalog WHERE "ref$"=(parent->>'-1')::uuid);
     DELETE FROM a_blob_upload;
-    FOR revision IN 1..3 LOOP
-        payload:=CASE revision WHEN 1 THEN 'first'::bytea WHEN 2 THEN 'replacement'::bytea END;
+    -- Clear the attachment, then upload again so both cascade checks have a live blob.
+    FOR revision IN 1..4 LOOP
+        payload:=CASE revision WHEN 1 THEN 'first'::bytea WHEN 2 THEN 'replacement'::bytea
+            WHEN 4 THEN 'restored'::bytea END;
         INSERT INTO a_blob_upload VALUES(902,NULL,payload IS NULL,payload,NULL);
         leaf:=pg_temp.hch_save(leaf - '902');
         ASSERT (leaf->>'902')::integer=revision AND
@@ -224,7 +246,8 @@ BEGIN
     ASSERT res.failed AND NOT removed AND res.msg::text LIKE '%Refused leaf delete%'
        AND EXISTS (SELECT FROM hch_catalog WHERE "ref$"=(parent->>'-1')::uuid)
        AND EXISTS (SELECT FROM hch_catalog WHERE "ref$"=(leaf->>'-1')::uuid)
-       AND EXISTS (SELECT FROM a_blob WHERE owner=(leaf->>'-1')::uuid AND field_id=902),res.msg::text;
+       AND EXISTS (SELECT FROM a_blob WHERE owner=(leaf->>'-1')::uuid AND field_id=902
+           AND version=4 AND data='restored'::bytea),res.msg::text;
     UPDATE a_type_map SET before_delete=ARRAY['review_allow_cascade'] WHERE id='1396c';
     res:=NULL; res.failed:=false;
     CALL a_call_delete_obj(ctx,res,candidate,removed);

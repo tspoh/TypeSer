@@ -17,6 +17,7 @@ BEGIN
         WHEN 'object.request.creation_key' THEN RETURN '4';
         WHEN 'object.request.characteristics' THEN RETURN '5';
         WHEN 'object.request.params' THEN RETURN '6';
+        WHEN 'object.request.document_write_mode' THEN RETURN '7';
         WHEN 'object.response.data' THEN RETURN '1';
         WHEN 'object.response.refs' THEN RETURN '2';
         WHEN 'object.response.capabilities' THEN RETURN '4';
@@ -299,6 +300,7 @@ REVOKE ALL ON FUNCTION a_execute_rls_list_query(text, uuid, text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION a_execute_rls_list_query(text, uuid, text) TO CURRENT_USER;
 
 DROP PROCEDURE IF EXISTS a_call_www_view_query CASCADE;
+
 DROP FUNCTION IF EXISTS a_www_ref_data CASCADE;
 CREATE FUNCTION a_www_ref_data(in_ref uuid) RETURNS jsonb AS
 $$
@@ -309,7 +311,7 @@ DECLARE
     v_ref_field_id text := a_www_protocol_field_id('standard.ref');
     v_version_field_name text;
     v_version_field_id text := a_www_protocol_field_id('standard.version');
-    v_presentation_args text := format('%L, $1::text', v_ref_field_id);
+    v_presentation_args text[] := ARRAY[quote_literal(v_ref_field_id), '$1::text'];
     r_field record;
     v_result jsonb;
 BEGIN
@@ -326,7 +328,7 @@ BEGIN
         RAISE EXCEPTION 'Reference presentation metadata is unavailable for %', in_ref;
     END IF;
     v_presentation_args := v_presentation_args ||
-        format(', %L, to_jsonb((r).%I)', v_version_field_id, v_version_field_name);
+        ARRAY[quote_literal(v_version_field_id), format('to_jsonb((r).%I)', v_version_field_name)];
     FOR r_field IN
         SELECT fm.field_id, fm.field_name
           FROM a_type_field_map fm
@@ -344,10 +346,10 @@ BEGIN
          ORDER BY fm.attnum
     LOOP
         v_presentation_args := v_presentation_args ||
-            format(', %L, to_jsonb((r).%I)', r_field.field_id, r_field.field_name);
+            ARRAY[quote_literal(r_field.field_id), format('to_jsonb((r).%I)', r_field.field_name)];
     END LOOP;
-    EXECUTE format('SELECT jsonb_build_object(%s) FROM %I AS r WHERE (r).%I = $1::uuid',
-        v_presentation_args, v_table_name, v_ref_field_name)
+    EXECUTE format('SELECT %s FROM %I AS r WHERE (r).%I = $1::uuid',
+        a_conf_json_projection(v_presentation_args, true), v_table_name, v_ref_field_name)
     INTO v_result USING in_ref;
     IF v_result IS NULL THEN v_result := jsonb_build_object(v_ref_field_id, in_ref::text); END IF;
     RETURN v_result;
@@ -666,7 +668,7 @@ DECLARE
     v_field_expr text;
     v_child_expr text;
     v_column_expr text;
-    v_projection_select_args text := '';
+    v_projection_select_args text[] := '{}';
     v_context jsonb;
     v_characteristic_binding jsonb;
     v_characteristic_scope jsonb;
@@ -701,7 +703,7 @@ DECLARE
     v_target_expr text;
     v_page_has_children_expr text;
 
-    v_source_select_args text;
+    v_source_select_args text[] := '{}';
     v_source_expr text;
     v_data_expr text;
     v_row_key_expr text;
@@ -729,7 +731,7 @@ DECLARE
     v_focus_ref uuid;
     v_focus_match text;
     v_focus_sql text;
-    v_focus_parts text := '';
+    v_focus_parts text[] := '{}';
     v_focus_path jsonb;
     v_open_size integer;
     v_open_count integer;
@@ -763,6 +765,7 @@ DECLARE
     v_report jsonb := in_json -> '14';
     v_export boolean := false;
     v_sums text[] := '{}';
+    v_sums_expr text;
     v_report_result jsonb;
     v_report_ctes text;
     v_report_detail_filter text := 'true';
@@ -1227,18 +1230,22 @@ BEGIN
             -- when that register has no rows and SQL would not evaluate its predicate.
             IF v_custom_parameter_type.register_sources IS NOT NULL THEN
                 PERFORM a_register_decode_query_boundary(source #>> '{}', 'balance',
-                    CASE v_custom_parameter_type.type_name WHEN 'sys_register_boundary' THEN 'boundary'
-                        WHEN 'sys_register_document_position' THEN 'position' ELSE 'time' END,
+                    CASE v_custom_parameter_type.type_name
+                        WHEN 'sys_register_boundary' THEN 'boundary'
+                        WHEN 'sys_accounting_boundary' THEN 'accounting_boundary'
+                        WHEN 'sys_register_document_position' THEN 'position'
+                        WHEN 'sys_accounting_position' THEN 'accounting_position'
+                        ELSE 'time' END,
                     CASE WHEN v_custom_parameter_type.t_typ = 'c' THEN v_virtual_parameter -> 1 -> 'value'
                         ELSE v_virtual_parameter -> 1 -> 1 END)
                 FROM jsonb_array_elements(v_custom_parameter_type.register_sources) source;
             END IF;
             IF v_custom_parameter_type.t_typ = 'c' AND
-               v_custom_parameter_type.type_name IN ('sys_register_boundary', 'sys_register_document_position') THEN
+               v_custom_parameter_type.type_name IN ('sys_register_boundary', 'sys_register_document_position', 'sys_accounting_boundary', 'sys_accounting_position') THEN
                 IF jsonb_typeof(v_virtual_parameter -> 1) IS DISTINCT FROM 'object'
                    OR (v_virtual_parameter -> 1 ->> 'kind') IS DISTINCT FROM
-                      (CASE v_custom_parameter_type.type_name
-                          WHEN 'sys_register_boundary' THEN 'boundary' ELSE 'position' END)
+                      (CASE WHEN v_custom_parameter_type.type_name IN ('sys_register_boundary', 'sys_accounting_boundary')
+                          THEN 'boundary' ELSE 'position' END)
                    OR jsonb_typeof(v_virtual_parameter -> 1 -> 'value') IS DISTINCT FROM 'object' THEN
                     RAISE EXCEPTION 'Custom-query boundary parameter is malformed: %', v_virtual_parameter_name;
                 END IF;
@@ -1307,15 +1314,15 @@ BEGIN
     v_defer_page_payload := v_custom_query AND (in_json ? '6');
     IF v_defer_page_payload AND v_main_ref_field_name IS NOT NULL THEN
         v_base_payload_sql := format(', (r).%I AS __row_ref', v_main_ref_field_name);
-        v_source_select_args := format(
-            'jsonb_build_array(jsonb_build_array(%L, false, to_jsonb((__selected.__row_ref)::text))',
+        v_source_select_args := ARRAY[format(
+            'jsonb_build_array(%L, false, to_jsonb((__selected.__row_ref)::text))',
             v_main_ref_type_id
-        );
-    ELSE
-        v_source_select_args := CASE WHEN v_main_ref_field_name IS NOT NULL THEN format(
-            'jsonb_build_array(jsonb_build_array(%L, false, to_jsonb(((r).%I)::text))',
+        )];
+    ELSIF v_main_ref_field_name IS NOT NULL THEN
+        v_source_select_args := ARRAY[format(
+            'jsonb_build_array(%L, false, to_jsonb(((r).%I)::text))',
             v_main_ref_type_id, v_main_ref_field_name
-        ) ELSE 'jsonb_build_array(' END;
+        )];
     END IF;
     FOREACH v_key_field IN ARRAY v_key_fields LOOP
         SELECT mapped_type.typ INTO v_key_field_typ
@@ -1636,23 +1643,22 @@ BEGIN
                      WHEN in_json ? '6' AND v_branch IS NULL THEN format('b.__c%s', cardinality(v_seen_column_ids))
                      ELSE v_field_expr END));
         END IF;
-        v_projection_select_args := v_projection_select_args ||
-            CASE WHEN v_projection_select_args = '' THEN '' ELSE ', ' END || v_column_expr;
+        v_projection_select_args := array_append(v_projection_select_args, v_column_expr);
         -- Scalar domains contain no references. Do not copy their JSON into
         -- the presentation source for every row of a large export.
         IF v_export AND v_column_field_type_t_typ = 'd' THEN CONTINUE; END IF;
-        v_source_select_args := v_source_select_args || format(
-            '%sjsonb_build_array(%L, %s, %s)',
-            CASE WHEN v_source_select_args = 'jsonb_build_array(' THEN '' ELSE ', ' END,
+        v_source_select_args := array_append(v_source_select_args, format(
+            'jsonb_build_array(%L, %s, %s)',
             v_column_field_type_id,
             CASE WHEN v_column_field_typ = 't' THEN 'true' ELSE 'false' END,
             v_column_expr
-        );
+        ));
     END LOOP;
-    v_data_expr := format('jsonb_build_array(0, %s%s)',
-        CASE WHEN v_defer_page_payload THEN '__selected.key_value' ELSE v_row_key_expr END,
-        CASE WHEN v_projection_select_args = '' THEN '' ELSE ', ' || v_projection_select_args END);
-    v_source_expr := v_source_select_args || ')';
+    v_data_expr := a_conf_json_projection(ARRAY['0',
+        CASE WHEN v_defer_page_payload THEN '__selected.key_value' ELSE v_row_key_expr END]
+        || v_projection_select_args);
+    v_source_expr := a_conf_json_projection(v_source_select_args);
+    v_sums_expr := a_conf_json_projection(v_sums);
 
     IF v_branch IS NOT NULL THEN
         IF v_report IS NOT NULL AND in_json ? '6' THEN
@@ -1660,9 +1666,9 @@ BEGIN
             -- Share the filtered relation before applying its parent/group scope.
             v_report_ctes := format(
                 '__report_source AS MATERIALIZED (SELECT r.* FROM %1$s %2$s WHERE %3$s),
-                 __report_totals AS (SELECT jsonb_build_array(count(*), jsonb_build_array(%4$s)) AS totals
+                 __report_totals AS (SELECT jsonb_build_array(count(*), %4$s) AS totals
                      FROM __report_source AS r %2$s WHERE %5$s), ',
-                v_source_from_sql, v_plan ->> 'joins', v_filter_sql, array_to_string(v_sums, ', '), v_report_detail_filter);
+                v_source_from_sql, v_plan ->> 'joins', v_filter_sql, v_sums_expr, v_report_detail_filter);
             v_source_from_sql := '__report_source AS r';
             v_filter_sql := 'true';
         END IF;
@@ -1776,11 +1782,11 @@ BEGIN
                     v_parent_field_name,
                     v_source_from_sql, v_plan ->> 'joins',
                     v_filter_sql);
-                v_branch_data_expr := format('jsonb_build_array(1, __selected.key_value, %s, jsonb_build_array(%s))',
-                    v_page_has_children_expr, v_projection_select_args);
+                v_branch_data_expr := format('jsonb_build_array(1, __selected.key_value, %s, %s)',
+                    v_page_has_children_expr, a_conf_json_projection(v_projection_select_args));
             ELSE
-                v_branch_data_expr := format('jsonb_build_array(1, %s, %s, jsonb_build_array(%s))',
-                    v_row_key_expr, v_branch_has_children_expr, v_projection_select_args);
+                v_branch_data_expr := format('jsonb_build_array(1, %s, %s, %s)',
+                    v_row_key_expr, v_branch_has_children_expr, a_conf_json_projection(v_projection_select_args));
             END IF;
         ELSE
             IF v_main_type_id IS NULL AND v_source_kind <> 'register_virtual'
@@ -1907,9 +1913,9 @@ BEGIN
                 -- At a complete group path, the ordinary detail key and order
                 -- remain exactly the published flat result's key and order.
                 v_branch_filter_sql := v_group_filter_sql;
-                v_branch_data_expr := format('jsonb_build_array(1, %s, false, jsonb_build_array(%s))',
+                v_branch_data_expr := format('jsonb_build_array(1, %s, false, %s)',
                     CASE WHEN v_defer_page_payload THEN '__selected.key_value' ELSE v_row_key_expr END,
-                    v_projection_select_args);
+                    a_conf_json_projection(v_projection_select_args));
             ELSE
                 v_defer_page_payload := false;
                 v_group_index := jsonb_array_length(v_group_prefix);
@@ -1938,8 +1944,8 @@ BEGIN
                 v_branch_key_expr := format('(%L::jsonb || jsonb_build_array(
                     jsonb_build_array(%L::jsonb, %L, to_jsonb((g).value_key))))',
                     v_group_prefix::text, (v_branch -> '2' -> v_group_index)::text, v_group_type_id);
-                v_group_null_values_expr := format('jsonb_build_array(%s)',
-                    rtrim(repeat('NULL,', jsonb_array_length(v_request_columns)), ','));
+                v_group_null_values_expr := a_conf_json_projection(
+                    array_fill('NULL'::text, ARRAY[jsonb_array_length(v_request_columns)]));
                 v_branch_data_expr := format('jsonb_build_array(2, %s, true, %s, (g).caption)',
                     v_branch_key_expr, v_group_null_values_expr);
                 v_branch_source_expr := 'jsonb_build_array()';
@@ -2069,7 +2075,7 @@ BEGIN
                 '00000000-0000-0000-0000-00000000' || right(v_main_type_id, 4));
         ELSE
             FOR v_group_level IN SELECT value FROM jsonb_array_elements(v_group_levels) LOOP
-                v_focus_parts := concat_ws(', ', nullif(v_focus_parts, ''), format(
+                v_focus_parts := array_append(v_focus_parts, format(
                     'jsonb_build_array(%L::jsonb, %L, %s)',
                     (v_group_level -> 'path')::text, v_group_level ->> 'type',
                     v_group_level ->> 'norm'));
@@ -2078,12 +2084,12 @@ BEGIN
                 SELECT count(*)::integer,
                        CASE WHEN count(*) = 1 THEN (jsonb_agg(path) -> 0) ELSE NULL::jsonb END
                   FROM (
-                    SELECT jsonb_build_array(%1$s) AS path
+                    SELECT %1$s AS path
                       FROM %2$s %3$s
                      WHERE (%4$s) AND (%5$s)
                      LIMIT 2
                   ) AS focus
-            $focus$, v_focus_parts, v_source_from_sql, v_plan ->> 'joins',
+            $focus$, a_conf_json_projection(v_focus_parts), v_source_from_sql, v_plan ->> 'joins',
                 v_filter_sql, v_focus_match);
         END IF;
         SELECT executed.row_count, executed.rows INTO v_row_count, v_focus_path
@@ -2183,7 +2189,7 @@ BEGIN
             CASE WHEN v_defer_page_payload OR (v_report IS NOT NULL AND v_branch IS NULL) THEN v_base_payload_sql END,
             CASE WHEN v_defer_page_payload THEN coalesce(v_branch_data_expr, v_data_expr) ELSE NULL END,
             CASE WHEN v_defer_page_payload THEN coalesce(v_branch_source_expr, v_source_expr) ELSE NULL END,
-            CASE WHEN v_report IS NOT NULL THEN array_to_string(v_sums, ', ') END, v_report_ctes),
+            CASE WHEN v_report IS NOT NULL THEN v_sums_expr END, v_report_ctes),
             NULL, current_schema(), v_request_bindings) AS executed;
         IF (v_rows ->> 'invalid')::boolean THEN
             RAISE EXCEPTION 'Dynamic View result contains an invalid or RLS-unavailable row key';
@@ -2203,8 +2209,8 @@ BEGIN
         -- sorting, building JSON rows or materializing reference presentations.
         SELECT executed.row_count, executed.rows INTO v_row_count, v_report_result
         FROM a_execute_rls_list_query(format(
-            'SELECT count(*)::integer, jsonb_build_array(%s) FROM %s %s WHERE %s',
-            array_to_string(v_sums, ', '), v_source_from_sql, v_plan ->> 'joins', v_filter_sql
+            'SELECT count(*)::integer, %s FROM %s %s WHERE %s',
+            v_sums_expr, v_source_from_sql, v_plan ->> 'joins', v_filter_sql
         ), NULL, current_schema(), v_request_bindings) AS executed;
         v_rows := '[]'::jsonb;
     ELSE
@@ -2224,7 +2230,7 @@ BEGIN
              LIMIT %7$s
         )
         SELECT count(*)::integer,
-               CASE WHEN count(*) <= %8$s THEN jsonb_build_array(jsonb_build_array(%12$s), COALESCE(
+               CASE WHEN count(*) <= %8$s THEN jsonb_build_array(%12$s, COALESCE(
                    jsonb_agg(
                        jsonb_build_object(
                            'key', key_value,
@@ -2249,7 +2255,7 @@ BEGIN
         v_plan ->> 'joins',
         v_filter_sql,
         v_order_sql,
-        array_to_string(v_sums, ', ')
+        v_sums_expr
     ), in_target_ref, current_schema(), v_request_bindings) AS executed;
     v_report_result := v_rows -> 0;
     v_rows := v_rows -> 1;
@@ -2399,6 +2405,7 @@ DECLARE
     v_creation_key_id CONSTANT text := a_www_protocol_field_id('object.request.creation_key');
     v_characteristics_id CONSTANT text := a_www_protocol_field_id('object.request.characteristics');
     v_params_id CONSTANT text := a_www_protocol_field_id('object.request.params');
+    v_mode_id CONSTANT text := a_www_protocol_field_id('object.request.document_write_mode');
     v_response_data_id CONSTANT text := a_www_protocol_field_id('object.response.data');
     v_response_views_id CONSTANT text := a_www_protocol_field_id('object.response.views');
     v_standard_ref_id CONSTANT text := a_www_protocol_field_id('standard.ref');
@@ -2406,7 +2413,8 @@ BEGIN
     IF result.failed THEN RETURN; END IF;
 
     IF jsonb_typeof(in_json) IS DISTINCT FROM 'object'
-       OR in_json - ARRAY[v_request_type_id, v_request_data_id, v_request_views_id, v_creation_key_id, v_characteristics_id, v_params_id] <> '{}'::jsonb
+       OR in_json - ARRAY[v_request_type_id, v_request_data_id, v_request_views_id, v_creation_key_id, v_characteristics_id, v_params_id, v_mode_id] <> '{}'::jsonb
+       OR (in_json ? v_mode_id AND jsonb_typeof(in_json -> v_mode_id) <> 'string')
        OR NOT in_json ? v_request_type_id
        OR NOT in_json ? v_request_data_id
        OR NOT in_json ? v_request_views_id
@@ -2485,7 +2493,8 @@ BEGIN
     END IF;
 
     call a_call_json_save_obj(ctx, result, v_type_id, v_data, v_saved_data, in_json -> v_characteristics_id,
-        in_params => in_json -> v_params_id, in_load_mode => false);
+        in_params => in_json -> v_params_id, in_load_mode => false,
+        in_document_write_mode => in_json ->> v_mode_id);
     IF result.failed THEN RETURN; END IF;
     BEGIN
         v_saved_ref := (v_saved_data ->> v_standard_ref_id)::uuid;
@@ -2621,6 +2630,7 @@ DECLARE
     periodicity text;
     replacing boolean;
 BEGIN
+    response := NULL;
     IF request->>'operation'='read_set' THEN
         IF (request - ARRAY['type_id','operation','filter']) <> '{}' OR jsonb_typeof(scope) IS DISTINCT FROM 'object' THEN
             RAISE EXCEPTION 'Invalid record set read envelope';
@@ -2636,18 +2646,14 @@ BEGIN
     END IF;
     SELECT register_periodicity INTO STRICT periodicity FROM a_type_map WHERE id=register_id AND typ='md_independent_info_register';
     IF scope ? '-13' THEN scope := a_info_register_period_row(scope,periodicity); END IF;
-    -- Keys and filters use the same wire representation, including numeric dimensions.
-    SELECT coalesce(jsonb_object_agg(k.key,k.value),'{}') INTO canonical_scope
-    FROM jsonb_each(a_info_register_editor_key(register_id,scope)) k WHERE scope ? k.key;
-    IF EXISTS (SELECT FROM jsonb_object_keys(scope) k WHERE NOT canonical_scope ? k) THEN
-        RAISE EXCEPTION 'Record set filters must use key fields';
-    END IF;
+    -- A set filter may omit any key field. The register read validates the supplied dimensions.
     IF replacing IS NOT NULL AND a_runtime_write_refusal(ctx) IS NOT NULL THEN RAISE EXCEPTION 'Register writes are unavailable'; END IF;
     CALL a_call_json_info_register(ctx,result,register_id,'read','[]',scope,current_rows);
     IF result.failed THEN RETURN; END IF;
     IF replacing IS NOT NULL THEN
         IF request->>'expected' IS NOT NULL AND request->>'expected' <> md5(current_rows::text) THEN
-            RAISE EXCEPTION 'Register record set changed. Reload before writing.';
+            CALL a_log_error(result.msg, result.failed, 'Register record set changed. Reload before writing.');
+            RETURN;
         END IF;
         SELECT coalesce(jsonb_object_agg(a_info_register_editor_key(register_id,r)::text,r),'{}') INTO previous_by_key
         FROM jsonb_array_elements(current_rows) r;
@@ -2655,7 +2661,17 @@ BEGIN
         FROM (SELECT a_info_register_period_row(value,periodicity) r FROM jsonb_array_elements(request->'rows')) incoming;
         FOR member IN SELECT * FROM jsonb_each(incoming_by_key) ORDER BY key LOOP
             key_data := member.key::jsonb;
-            IF NOT key_data @> canonical_scope THEN RAISE EXCEPTION 'Register row is outside the record set filter'; END IF;
+            IF canonical_scope IS NULL THEN
+                -- The row has a complete key. Normalize the filter once with the same
+                -- storage codecs, retaining only dimensions supplied by the caller.
+                SELECT coalesce(jsonb_object_agg(k.key,k.value),'{}') INTO canonical_scope
+                FROM jsonb_each(a_info_register_editor_key(register_id,member.value || scope)) k
+                WHERE scope ? k.key;
+            END IF;
+            IF NOT key_data @> canonical_scope THEN
+                CALL a_log_error(result.msg, result.failed, 'Register row is outside the record set filter');
+                RAISE SQLSTATE 'P3401';
+            END IF;
             IF replacing AND previous_by_key ? member.key THEN
                 CALL a_call_json_info_register_editor(ctx,result,register_id,'update',key_data,
                     to_jsonb((previous_by_key->member.key)::text),member.value,event_data);
@@ -2797,15 +2813,30 @@ BEGIN
     END IF;
 
     SELECT coalesce(jsonb_agg(jsonb_build_object(
-        'id',m.id, 'present',o.use_present,
-        'first',to_char(o.first_period,'YYYY-MM'),
-        'last',to_char(o.last_period,'YYYY-MM'),
-        'through',to_char(o.last_period - interval '1 month','YYYY-MM')
-    ) ORDER BY m.id COLLATE "C"),'[]'::jsonb) INTO available
-    FROM a_register_balance_options o JOIN a_type_map m ON m.id=o.type_id
-    WHERE m.t_typ='t' AND m.typ='md_accumulation_register' AND m.pg_object_kind='table'
-      AND ctx.site=ANY(m.sites) AND o.use_totals AND (o.use_present OR o.last_period IS NOT NULL)
-      AND ((grants->'types'->>(('x'||right(m.id,4))::bit(16)::int)::text)::int & 1)=1;
+        'id',u.id, 'present',u.present,
+        'first',u.first,
+        'last',u.last,
+        'through',u.through
+    ) ORDER BY u.id COLLATE "C"),'[]'::jsonb) INTO available
+    FROM (
+        SELECT m.id, o.use_present AS present,
+               to_char(o.first_period,'YYYY-MM') AS first,
+               to_char(o.last_period,'YYYY-MM') AS last,
+               to_char(o.last_period - interval '1 month','YYYY-MM') AS through
+        FROM a_register_balance_options o JOIN a_type_map m ON m.id=o.type_id
+        WHERE m.t_typ='t' AND m.typ='md_accumulation_register' AND m.pg_object_kind='table'
+          AND ctx.site=ANY(m.sites) AND o.use_totals AND (o.use_present OR o.last_period IS NOT NULL)
+          AND ((grants->'types'->>(('x'||right(m.id,4))::bit(16)::int)::text)::int & 1)=1
+        UNION ALL
+        SELECT m.id, o.actual_period AS present,
+               to_char(NULLIF(o.min_calculated_period, '0001-01-01'::timestamp),'YYYY-MM') AS first,
+               to_char(CASE WHEN o.last_period > '0001-01-01'::timestamp THEN o.last_period + interval '1 month' END,'YYYY-MM') AS last,
+               to_char(NULLIF(o.last_period, '0001-01-01'::timestamp),'YYYY-MM') AS through
+        FROM a_accounting_register_options o JOIN a_type_map m ON m.id=o.type_id
+        WHERE m.t_typ='t' AND m.typ='md_accounting_register' AND m.pg_object_kind='table'
+          AND ctx.site=ANY(m.sites) AND o.use_totals AND (o.actual_period OR o.last_period > '0001-01-01'::timestamp)
+          AND ((grants->'types'->>(('x'||right(m.id,4))::bit(16)::int)::text)::int & 1)=1
+    ) u;
 
     IF request='{"action":"list"}'::jsonb THEN
         response := jsonb_build_object('data',available);
@@ -2827,7 +2858,11 @@ BEGIN
         RETURN;
     END IF;
     FOREACH register_id IN ARRAY selected LOOP
-        CALL a_recalculate_balance_periods(register_id);
+        IF EXISTS (SELECT FROM a_type_map WHERE id = register_id AND typ = 'md_accounting_register') THEN
+            CALL a_accounting_recalc_totals(register_id);
+        ELSE
+            CALL a_recalculate_balance_periods(register_id);
+        END IF;
     END LOOP;
     response := jsonb_build_object('data',to_jsonb(selected));
 END $totals$;
@@ -2862,6 +2897,8 @@ BEGIN
         call a_call_www_characteristics(ctx, result, in_json, out_json);
     ELSIF ctx.proc = 'custom_trigger' THEN
         call a_call_www_custom_trigger(ctx, result, in_json, out_json);
+    ELSIF ctx.proc = 'skd_report' THEN
+        call a_call_skd_report(ctx, result, in_json, out_json);
     ELSE
         call a_log_error(result.msg, result.failed, 'Unknown call - ' || ctx.proc);
     END IF;

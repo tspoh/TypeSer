@@ -1,15 +1,32 @@
 -- Publication-only helpers. Index expressions contain pg_catalog primitives,
 -- not these helpers, so reinstalling the runtime does not drop valid indexes.
+-- Flatten owners and fields before joining their target types. A lateral
+-- join to the entire type array inside the field scan can reread spilled
+-- metadata once per owner. Keep missing targets for the validation errors.
+CREATE OR REPLACE FUNCTION a_conf_validation_fields(in_types jsonb)
+RETURNS TABLE(owner_id text, owner_name text, owner_kind text, owner_storage text,
+              body jsonb, target_id text, target_kind text, target_storage text, base text)
+LANGUAGE sql IMMUTABLE AS $fields$
+    WITH fields AS MATERIALIZED (
+        SELECT t.id, t.new_name, t.typ, t.t_typ, f.value
+        FROM jsonb_to_recordset(in_types) t(id text, new_name text, typ text, t_typ text, attributes jsonb)
+        CROSS JOIN LATERAL jsonb_array_elements(t.attributes) f
+    )
+    SELECT f.id, f.new_name, f.typ, f.t_typ, f.value, target.id, target.typ, target.t_typ, target.new_base
+    FROM fields f
+    LEFT JOIN jsonb_to_recordset(in_types) target(id text, typ text, t_typ text, new_base text)
+        ON target.id = f.value ->> 'new_type'
+$fields$;
+REVOKE ALL ON FUNCTION a_conf_validation_fields(jsonb) FROM PUBLIC, r1_runtime;
+
 CREATE OR REPLACE FUNCTION a_conf_validate_standard_fields(in_types jsonb) RETURNS void AS $$
 DECLARE
     missing_field record;
 BEGIN
     IF EXISTS (
-        SELECT FROM jsonb_array_elements(in_types) t(body)
-        CROSS JOIN LATERAL jsonb_array_elements(t.body -> 'attributes') f(body)
-        JOIN jsonb_array_elements(in_types) target(body) ON target.body ->> 'id' = f.body ->> 'new_type'
-        WHERE t.body ->> 't_typ' = 't' AND f.body ->> 'id' IN ('-2','-3') AND target.body ->> 'new_base' = 'uuid'
-          AND target.body ->> 'typ' = 'md_string'
+        SELECT FROM a_conf_validation_fields(in_types) f
+        WHERE f.owner_storage = 't' AND f.body ->> 'id' IN ('-2','-3') AND f.base = 'uuid'
+          AND f.target_kind = 'md_string'
     ) THEN RAISE EXCEPTION 'sys_uuid is unavailable for standard code$ and description$ fields'; END IF;
     FOR missing_field IN
         SELECT t.body ->> 'new_name' AS owner_name, required.field_name, required.field_id
@@ -23,6 +40,8 @@ BEGIN
             ('md_exchange_plan', 'received_no$', '-21'),
             ('md_exchange_plan', 'exchange_date$', '-22'),
             ('md_characteristic_type_plan', 'description$', '-2'),
+            ('md_chart_of_accounts', 'code$', '-3'),
+            ('md_chart_of_accounts', 'description$', '-2'),
             ('md_enum', 'description$', '-2'),
             ('md_document', 'code$', '-3'),
             ('md_document', 'date$', '-4')
@@ -48,16 +67,25 @@ BEGIN
     -- Preserve existing enum captions before narrowing their representation domain.
     -- An explicit varchar cast can truncate, so refuse before restructuring starts.
     FOR invalid_field IN
-        WITH types AS (SELECT value AS body FROM jsonb_array_elements(in_types))
         SELECT tm.type_name, fm.field_name,
-            substring(target.body ->> 'new_base' FROM '^varchar\(([0-9]+)\)$')::integer AS max_length
-        FROM types t
-        CROSS JOIN LATERAL jsonb_array_elements(t.body -> 'attributes') f(body)
-        JOIN types target ON target.body ->> 'id' = f.body ->> 'new_type'
-        JOIN a_type_map tm ON tm.id = t.body ->> 'id' AND tm.pg_object_kind = 'table'
+            substring(f.base FROM '^varchar\(([0-9]+)\)$')::integer AS max_length
+        FROM a_conf_validation_fields(in_types) f
+        JOIN a_type_map tm ON tm.id = f.owner_id AND tm.pg_object_kind = 'table'
         JOIN a_type_field_map fm ON fm.owner_id = tm.id AND fm.field_id = '-2'
-        WHERE t.body ->> 'typ' = 'md_enum' AND f.body ->> 'id' = '-2'
-          AND target.body ->> 'new_base' ~ '^varchar\([0-9]+\)$'
+        WHERE f.owner_kind = 'md_enum' AND f.body ->> 'id' = '-2'
+          AND f.base ~ '^varchar\([0-9]+\)$'
+          -- A physical varchar domain of the requested width already bounds
+          -- every caption. Avoid opening the heap and its indexes for a scan.
+          -- Keep the data check for narrowing, inheritance and unknown storage.
+          AND NOT EXISTS (
+              SELECT FROM pg_class c
+              JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = fm.field_name AND NOT a.attisdropped
+              JOIN pg_type d ON d.oid = a.atttypid AND d.typtype = 'd'
+              WHERE c.oid = tm.class_oid AND c.relnamespace = current_schema()::regnamespace
+                AND c.relname = tm.type_name AND c.relkind = 'r' AND NOT c.relhassubclass
+                AND d.typbasetype = 'pg_catalog.varchar'::regtype
+                AND format_type(d.typbasetype, d.typtypmod) = replace(f.base, 'varchar(', 'character varying(')
+          )
     LOOP
         EXECUTE format('SELECT EXISTS (SELECT 1 FROM %I.%I WHERE length(%I::text) > $1)',
             current_schema(), invalid_field.type_name, invalid_field.field_name)
@@ -68,15 +96,14 @@ BEGIN
         END IF;
     END LOOP;
     FOR invalid_field IN
-        WITH types AS (SELECT value AS body FROM jsonb_array_elements(in_types)), fields AS (
-            SELECT t.body ->> 'new_name' AS owner_name, f.body ->> 'new_name' AS field_name,
-                f.body ->> 'typ' AS role, target.body ->> 'typ' AS value_type,
-                target.body ->> 'new_base' AS base
-            FROM types t CROSS JOIN LATERAL jsonb_array_elements(t.body -> 'attributes') f(body)
-            LEFT JOIN types target ON target.body ->> 'id' = f.body ->> 'new_type'
+        WITH fields AS (
+            SELECT f.owner_name, f.body ->> 'new_name' AS field_name,
+                f.body ->> 'typ' AS role, f.target_kind AS value_type,
+                f.base
+            FROM a_conf_validation_fields(in_types) f
             WHERE (f.body ->> 'id') IS DISTINCT FROM '-1' AND coalesce((f.body ->> 'included_in_representation')::boolean,
-                t.body ->> 'typ' IN ('md_catalog','md_exchange_plan') AND f.body ->> 'new_name' = 'description$' OR
-                t.body ->> 'typ' = 'md_document' AND f.body ->> 'new_name' IN ('code$', 'date$'))
+                f.owner_kind IN ('md_catalog','md_exchange_plan') AND f.body ->> 'new_name' = 'description$' OR
+                f.owner_kind = 'md_document' AND f.body ->> 'new_name' IN ('code$', 'date$'))
         ) SELECT * FROM fields
     LOOP
         IF NOT coalesce(invalid_field.role IN ('a','s') AND invalid_field.value_type IN
@@ -91,39 +118,36 @@ BEGIN
         END IF;
     END LOOP;
     FOR invalid_field IN
-        WITH types AS (SELECT value AS body FROM jsonb_array_elements(in_types))
-        SELECT t.body ->> 'new_name' AS owner_name, f.body ->> 'new_name' AS field_name
-        FROM types t CROSS JOIN LATERAL jsonb_array_elements(t.body -> 'attributes') f(body)
-        LEFT JOIN types target ON target.body ->> 'id' = f.body ->> 'new_type'
+        SELECT f.owner_name, f.body ->> 'new_name' AS field_name
+        FROM a_conf_validation_fields(in_types) f
         WHERE coalesce(nullif(f.body ->> 'indexing',''),'Auto') NOT IN ('Auto','No','Yes','WithAdditionalOrdering')
            OR f.body ->> 'indexing' IN ('Yes','WithAdditionalOrdering') AND (
-               t.body ->> 't_typ' <> 't' OR f.body ->> 'id' = '-1' OR f.body ->> 'typ' IN ('t','q','e') OR
-               NOT coalesce(target.body ->> 't_typ' IN ('f','u') OR target.body ->> 'typ' IN
+               f.owner_storage <> 't' OR f.body ->> 'id' = '-1' OR f.body ->> 'typ' IN ('t','q','e') OR
+               NOT coalesce(f.target_storage IN ('f','u') OR f.target_kind IN
                    ('md_boolean','md_number','md_string','md_temporal','md_scalar_ref_union','md_shared_scalar'), false) OR
-               target.body ->> 'typ' = 'md_shared_scalar' AND (f.body ->> 'indexing' <> 'Yes' OR
-                   NOT EXISTS (SELECT FROM a_solution_scalar s WHERE s.type_id = target.body ->> 'id' AND s.index_method IS NOT NULL)) OR
-               target.body ->> 'typ' = 'md_string' AND target.body ->> 'new_base' IS DISTINCT FROM 'uuid' AND NOT coalesce(
-                   substring(target.body ->> 'new_base' FROM '^varchar\(([0-9]+)\)$')::integer * 12 + 48 <=
+               f.target_kind = 'md_shared_scalar' AND (f.body ->> 'indexing' <> 'Yes' OR
+                   NOT EXISTS (SELECT FROM a_solution_scalar s WHERE s.type_id = f.target_id AND s.index_method IS NOT NULL)) OR
+               f.target_kind = 'md_string' AND f.base IS DISTINCT FROM 'uuid' AND NOT coalesce(
+                   substring(f.base FROM '^varchar\(([0-9]+)\)$')::integer * 12 + 48 <=
                    least(2400,current_setting('block_size')::integer/3-256), false))
     LOOP
         RAISE EXCEPTION '%.%: invalid or unavailable field indexing', invalid_field.owner_name, invalid_field.field_name;
     END LOOP;
     FOR invalid_field IN
-        WITH types AS (SELECT value AS body FROM jsonb_array_elements(in_types)), fields AS (
-            SELECT t.body ->> 'new_name' AS owner_name, f.body ->> 'new_name' AS field_name,
-                CASE target.body ->> 'typ'
-                    WHEN 'md_string' THEN CASE WHEN target.body ->> 'new_base' = 'uuid' THEN 24
-                        ELSE substring(target.body ->> 'new_base' FROM '^varchar\(([0-9]+)\)$')::integer * 12 + 16 END
+        WITH fields AS (
+            SELECT f.owner_name, f.body ->> 'new_name' AS field_name,
+                CASE f.target_kind
+                    WHEN 'md_string' THEN CASE WHEN f.base = 'uuid' THEN 24
+                        ELSE substring(f.base FROM '^varchar\(([0-9]+)\)$')::integer * 12 + 16 END
                     WHEN 'md_boolean' THEN 9
                     WHEN 'md_temporal' THEN 16
-                    WHEN 'md_number' THEN CASE WHEN target.body ->> 'new_base' = 'integer' THEN 12
-                        ELSE ((substring(target.body ->> 'new_base' FROM '^numeric\(([0-9]+),')::integer + 3) / 4) * 2 + 16 END
+                    WHEN 'md_number' THEN CASE WHEN f.base = 'integer' THEN 12
+                        ELSE ((substring(f.base FROM '^numeric\(([0-9]+),')::integer + 3) / 4) * 2 + 16 END
                 END AS bytes
-            FROM types t CROSS JOIN LATERAL jsonb_array_elements(t.body -> 'attributes') f(body)
-            JOIN types target ON target.body ->> 'id' = f.body ->> 'new_type'
-            WHERE (f.body ->> 'id') IS DISTINCT FROM '-1' AND coalesce((f.body ->> 'included_in_representation')::boolean,
-                t.body ->> 'typ' IN ('md_catalog','md_exchange_plan') AND f.body ->> 'new_name' = 'description$' OR
-                t.body ->> 'typ' = 'md_document' AND f.body ->> 'new_name' IN ('code$', 'date$'))
+            FROM a_conf_validation_fields(in_types) f
+            WHERE f.target_id IS NOT NULL AND (f.body ->> 'id') IS DISTINCT FROM '-1' AND coalesce((f.body ->> 'included_in_representation')::boolean,
+                f.owner_kind IN ('md_catalog','md_exchange_plan') AND f.body ->> 'new_name' = 'description$' OR
+                f.owner_kind = 'md_document' AND f.body ->> 'new_name' IN ('code$', 'date$'))
         ) SELECT owner_name, 16 + sum(bytes + 16) AS bytes, 1 + 2 * count(*) AS keys
           FROM fields GROUP BY owner_name
           HAVING bool_or(bytes IS NULL) OR 16 + sum(bytes + 16) > least(2400,current_setting('block_size')::integer/3-256)
@@ -165,17 +189,18 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql STABLE;
 
-CREATE OR REPLACE PROCEDURE a_call_conf_publish_representation_indexes(INOUT io_messages text[]) AS $$
+-- Use one planner both for pre-commit validation and for rebuilding a batch
+-- from published metadata. Only ordinary lookup/sort indexes may be delayed.
+CREATE OR REPLACE FUNCTION a_conf_representation_specs(in_tables text[]) RETURNS jsonb[] AS $$
 DECLARE
     owner record;
     field record;
-    existing record;
     value_plan jsonb;
     keys jsonb;
     key jsonb;
     extra jsonb;
-    spec jsonb;
-    specs jsonb := '[]';
+    -- Append each specification once without rebuilding a growing JSON array.
+    specs jsonb[] := '{}';
     family text;
     key_type text;
     index_mode text;
@@ -189,26 +214,46 @@ DECLARE
     key_sql text;
     choice_sql text;
     native_order boolean;
-    index_name text;
-    create_sql text;
-    index_oid oid;
-    expected_names text[] := '{}';
-    marker jsonb;
 BEGIN
     FOR field IN
         SELECT f.owner_id, f.owner_name, f.field_id, f.field_name, s.index_method
         FROM a_type_field_map f JOIN a_solution_scalar s ON s.type_id = f.field_type_id
-        WHERE f.owner_t_typ = 't' AND f.indexing = 'Yes' AND f.field_type_typ::text = 'md_shared_scalar'
+        WHERE in_tables IS NULL AND f.owner_t_typ = 't' AND f.indexing = 'Yes' AND f.field_type_typ::text = 'md_shared_scalar'
         ORDER BY f.owner_id, f.attnum
     LOOP
-        specs := specs || jsonb_build_array(jsonb_build_object(
+        specs := array_append(specs, jsonb_build_object(
             'name', 'a_repr_' || field.owner_id || '_' || field.field_id || '_native',
             'table', field.owner_name, 'method', quote_ident(field.index_method), 'keys', quote_ident(field.field_name)));
     END LOOP;
+    -- Accounting registers use recorder and line instead of a persistent object reference.
+    FOR field IN
+        SELECT f.*, EXISTS (SELECT FROM a_type_field_map pa
+            WHERE pa.owner_id=f.owner_id AND pa.field_id='-23') AS has_adjustment
+        FROM a_type_field_map f
+        WHERE in_tables IS NULL AND f.owner_typ='md_accounting_register' AND f.indexing IN ('Yes','WithAdditionalOrdering')
+        ORDER BY f.owner_id,f.attnum
+    LOOP
+        key_bytes := a_conf_representation_key_bytes(field.field_type_id);
+        IF field.field_typ NOT IN ('a','d') OR field.field_type_typ::text = 'md_shared_scalar'
+            OR key_bytes IS NULL OR key_bytes + (CASE WHEN field.indexing='WithAdditionalOrdering' THEN 80 ELSE 32 END)
+                > least(2400,max_bytes) THEN
+            RAISE EXCEPTION '%.%: invalid accounting index field or declared size',field.owner_name,field.field_name;
+        END IF;
+        key_sql := quote_ident(field.field_name);
+        IF field.indexing='WithAdditionalOrdering' THEN
+            key_sql := key_sql || ',"period$",' ||
+                CASE WHEN field.has_adjustment THEN '"period_adjustment$", ' ELSE '' END || '"recorder$","rn$"';
+        END IF;
+        specs := array_append(specs, jsonb_build_object(
+            'name', 'a_repr_' || field.owner_id || '_' || field.field_id || '_accounting',
+            'table', field.owner_name, 'method', 'btree', 'keys', key_sql));
+    END LOOP;
     FOR owner IN
-        SELECT tm.id, tm.type_name, tm.class_oid, ref.field_name AS ref_name
+        SELECT tm.id, tm.type_name, tm.class_oid, ref.field_name AS ref_name,
+               CASE WHEN tm.typ IN ('md_catalog','md_document','md_enum') AND left(tm.type_name,2) <> 'a_'
+                    THEN tm.class_oid END AS batch_oid
           FROM a_type_map tm JOIN a_type_field_map ref ON ref.owner_id = tm.id AND ref.field_id = '-1'
-         WHERE tm.t_typ = 't' ORDER BY tm.id
+         WHERE tm.t_typ = 't' AND (in_tables IS NULL OR tm.type_name = ANY(in_tables)) ORDER BY tm.id
     LOOP
         keys := '[]';
         FOR field IN
@@ -287,22 +332,23 @@ BEGIN
             IF key ->> 'family' = 's' THEN
                 -- SP-GiST text_ops supports literal prefixes and equality and
                 -- splits long UTF-8 keys; it does not provide ORDER BY traversal.
-                specs := specs || jsonb_build_array(jsonb_build_object(
+                specs := array_append(specs, jsonb_build_object(
                     'name', 'a_repr_' || owner.id || '_' || (key ->> 'id') || '_prefix',
-                    'table', owner.type_name, 'method', 'spgist',
+                    'table', owner.type_name, 'batch_oid', owner.batch_oid, 'method', 'spgist',
                     'keys', '(' || (key ->> 'prefix_expr') || ')'));
             END IF;
             key_bytes := (key ->> 'bytes')::integer;
             IF key_bytes IS NULL OR key_bytes > max_bytes THEN CONTINUE; END IF;
             IF key ->> 'family' = 's' THEN
-                specs := specs || jsonb_build_array(jsonb_build_object(
+                specs := array_append(specs, jsonb_build_object(
                     'name', 'a_repr_' || owner.id || '_' || (key ->> 'id') || '_choice_order',
-                    'table', owner.type_name, 'method', 'btree',
+                    'table', owner.type_name, 'batch_oid', owner.batch_oid, 'method', 'btree',
                     'keys', format('(%s) ASC NULLS FIRST, %I ASC', key ->> 'expr', owner.ref_name)));
             END IF;
-            key_sql := format('(%s) ASC NULLS FIRST, (%s) ASC NULLS FIRST', key ->> 'rank', key ->> 'expr');
             choice_sql := format('(%s) ASC NULLS FIRST', key ->> 'expr');
             native_order := (key ->> 'native')::boolean;
+            key_sql := CASE WHEN native_order THEN choice_sql
+                ELSE format('(%s) ASC NULLS FIRST, ', key ->> 'rank') || choice_sql END;
             total_bytes := key_bytes + 16;
             key_count := 3;
             FOR extra IN SELECT value FROM jsonb_array_elements(keys)
@@ -312,30 +358,83 @@ BEGIN
                 IF total_bytes + key_bytes > least(2400,max_bytes) OR key_count + 2 > 32 THEN
                     RAISE EXCEPTION '%: additional ordering for % exceeds the declared index size budget', owner.type_name, key ->> 'id';
                 END IF;
-                key_sql := key_sql || format(', (%s) ASC NULLS FIRST, (%s) ASC NULLS FIRST', extra ->> 'rank', extra ->> 'expr');
+                IF NOT (extra ->> 'native')::boolean THEN
+                    key_sql := key_sql || format(', (%s) ASC NULLS FIRST', extra ->> 'rank');
+                END IF;
+                key_sql := key_sql || format(', (%s) ASC NULLS FIRST', extra ->> 'expr');
                 choice_sql := choice_sql || format(', (%s) ASC NULLS FIRST', extra ->> 'expr');
                 native_order := native_order AND (extra ->> 'native')::boolean;
                 total_bytes := total_bytes + key_bytes;
                 key_count := key_count + 2;
             END LOOP;
             IF native_order AND (key ->> 'family' <> 's' OR choice_sql <> format('(%s) ASC NULLS FIRST', key ->> 'expr')) THEN
-                specs := specs || jsonb_build_array(jsonb_build_object(
+                specs := array_append(specs, jsonb_build_object(
                     'name', 'a_repr_' || owner.id || '_' || (key ->> 'id') || CASE WHEN key ->> 'family' = 's' THEN '_choice_extra_order' ELSE '_choice_order' END,
-                    'table', owner.type_name, 'method', 'btree',
+                    'table', owner.type_name, 'batch_oid', owner.batch_oid, 'method', 'btree',
                     'keys', choice_sql || format(', %I ASC', owner.ref_name)));
             END IF;
-            specs := specs || jsonb_build_array(jsonb_build_object(
-                'name', 'a_repr_' || owner.id || '_' || (key ->> 'id') || '_order',
-                'table', owner.type_name, 'method', 'btree',
-                'keys', key_sql || format(', %I ASC', owner.ref_name)));
+            -- Lists and choices share the native value + identity B-tree.
+            -- A reference uses its native key for lookup and a joined caption
+            -- for display. Only heterogeneous keys need a physical rank.
+            IF NOT native_order THEN
+                specs := array_append(specs, jsonb_build_object(
+                    'name', 'a_repr_' || owner.id || '_' || (key ->> 'id') || '_order',
+                    'table', owner.type_name, 'batch_oid', owner.batch_oid, 'method', 'btree',
+                    'keys', key_sql || format(', %I ASC', owner.ref_name)));
+            END IF;
         END LOOP;
     END LOOP;
 
-    FOR spec IN SELECT value FROM jsonb_array_elements(specs) LOOP
+    RETURN specs;
+END;
+$$ LANGUAGE plpgsql;
+REVOKE ALL ON FUNCTION a_conf_representation_specs(text[]) FROM PUBLIC, r1_runtime;
+
+CREATE OR REPLACE FUNCTION a_conf_index_ddl(spec jsonb) RETURNS text
+LANGUAGE sql STABLE AS $ddl$
+    SELECT format('CREATE INDEX %I ON %I.%I USING %s (%s)',
+        spec->>'name', current_schema(), spec->>'table', spec->>'method', spec->>'keys')
+$ddl$;
+REVOKE ALL ON FUNCTION a_conf_index_ddl(jsonb) FROM PUBLIC, r1_runtime;
+
+CREATE OR REPLACE FUNCTION a_conf_create_index(spec jsonb) RETURNS void
+LANGUAGE plpgsql AS $build$
+DECLARE
+    create_sql text := a_conf_index_ddl(spec);
+    index_oid oid;
+BEGIN
+    EXECUTE create_sql;
+    index_oid := to_regclass(format('%I.%I', current_schema(), spec->>'name'));
+    EXECUTE format('COMMENT ON INDEX %I.%I IS %L', current_schema(), spec->>'name',
+        'r1:representation-index:' || jsonb_build_object('request', create_sql, 'definition', pg_get_indexdef(index_oid))::text);
+END $build$;
+REVOKE ALL ON FUNCTION a_conf_create_index(jsonb) FROM PUBLIC, r1_runtime;
+
+CREATE OR REPLACE PROCEDURE a_call_conf_publish_representation_indexes(INOUT io_messages text[])
+LANGUAGE plpgsql AS $publish$
+DECLARE
+    specs jsonb[] := a_conf_representation_specs(NULL);
+    candidates jsonb[] := '{}';
+    spec jsonb;
+    index_name text;
+    create_sql text;
+    index_oid oid;
+    expected_names text[] := '{}';
+    existing record;
+    marker jsonb;
+    next_version bigint;
+BEGIN
+    -- Every successful save reconciles all managed indexes. A rollback also
+    -- restores the previous revision's work list. First publication and direct
+    -- SQL callers without the host's batch support stay fully synchronous.
+    DELETE FROM a_pending_representation_index;
+    IF current_setting('typeser.batch_indexes', true) = 'on' THEN
+        SELECT pg_version + 1 INTO next_version FROM a_runtime_publication WHERE singleton;
+    END IF;
+    FOREACH spec IN ARRAY specs LOOP
         index_name := spec ->> 'name';
         expected_names := array_append(expected_names, index_name);
-        create_sql := format('CREATE INDEX %I ON %I.%I USING %s (%s)',
-            index_name, current_schema(), spec ->> 'table', spec ->> 'method', spec ->> 'keys');
+        create_sql := a_conf_index_ddl(spec);
 
         index_oid := to_regclass(format('%I.%I', current_schema(), index_name));
         IF index_oid IS NOT NULL THEN
@@ -348,18 +447,77 @@ BEGIN
             IF existing.indisvalid AND existing.indisready AND marker ->> 'request' = create_sql
                AND marker ->> 'definition' = pg_get_indexdef(index_oid) THEN CONTINUE; END IF;
             EXECUTE format('DROP INDEX %I.%I', current_schema(), index_name);
+        ELSIF next_version IS NOT NULL AND spec->>'batch_oid' IS NOT NULL THEN
+            candidates := array_append(candidates, spec);
+            CONTINUE;
         END IF;
-        EXECUTE create_sql;
-        index_oid := to_regclass(format('%I.%I', current_schema(), index_name));
-        EXECUTE format('COMMENT ON INDEX %I.%I IS %L', current_schema(), index_name,
-            'r1:representation-index:' || jsonb_build_object('request', create_sql, 'definition', pg_get_indexdef(index_oid))::text);
+        -- Replacements never leave the current transaction without an index.
+        PERFORM a_conf_create_index(spec);
     END LOOP;
     FOR existing IN
         SELECT c.relname FROM pg_class c WHERE c.relnamespace = current_schema()::regnamespace AND c.relkind = 'i'
           AND starts_with(obj_description(c.oid, 'pg_class'), 'r1:representation-index:')
-          AND NOT c.relname = ANY(expected_names)
+          AND NOT EXISTS (SELECT FROM unnest(expected_names) expected(name) WHERE expected.name = c.relname::text)
     LOOP
         EXECUTE format('DROP INDEX %I.%I', current_schema(), existing.relname);
     END LOOP;
-END;
-$$ LANGUAGE plpgsql;
+
+    IF cardinality(candidates) > 32 THEN
+        INSERT INTO a_pending_representation_index(index_name, pg_version, table_name, table_oid, request_hash)
+        SELECT s->>'name', next_version, s->>'table', (s->>'batch_oid')::oid,
+               sha256(convert_to(a_conf_index_ddl(s), 'UTF8'))
+        FROM unnest(candidates) s;
+    ELSE
+        FOREACH spec IN ARRAY candidates LOOP
+            PERFORM a_conf_create_index(spec);
+        END LOOP;
+    END IF;
+END $publish$;
+
+-- One call per top-level transaction. A failed batch retains its work, while
+-- a newer publication supersedes the entire plan. Readers use the same shared
+-- advisory key. Locking the version row serializes concurrent batch runners.
+CREATE OR REPLACE FUNCTION a_build_representation_index_batch(in_version bigint, in_limit integer DEFAULT 32)
+RETURNS integer LANGUAGE plpgsql AS $batch$
+DECLARE
+    live_version bigint;
+    names text[];
+    owners text[];
+    item record;
+    built integer := 0;
+BEGIN
+    IF in_version IS NULL OR in_version < 1 OR in_limit IS NULL OR in_limit NOT BETWEEN 1 AND 32 THEN
+        RAISE EXCEPTION 'Expected a publication version and an index batch size of 1 to 32';
+    END IF;
+    PERFORM pg_advisory_xact_lock_shared(hashtext(current_database()), hashtext(current_schema()));
+    SELECT pg_version INTO live_version FROM a_runtime_publication WHERE singleton FOR UPDATE;
+    IF live_version IS DISTINCT FROM in_version THEN RETURN -1; END IF;
+
+    SELECT array_agg(index_name), array_agg(DISTINCT table_name) INTO names, owners
+    FROM (SELECT index_name, table_name FROM a_pending_representation_index
+          WHERE pg_version = in_version ORDER BY index_name LIMIT in_limit) pending;
+    IF names IS NULL THEN RETURN 0; END IF;
+
+    FOR item IN
+        SELECT p.*, s AS spec
+        FROM unnest(a_conf_representation_specs(owners)) s
+        JOIN a_pending_representation_index p ON p.index_name = s->>'name'
+        WHERE p.pg_version = in_version AND p.index_name = ANY(names)
+        ORDER BY p.index_name
+    LOOP
+        IF item.table_oid IS DISTINCT FROM (item.spec->>'batch_oid')::oid
+           OR item.table_oid IS DISTINCT FROM to_regclass(format('%I.%I',current_schema(),item.table_name))::oid
+           OR item.request_hash IS DISTINCT FROM sha256(convert_to(a_conf_index_ddl(item.spec), 'UTF8')) THEN
+            RAISE EXCEPTION 'Representation index target changed: %', item.index_name;
+        END IF;
+        -- Do not adopt or drop an object created under this name after commit.
+        PERFORM a_conf_create_index(item.spec);
+        DELETE FROM a_pending_representation_index WHERE index_name = item.index_name AND pg_version = in_version;
+        built := built + 1;
+    END LOOP;
+    IF built <> cardinality(names) THEN
+        RAISE EXCEPTION 'Published index definitions have changed for revision %', in_version;
+    END IF;
+    RETURN built;
+END $batch$;
+REVOKE ALL ON FUNCTION a_build_representation_index_batch(bigint,integer) FROM PUBLIC, r1_runtime;

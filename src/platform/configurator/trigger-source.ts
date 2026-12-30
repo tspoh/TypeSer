@@ -1,8 +1,8 @@
-import {md_accumulation_register, md_info_register, md_independent_info_register, md_turnover_register, md_trigger, sys_trigger_type, type Md_root} from "src/platform/metadata/metadata";
+import {md_accounting_register, md_accumulation_register, md_info_register, md_independent_info_register, md_turnover_register, md_trigger, sys_trigger_type, type Md_root} from "src/platform/metadata/metadata";
 import {md_api_operation} from "src/platform/metadata/api-service";
 
 export function isRegisterMetadata$(type$: Md_root): boolean {
-    return [md_independent_info_register, md_info_register, md_accumulation_register, md_turnover_register]
+    return [md_independent_info_register, md_info_register, md_accumulation_register, md_turnover_register, md_accounting_register]
         .some(base$ => type$ === base$ || type$.prototype instanceof base$)
 }
 
@@ -34,6 +34,7 @@ export function triggerKind$(trigger$: md_trigger | md_api_operation): TriggerKi
     const kind$ = trigger$.trigger_type$
     if (kind$ === sys_trigger_type.before_write$ || kind$ === sys_trigger_type.on_write$ ||
         kind$ === sys_trigger_type.before_delete$ || kind$ === sys_trigger_type.on_delete$ ||
+        kind$ === sys_trigger_type.posting$ || kind$ === sys_trigger_type.undo_posting$ ||
         kind$ === sys_trigger_type.on_client_application_start$ || kind$ === sys_trigger_type.on_user_request$ ||
         kind$ === sys_trigger_type.on_configuration_saved$ || kind$ === sys_trigger_type.on_configuration_pre_policies$ || kind$ === sys_trigger_type.custom_trigger$ || kind$ === sys_trigger_type.api$ || kind$ === sys_trigger_type.before_view$ ||
         triggerRlsOperation$(kind$)) return kind$
@@ -46,6 +47,8 @@ export function triggerKindFromManagedSql$(source$: string | null | undefined): 
     if (kind$ === "on_write") return sys_trigger_type.on_write$
     if (kind$ === "before_delete") return sys_trigger_type.before_delete$
     if (kind$ === "on_delete") return sys_trigger_type.on_delete$
+    if (kind$ === "posting") return sys_trigger_type.posting$
+    if (kind$ === "undo_posting") return sys_trigger_type.undo_posting$
     if (kind$ === "on_client_application_start") return sys_trigger_type.on_client_application_start$
     if (kind$ === "on_user_request") return sys_trigger_type.on_user_request$
     if (kind$ === "on_configuration_saved") return sys_trigger_type.on_configuration_saved$
@@ -69,6 +72,8 @@ function triggerKindName$(kind$: TriggerKind$) {
     if (kind$ === sys_trigger_type.on_write$) return "on_write"
     if (kind$ === sys_trigger_type.before_delete$) return "before_delete"
     if (kind$ === sys_trigger_type.on_delete$) return "on_delete"
+    if (kind$ === sys_trigger_type.posting$) return "posting"
+    if (kind$ === sys_trigger_type.undo_posting$) return "undo_posting"
     if (kind$ === sys_trigger_type.on_client_application_start$) return "on_client_application_start"
     if (kind$ === sys_trigger_type.on_user_request$) return "on_user_request"
     if (kind$ === sys_trigger_type.on_configuration_saved$) return "on_configuration_saved"
@@ -191,16 +196,22 @@ CREATE PROCEDURE ${procedureName$}(
     if (registerContext$ && (kind$ === sys_trigger_type.before_delete$ || kind$ === sys_trigger_type.on_delete$)) {
         throw new Error("Object deletion triggers cannot target a register")
     }
-    const contextType$ = kind$ === sys_trigger_type.before_delete$ || kind$ === sys_trigger_type.on_delete$
+    const contextType$ = kind$ === sys_trigger_type.posting$ || kind$ === sys_trigger_type.undo_posting$
+        ? "a_document_post_ctx"
+        : kind$ === sys_trigger_type.before_delete$ || kind$ === sys_trigger_type.on_delete$
         ? "a_delete_ctx" : registerContext$
         ? kind$ === sys_trigger_type.before_write$ ? "a_register_before_write_ctx" : "a_register_on_write_ctx"
         : kind$ === sys_trigger_type.before_write$ ? "a_before_write_ctx" : "a_on_write_ctx"
+    const rowParameters$ = contextType$ === "a_register_before_write_ctx" ? ",\n    IN old_rows anyarray,\n    INOUT new_rows anyarray"
+        : contextType$ === "a_register_on_write_ctx" ? ",\n    IN old_rows anyarray,\n    IN stored_rows anyarray,\n    INOUT memory_rows anyarray"
+        : contextType$ === "a_delete_ctx" ? ""
+        : `,\n    ${contextType$ === "a_before_write_ctx" ? "INOUT" : "IN"} object_row anyelement`
     return `${kindMarker$}
 DROP PROCEDURE IF EXISTS ${procedureName$} CASCADE;
 CREATE PROCEDURE ${procedureName$}(
     IN ctx a_ctx,
     INOUT result a_result,
-    IN write_ctx ${contextType$}
+    ${contextType$ === "a_delete_ctx" ? "IN" : "INOUT"} write_ctx ${contextType$}${rowParameters$}
 ) AS`
 }
 

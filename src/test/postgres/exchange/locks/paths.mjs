@@ -14,8 +14,7 @@ function fixture(kind){
         assert(original.includes(marker));
         variants.set(hook,original.replace(marker,`        cmd:=nullif(current_setting('probe.options',true),'')::jsonb;
         IF cmd ? 'id' AND table_name='test_partner' THEN
-            rel:=(event_data->>'candidate_data_rel')::regclass;
-            EXECUTE format('UPDATE %s SET ref$=$1',rel) USING (cmd->>'id')::uuid;
+            object_row:=jsonb_populate_record(object_row,jsonb_build_object('ref$',(cmd->>'id')::uuid));
         END IF;
 ${marker}`));
         if(kind!=='item')return model;

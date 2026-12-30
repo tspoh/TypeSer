@@ -4,12 +4,13 @@ DROP PROCEDURE IF EXISTS event_demo_minimum_stock$post CASCADE;
 CREATE PROCEDURE event_demo_minimum_stock$post(
     IN ctx a_ctx,
     INOUT result a_result,
-    IN write_ctx a_on_write_ctx
+    INOUT write_ctx a_on_write_ctx,
+    IN object_row anyelement
 ) AS
 --MD>>
 $body$
 DECLARE
-    doc demo_minimum_stock := a_write_temp_row(write_ctx.stored_data_rel, NULL::demo_minimum_stock);
+    doc demo_minimum_stock := object_row;
     line demo_minimum_stock_line;
     threshold demo_sku_minimum;
     thresholds demo_sku_minimum[] := '{}';

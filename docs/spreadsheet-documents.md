@@ -62,6 +62,14 @@ for (const item of items) {
 
 ## Read data and preview
 
+In a query-based report, right-click a cell or press **Shift+F10** to see its available actions. A double-click also opens this menu when the report offers a choice. **Drill down by field** opens a second level. **Esc** returns one level at a time. Clicking another cell closes the whole menu and selects that cell. Double-click a column heading to sort where the report allows it.
+
+In the report or its print preview, use the control beside a group label to collapse or expand its rows. With the control focused, press **Left** to collapse or **Right** to expand. Excel retains the group levels and the placement of subtotals above or below the detail rows. Use the original report for drill-down. Its preview and exports omit cell action tokens.
+
+Select a chart bar to inspect the records behind its value. The interactive chart and the printed image share one position above the numeric summary. See the [Sales Margin variant](../solutions.demo/demo_typeser/reports/demo_sales_analysis.skd.json). A link such as `/sales-margin?skdVariant=WarehouseChart` opens a named variant directly. Access checks and saved report settings still apply.
+
+Bar, stacked bar and line charts keep category labels horizontal when all names fit. If any name needs more space, the chart tilts all category labels 45°. Only names that still do not fit end in an ellipsis. The same rule applies on screen, in print and in the chart image embedded in XLSX. Hover over a bar or point to see the full name. The summary table and XLSX cells retain the original names.
+
 Register a non-mutating `md_command` in `sys_command_group.print$` with `multi_row$`. Read the selected records and their lines together in PostgreSQL under the effective user's permissions. Each entry in the preview packet contains a composed document and can supply a template for the administrator to edit. [Warehouse print command](../solutions.demo/demo_typeser/shared-ui/printing/warehouse-print.ts) · [Batch query](../solutions.demo/demo_typeser/triggers/demo_stock_print-custom_trigger.sql) · [Grouped report](../solutions.demo/demo_typeser/shared-ui/printing/stock-print.ts)
 
 - Set `view_settings.read_only` to `false` to offer **Edit before print** on an editable form. Sheets are protected by default. Double-click a cell or press F2 to edit the preview copy. Enter applies the text and Escape discards it.

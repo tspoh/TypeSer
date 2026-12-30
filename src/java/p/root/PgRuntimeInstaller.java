@@ -161,37 +161,25 @@ public final class PgRuntimeInstaller {
     static void install(Connection connection, List<SqlScript> scripts) throws IOException, SQLException {
         if (connection.getAutoCommit()) throw new IllegalStateException("Runtime installation requires an explicit transaction");
         if (scripts.isEmpty()) throw new IllegalStateException("Runtime SQL scripts are missing");
+        // A bootstrap may insert a solution initializer between numbered files.
+        // It must always run, even if the platform scripts themselves match.
+        boolean runtimeBundle = scripts.stream().anyMatch(s -> s.name().equals("0400-storage-types.sql"));
+        String scriptsHash = runtimeBundle ? PgSnapshotText.hash(PgSnapshotText.platform(scripts)) : null;
         try (var statement = connection.createStatement()) {
             statement.execute("SELECT pg_advisory_xact_lock(hashtext(current_database()), hashtext(current_schema()))");
             RuntimeCompatibility.requireInstallTransition(connection);
-            statement.execute("""
-                    DO $routines$
-                    DECLARE routine record;
-                    BEGIN
-                        IF current_schema() IS NULL OR current_schema() IN ('app', 'information_schema')
-                           OR left(current_schema(), 3) = 'pg_' THEN
-                            RAISE EXCEPTION 'Configuration schema required';
-                        END IF;
-                        FOR routine IN
-                            SELECT p.oid, p.prokind, format('%I.%I(%s)', n.nspname, p.proname,
-                                pg_get_function_identity_arguments(p.oid)) AS signature
-                            FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-                            WHERE n.nspname = current_schema() AND p.prokind IN ('f', 'p')
-                              AND NOT EXISTS (
-                                  SELECT 1 FROM pg_depend d
-                                  WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid
-                                    AND d.refclassid = 'pg_extension'::regclass AND d.deptype = 'e'
-                              )
-                        LOOP
-                            IF EXISTS (SELECT 1 FROM pg_proc WHERE oid = routine.oid) THEN
-                                EXECUTE format('DROP %s %s CASCADE',
-                                    CASE WHEN routine.prokind = 'p' THEN 'PROCEDURE' ELSE 'FUNCTION' END,
-                                    routine.signature);
-                            END IF;
-                        END LOOP;
-                    END;
-                    $routines$;
-                    """);
+            boolean reuse = runtimeBundle && scripts.stream().allMatch(s -> s.name().matches("[0-9]{4}-.*[.]sql"))
+                    && reusable(connection, scriptsHash);
+            removeRoutines(statement, reuse);
+            if (reuse) {
+                // A removed application routine may have had CASCADE dependants.
+                if (reusable(connection, scriptsHash)) {
+                    statement.execute("CALL a_reset_publication_bindings()");
+                    statement.execute("CALL a_reset_capability_hooks()");
+                    return;
+                }
+                removeRoutines(statement, false);
+            }
         }
         for (var script : scripts) {
             try (var statement = connection.createStatement()) {
@@ -201,6 +189,143 @@ public final class PgRuntimeInstaller {
                         error.getSQLState(), error);
             }
         }
+        if (runtimeBundle) recordRuntime(connection, scriptsHash);
+    }
+
+    // Object versions are local to one database. Compare the live catalog on
+    // every authenticated save, including ACLs, the publishing role and server
+    // version. Ignore row statistics: ANALYZE must not invalidate the runtime.
+    private static String catalogHashSql() {
+        return """
+                WITH ns AS (
+                    SELECT oid,nspname,nspowner,nspacl FROM pg_catalog.pg_namespace WHERE nspname=current_schema()
+                ), rels AS MATERIALIZED (
+                    SELECT c.* FROM pg_catalog.pg_class c JOIN ns ON ns.oid=c.relnamespace
+                    WHERE left(c.relname,2)='a_' AND c.relkind IN ('r','p','v','m','c','S')
+                ), types AS MATERIALIZED (
+                    SELECT t.oid,t.xmin FROM pg_catalog.pg_type t JOIN ns ON ns.oid=t.typnamespace
+                    WHERE left(t.typname,2)='a_' OR left(t.typname,3)='_a_'
+                ), objects(kind,identity,version) AS (
+                    SELECT 'schema',ns.oid::text,jsonb_build_array(ns.nspname,ns.nspowner,ns.nspacl,
+                        current_user,current_setting('server_version_num'))::text FROM ns
+                    UNION ALL SELECT 'relation',c.oid::text,jsonb_build_array(c.relname,c.relkind,c.relowner,
+                        c.relacl,c.reltype,c.relrowsecurity,c.relforcerowsecurity,c.relpersistence,c.reloptions)::text FROM rels c
+                    UNION ALL SELECT 'column',a.attrelid||'.'||a.attnum,a.xmin::text
+                        FROM pg_catalog.pg_attribute a JOIN rels r ON r.oid=a.attrelid WHERE a.attnum>0
+                    UNION ALL SELECT 'default',a.oid::text,a.xmin::text FROM pg_catalog.pg_attrdef a JOIN rels r ON r.oid=a.adrelid
+                    UNION ALL SELECT 'constraint',c.oid::text,c.xmin::text FROM pg_catalog.pg_constraint c
+                        WHERE c.conrelid IN (SELECT oid FROM rels) OR c.contypid IN (SELECT oid FROM types)
+                    UNION ALL SELECT 'type',oid::text,xmin::text FROM types
+                    UNION ALL SELECT 'enum',e.oid::text,e.xmin::text FROM pg_catalog.pg_enum e JOIN types t ON t.oid=e.enumtypid
+                    UNION ALL SELECT 'trigger',t.oid::text,t.xmin::text FROM pg_catalog.pg_trigger t JOIN rels r ON r.oid=t.tgrelid
+                    UNION ALL SELECT 'rule',w.oid::text,w.xmin::text FROM pg_catalog.pg_rewrite w JOIN rels r ON r.oid=w.ev_class
+                    UNION ALL SELECT 'index',i.indexrelid::text,i.xmin::text FROM pg_catalog.pg_index i JOIN rels r ON r.oid=i.indrelid
+                    UNION ALL SELECT 'policy',p.oid::text,p.xmin::text FROM pg_catalog.pg_policy p JOIN rels r ON r.oid=p.polrelid
+                    UNION ALL SELECT 'collation',c.oid::text,c.xmin::text FROM pg_catalog.pg_collation c
+                        JOIN ns ON ns.oid=c.collnamespace WHERE left(c.collname,2)='a_'
+                )
+                SELECT encode(sha256(convert_to(string_agg(jsonb_build_array(kind,identity,version)::text,
+                    ',' ORDER BY kind COLLATE "C",identity COLLATE "C"),'UTF8')),'hex') FROM objects
+                """;
+    }
+
+    private static boolean reusable(Connection connection, String scriptsHash) throws SQLException {
+        // Older installations have no inventory. Never resolve a marker in a
+        // different schema, a temporary table or a user-provided view.
+        try (var check = connection.createStatement(); var rows = check.executeQuery("""
+                SELECT count(*)=3 FROM pg_catalog.pg_class c
+                JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+                WHERE n.nspname=current_schema() AND c.relkind='r' AND NOT c.relrowsecurity
+                  AND c.relname IN ('a_runtime_installation','a_presentation_cache','a_runtime_publication')
+                  AND c.relowner=current_user::regrole
+                """)) {
+            if (!rows.next() || !rows.getBoolean(1)) return false;
+        }
+        try (var check = connection.prepareStatement("""
+                SELECT EXISTS (
+                    SELECT FROM ONLY a_runtime_installation i JOIN ONLY a_runtime_publication p
+                      ON p.singleton AND p.pg_version=i.published_version
+                    WHERE i.singleton AND i.scripts_hash=? AND i.routine_versions <> '{}'::jsonb
+                      AND NOT EXISTS (
+                          SELECT FROM jsonb_each_text(i.routine_versions) r
+                          LEFT JOIN pg_catalog.pg_proc f ON f.oid=r.key::oid
+                          WHERE (f.xmin::text||'/'||f.ctid::text) IS DISTINCT FROM r.value
+                             OR f.pronamespace<>current_schema()::regnamespace
+                      )
+                      AND i.catalog_hash=(
+                """ + catalogHashSql() + "))")) {
+            check.setString(1,scriptsHash);
+            try (var rows=check.executeQuery()) { return rows.next() && rows.getBoolean(1); }
+        }
+    }
+
+    // Record precisely the platform routines, before configuration handlers
+    // are added. Dynamic procedures must not accidentally become permanent.
+    private static void recordRuntime(Connection connection, String scriptsHash) throws SQLException {
+        try (var record = connection.prepareStatement("""
+                INSERT INTO a_runtime_installation(scripts_hash,routine_versions)
+                SELECT ?,jsonb_object_agg(p.oid::text,p.xmin::text||'/'||p.ctid::text)
+                FROM pg_catalog.pg_proc p
+                WHERE p.pronamespace=current_schema()::regnamespace AND p.prokind IN ('f','p')
+                  AND p.proname NOT IN ('presentation','a_runtime_write_refusal','a_characteristic_binding',
+                      'on_resolve_capabilities','on_resolve_object_capabilities','on_read_shared_print_template')
+                  AND NOT EXISTS (SELECT FROM pg_catalog.pg_depend d WHERE d.classid='pg_proc'::regclass
+                      AND d.objid=p.oid AND d.refclassid='pg_extension'::regclass AND d.deptype='e')
+                """)) {
+            record.setString(1,scriptsHash);
+            record.executeUpdate();
+        }
+    }
+
+    // Maps, policies and their grants are final only after configuration_saved.
+    // The seal and the new publication revision commit or roll back together.
+    static void sealPublication(Connection connection) throws SQLException {
+        try (var statement = connection.createStatement()) {
+            if (statement.executeUpdate("""
+                    UPDATE a_runtime_installation SET published_version=(
+                        SELECT pg_version FROM a_runtime_publication WHERE singleton), catalog_hash=(
+                    """ + catalogHashSql() + ") WHERE singleton") != 1)
+                throw new SQLException("Missing SQL runtime installation inventory");
+        }
+    }
+
+    private static void removeRoutines(java.sql.Statement statement, boolean reuse) throws SQLException {
+        String retained = reuse ? """
+                  AND NOT EXISTS (SELECT FROM a_runtime_installation i
+                      WHERE i.singleton AND jsonb_exists(i.routine_versions,p.oid::text))
+                  AND NOT EXISTS (SELECT FROM a_presentation_cache c WHERE c.function_oid=p.oid
+                      AND c.function_version=p.xmin AND c.function_tuple=p.ctid AND p.proname='presentation'
+                      AND p.pronargs=1 AND p.proargtypes[0]=c.argument_type)
+                """ : "";
+        statement.execute("""
+                DO $routines$
+                DECLARE routine record;
+                BEGIN
+                    IF current_schema() IS NULL OR current_schema() IN ('app', 'information_schema')
+                       OR left(current_schema(), 3) = 'pg_' THEN
+                        RAISE EXCEPTION 'Configuration schema required';
+                    END IF;
+                    FOR routine IN
+                        SELECT p.oid, p.prokind, format('%I.%I(%s)', n.nspname, p.proname,
+                            pg_get_function_identity_arguments(p.oid)) AS signature
+                        FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+                        WHERE n.nspname = current_schema() AND p.prokind IN ('f', 'p')
+                          AND NOT EXISTS (
+                              SELECT 1 FROM pg_depend d
+                              WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid
+                                AND d.refclassid = 'pg_extension'::regclass AND d.deptype = 'e'
+                          )
+                    """ + retained + """
+                    LOOP
+                        IF EXISTS (SELECT 1 FROM pg_proc WHERE oid = routine.oid) THEN
+                            EXECUTE format('DROP %s %s CASCADE',
+                                CASE WHEN routine.prokind = 'p' THEN 'PROCEDURE' ELSE 'FUNCTION' END,
+                                routine.signature);
+                        END IF;
+                    END LOOP;
+                END;
+                $routines$;
+                """);
     }
 
     private static void executeScript(Connection connection, Path script) throws IOException, SQLException {

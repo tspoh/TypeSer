@@ -1,0 +1,212 @@
+{
+  "version": 1,
+  "reportCode": "demo_reconciliation",
+  "reportName": "Account Reconciliation",
+  "queryLanguage": "sql",
+  "queryText": "SELECT x.ref$, x.control$, d.code$ AS document_no$, x.gl$, x.subledger$, x.gl$ - x.subledger$ AS difference$\nFROM demo_control_totals x\nLEFT JOIN demo_source_numbers d ON d.ref$ = x.ref$\nWHERE x.period$ < ($1::jsonb ->> 'end')::date + 1",
+  "autoFill": true,
+  "useQueryGroupIfPossible": false,
+  "recordKeyFields": [
+    "ref$",
+    "control$"
+  ],
+  "hiddenFields": [
+    "ref$"
+  ],
+  "fields": [
+    {
+      "logicalId": 1,
+      "field": "control$",
+      "dataPath": "control$",
+      "title": "Control account",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 1,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 2,
+      "field": "document_no$",
+      "dataPath": "document_no$",
+      "title": "Document",
+      "valueType": "string",
+      "scalarKind": "string",
+      "ordinal": 2,
+      "origin": null,
+      "role": {
+        "dimension": true
+      }
+    },
+    {
+      "logicalId": 3,
+      "field": "gl$",
+      "dataPath": "gl$",
+      "title": "General ledger",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 3,
+      "origin": null,
+      "role": null,
+      "appearance": {
+        "decimals": 2
+      }
+    },
+    {
+      "logicalId": 4,
+      "field": "subledger$",
+      "dataPath": "subledger$",
+      "title": "Register",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 4,
+      "origin": null,
+      "role": null,
+      "appearance": {
+        "decimals": 2
+      }
+    },
+    {
+      "logicalId": 5,
+      "field": "difference$",
+      "dataPath": "difference$",
+      "title": "Difference (USD)",
+      "valueType": "decimal",
+      "scalarKind": "decimal",
+      "ordinal": 5,
+      "origin": null,
+      "role": null,
+      "appearance": {
+        "decimals": 2
+      }
+    },
+    {
+      "logicalId": 6,
+      "field": "ref$",
+      "dataPath": "ref$",
+      "title": "ref$",
+      "valueType": "ref",
+      "scalarKind": "ref",
+      "ordinal": 6,
+      "origin": null,
+      "role": null,
+      "isHiddenKey": true
+    }
+  ],
+  "parameters": [
+    {
+      "name": "end",
+      "title": "As of",
+      "scalarKind": "date",
+      "required": true,
+      "viewMode": "quick_access",
+      "defaultValue": {
+        "kind": "date",
+        "raw": "2025-01-31"
+      }
+    }
+  ],
+  "totalFields": [
+    {
+      "name": "gl$",
+      "dataPath": "gl$",
+      "title": "General ledger",
+      "expression": "Sum(gl$)",
+      "scope": "*",
+      "scopeKind": "universal"
+    },
+    {
+      "name": "subledger$",
+      "dataPath": "subledger$",
+      "title": "Register",
+      "expression": "Sum(subledger$)",
+      "scope": "*",
+      "scopeKind": "universal"
+    },
+    {
+      "name": "difference$",
+      "dataPath": "difference$",
+      "title": "Difference (USD)",
+      "expression": "Sum(difference$)",
+      "scope": "*",
+      "scopeKind": "universal"
+    }
+  ],
+  "variants": [
+    {
+      "name": "Default",
+      "presentation": "Ledger vs. operational registers",
+      "settings": {
+        "groupFields": [
+          "control$"
+        ],
+        "detailMode": "aggregated",
+        "includeDetails": false,
+        "totalsPlacement": "begin",
+        "resources": [
+          "gl$",
+          "subledger$",
+          "difference$"
+        ],
+        "selection": [
+          "control$",
+          "document_no$",
+          "gl$",
+          "subledger$",
+          "difference$"
+        ],
+        "order": [
+          {
+            "field": "control$",
+            "dir": "asc"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ByDocument",
+      "presentation": "Reconcile by document",
+      "settings": {
+        "groupFields": [
+          "control$",
+          "document_no$"
+        ],
+        "detailMode": "aggregated",
+        "includeDetails": false,
+        "totalsPlacement": "begin",
+        "resources": [
+          "gl$",
+          "subledger$",
+          "difference$"
+        ],
+        "selection": [
+          "control$",
+          "document_no$",
+          "gl$",
+          "subledger$",
+          "difference$"
+        ],
+        "order": [
+          {
+            "field": "control$",
+            "dir": "asc"
+          },
+          {
+            "field": "document_no$",
+            "dir": "asc"
+          }
+        ]
+      }
+    }
+  ],
+  "fixedSettings": {
+    "filter": [],
+    "parameters": [],
+    "order": [],
+    "selection": []
+  },
+  "rowLimit": 50000,
+  "ttlSeconds": 3600
+}

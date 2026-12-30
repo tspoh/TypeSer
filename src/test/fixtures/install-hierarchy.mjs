@@ -16,9 +16,9 @@ const modeFields = [
     ["item_rows", "Item rows", "for_item"], ["folder_rows", "Folder rows", "for_folder"], ["common_rows", "Shared rows", "for_folder_and_item"],
 ]
 const modeSpec = modeFields.map(([key,title,use], i) => key + "$: {role: " +
-    (key.endsWith("rows") ? "attr_table, type: demo_stock_line" : "attr_scalar, type: sys_string100") +
+    (key.endsWith("rows") ? "attr_table, type: demo_stock_transfer_line" : "attr_scalar, type: sys_string100") +
     ", code$: " + (61+i) + ', description$: "' + title + '", use_for$: sys_attribute_use.' + use + "$}").join(",\n            ")
-const members = modeFields.map(([key]) => "    declare " + key + "$: " + (key.endsWith("rows") ? "attr_table_wrapper<demo_stock_line>" : "string")).join("\n")
+const members = modeFields.map(([key]) => "    declare " + key + "$: " + (key.endsWith("rows") ? "attr_table_wrapper<demo_stock_transfer_line>" : "string")).join("\n")
 const spec = `export class hch_catalog extends md_catalog {
     declare description$: string
     declare parent$: Ref<hch_catalog>
@@ -31,7 +31,7 @@ ${members}
     declare item_date$: Date
     declare item_file$: BL
     declare item_value$: U<typeof demo_field_value>
-    declare item_detail$: demo_stock_line
+    declare item_detail$: demo_stock_transfer_line
     declare item_tree$: attr_tree_wrapper<demo_feat_ui_step>
     declare item_labels$: attr_list_wrapper<typeof sys_string100>
     declare item_locations$: attr_list_wrapper<typeof demo_warehouse>
@@ -49,7 +49,7 @@ ${members}
             item_date$: {role: attr_scalar, type: sys_timestamp, code$: 71},
             item_file$: {role: attr_scalar, type: demo_attachment_file, code$: 72},
             item_value$: {role: attr_scalar_ref_union, type: demo_field_value, code$: 73},
-            item_detail$: {role: attr_memory, type: demo_stock_line, code$: 74},
+            item_detail$: {role: attr_memory, type: demo_stock_transfer_line, code$: 74},
             item_tree$: {role: attr_tree, type: demo_feat_ui_step, code$: 75},
             item_labels$: {role: attr_scalar_list, type: sys_string100, code$: 76},
             item_locations$: {role: attr_ref_list, type: demo_warehouse, code$: 77}

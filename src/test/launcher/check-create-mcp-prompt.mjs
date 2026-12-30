@@ -35,7 +35,12 @@ function createFakePlatformArchive(sandbox, {version = '2.9.0', supportsOptional
         version,
         bin: {typeser: './bin/typeser.mjs'},
         exports: {'./local-runtime': './local-runtime.mjs'},
-        peerDependencies: platformPkg.peerDependencies,
+        peerDependencies: supportsOptionalMcp ? platformPkg.peerDependencies : {
+            ...platformPkg.peerDependencies,
+            '@modelcontextprotocol/client': '2.3.0',
+            '@modelcontextprotocol/core': '2.3.0',
+            '@modelcontextprotocol/ext-apps': '2.0.3',
+        },
     }, null, 2));
     writeFileSync(path.join(pkgDir, 'bin/typeser.mjs'), '#!/usr/bin/env node\n');
     writeFileSync(path.join(pkgDir, 'local-runtime.mjs'), 'export function startHost() { throw new Error("stub-host-stop"); }\nexport function stopDatabase() {}\n');
@@ -171,7 +176,8 @@ test('create-typeser prompts separately for MCP dependencies after demo selectio
     assert.equal(planYes['with-mcp'], true);
     assert.equal(pkgYes.typeser.mcp, true);
     for (const id of MCP_PACKAGES) {
-        assert.equal(pkgYes.dependencies[id], platformPkg.peerDependencies[id], id);
+        assert.equal(pkgYes.dependencies[id], platformPkg.devDependencies[id], id);
+        assert.ok(platformPkg.peerDependencies[id].split(' || ').includes(pkgYes.dependencies[id]));
     }
     assert.equal(isProjectMcpEnabled(dirYes, {}), true);
 
@@ -271,7 +277,7 @@ test('MCP-R03: new wizard rejects demo + No on unsupported legacy platform archi
     assert.doesNotMatch(outLegacyYes, /does not support demo_typeser without MCP/);
     const legacyYesPkg = JSON.parse(readFileSync(path.join(sandbox, 'legacy-demo-yes/package.json'), 'utf8'));
     assert.equal(legacyYesPkg.typeser.mcp, true);
-    for (const id of MCP_PACKAGES) assert.equal(legacyYesPkg.dependencies[id], platformPkg.peerDependencies[id], id);
+    for (const id of MCP_PACKAGES) assert.equal(legacyYesPkg.dependencies[id], id.endsWith('/ext-apps') ? '2.0.3' : '2.3.0', id);
 
     // 5. Legacy archive + --no-demo (No MCP) -> accepted.
     runWizard('legacy-nodemo-no', legacy.archive, legacy.fakeNpm, ['--no-demo'], [

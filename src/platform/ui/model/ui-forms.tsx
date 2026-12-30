@@ -61,7 +61,7 @@ export type Sys_ui_form_parameters = {
     before_accept$?: (
         value$: md_object,
         form$?: {readonly modified$: boolean, readonly lifetime_signal_$?: AbortSignal},
-        options$?: Pick<PersistentWriteOptions$, "params$">,
+        options$?: Pick<PersistentWriteOptions$, "params$" | "document_write_mode$">,
     ) => boolean | Sys_ui_operation_result | Promise<boolean | Sys_ui_operation_result>
     title$?: string
     parent$?: unknown

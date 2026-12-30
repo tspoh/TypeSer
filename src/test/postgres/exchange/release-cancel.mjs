@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {transition} from './migration.mjs';
 import {randomUUID} from 'node:crypto';
 import {lit} from './stand.mjs';
 import {pair,ids,activate,admin,modelFiles} from './lab.mjs';
@@ -73,6 +74,7 @@ export async function releaseCancellation(t) {
             assert.equal(a.import(b.export()).removed,1);
             closePair(a,b,'disconnect');
         }
+        transition(t,a.s,false,true);
         a.publish(main.payload(a.s.name));
         const {vat,ref}=register('Pending');
         const saved=peers.map(e=>({status:e.state(),identity:identity(e)}));
@@ -101,6 +103,7 @@ export async function releaseCancellation(t) {
         }
         const upgrade=()=>{
             const before=cycleState(b);
+            transition(t,b.s,false,true);
             b.publish(sub.payload(b.s.name));
             assert.deepEqual(cycleState(b),before);
             assert.deepEqual(JSON.parse(b.value(`(a_exchange_plan(${b.p})).descriptor`)),one.descriptor);
@@ -178,11 +181,13 @@ export async function releaseCancellation(t) {
         assert.equal(bound.cycle.remote_node,offer.node);
         assert.deepEqual(bound.cycle.remote_domains,offer.domains);
         rollback(a,'cancelled',r);
+        transition(t,a.s,false,true);
         a.publish(main.payload(a.s.name));
         const current=JSON.parse(a.value(`(a_exchange_plan(${a.p})).descriptor`));
         assert.notDeepEqual(current,offer.descriptor);
         assert.deepEqual(cycleState(a),bound);
         refused(a,'cancelled',r);
+        transition(t,b.s,false,true);
         b.publish(sub.payload(b.s.name));
         replay(b,'cancel',null,r);
         refused(a,'cancelled',r);

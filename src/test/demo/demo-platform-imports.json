@@ -6,6 +6,8 @@
     "src/platform/runtime/impl-ref": "typeser/ref",
     "src/platform/core/key-names": "typeser/key-names",
     "src/platform/query/dynamic-view": "typeser/query/dynamic-view",
+    "src/platform/skd/report-form": "typeser/skd/report-form",
+    "src/platform/skd/types": "typeser/skd/types",
     "src/platform/ui/field/decoration/Decoration": "typeser/ui/decoration",
     "src/platform/metadata/tree-wrappers": "typeser/tree-wrappers",
     "src/platform/metadata/metadata-path": "typeser/metadata/path",

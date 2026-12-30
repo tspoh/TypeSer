@@ -1,10 +1,10 @@
-import type {Md_accumulation_register, Md_independent_info_register, Md_info_register, Md_turnover_register} from "src/platform/metadata/metadata"
+import type {Md_accounting_register, Md_accumulation_register, Md_independent_info_register, Md_info_register, Md_turnover_register} from "src/platform/metadata/metadata"
 
 export function isSubtype$<Base extends Function & {prototype: object}>(type$: unknown, base$: Base): type$ is Base {
     return type$ === base$ || typeof type$ === "function" && type$.prototype instanceof base$
 }
 
-export function isRegisterClass$(type$: unknown): type$ is Md_info_register | Md_independent_info_register | Md_accumulation_register | Md_turnover_register {
+export function isRegisterClass$(type$: unknown): type$ is Md_info_register | Md_independent_info_register | Md_accumulation_register | Md_turnover_register | Md_accounting_register {
     return typeof type$ === "function" && (type$ as {readonly is_register_class_$?: unknown}).is_register_class_$ === true
 }
 

@@ -30,7 +30,8 @@ async function check$() {
         node$?.type === 'ClassDeclaration' && node$.id.name === class$).body.body
         .filter(node$ => names$.includes(node$.key?.name)).map(source$.code$).join('\n');
     const host$ = {exports: {}, AbortController, Date, getFormDataByPath, attr_standard: class {}, md_document: class {},
-        md_catalog: class {}, md_characteristic_type_plan: class {},
+        md_catalog: class {}, md_characteristic_type_plan: class {}, md_chart_of_accounts: class {},
+        sys_account_type: {active_passive$: {}, active$: {}},
         ui_enum_warning_on_edit_representation: {auto$: {}, show$: {}, dont_show$: {}}, folderCatalog$: () => false, STORE_PATH: Symbol('store'), PROXY_PATH: Symbol('path'),
         setPrototypeOf: Object.setPrototypeOf, md_root: class {}, listSettingLocked$: mode$ => mode$ === 'locked',
         invalidateUI() {}, choiceValueIsFilled$: value$ => value$?.filled === true,
@@ -60,6 +61,11 @@ async function check$() {
     assert.deepEqual(host$.exports.Factory$.create_new_$(), {overridden$: 0, own$: false, inherited$: 7});
 
     const {documentDay$, Factory$, editWarning$, skipOnDataEntry$} = host$.exports;
+    Factory$.fields_$ = {account_type$: {name$: 'account_type$'}};
+    Factory$.adjust_value$ = () => new host$.md_chart_of_accounts();
+    assert.equal(Factory$.create_new_$().account_type$, host$.sys_account_type.active_passive$);
+    Factory$.fields_$.account_type$.default_value$ = host$.sys_account_type.active$;
+    assert.equal(Factory$.create_new_$().account_type$, host$.sys_account_type.active$);
     for (const stamp$ of ['2026-01-01T00:30:15Z', '2026-06-30T23:30:00Z']) {
         const now$ = new Date(stamp$);
         assert.equal(documentDay$(now$).getTime(), Date.UTC(now$.getFullYear(), now$.getMonth(), now$.getDate()));

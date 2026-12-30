@@ -314,6 +314,27 @@ BEGIN
 END;
 $$;
 
+-- Reuse only a literal true, permissive SELECT for the one runtime role.
+-- The caller verifies the full incoming script and its intended table too.
+CREATE FUNCTION a_conf_has_plain_read(in_table oid, in_name text, in_policy text)
+RETURNS boolean LANGUAGE sql STABLE AS $match$
+    SELECT EXISTS (
+        SELECT FROM pg_catalog.pg_policy p JOIN pg_catalog.pg_class c ON c.oid = p.polrelid
+        WHERE c.oid = in_table AND c.relnamespace = current_schema()::regnamespace
+          AND c.relname = in_name AND c.relkind = 'r'
+          AND p.polname = in_policy AND p.polcmd = 'r' AND p.polpermissive
+          AND p.polroles = ARRAY['r1_runtime'::regrole::oid] AND p.polwithcheck IS NULL
+          AND pg_catalog.pg_get_expr(p.polqual, p.polrelid) = 'true'
+    )
+$match$;
+REVOKE ALL ON FUNCTION a_conf_has_plain_read(oid,text,text) FROM PUBLIC,r1_runtime;
+
+CREATE FUNCTION a_conf_has_enum_read(in_table oid, in_name text)
+RETURNS boolean LANGUAGE sql STABLE AS $match$
+    SELECT a_conf_has_plain_read(in_table, in_name, 'a_rls_enum_default')
+$match$;
+REVOKE ALL ON FUNCTION a_conf_has_enum_read(oid,text) FROM PUBLIC,r1_runtime;
+
 CREATE PROCEDURE a_conf_restructure_shadow(
     IN ctx a_ctx,
     INOUT result a_result,
@@ -330,10 +351,13 @@ DECLARE
     blocked_view text;
     type_sql text;
     columns_sql text[];
+    early_table_ids text[];
+    slot_columns text[];
     values_sql text[];
     group_expr text;
     value_expr text;
     primary_key_fields text[];
+    nullable_aux_key boolean;
     source_count bigint;
     target_count bigint;
     logical_collision boolean;
@@ -408,6 +432,16 @@ BEGIN
            SELECT 1 FROM unnest(t.attributes) a
             WHERE a.old_name IS NULL OR a.new_name IS NULL OR a.old_type IS DISTINCT FROM a.new_type
        );
+    -- A legacy auxiliary primary key silently made a union dimension
+    -- required. Rebuild it once, even on a metadata-identical publication.
+    -- Independent registers require every key component at the API boundary.
+    UPDATE pg_temp.tmp_types t SET structural_changed = true
+     WHERE t.t_typ = 't' AND left(t.id,1) IN ('3','4','5','6')
+       AND t.new_typ IN ('md_info_register','md_accumulation_register','md_turnover_register')
+       AND NOT t.structural_changed
+       AND EXISTS (SELECT FROM pg_index i WHERE i.indrelid=t.class_oid AND i.indisprimary)
+       AND EXISTS (SELECT FROM unnest(t.attributes) a JOIN pg_temp.tmp_types ft ON ft.id=a.new_type
+                   WHERE a.typ='d' AND a.new_name IS NOT NULL AND ft.t_typ IN ('u','s'));
     UPDATE pg_temp.tmp_types SET affected = structural_changed AND new_name IS NOT NULL;
     LOOP
         UPDATE pg_temp.tmp_types single_field
@@ -430,6 +464,8 @@ BEGIN
         EXIT WHEN pending_count + changed_count = 0;
     END LOOP;
     UPDATE pg_temp.tmp_types SET shadow_name = upper(new_name) WHERE affected;
+    -- Affected flags and names are final. Temporary tables have no auto-analyze.
+    ANALYZE pg_temp.tmp_types;
     CALL a_exchange_detach_storage();
 
     CREATE TEMPORARY TABLE tmp_conf_restructure_plan (
@@ -468,7 +504,7 @@ BEGIN
             FROM pg_temp.tmp_types t
            WHERE t.affected AND t.new_name IS NOT NULL
              AND left(t.id, 1) = '1'
-             AND (t.new_typ IN ('md_info_register', 'md_accumulation_register', 'md_turnover_register')
+             AND (t.new_typ IN ('md_info_register', 'md_accumulation_register', 'md_turnover_register', 'md_accounting_register')
                   OR t.new_typ = 'md_independent_info_register' AND t.new_register_periodicity IS NOT NULL)
           UNION
           SELECT '1' || right(t.id, 4)
@@ -477,7 +513,7 @@ BEGIN
       ) candidate
       JOIN pg_temp.tmp_types main_type ON main_type.id = candidate.type_id
        AND main_type.new_name IS NOT NULL
-       AND main_type.new_typ IN ('md_info_register', 'md_independent_info_register', 'md_accumulation_register', 'md_turnover_register');
+       AND main_type.new_typ IN ('md_info_register', 'md_independent_info_register', 'md_accumulation_register', 'md_turnover_register', 'md_accounting_register');
 
     IF fault_stage IS NOT NULL AND fault_stage NOT IN
        ('after_shadow_types', 'during_copy', 'after_indexes', 'after_drop_old', 'after_rename') THEN
@@ -565,6 +601,12 @@ BEGIN
       JOIN pg_constraint constraint_definition ON constraint_definition.conrelid = table_class.oid
      WHERE t.t_typ = 't' AND t.affected AND t.old_name IS NOT NULL
        AND constraint_definition.contype NOT IN ('p', 'n')
+       AND NOT (constraint_definition.contype = 'u' AND left(t.id,1) IN ('3','4','5','6')
+                AND constraint_definition.conname = 'pk_' || t.id
+                AND EXISTS (SELECT FROM pg_index i WHERE i.indexrelid=constraint_definition.conindid
+                            AND i.indnullsnotdistinct)
+                AND obj_description(constraint_definition.oid,'pg_constraint')
+                    IS NOT DISTINCT FROM 'r1:nullable-register-key')
      ORDER BY table_class.relname, constraint_definition.conname LIMIT 1;
     IF FOUND THEN
         RAISE EXCEPTION 'UNMANAGED_CONSTRAINT_DEPENDENCY: %.%', item.table_name, item.constraint_name;
@@ -597,19 +639,67 @@ BEGIN
     END IF;
 
     FOR item IN
-        SELECT old_name FROM pg_temp.tmp_types
-         WHERE t_typ = 't' AND old_name IS NOT NULL AND (affected OR new_name IS NULL)
+        SELECT old_name, affected OR new_name IS NULL AS replacing FROM pg_temp.tmp_types
+         WHERE t_typ = 't' AND old_name IS NOT NULL
          ORDER BY old_name
     LOOP
-        EXECUTE format('LOCK TABLE %I.%I IN ACCESS EXCLUSIVE MODE', current_schema(), item.old_name);
+        IF item.replacing THEN
+            EXECUTE format('LOCK TABLE %I.%I IN ACCESS EXCLUSIVE MODE', current_schema(), item.old_name);
+        ELSE
+            -- Keep the physical table and RLS flags stable across the checks.
+            EXECUTE format('LOCK TABLE ONLY %I.%I IN ACCESS SHARE MODE', current_schema(), item.old_name);
+        END IF;
     END LOOP;
 
-    -- Policies and generated query objects are rebuilt later in the same publication transaction.
+    -- Match the exact default emitted by save-to-pg.ts or one complete,
+    -- generated SELECT header followed only by a literal USING (true).
+    -- No arbitrary policy SQL, pre-policy hooks or predicates are elided.
+    CREATE TEMP TABLE tmp_kept_read_policies ON COMMIT DROP AS
+    WITH scripts AS MATERIALIZED (
+        SELECT ordinal, body->>'file_name' AS file_name,
+               replace(body->>'sql', E'\r\n', E'\n') AS sql_text
+        FROM jsonb_array_elements(in_json->'rls_policies') WITH ORDINALITY s(body,ordinal)
+    )
+    SELECT t.class_oid, t.old_name, s.ordinal, 'a_rls_enum_default'::text AS policy_name
+    FROM pg_temp.tmp_types t JOIN scripts s
+      ON s.file_name = t.new_name || '$default_read-rls_select_permissive.sql'
+    WHERE t.t_typ = 't' AND t.new_typ = 'md_enum' AND t.old_typ = 'md_enum'
+      AND t.old_name = t.new_name AND NOT t.affected
+      AND s.sql_text = format(
+          E'-- Generated by Save to PG for a configuration enum without explicit Select RLS.\n' ||
+          E'DROP POLICY IF EXISTS a_rls_enum_default ON %1$s;\n' ||
+          E'CREATE POLICY a_rls_enum_default\nON %1$s\nAS PERMISSIVE\nFOR SELECT\nTO r1_runtime\nUSING (true);',
+          t.new_name)
+      AND a_conf_has_enum_read(t.class_oid, t.old_name)
+    UNION ALL
+    SELECT t.class_oid, t.old_name, s.ordinal, p.polname::text
+    FROM pg_temp.tmp_types t
+    JOIN pg_policy p ON p.polrelid=t.class_oid AND p.polname ~ '^a_rls_[1-9][0-9]*$'
+    JOIN scripts s ON split_part(s.sql_text,E'\n',5) = 'ON ' || t.new_name
+    CROSS JOIN LATERAL (SELECT string_to_array(s.sql_text, E'\n--MD>>\n') AS parts) parsed
+    WHERE t.t_typ='t' AND t.old_typ=t.new_typ AND t.new_typ IN ('md_catalog','md_document')
+      AND t.old_name=t.new_name AND NOT t.affected
+      AND s.file_name ~ '-rls_select_permissive[.]sql$'
+      AND cardinality(parsed.parts)=2
+      AND parsed.parts[1]=format(
+          E'--<<MD\n-- Trigger type: rls_select_permissive\nDROP POLICY IF EXISTS %1$s ON %2$s;\n' ||
+          E'CREATE POLICY %1$s\nON %2$s\nAS PERMISSIVE\nFOR SELECT\nTO r1_runtime', p.polname,t.new_name)
+      AND btrim(parsed.parts[2], E' \t\n')='USING (true);'
+      AND NOT EXISTS (SELECT FROM pg_policy other WHERE other.polrelid=t.class_oid
+                      AND other.oid<>p.oid AND other.polcmd IN ('r','*'))
+      AND a_conf_has_plain_read(t.class_oid, t.old_name, p.polname::text);
+    ANALYZE pg_temp.tmp_kept_read_policies;
+
+    -- All other policies and generated query objects are rebuilt later in the transaction.
+    -- Policies on accounting caches also reference the old table OIDs.
+    CALL a_accounting_drop_projected_policies();
     FOR item IN
         SELECT p.polname, c.relname FROM pg_policy p
         JOIN pg_class c ON c.oid = p.polrelid JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname = current_schema()
           AND EXISTS (SELECT 1 FROM pg_temp.tmp_types t WHERE t.t_typ = 't' AND t.old_name = c.relname)
+          AND NOT EXISTS (SELECT FROM pg_temp.tmp_kept_read_policies k
+                          WHERE k.class_oid = c.oid AND p.polname = k.policy_name)
     LOOP
         EXECUTE format('DROP POLICY %I ON %I.%I', item.polname, current_schema(), item.relname);
     END LOOP;
@@ -650,6 +740,131 @@ BEGIN
         -- An internal cycle with no leaf reports the first name in the same stable order.
         IF NOT dropped_view THEN EXECUTE blocked_view; END IF;
     END LOOP;
+    IF to_regclass(format('%I.a_generated_register_function_map', current_schema())) IS NOT NULL THEN
+        FOR item IN SELECT DISTINCT function_oid FROM a_generated_register_function_map ORDER BY function_oid LOOP
+            IF EXISTS (SELECT 1 FROM pg_proc WHERE oid = item.function_oid) THEN
+                EXECUTE format('DROP FUNCTION %s', item.function_oid::regprocedure);
+            END IF;
+        END LOOP;
+        DROP TABLE a_generated_register_function_map;
+    END IF;
+    IF to_regclass(format('%I.a_generated_register_domain_map', current_schema())) IS NOT NULL THEN
+        FOR item IN SELECT d.domain_name, (to_jsonb(d)->>'access_oid')::oid AS access_oid
+                      FROM a_generated_register_domain_map d ORDER BY d.domain_name LOOP
+            IF item.access_oid IS NOT NULL AND EXISTS (
+                SELECT FROM pg_proc p WHERE p.oid=item.access_oid
+                  AND p.proname='a_acc_scope_' || right(item.domain_name,16)
+                  AND p.pronamespace=current_schema()::regnamespace
+            ) THEN
+                EXECUTE format('DROP FUNCTION %s',item.access_oid::regprocedure);
+            END IF;
+            IF to_regtype(format('%I.%I', current_schema(), item.domain_name)) IS NOT NULL THEN
+                EXECUTE format('DROP DOMAIN %I.%I', current_schema(), item.domain_name);
+            END IF;
+        END LOOP;
+        DROP TABLE a_generated_register_domain_map;
+    END IF;
+
+    -- Primitive/reference domains have no managed target-type dependency.
+    FOR item IN SELECT * FROM pg_temp.tmp_types
+        WHERE affected AND t_typ IN ('d', 'f', 'u') ORDER BY id
+    LOOP
+        sql_cmd := format('CREATE DOMAIN %I.%I AS %s%s', current_schema(), item.shadow_name,
+            item.new_checks[1], CASE WHEN item.t_typ IN ('f','u') AND item.old_name IS NULL
+                AND item.new_checks[1]='uuid' THEN '' ELSE coalesce((SELECT ' ' || string_agg(check_sql, ' ')
+                FROM unnest(item.new_checks) WITH ORDINALITY checks(check_sql, ordinal)
+                WHERE ordinal > 1), '') END);
+        EXECUTE sql_cmd;
+    END LOOP;
+
+    -- At this point dependency checks and exclusive locks are complete. Only
+    -- append ordinary fields on an unchanged heap. A constrained domain can
+    -- rewrite a table even for a nullable column with no explicit default.
+    -- A new reference domain is also safe on a zero-page heap: the exclusive
+    -- lock prevents inserts, and no existing tuple needs a value or conversion.
+    FOR item IN
+        SELECT t.id, t.old_name, t.attributes, pg_relation_size(c.oid) = 0 AS empty_heap
+          FROM pg_temp.tmp_types t
+          JOIN pg_class c ON c.oid = t.class_oid
+          JOIN pg_type row_type ON row_type.oid = c.reltype
+         WHERE t.affected AND t.t_typ = 't' AND t.old_name = t.new_name
+           AND t.new_typ = t.old_typ AND t.new_typ IN ('md_catalog','md_document')
+           AND c.relkind = 'r' AND c.relam = (SELECT oid FROM pg_am WHERE amname = 'heap')
+           AND NOT (c.relispartition OR c.relhassubclass OR c.relhastriggers OR c.relhasrules)
+           AND NOT EXISTS (SELECT FROM pg_inherits WHERE inhrelid = c.oid)
+           AND NOT EXISTS (
+               SELECT FROM pg_depend d
+                WHERE d.refclassid = 'pg_type'::regclass AND d.refobjid IN (c.reltype, row_type.typarray)
+                  AND NOT (d.classid = 'pg_type'::regclass AND d.objid = row_type.typarray)
+                  -- A verified presentation(table) keeps the same argument
+                  -- OID on ADD COLUMN. Other dependants still require shadowing.
+                  AND NOT (d.classid = 'pg_proc'::regclass AND d.refobjid = c.reltype AND EXISTS (
+                      SELECT FROM a_presentation_cache pc
+                      JOIN pg_proc f ON f.oid = pc.function_oid AND f.xmin = pc.function_version
+                                    AND f.ctid = pc.function_tuple
+                      WHERE pc.argument_type = c.reltype AND pc.function_oid = d.objid
+                        AND f.pronamespace = c.relnamespace AND f.proname = 'presentation'
+                        AND f.pronargs = 1 AND f.proargtypes[0] = c.reltype
+                        AND f.prorettype = to_regtype(format('%I.sys_string', current_schema()))
+                        AND f.proowner = current_user::regrole)))
+           AND EXISTS (SELECT FROM unnest(t.attributes) a WHERE a.old_name IS NULL)
+           AND NOT EXISTS (
+               SELECT FROM unnest(t.attributes) a
+               LEFT JOIN pg_temp.tmp_types ft ON ft.id = a.new_type
+               LEFT JOIN pg_type dt ON dt.oid = ft.type_oid
+               WHERE a.new_name IS NULL OR ft.id IS NULL
+                  OR CASE WHEN a.old_name IS NOT NULL THEN
+                         ft.affected OR a.old_name IS DISTINCT FROM a.new_name OR a.old_type IS DISTINCT FROM a.new_type OR
+                         a.old_use_for IS DISTINCT FROM a.new_use_for
+                     ELSE NOT coalesce(
+                         a.typ = 'a' AND a.id ~ '^[1-9][0-9]*$' AND
+                         coalesce(a.new_use_for, 'for_folder_and_item') = 'for_folder_and_item' AND
+                         ((pg_relation_size(c.oid) = 0 AND ft.old_name IS NULL AND ft.affected AND
+                            ft.t_typ IN ('f','u') AND ft.new_checks[1] = 'uuid') OR
+                           (NOT ft.affected AND ft.old_name = ft.new_name AND dt.typtype = 'd' AND NOT dt.typnotnull
+                            AND dt.typdefaultbin IS NULL AND NOT EXISTS (SELECT FROM pg_constraint WHERE contypid = dt.oid)
+                            AND ((ft.t_typ = 'u' AND ft.new_typ = 'md_ref_union' AND dt.typbasetype = 'uuid'::regtype)
+                              OR (ft.t_typ = 'd' AND ft.new_typ IN ('md_boolean','md_number','md_string')
+                                  AND dt.typbasetype IN ('bool'::regtype,'varchar'::regtype,'text'::regtype,
+                                                         'integer'::regtype,'numeric'::regtype))))), false)
+                     END)
+         ORDER BY t.id
+    LOOP
+        columns_sql := '{}';
+        values_sql := '{}';
+        FOR item2 IN
+            SELECT a.new_name, a.new_type, ft.t_typ
+              FROM unnest(item.attributes) WITH ORDINALITY a
+              JOIN pg_temp.tmp_types ft ON ft.id = a.new_type
+             WHERE a.old_name IS NULL ORDER BY a.ordinality
+        LOOP
+            type_sql := a_conf_shadow_target_type_sql(item2.new_type, false);
+            IF item2.t_typ = 'f' THEN
+                type_sql := type_sql || ' NOT NULL';
+            ELSIF item2.t_typ = 'd' THEN
+                -- Fill existing rows with the same empty value as a shadow
+                -- copy. Future writes must still supply the required field.
+                type_sql := type_sql || ' DEFAULT ' ||
+                    a_conf_shadow_default_expr(item2.new_type, false, item.old_name || '.' || item2.new_name) ||
+                    ' NOT NULL';
+                values_sql := array_append(values_sql, format('ALTER COLUMN %I DROP DEFAULT', item2.new_name));
+            END IF;
+            columns_sql := array_append(columns_sql, format('ADD COLUMN %I %s', item2.new_name, type_sql));
+        END LOOP;
+        EXECUTE format('ALTER TABLE %I.%I %s', current_schema(), item.old_name, array_to_string(columns_sql, ', '));
+        IF cardinality(values_sql) > 0 THEN
+            EXECUTE format('ALTER TABLE %I.%I %s', current_schema(), item.old_name, array_to_string(values_sql, ', '));
+        END IF;
+        UPDATE pg_temp.tmp_types SET affected = false, shadow_name = NULL WHERE id = item.id;
+        DELETE FROM tmp_conf_shadow_index_state WHERE type_id = item.id;
+        DELETE FROM tmp_conf_shadow_table_state WHERE id = item.id;
+        UPDATE tmp_conf_restructure_plan SET action = CASE WHEN item.empty_heap
+            THEN 'ADD_COLUMNS_EMPTY' ELSE 'ADD_COLUMNS_IN_PLACE' END, shadow_name = NULL
+         WHERE type_id = item.id;
+    END LOOP;
+
+    -- The in-place paths above cleared affected. Preserve their overloads
+    -- until a_publish_presentation checks the new definition against the cache.
     -- Drop only published overloads bound to the old row/domain OIDs. RESTRICT
     -- still protects independent user functions and other external dependants.
     IF to_regclass(format('%I.a_type_map',current_schema())) IS NOT NULL THEN
@@ -665,51 +880,52 @@ BEGIN
         ) generated;
         IF presentation_signatures IS NOT NULL THEN EXECUTE 'DROP FUNCTION ' || presentation_signatures || ' RESTRICT'; END IF;
     END IF;
-    IF to_regclass(format('%I.a_generated_register_function_map', current_schema())) IS NOT NULL THEN
-        FOR item IN SELECT DISTINCT function_oid FROM a_generated_register_function_map ORDER BY function_oid LOOP
-            IF EXISTS (SELECT 1 FROM pg_proc WHERE oid = item.function_oid) THEN
-                EXECUTE format('DROP FUNCTION %s', item.function_oid::regprocedure);
-            END IF;
-        END LOOP;
-        DROP TABLE a_generated_register_function_map;
-    END IF;
-    IF to_regclass(format('%I.a_generated_register_domain_map', current_schema())) IS NOT NULL THEN
-        FOR item IN SELECT domain_name FROM a_generated_register_domain_map ORDER BY domain_name LOOP
-            IF to_regtype(format('%I.%I', current_schema(), item.domain_name)) IS NOT NULL THEN
-                EXECUTE format('DROP DOMAIN %I.%I', current_schema(), item.domain_name);
-            END IF;
-        END LOOP;
-        DROP TABLE a_generated_register_domain_map;
-    END IF;
 
-    -- Primitive/reference domains have no managed target-type dependency.
-    FOR item IN SELECT * FROM pg_temp.tmp_types
-        WHERE affected AND t_typ IN ('d', 'f', 'u') ORDER BY id
+    -- Installing a constrained domain on an empty heap would still rebuild
+    -- its indexes and TOAST files. Validate new UUID domains now, while only
+    -- locked zero-page heaps use them, before composites or any data copy.
+    FOR item IN
+        SELECT t.shadow_name, checks.check_sql
+          FROM pg_temp.tmp_types t
+          CROSS JOIN LATERAL unnest(t.new_checks) WITH ORDINALITY checks(check_sql, ordinal)
+         WHERE t.affected AND t.old_name IS NULL AND t.t_typ IN ('f','u')
+           AND t.new_checks[1]='uuid' AND checks.ordinal > 1
+         ORDER BY t.id, checks.ordinal
     LOOP
-        sql_cmd := format('CREATE DOMAIN %I.%I AS %s%s', current_schema(), item.shadow_name,
-            item.new_checks[1], coalesce((SELECT ' ' || string_agg(check_sql, ' ')
-                FROM unnest(item.new_checks) WITH ORDINALITY checks(check_sql, ordinal)
-                WHERE ordinal > 1), ''));
-        EXECUTE sql_cmd;
+        EXECUTE format('ALTER DOMAIN %I.%I ADD %s', current_schema(), item.shadow_name, item.check_sql);
     END LOOP;
+
     FOR item IN SELECT * FROM pg_temp.tmp_types
         WHERE affected AND t_typ IN ('r', 'c') ORDER BY CASE WHEN t_typ = 'r' THEN 0 ELSE 1 END, id
     LOOP
         EXECUTE format('CREATE TYPE %I.%I AS ()', current_schema(), item.shadow_name);
     END LOOP;
-    FOR item IN SELECT * FROM pg_temp.tmp_types WHERE affected AND t_typ = 't' ORDER BY id LOOP
+    -- Only forward references to a table's row type need an empty shell.
+    -- Other tables can be created with all columns, avoiding a transient
+    -- heap and TOAST objects when a domain has constraints.
+    SELECT ARRAY(
+        SELECT t.id FROM pg_temp.tmp_types t
+        WHERE t.affected AND t.t_typ = 't' AND t.id IN (
+            SELECT a.new_type FROM pg_temp.tmp_types owner, unnest(owner.attributes) a
+             WHERE owner.affected AND a.new_name IS NOT NULL
+        )
+    ) INTO early_table_ids;
+    FOR item IN SELECT * FROM pg_temp.tmp_types WHERE id = ANY(early_table_ids) ORDER BY id LOOP
         EXECUTE format('CREATE TABLE %I.%I ()', current_schema(), item.shadow_name);
     END LOOP;
 
     -- Raw composites precede their single-field public domains.
     FOR item IN SELECT * FROM pg_temp.tmp_types WHERE affected AND t_typ = 'r' ORDER BY id LOOP
+        columns_sql := '{}'::text[];
         FOR item2 IN SELECT a.* FROM unnest(item.attributes) WITH ORDINALITY a
             WHERE a.new_name IS NOT NULL ORDER BY a.ordinality
         LOOP
             type_sql := a_conf_shadow_target_type_sql(item2.new_type, item2.typ = 't');
-            EXECUTE format('ALTER TYPE %I.%I ADD ATTRIBUTE %I %s',
-                current_schema(), item.shadow_name, item2.new_name, type_sql);
+            columns_sql := array_append(columns_sql, format('ADD ATTRIBUTE %I %s', item2.new_name, type_sql));
         END LOOP;
+        IF cardinality(columns_sql) > 0 THEN
+            EXECUTE format('ALTER TYPE %I.%I %s', current_schema(), item.shadow_name, array_to_string(columns_sql, ', '));
+        END IF;
     END LOOP;
     FOR item IN SELECT * FROM pg_temp.tmp_types WHERE affected AND t_typ = 's' ORDER BY id LOOP
         SELECT CASE WHEN affected THEN shadow_name ELSE new_name END INTO type_sql FROM pg_temp.tmp_types
@@ -722,17 +938,21 @@ BEGIN
         EXECUTE sql_cmd;
     END LOOP;
     FOR item IN SELECT * FROM pg_temp.tmp_types WHERE affected AND t_typ = 'c' ORDER BY id LOOP
+        columns_sql := '{}'::text[];
         FOR item2 IN SELECT a.* FROM unnest(item.attributes) WITH ORDINALITY a
             WHERE a.new_name IS NOT NULL ORDER BY a.ordinality
         LOOP
             type_sql := a_conf_shadow_target_type_sql(item2.new_type, item2.typ = 't');
-            EXECUTE format('ALTER TYPE %I.%I ADD ATTRIBUTE %I %s',
-                current_schema(), item.shadow_name, item2.new_name, type_sql);
+            columns_sql := array_append(columns_sql, format('ADD ATTRIBUTE %I %s', item2.new_name, type_sql));
         END LOOP;
+        IF cardinality(columns_sql) > 0 THEN
+            EXECUTE format('ALTER TYPE %I.%I %s', current_schema(), item.shadow_name, array_to_string(columns_sql, ', '));
+        END IF;
     END LOOP;
     FOR item IN SELECT * FROM pg_temp.tmp_types WHERE affected AND t_typ = 't' ORDER BY id LOOP
-        -- Adding a constrained domain can rewrite even an empty heap. Group all
-        -- columns so PostgreSQL can perform one rewrite per shadow table.
+        slot_columns := CASE WHEN item.new_typ::text='md_accounting_register'
+            THEN a_accounting_sparse_columns(in_json->'accounting_bindings'->'register'->item.id)
+            ELSE '{}'::text[] END;
         columns_sql := '{}'::text[];
         FOR item2 IN SELECT a.* FROM unnest(item.attributes) WITH ORDINALITY a
             WHERE a.new_name IS NOT NULL ORDER BY a.ordinality
@@ -742,7 +962,7 @@ BEGIN
             type_sql := a_conf_shadow_target_type_sql(item2.new_type, item2.typ = 't') ||
                 CASE
                     WHEN item2.id = '-14' THEN ' NOT NULL'
-                    WHEN item2.id IN ('-15', '-17') THEN ''
+                    WHEN item2.id IN ('-15', '-17') OR item2.new_name = ANY(slot_columns) THEN ''
                     WHEN item2.new_use_for IN ('for_item','for_folder') THEN ''
                     WHEN item2.typ <> 't' AND EXISTS (
                         SELECT 1 FROM pg_temp.tmp_types field_type
@@ -750,10 +970,12 @@ BEGIN
                     ) THEN ''
                     ELSE ' NOT NULL'
                 END;
-            columns_sql := array_append(columns_sql, format('ADD COLUMN %I %s', item2.new_name, type_sql));
+            columns_sql := array_append(columns_sql, format('%I %s', item2.new_name, type_sql));
         END LOOP;
-        IF cardinality(columns_sql) > 0 THEN
-            EXECUTE format('ALTER TABLE %I.%I %s', current_schema(), item.shadow_name, array_to_string(columns_sql, ', '));
+        IF NOT (item.id = ANY(early_table_ids)) THEN
+            EXECUTE format('CREATE TABLE %I.%I (%s)', current_schema(), item.shadow_name, array_to_string(columns_sql, ', '));
+        ELSIF cardinality(columns_sql) > 0 THEN
+            EXECUTE format('ALTER TABLE %I.%I ADD COLUMN %s', current_schema(), item.shadow_name, array_to_string(columns_sql, ', ADD COLUMN '));
         END IF;
     END LOOP;
 
@@ -779,7 +1001,7 @@ BEGIN
             RAISE EXCEPTION 'UNSUPPORTED_REGISTER_PERIODICITY_CHANGE: % % -> %',
                 item.old_name, item.old_register_periodicity, item.new_register_periodicity;
         END IF;
-        IF item.typ IN ('md_catalog','md_characteristic_type_plan') AND
+        IF item.typ IN ('md_catalog','md_characteristic_type_plan','md_chart_of_accounts') AND
            EXISTS (SELECT FROM unnest(item.attributes) a WHERE a.old_name = 'is_group$') AND
            NOT EXISTS (SELECT FROM unnest(item.attributes) a WHERE a.new_name IN ('parent$', 'is_group$')) THEN
             EXECUTE format('SELECT EXISTS (SELECT FROM %I.%I WHERE "is_group$")', current_schema(), item.old_name) INTO logical_collision;
@@ -834,7 +1056,7 @@ BEGIN
             array_to_string(values_sql, ', '), current_schema(), item.old_name);
         EXECUTE sql_cmd;
         -- Disconnected cycles and dangling legacy parents have no path from a root.
-        IF item.typ IN ('md_catalog','md_characteristic_type_plan') AND source_count > 0 AND
+        IF item.typ IN ('md_catalog','md_characteristic_type_plan','md_chart_of_accounts') AND source_count > 0 AND
            EXISTS (SELECT FROM unnest(item.attributes) a WHERE a.old_name = 'parent$') AND
            EXISTS (SELECT FROM unnest(item.attributes) a WHERE a.new_name = 'is_group$' AND a.old_name IS NULL) THEN
             EXECUTE format('WITH RECURSIVE reachable(ref) AS (
@@ -874,10 +1096,10 @@ BEGIN
         IF fault_stage = 'during_copy' THEN RAISE EXCEPTION 'FAULT_INJECTION: during_copy'; END IF;
     END LOOP;
 
-    -- Build target primary keys after copy and before cutover.
+    -- Build target keys after copy and before cutover.
     FOR item IN SELECT * FROM pg_temp.tmp_types WHERE affected AND t_typ = 't' ORDER BY id LOOP
         primary_key_fields := CASE
-            WHEN item.typ IN ('md_site', 'md_catalog', 'md_document', 'md_enum', 'md_characteristic_type_plan', 'md_exchange_plan', 'md_settings')
+            WHEN item.typ IN ('md_site', 'md_catalog', 'md_document', 'md_enum', 'md_characteristic_type_plan', 'md_chart_of_accounts', 'md_exchange_plan', 'md_settings')
                 THEN ARRAY['ref$']::text[]
             WHEN left(item.id, 1) IN ('3', '4') AND item.typ IN ('md_info_register','md_independent_info_register') THEN
                 ARRAY(SELECT a.new_name FROM unnest(item.attributes) WITH ORDINALITY a
@@ -894,7 +1116,7 @@ BEGIN
                 CASE WHEN item.new_register_periodicity IS NULL THEN '{}'::text[] ELSE ARRAY['period$'] END ||
                 ARRAY(SELECT a.new_name FROM unnest(item.attributes) WITH ORDINALITY a
                     WHERE a.typ = 'd' AND a.new_name IS NOT NULL ORDER BY a.ordinality)
-            WHEN item.typ IN ('md_info_register', 'md_accumulation_register', 'md_turnover_register') THEN
+            WHEN item.typ IN ('md_info_register', 'md_accumulation_register', 'md_turnover_register', 'md_accounting_register') THEN
                 ARRAY['recorder$']::text[] || CASE WHEN EXISTS (
                     SELECT 1 FROM unnest(item.attributes) a WHERE a.new_name = 'rn$')
                     THEN ARRAY['rn$']::text[] ELSE '{}'::text[] END
@@ -902,9 +1124,20 @@ BEGIN
         IF primary_key_fields IS NULL OR cardinality(primary_key_fields) = 0 THEN
             RAISE EXCEPTION 'PRIMARY_KEY_RULE_MISSING: %/%', item.new_name, item.typ;
         END IF;
-        EXECUTE format('ALTER TABLE %I.%I ADD CONSTRAINT %I PRIMARY KEY (%s)',
+        -- No selection is distinct from every typed empty reference. In
+        -- the auxiliary key two unselected values identify the same group.
+        nullable_aux_key := left(item.id,1) IN ('3','4','5','6')
+            AND item.new_typ IN ('md_info_register','md_accumulation_register','md_turnover_register')
+            AND EXISTS (SELECT FROM unnest(item.attributes) a JOIN pg_temp.tmp_types ft ON ft.id=a.new_type
+                        WHERE a.typ='d' AND a.new_name IS NOT NULL AND ft.t_typ IN ('u','s'));
+        EXECUTE format('ALTER TABLE %I.%I ADD CONSTRAINT %I %s (%s)',
             current_schema(), item.shadow_name, upper('pk_' || item.id),
+            CASE WHEN nullable_aux_key THEN 'UNIQUE NULLS NOT DISTINCT' ELSE 'PRIMARY KEY' END,
             (SELECT string_agg(format('%I', field_name), ', ') FROM unnest(primary_key_fields) field_name));
+        IF nullable_aux_key THEN
+            EXECUTE format('COMMENT ON CONSTRAINT %I ON %I.%I IS %L',upper('pk_' || item.id),
+                current_schema(),item.shadow_name,'r1:nullable-register-key');
+        END IF;
     END LOOP;
 
     -- Build every compatible configuration-owned secondary index before cutover.  The

@@ -27,14 +27,7 @@ export class demo_warehouse_home extends md_form {
     static spec_$: any = {
         static$: () => ({render_form_$: FormJSX} as const satisfies SpecStatic<Form>),
         staticFieldValues$: () => ({route_path$: "home", sites$: [app_site.warehouse$], main_home_form$: true, navigation_text$: "Warehouse portal, RLS and user perspectives", code$: 3490, description$: "Warehouse Portal"} as const satisfies SpecStaticValues<Form>),
-        instanceFields$: () => ({
-            warehouse$: {role: attr_ref, type: demo_warehouse, stored_data$: false, code$: 1},
-            sku$: {role: attr_ref, type: demo_sku, stored_data$: false, code$: 2},
-            search$: {role: attr_scalar, type: sys_string, stored_data$: false, code$: 3},
-            overview$: {role: attr_memory, type: demo_warehouse_overview, stored_data$: false, code$: 4},
-            loading$: {role: attr_scalar, type: sys_bool, stored_data$: false, code$: 5},
-            load_error$: {role: attr_scalar, type: sys_string, stored_data$: false, code$: 6},
-        } as const satisfies SpecFields<Form>),
+        instanceFields$: () => ({warehouse$: {role: attr_ref, type: demo_warehouse, code$: 1}, sku$: {role: attr_ref, type: demo_sku, code$: 2}, search$: {role: attr_scalar, type: sys_string, code$: 3}, overview$: {role: attr_memory, type: demo_warehouse_overview, code$: 4}, loading$: {role: attr_scalar, type: sys_bool, code$: 5}, load_error$: {role: attr_scalar, type: sys_string, code$: 6}} as const satisfies SpecFields<Form>),
     } as const satisfies MdModelClassSpec<Form>
 }
 /*MD>>*/

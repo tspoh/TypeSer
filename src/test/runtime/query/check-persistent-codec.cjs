@@ -28,7 +28,7 @@ async function checkPersistentCodec() {
     const source = extract('src/platform/core/constants.ts', ['standardAttributeName$']) + '\n' +
         extract('src/platform/core/helpers.ts', ['storeOf$']) + '\n' +
         extract('src/platform/metadata/metadata.ts', ['metadataFieldId$']) + '\n' +
-        extract('src/platform/metadata/impl-attr.ts', ['isCharacteristicTypeField$']) + '\n' +
+        extract('src/platform/metadata/impl-attr.ts', ['isCharacteristicTypeField$', 'isAccountingEnumType$', 'decodeAccountingEnum$']) + '\n' +
         extract('src/platform/metadata/reference-family.ts', ['isReferenceFamilyBase$', 'expandReferenceMembers$', 'expandUnionMemberTypes$']) + '\n' +
         extract('src/platform/metadata/impl-metadata.ts', ['serverTemporalText$', 'getImmutableDateInstance', 'unionReferenceTypeByCode$']) + '\n' +
         extract('src/platform/runtime/live-capabilities.ts', ['validMask$', 'objectCapabilities$']) + '\n' +
@@ -41,6 +41,10 @@ async function checkPersistentCodec() {
     const executable = (await transformWithOxc(source, 'persistent-codec.ts')).code;
     class md_object {}
     class md_persistent extends md_object {}
+    class sys_account_type extends md_object {}
+    class sys_accounting_record_type extends md_object {}
+    Object.assign(sys_account_type, {fields_$: {}, values_$: [{id$: 0}, {id$: 1}, {id$: 2}]});
+    Object.assign(sys_accounting_record_type, {fields_$: {}, values_$: [{id$: 0}, {id$: 1}]});
     class md_scalar_ref_union {}
     class md_temporal {}
     class md_memory_object extends md_object {}
@@ -69,8 +73,9 @@ async function checkPersistentCodec() {
         fields_$: {ref$: {...ref, name$: 'ref$', code$: -1}, version$: {name$: 'version$', code$: -16, value_type$: {}}, amount$: scalar, reference$: ref, flexible$: flexible, nested$: nested, values$: list, rows$: table, tree$: tree},
         adjust_value$: value => value});
     const context = {
-        Error, Date, Map, standardAttributeIds, md_object, md_memory_object, md_trigger, md_ref_union, md_persistent, md_scalar_ref_union, md_temporal, attr_collection_list, attr_table, attr_tree,
+        Error, Date, Map, sys_account_type, sys_accounting_record_type, standardAttributeIds, md_object, md_memory_object, md_trigger, md_ref_union, md_persistent, md_scalar_ref_union, md_temporal, attr_collection_list, attr_table, attr_tree,
         md_catalog: class {}, md_document: class {}, md_enum: class {}, md_characteristic_type_plan: class {},
+        md_exchange_plan: class {}, md_chart_of_accounts: class {},
         allImmutableDates: new Map(), emptyImmutableDateTime: new Date('0001-01-01T00:00:00Z').getTime(), isString: value => typeof value === 'string',
         valuesIncludingInherited: fields => Object.values(fields), configurationRequestContext$: () => ({}), decodeOperationMessages$: () => [],
         sys_trigger_type: {custom_trigger$: {}},
@@ -116,6 +121,24 @@ async function checkPersistentCodec() {
             }
         });
     }
+    await check('account kinds and accounting sides use only their declared numeric IDs', () => {
+        for (const type of [sys_account_type, sys_accounting_record_type]) {
+            const read = value => context.strictWireValue$({value_type$: type}, value, 'accounting', reference);
+            const view = value => context.materializeServerTypeValue$(type, value, new Map(), 'view', reference);
+            for (const member of type.values_$) {
+                assert.equal(read(member.id$), member.id$);
+                assert.equal(view(member.id$), member);
+            }
+            assert.equal(view(null), null);
+            for (const bad of [type.values_$.length, -1, 0.5, '1', true, [], {id$: 1}]) {
+                assert.throws(() => read(bad), /unknown accounting enumeration ID/);
+                assert.throws(() => view(bad), /unknown accounting enumeration ID/);
+            }
+        }
+    });
+    await check('ordinary objects still require a field-ID map in a view', () => {
+        assert.throws(() => context.materializeServerTypeValue$(row, 0, new Map(), 'view', reference), /field-ID object/);
+    });
     await check('optional object capabilities on get and save are validated independently from stored fields', () => {
         const data = {'-1': ordinary, '-16': 1};
         for (const decode of [context.strictGetObjectResponse$,context.strictSaveObjectResponse$]) {

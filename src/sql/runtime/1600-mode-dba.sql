@@ -541,7 +541,7 @@ BEGIN
             ORDER BY required.site, dependency.new_name LIMIT 1
         ) missing ON true
         WHERE reg.t_typ = 't' AND left(reg.id,1) = '1'
-            AND reg.typ IN ('md_info_register','md_accumulation_register','md_turnover_register')
+            AND reg.typ IN ('md_info_register','md_accumulation_register','md_turnover_register','md_accounting_register')
     LOOP
         IF recorder.all_documents AND recorder.t_typ = 'f' AND recorder.typ = 'md_document'
            AND recorder.reference_type_ids = ARRAY['1' || recorder.id] THEN CONTINUE; END IF;
@@ -603,7 +603,7 @@ BEGIN
         SELECT f->>'new_type' INTO code_type FROM jsonb_array_elements(t.attributes) f WHERE f->>'new_name'='code$';
         IF t.t_typ <> 't' OR t.numbering_scope IS NULL OR t.numbering_series_id IS NULL OR t.auto_numbering IS NULL OR t.check_unique IS NULL OR
             code_type IS NULL OR NOT (t.typ='md_document' AND t.numbering_scope IN ('non_periodical','year','quarter','month','day')
-            OR t.typ IN ('md_catalog','md_characteristic_type_plan') AND t.numbering_scope IN ('whole_catalog','within_owner','within_parent'))
+            OR t.typ IN ('md_catalog','md_characteristic_type_plan','md_chart_of_accounts') AND t.numbering_scope IN ('whole_catalog','within_owner','within_parent'))
             THEN RAISE EXCEPTION 'Invalid numbering policy for %',t.new_name; END IF;
         IF t.numbering_scope IN ('within_owner','within_parent') AND NOT EXISTS (SELECT FROM jsonb_array_elements(t.attributes) f
             WHERE f->>'new_name'=CASE t.numbering_scope WHEN 'within_owner' THEN 'owner$' ELSE 'parent$' END)
@@ -707,7 +707,7 @@ BEGIN
                 || substr(rewritten_sql, marker_end + length(' /*end_slice_columns*/'));
         END IF;
     END IF;
-    IF in_function_name IN ('balance', 'turnovers') THEN
+    IF in_function_name IN ('balance', 'turnovers') AND in_source_type_id IS DISTINCT FROM in_result_type_id THEN
         -- Project physical non-dropped columns in pg_attribute.attnum order so
         -- RETURNS SETOF <$balance/$turnover> matches the table rowtype without
         -- per-row jsonb_populate_record even after ALTER TABLE ADD/DROP COLUMN.
@@ -749,15 +749,112 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION a_conf_rewrite_register_function_sql(text,text,text,text,text) FROM PUBLIC,r1_runtime;
 
+-- Preserve the phase through subtransaction rollback. PostgreSQL can put row
+-- values and generated SQL in all three diagnostics, so never relay them raw.
+CREATE OR REPLACE FUNCTION a_conf_error_location(
+    phase text, hint_text text, detail_text text, context_text text
+) RETURNS text LANGUAGE plpgsql STABLE AS $location$
+DECLARE
+    frame text[];
+    lock_setting text;
+BEGIN
+    lock_setting := substring(hint_text FROM '\m(max_locks_per_transaction|max_pred_locks_per_transaction)\M');
+    frame := regexp_match(context_text,
+        '(?n)^PL/pgSQL (?:function|procedure) (?:[a-z_0-9]+\.)?(a_[a-z0-9_]+)\([^()\n]*\) line ([0-9]+)\M');
+    RETURN format(' [phase=%s pid=%s%s%s%s]', phase, pg_backend_pid(),
+        CASE WHEN frame IS NOT NULL THEN format(' at=%s:%s', frame[1], frame[2]) ELSE '' END,
+        CASE WHEN lock_setting IS NOT NULL THEN ' hint=' || lock_setting
+             WHEN hint_text <> '' THEN ' hint=withheld' ELSE '' END,
+        CASE WHEN detail_text <> '' THEN ' detail=withheld' ELSE '' END);
+END $location$;
+REVOKE ALL ON FUNCTION a_conf_error_location(text,text,text,text) FROM PUBLIC,r1_runtime;
+
+-- Plain enums have four scalar fields. Compare the complete named set in
+-- storage, not the previous input. A mismatch takes the normal validation,
+-- upsert and detachment path, including its diagnostics and defaults.
+CREATE OR REPLACE FUNCTION a_conf_unchanged_enums(in_types jsonb) RETURNS text[]
+LANGUAGE plpgsql AS $enums$
+DECLARE
+    candidate record;
+    same_values boolean;
+    matched text[] := '{}';
+BEGIN
+    FOR candidate IN
+        SELECT m.id, m.class_oid, m.type_name, x.predefined_values
+        FROM jsonb_to_recordset(in_types) x(id text, t_typ text, predefined_values jsonb)
+        JOIN a_type_map m ON m.id = x.id AND m.t_typ = 't' AND m.typ = 'md_enum'
+        JOIN pg_class c ON c.oid = m.class_oid
+        WHERE x.t_typ = 't' AND jsonb_typeof(x.predefined_values) = 'array'
+          AND c.relnatts = 4 AND NOT (c.relhastriggers OR c.relhasrules)
+          AND x.predefined_values <> '[]'::jsonb AND pg_relation_size(c.oid) > 0
+        ORDER BY m.id
+    LOOP
+        -- Keep both checks valid through commit, including the absence of
+        -- extra named rows. Recheck eligibility under the table lock.
+        EXECUTE format('LOCK TABLE ONLY %I.%I IN SHARE MODE', current_schema(), candidate.type_name);
+        IF NOT EXISTS (
+            SELECT FROM pg_class c JOIN a_type_field_map f ON f.owner_id = candidate.id
+            WHERE c.oid = candidate.class_oid AND c.relkind = 'r' AND c.relnatts = 4
+              AND NOT (c.relhastriggers OR c.relhasrules OR c.relhassubclass OR c.relispartition OR c.relforcerowsecurity)
+            HAVING count(*) = 4 AND count(*) FILTER (WHERE f.use_for IS NULL AND (
+                (f.field_id = '-1' AND f.field_name = 'ref$' AND f.field_type_typ = 'md_enum') OR
+                (f.field_id, f.field_name, f.field_type_name) IN (
+                    ('-2', 'description$', 'sys_string100'),
+                    ('-15', 'predefined_name$', 'sys_pg_name_dollar'),
+                    ('-16', 'version$', 'sys_integer')
+                )
+            )) = 4
+        ) THEN CONTINUE; END IF;
+
+        -- The SHARE lock above protects the rows through commit. Roll back
+        -- only the read probe to release the planner's locks on every index.
+        -- Local variables survive this block, unrelated errors propagate.
+        same_values := NULL;
+        BEGIN
+            EXECUTE format($check$
+                SELECT NOT EXISTS (
+                    SELECT FROM (SELECT * FROM ONLY %I.%I WHERE "predefined_name$" IS NOT NULL) t
+                    FULL JOIN jsonb_array_elements($1) p(value) ON t."ref$"::text = p.value->>'ref'
+                    WHERE t."ref$" IS NULL OR p.value IS NULL OR right(t."ref$"::text, 4) <> right($2, 4)
+                       OR t."description$" IS NULL OR t."version$" IS NULL
+                       -- JSON numbers compare equal across scales but '0.0' is not an integer literal.
+                       OR p.value->'fields'->>'-16' IS DISTINCT FROM t."version$"::text
+                       OR p.value->'fields' IS DISTINCT FROM jsonb_build_object(
+                            '-2', t."description$", '-15', t."predefined_name$", '-16', t."version$")
+                )
+            $check$, current_schema(), candidate.type_name)
+            INTO same_values USING candidate.predefined_values, candidate.id;
+            RAISE SQLSTATE 'P0L01';
+        EXCEPTION WHEN SQLSTATE 'P0L01' THEN
+            IF same_values IS NULL THEN RAISE; END IF;
+        END;
+        IF same_values THEN matched := array_append(matched, candidate.id); END IF;
+    END LOOP;
+    RETURN matched;
+END $enums$;
+REVOKE ALL ON FUNCTION a_conf_unchanged_enums(jsonb) FROM PUBLIC, r1_runtime;
+
 CREATE PROCEDURE a_call_conf(IN ctx a_ctx, INOUT result a_result, IN in_json jsonb, INOUT out_json jsonb) AS
 $$
 DECLARE
+conf_phase text := 'validate';
+publication_messages text[];
+previous_compose_hooks tid[];
+metadata_comment text;
+conf_started timestamptz := clock_timestamp();
+error_hint text;
+error_detail text;
+error_context text;
 r record;
 r2 record;
 sql_cmd text;
 value_json jsonb;
 value_fields jsonb;
 value_ref uuid;
+accounting_defaults jsonb;
+accounting_coa jsonb;
+unchanged_enums text[];
+detached_set text;
 persisted_kind boolean;
 hierarchy_error text;
 ref_field_name text;
@@ -765,6 +862,7 @@ ref_type_name text;
 col_sqls text[];
 val_sqls text[];
 update_sqls text[];
+changed_sqls text[];
 value_expr text;
 dynamic_view_main_table_name text;
 dynamic_view_main_ref_field_name text;
@@ -780,6 +878,9 @@ dynamic_view_key_fields text[];
 dynamic_view_key_type text;
 platform_role name;
 slice_function_sql text;
+last_register_signature text;
+last_register_sql text;
+last_access_query text;
 BEGIN
 IF ctx.proc IS DISTINCT FROM 'conf-save' THEN
     RAISE EXCEPTION 'Unsupported DBA procedure: %', ctx.proc;
@@ -793,6 +894,11 @@ END IF;
 IF in_json ->> 'schema_name' IS DISTINCT FROM current_schema() THEN
     RAISE EXCEPTION 'Configuration schema_name % does not match current schema %',
         in_json ->> 'schema_name', current_schema();
+END IF;
+-- The configurator omits reports when there are none. Reject an explicit
+-- non-array before preparing storage or inspecting the previous hooks.
+IF in_json ? 'reports' AND jsonb_typeof(in_json -> 'reports') IS DISTINCT FROM 'array' THEN
+    RAISE EXCEPTION 'Configuration reports must be a JSON array';
 END IF;
 -- Validate the entire proposed exchange closure before any configuration DDL.
 CALL a_exchange_prepare_storage(in_json);
@@ -1125,6 +1231,10 @@ merged_types as (
      and n.t_typ  = o.t_typ
 )
 select * from merged_types;
+-- The shadow compiler resolves every column by type ID. Keep the explicit
+-- identity-conflict diagnostic in the planner, including duplicate input IDs.
+CREATE INDEX ON pg_temp.tmp_types (id);
+ANALYZE pg_temp.tmp_types;
 
 BEGIN
 IF EXISTS (
@@ -1152,7 +1262,9 @@ IF EXISTS (
     RAISE EXCEPTION 'invalid PostgreSQL attribute type reference';
 END IF;
 
-call a_log_debug(result.msg, ctx.is_debug, '1) plan and apply typed shadow restructuring');
+conf_phase := 'typed-shadow-restructuring';
+call a_log_debug(result.msg, ctx.is_debug, '1) plan and apply typed shadow restructuring ['
+    || round(extract(epoch FROM clock_timestamp() - conf_started) * 1000) || ' ms]');
 -- Shared domains are real app objects. Only the bootstrap declaration can admit
 -- their physical identity; configuration publication never owns their DDL.
 IF EXISTS (
@@ -1170,7 +1282,7 @@ IF EXISTS (
 IF EXISTS (
     SELECT FROM tmp_types owner, unnest(owner.attributes) field
     JOIN a_solution_scalar s ON s.type_id = field.new_type
-    WHERE owner.new_typ IN ('md_independent_info_register','md_info_register','md_accumulation_register','md_turnover_register')
+    WHERE owner.new_typ IN ('md_independent_info_register','md_info_register','md_accumulation_register','md_turnover_register','md_accounting_register')
         AND field.new_name IS NOT NULL AND field.typ <> 'a'
 ) THEN RAISE EXCEPTION 'Shared scalar register fields must be attributes'; END IF;
 
@@ -1199,25 +1311,29 @@ SELECT t.id AS owner_id, a.id AS field_id,
        EXISTS (SELECT FROM unnest(t.attributes) old_field WHERE old_field.old_name = 'is_group$') AS had_groups
 FROM tmp_types t CROSS JOIN LATERAL unnest(t.attributes) a
 LEFT JOIN pg_attribute col ON col.attrelid = t.class_oid AND col.attname = a.old_name AND NOT col.attisdropped
-WHERE t.new_typ IN ('md_catalog','md_characteristic_type_plan') AND t.t_typ = 't'
+WHERE t.new_typ IN ('md_catalog','md_characteristic_type_plan','md_chart_of_accounts') AND t.t_typ = 't'
   AND t.class_oid IS NOT NULL AND a.old_name IS NOT NULL;
+CREATE INDEX ON pg_temp.tmp_hierarchy_use (owner_id, field_id);
+ANALYZE pg_temp.tmp_hierarchy_use;
 DELETE FROM a_numerator_map;
 INSERT INTO a_numerator_map(id,name,code_type,periodicity,check_unique)
     SELECT id,name,code_type,periodicity,check_unique FROM jsonb_to_recordset(in_json->'numerators')
         AS n(id text,name text,code_type text,periodicity text,check_unique boolean);
+conf_phase := 'shadow';
 CALL a_conf_restructure_shadow(ctx, result, in_json);
 
-call a_log_debug(result.msg, ctx.is_debug, '21) rebuild comments');
+-- Keep the array in a local variable so array_append can grow it in place.
+-- Passing result.msg through an INOUT call for each command copies the log.
+publication_messages := result.msg;
+conf_phase := 'comments';
+call a_log_debug(publication_messages, ctx.is_debug, '21) rebuild comments ['
+    || round(extract(epoch FROM clock_timestamp() - conf_started) * 1000) || ' ms]');
 FOR r IN
     SELECT *
     FROM tmp_types x
     WHERE x.new_name IS NOT NULL AND x.new_typ::text <> 'md_shared_scalar'
 LOOP
-    sql_cmd := format(
-        'COMMENT ON %s %I IS %L',
-        r.tt_typ,
-        r.new_name,
-        '$:' || r.t_typ || ':' || r.typ || ':' || r.id || ':' ||
+    metadata_comment := '$:' || r.t_typ || ':' || r.typ || ':' || r.id || ':' ||
         coalesce(array_to_string(r.sites, ','), '') || ':' ||
         coalesce(array_to_string(r.before_write, ','), '') || ':' ||
         coalesce(array_to_string(r.on_write, ','), '') || ':' ||
@@ -1225,93 +1341,113 @@ LOOP
         coalesce(array_to_string(r.before_delete, ','), '') || ':' ||
         coalesce(array_to_string(r.on_delete, ','), '') || ':' ||
         coalesce(r.numbering_scope, '') || ':' || coalesce(r.numbering_series_id, '') || ':' ||
-        coalesce(r.auto_numbering::text, '') || ':' || coalesce(r.check_unique::text, '')
-    );
-    call a_log_debug(result.msg, ctx.is_debug, '                           '||sql_cmd);
+        coalesce(r.auto_numbering::text, '') || ':' || coalesce(r.check_unique::text, '');
+    -- Compare the live object, including metadata-only edits. A shadow has
+    -- a new OID, so the old object's description must never suppress its DDL.
+    IF NOT r.affected AND metadata_comment = (CASE WHEN r.t_typ = 't'
+        THEN obj_description(r.class_oid, 'pg_class') ELSE obj_description(r.type_oid, 'pg_type') END)
+    THEN CONTINUE; END IF;
+    sql_cmd := format('COMMENT ON %s %I IS %L', r.tt_typ, r.new_name, metadata_comment);
+    IF ctx.is_debug THEN
+        publication_messages := array_append(publication_messages, a_message_wire('d', '                           ' || sql_cmd));
+    END IF;
     EXECUTE sql_cmd;
 END LOOP;
 
+-- Column comments depend only on the incoming definition. Expand each
+-- owner once, including fields of raw and ordinary composites. Dropped
+-- attributes exist only in the old half of tmp_types.
 FOR r IN
-    SELECT x.new_name AS obj_name,a.typ AS attr_typ,a.id AS attr_id,a.new_name AS attr_name,a.new_type,
-           p.included_in_representation, p.included_in_search_representation, p.indexing, p.use_for, p.is_master
-    FROM tmp_types x, unnest(x.attributes) a
-    LEFT JOIN LATERAL (
-        SELECT attribute ->> 'included_in_representation' AS included_in_representation,
-               attribute ->> 'included_in_search_representation' AS included_in_search_representation,
-               attribute ->> 'indexing' AS indexing, attribute ->> 'use_for' AS use_for,
-               attribute ->> 'is_master' AS is_master
-        FROM jsonb_array_elements(in_json -> 'types') type_json
-        CROSS JOIN LATERAL jsonb_array_elements(type_json -> 'attributes') attribute
-        WHERE type_json ->> 'id' = x.id
-          AND trim(both '"' from (attribute -> 'id')::text) = a.id
-        LIMIT 1
-    ) p ON true
-    WHERE x.t_typ='t'
-      AND x.new_name IS NOT NULL
-      AND a.new_name IS NOT NULL
+    SELECT x.t_typ, x.new_name AS obj_name, a.typ AS attr_typ,
+           trim(both '"' from a.id::text) AS attr_id, a.new_name AS attr_name,
+           a.new_type, a.included_in_representation, a.included_in_search_representation,
+           a.indexing, a.use_for, a.is_master, a.deny_incomplete_values, d.description AS old_comment
+    FROM jsonb_to_recordset(in_json -> 'types') x(id text, t_typ text, new_name text, attributes jsonb)
+    JOIN pg_temp.tmp_types t ON t.id = x.id
+    CROSS JOIN LATERAL jsonb_to_recordset(x.attributes) a(
+        typ text, id jsonb, new_name text, new_type text, included_in_representation text,
+        included_in_search_representation text, indexing text, use_for text, is_master text, deny_incomplete_values boolean)
+    LEFT JOIN pg_attribute col ON NOT t.affected AND col.attrelid = t.class_oid
+        AND col.attname = a.new_name AND col.attnum > 0 AND NOT col.attisdropped
+    LEFT JOIN pg_description d ON d.classoid = 'pg_class'::regclass
+        AND d.objoid = col.attrelid AND d.objsubid = col.attnum
+    WHERE x.t_typ IN ('t','c','r') AND x.new_name IS NOT NULL AND a.new_name IS NOT NULL
 LOOP
-    sql_cmd := format('COMMENT ON COLUMN %I.%I IS %L', r.obj_name, r.attr_name,
-        '$:'||r.attr_typ||':'||r.attr_id||':'||r.new_type||':'||coalesce(r.included_in_representation, '')||':'||coalesce(r.included_in_search_representation, '')||':'||coalesce(r.indexing, 'Auto')||
-        CASE WHEN r.is_master = 'true' THEN ':'||coalesce(r.use_for, '')||':true' ELSE coalesce(':'||r.use_for, '') END);
-    call a_log_debug(result.msg, ctx.is_debug, '                           '||sql_cmd);
+    metadata_comment := '$:'||r.attr_typ||':'||r.attr_id||':'||r.new_type||':'||coalesce(r.included_in_representation, '')||':'||
+        coalesce(r.included_in_search_representation, '')||':'||coalesce(r.indexing, 'Auto')||
+        CASE WHEN r.deny_incomplete_values THEN ':'||coalesce(r.use_for, '')||':'||coalesce(r.is_master, '')||':true'
+             WHEN r.t_typ = 't' AND r.is_master = 'true' THEN ':'||coalesce(r.use_for, '')||':true'
+             ELSE coalesce(':'||r.use_for, '') END;
+    IF metadata_comment = r.old_comment THEN CONTINUE; END IF;
+    sql_cmd := format('COMMENT ON COLUMN %I.%I IS %L', r.obj_name, r.attr_name, metadata_comment);
+    IF ctx.is_debug THEN
+        publication_messages := array_append(publication_messages, a_message_wire('d', '                           ' || sql_cmd));
+    END IF;
     EXECUTE sql_cmd;
 END LOOP;
 
-FOR r IN
-    SELECT x.new_name AS obj_name,a.typ AS attr_typ,a.id AS attr_id,a.new_name AS attr_name,a.new_type,
-           p.included_in_representation, p.included_in_search_representation, p.indexing, p.use_for
-    FROM tmp_types x, unnest(x.attributes) a
-    LEFT JOIN LATERAL (
-        SELECT attribute ->> 'included_in_representation' AS included_in_representation,
-               attribute ->> 'included_in_search_representation' AS included_in_search_representation,
-               attribute ->> 'indexing' AS indexing, attribute ->> 'use_for' AS use_for
-        FROM jsonb_array_elements(in_json -> 'types') type_json
-        CROSS JOIN LATERAL jsonb_array_elements(type_json -> 'attributes') attribute
-        WHERE type_json ->> 'id' = x.id
-          AND trim(both '"' from (attribute -> 'id')::text) = a.id
-        LIMIT 1
-    ) p ON true
-    WHERE x.t_typ IN ('c', 'r')
-      AND x.new_name IS NOT NULL
-      AND a.new_name IS NOT NULL
-LOOP
-    sql_cmd := format('COMMENT ON COLUMN %I.%I IS %L', r.obj_name, r.attr_name,
-        '$:'||r.attr_typ||':'||r.attr_id||':'||r.new_type||':'||coalesce(r.included_in_representation, '')||':'||coalesce(r.included_in_search_representation, '')||':'||coalesce(r.indexing, 'Auto')||coalesce(':'||r.use_for, ''));
-    call a_log_debug(result.msg, ctx.is_debug, '                           '||sql_cmd);
-    EXECUTE sql_cmd;
-END LOOP;
-
-call a_log_debug(result.msg, ctx.is_debug, '21.1) enable RLS and reconcile runtime SELECT grants');
+conf_phase := 'rls-and-reconcile-runtime-select-grants';
+call a_log_debug(publication_messages, ctx.is_debug, '21.1) enable RLS and reconcile runtime SELECT grants ['
+    || round(extract(epoch FROM clock_timestamp() - conf_started) * 1000) || ' ms]');
 sql_cmd := format('GRANT USAGE ON SCHEMA %I TO r1_runtime', current_schema());
-call a_log_debug(result.msg, ctx.is_debug, '                           '||sql_cmd);
+IF ctx.is_debug THEN
+    publication_messages := array_append(publication_messages, a_message_wire('d', '                           ' || sql_cmd));
+END IF;
 EXECUTE sql_cmd;
 FOR r IN
-    SELECT x.id, x.new_name AS table_name, x.typ AS metadata_type
+    SELECT x.id, x.new_name AS table_name, x.typ AS metadata_type, c.relrowsecurity,
+           -- Only the plain read-only table grant is eligible. Keep the
+           -- REVOKE path for column grants, grant options and other owners.
+           x.old_name=x.new_name AND x.class_oid=c.oid AND NOT x.affected
+           AND left(x.new_name,2)<>'a_' AND x.typ IN ('md_catalog','md_document','md_enum')
+           AND c.relowner=current_user::regrole
+           AND (SELECT count(*)=1 AND bool_and(g.privilege_type='SELECT'
+                        AND NOT g.is_grantable AND g.grantor=c.relowner)
+                FROM aclexplode(c.relacl) g WHERE g.grantee='r1_runtime'::regrole)
+           AND NOT EXISTS (
+               SELECT FROM pg_attribute a CROSS JOIN LATERAL aclexplode(a.attacl) ca
+                WHERE a.attrelid=c.oid AND a.attacl IS NOT NULL
+                  AND ca.grantee='r1_runtime'::regrole) AS grants_current
     FROM tmp_types x
+    LEFT JOIN pg_class c ON c.relnamespace = current_schema()::regnamespace AND c.relname = x.new_name
     WHERE x.t_typ = 't'
       AND x.new_name IS NOT NULL
 LOOP
-    sql_cmd := format('ALTER TABLE %I.%I ENABLE ROW LEVEL SECURITY', current_schema(), r.table_name);
-    call a_log_debug(result.msg, ctx.is_debug, '                           '||sql_cmd);
-    EXECUTE sql_cmd;
+    -- ENABLE takes ACCESS EXCLUSIVE even if the table already has RLS.
+    IF r.relrowsecurity IS NOT TRUE THEN
+        sql_cmd := format('ALTER TABLE %I.%I ENABLE ROW LEVEL SECURITY', current_schema(), r.table_name);
+        IF ctx.is_debug THEN
+            publication_messages := array_append(publication_messages, a_message_wire('d', '                           ' || sql_cmd));
+        END IF;
+        EXECUTE sql_cmd;
+    END IF;
+    IF r.grants_current THEN CONTINUE; END IF;
     IF left(r.table_name, 2) = 'a_' THEN
         sql_cmd := format('REVOKE SELECT ON TABLE %I.%I FROM r1_runtime', current_schema(), r.table_name);
     ELSE
         sql_cmd := format('GRANT SELECT ON TABLE %I.%I TO r1_runtime', current_schema(), r.table_name);
     END IF;
-    call a_log_debug(result.msg, ctx.is_debug, '                           '||sql_cmd);
+    IF ctx.is_debug THEN
+        publication_messages := array_append(publication_messages, a_message_wire('d', '                           ' || sql_cmd));
+    END IF;
     EXECUTE sql_cmd;
     sql_cmd := format('REVOKE INSERT, UPDATE, DELETE ON TABLE %I.%I FROM r1_runtime', current_schema(), r.table_name);
-    call a_log_debug(result.msg, ctx.is_debug, '                           '||sql_cmd);
+    IF ctx.is_debug THEN
+        publication_messages := array_append(publication_messages, a_message_wire('d', '                           ' || sql_cmd));
+    END IF;
     EXECUTE sql_cmd;
     IF r.metadata_type = 'md_independent_info_register' AND left(r.id, 1) = '1' THEN
         sql_cmd := format('GRANT INSERT, UPDATE, DELETE ON TABLE %I.%I TO r1_runtime', current_schema(), r.table_name);
-        call a_log_debug(result.msg, ctx.is_debug, '                           '||sql_cmd);
+        IF ctx.is_debug THEN
+            publication_messages := array_append(publication_messages, a_message_wire('d', '                           ' || sql_cmd));
+        END IF;
         EXECUTE sql_cmd;
     END IF;
 END LOOP;
 
-call a_log_debug(result.msg, ctx.is_debug, '22) rebuild type and field maps');
+conf_phase := 'type-and-field-maps';
+call a_log_debug(publication_messages, ctx.is_debug, '22) refresh type and field maps ['
+    || round(extract(epoch FROM clock_timestamp() - conf_started) * 1000) || ' ms]');
 call a_call_conf_refresh_type_map();
 
 -- Apply an edited field scope to existing rows. An unchanged publication does no row updates.
@@ -1342,16 +1478,24 @@ LOOP
     END IF;
 END LOOP;
 
-call a_log_debug(result.msg, ctx.is_debug, '22.0) publish typed reference presentation functions');
+conf_phase := 'typed-reference-presentation-functions';
+call a_log_debug(publication_messages, ctx.is_debug, '22.0) publish typed reference presentation functions ['
+    || round(extract(epoch FROM clock_timestamp() - conf_started) * 1000) || ' ms]');
 call a_call_conf_publish_presentations(in_json -> 'types');
 
-call a_log_debug(result.msg, ctx.is_debug, '22.0.1) reconcile representation indexes');
-call a_call_conf_publish_representation_indexes(result.msg);
+conf_phase := 'representation-indexes';
+call a_log_debug(publication_messages, ctx.is_debug, '22.0.1) reconcile representation indexes ['
+    || round(extract(epoch FROM clock_timestamp() - conf_started) * 1000) || ' ms]');
+call a_call_conf_publish_representation_indexes(publication_messages);
 
-call a_log_debug(result.msg, ctx.is_debug, '22.0.2) reconcile recorder-register indexes');
-call a_call_conf_publish_register_indexes(result.msg);
+conf_phase := 'recorder-register-indexes';
+call a_log_debug(publication_messages, ctx.is_debug, '22.0.2) reconcile recorder-register indexes ['
+    || round(extract(epoch FROM clock_timestamp() - conf_started) * 1000) || ' ms]');
+call a_call_conf_publish_register_indexes(publication_messages);
 
-call a_log_debug(result.msg, ctx.is_debug, '22.1) recreate derived Dynamic View value-role capabilities');
+conf_phase := 'derived-dynamic-view-value-role-capabilities';
+call a_log_debug(publication_messages, ctx.is_debug, '22.1) recreate derived Dynamic View value-role capabilities ['
+    || round(extract(epoch FROM clock_timestamp() - conf_started) * 1000) || ' ms]');
 DROP TABLE IF EXISTS a_dynamic_query_value_role_map CASCADE;
 CREATE TABLE a_dynamic_query_value_role_map (
     value_type_id text NOT NULL,
@@ -1406,7 +1550,9 @@ END IF;
 ALTER TABLE a_dynamic_query_value_role_map ENABLE ROW LEVEL SECURITY;
 REVOKE SELECT ON TABLE a_dynamic_query_value_role_map FROM r1_runtime;
 
-call a_log_debug(result.msg, ctx.is_debug, '22.2) recreate active Dynamic View publication map');
+conf_phase := 'active-dynamic-view-publication-map';
+call a_log_debug(publication_messages, ctx.is_debug, '22.2) recreate active Dynamic View publication map ['
+    || round(extract(epoch FROM clock_timestamp() - conf_started) * 1000) || ' ms]');
 DROP TABLE IF EXISTS a_dynamic_view_map CASCADE;
 CREATE TABLE a_dynamic_view_map (
     view_ref uuid NOT NULL,
@@ -1468,11 +1614,18 @@ LOOP
         'uq_settings_' || r.id, r.type_name);
 END LOOP;
 
-call a_log_debug(result.msg, ctx.is_debug, '23) upsert predefined persistent values');
+conf_phase := 'predefined-persistent-values';
+call a_log_debug(publication_messages, ctx.is_debug, '23) upsert predefined persistent values ['
+    || round(extract(epoch FROM clock_timestamp() - conf_started) * 1000) || ' ms]');
+unchanged_enums := a_conf_unchanged_enums(in_json -> 'types');
 FOR r IN
     SELECT x.id AS type_id,
            tm.type_name,
            tm.typ,
+           jsonb_array_length(x.predefined_values) AS predefined_count,
+           NOT c.relhastriggers AND NOT c.relhasrules AND tm.type_name <> 'md_dynamic_view'
+               AND tm.typ IN ('md_enum','md_catalog','md_characteristic_type_plan',
+                              'md_chart_of_accounts','md_settings') AS skip_equal,
            predefined.value AS value_json
     FROM jsonb_to_recordset(coalesce(in_json -> 'types', '[]'::jsonb)) AS x(
         t_typ text,
@@ -1482,15 +1635,15 @@ FOR r IN
     JOIN a_type_map tm
       ON tm.id = x.id
      AND tm.t_typ = 't'
+    LEFT JOIN pg_class c ON c.oid = tm.class_oid
     CROSS JOIN LATERAL jsonb_array_elements(
         coalesce(x.predefined_values, '[]'::jsonb)
     ) AS predefined(value)
-    WHERE x.t_typ = 't'
+    WHERE x.t_typ = 't' AND x.id <> ALL(unchanged_enums)
 LOOP
     value_json := r.value_json;
     IF r.typ = 'md_settings' THEN
-        IF (SELECT jsonb_array_length(x.predefined_values) FROM jsonb_to_recordset(in_json -> 'types')
-            AS x(id text, predefined_values jsonb) WHERE x.id = r.type_id) IS DISTINCT FROM 1 THEN
+        IF r.predefined_count IS DISTINCT FROM 1 THEN
             RAISE EXCEPTION 'Settings requires exactly one predefined value. type_id=%', r.type_id;
         END IF;
     END IF;
@@ -1525,7 +1678,8 @@ LOOP
         RAISE EXCEPTION 'Predefined value owner has no ref field. type_id=%', r.type_id;
     END IF;
 
-    IF EXISTS (SELECT FROM tmp_hierarchy_use h WHERE h.owner_id=r.type_id AND h.field_id='-7' AND h.had_groups)
+    IF r.typ IN ('md_catalog','md_characteristic_type_plan','md_chart_of_accounts')
+       AND EXISTS (SELECT FROM tmp_hierarchy_use h WHERE h.owner_id=r.type_id AND h.field_id='-7' AND h.had_groups)
        AND EXISTS (SELECT FROM a_type_field_map WHERE owner_id=r.type_id AND field_id='-7') THEN
         EXECUTE format('SELECT "is_group$" FROM %I WHERE "ref$"=$1', r.type_name) INTO persisted_kind USING value_ref;
         IF persisted_kind IS NOT NULL AND persisted_kind <> coalesce((value_fields->>'-7')::boolean,false) THEN
@@ -1536,6 +1690,7 @@ LOOP
     col_sqls := ARRAY[format('%I', ref_field_name)];
     val_sqls := ARRAY[format('%L::%I', value_ref::text, ref_type_name)];
     update_sqls := '{}';
+    changed_sqls := '{}';
 
     FOR r2 IN
         SELECT f.field_typ,
@@ -1570,8 +1725,14 @@ LOOP
         col_sqls := col_sqls || format('%I', r2.field_name);
         val_sqls := val_sqls || value_expr;
         -- Form-owned view definitions are executable configuration. Ordinary catalog rows retain user edits.
-        IF r.type_name = 'md_dynamic_view' OR r.typ NOT IN ('md_catalog', 'md_characteristic_type_plan') OR r2.field_name = 'predefined_name$' THEN
+        IF r.type_name = 'md_dynamic_view' OR r.typ NOT IN ('md_catalog', 'md_characteristic_type_plan', 'md_chart_of_accounts') OR r2.field_name = 'predefined_name$' THEN
             update_sqls := update_sqls || format('%1$I = EXCLUDED.%1$I', r2.field_name);
+            -- Compare exactly the columns publication owns. Do not suppress
+            -- row events on a table with triggers or rewrite rules.
+            IF r.skip_equal THEN
+                changed_sqls := array_append(changed_sqls,
+                    format('published.%1$I IS DISTINCT FROM EXCLUDED.%1$I', r2.field_name));
+            END IF;
         END IF;
     END LOOP;
 
@@ -1584,8 +1745,11 @@ LOOP
         -- Presentation follows metadata even when business setting values were edited.
         SELECT f.field_type_id, f.field_typ INTO r2 FROM a_type_field_map f
             WHERE f.owner_id = r.type_id AND f.field_name = 'description$';
-        sql_cmd := format('UPDATE %I SET %I = %s', r.type_name, 'description$',
-            a_conf_json_value_sql('field', r2.field_type_id, r2.field_typ, value_fields -> '-2'));
+        value_expr := a_conf_json_value_sql('field', r2.field_type_id, r2.field_typ, value_fields -> '-2');
+        sql_cmd := format('UPDATE %I SET %I = %s', r.type_name, 'description$', value_expr);
+        IF r.skip_equal THEN
+            sql_cmd := sql_cmd || format(' WHERE %I IS DISTINCT FROM %s', 'description$', value_expr);
+        END IF;
     ELSIF array_length(update_sqls, 1) IS NULL THEN
         sql_cmd := format(
             'INSERT INTO %I (%s) VALUES (%s) ON CONFLICT (%I) DO NOTHING',
@@ -1596,17 +1760,30 @@ LOOP
         );
     ELSE
         sql_cmd := format(
-            'INSERT INTO %I (%s) VALUES (%s) ON CONFLICT (%I) DO UPDATE SET %s',
+            'INSERT INTO %I AS published (%s) VALUES (%s) ON CONFLICT (%I) DO UPDATE SET %s',
             r.type_name,
             array_to_string(col_sqls, ', '),
             array_to_string(val_sqls, ', '),
             ref_field_name,
             array_to_string(update_sqls, ', ')
         );
+        IF cardinality(changed_sqls) > 0 THEN
+            sql_cmd := sql_cmd || ' WHERE ' || array_to_string(changed_sqls, ' OR ');
+        END IF;
     END IF;
 
-    call a_log_debug(result.msg, ctx.is_debug, '                           ' || sql_cmd);
+    IF ctx.is_debug THEN
+        publication_messages := array_append(publication_messages, a_message_wire('d', '                           ' || sql_cmd));
+    END IF;
     EXECUTE sql_cmd;
+    accounting_coa := in_json->'accounting_bindings'->'coa'->r.type_id;
+    IF r.typ = 'md_chart_of_accounts' OR (r.typ = 'md_characteristic_type_plan' AND EXISTS (
+        SELECT FROM jsonb_each(in_json->'accounting_bindings'->'coa') p WHERE p.value->>'plan_type_id'=r.type_id
+    )) THEN
+        EXECUTE format('SELECT to_jsonb(t) FROM (VALUES (%s)) t(%s)',
+            array_to_string(val_sqls, ', '), array_to_string(col_sqls, ', ')) INTO STRICT accounting_defaults;
+        CALL a_accounting_publish_defaults(r.type_id, r.type_name, accounting_coa, accounting_defaults);
+    END IF;
 END LOOP;
 
 -- A predefined parent can follow its child in source order. Check references only
@@ -1624,11 +1801,15 @@ LOOP
     IF hierarchy_error IS NOT NULL THEN RAISE EXCEPTION 'Invalid predefined record % in %: %', r.ref, r.type_name, hierarchy_error; END IF;
 END LOOP;
 
-call a_log_debug(result.msg, ctx.is_debug, '24) clear detached predefined names');
+conf_phase := 'detached-predefined-names';
+call a_log_debug(publication_messages, ctx.is_debug, '24) clear detached predefined names ['
+    || round(extract(epoch FROM clock_timestamp() - conf_started) * 1000) || ' ms]');
 FOR r IN
     SELECT x.id AS type_id,
            tm.type_name,
+           tm.typ,
            coalesce(x.predefined_values, '[]'::jsonb) AS predefined_values,
+            tm.class_oid,
            ref_field.field_name AS ref_field_name,
            name_field.field_name AS name_field_name
     FROM jsonb_to_recordset(coalesce(in_json -> 'types', '[]'::jsonb)) AS x(
@@ -1647,25 +1828,69 @@ FOR r IN
      AND name_field.field_name = 'predefined_name$'
     WHERE x.t_typ = 't'
       AND tm.typ NOT IN ('md_settings','md_exchange_plan')
+      AND x.id <> ALL(unchanged_enums)
 LOOP
     IF jsonb_typeof(r.predefined_values) <> 'array' THEN
         RAISE EXCEPTION 'predefined_values must be a JSON array. type_id=%, value=%',
             r.type_id, r.predefined_values;
     END IF;
+    -- An UPDATE opens every index even when the heap has never had a page.
+    -- Serialize with writers before relying on its size. Keep the normal
+    -- statement for rules, triggers, inheritance and non-heap relations.
+    IF pg_relation_size(r.class_oid) = 0 THEN
+        EXECUTE format('LOCK TABLE ONLY %I.%I IN SHARE MODE', current_schema(), r.type_name);
+        IF EXISTS (
+            SELECT FROM pg_class c JOIN pg_am am ON am.oid=c.relam
+            WHERE c.oid=r.class_oid AND c.relkind='r' AND am.amname='heap'
+              AND NOT (c.relhastriggers OR c.relhasrules OR c.relhassubclass OR c.relispartition)
+              AND pg_relation_size(c.oid)=0
+        ) THEN CONTINUE; END IF;
+    END IF;
+    detached_set := format('%I = NULL', r.name_field_name);
+    accounting_coa := in_json->'accounting_bindings'->'coa'->r.type_id;
+    IF r.typ = 'md_chart_of_accounts' OR (r.typ = 'md_characteristic_type_plan' AND EXISTS (
+        SELECT FROM jsonb_each(in_json->'accounting_bindings'->'coa') p WHERE p.value->>'plan_type_id'=r.type_id
+    )) THEN
+        IF EXISTS (SELECT FROM a_type_field_map WHERE owner_id=r.type_id AND field_name='is_deleted$') THEN
+            detached_set := detached_set || ', "is_deleted$"=true';
+        END IF;
+        IF accounting_coa->>'ext_dim_field' IS NOT NULL THEN
+            detached_set := detached_set || format(
+                ', %1$I=ARRAY(SELECT jsonb_populate_record(e, ''{"predefined$":false}'') FROM unnest(t.%1$I) e)',
+                accounting_coa->>'ext_dim_field');
+        END IF;
+    END IF;
     sql_cmd := format(
-        'UPDATE %I SET %I = NULL WHERE %I IS NOT NULL AND NOT EXISTS (' ||
+        'UPDATE %I t SET %s WHERE %I IS NOT NULL AND NOT EXISTS (' ||
         'SELECT 1 FROM jsonb_array_elements($1) predefined(value) ' ||
         'WHERE (predefined.value ->> ''ref'')::uuid = %I)',
         r.type_name,
-        r.name_field_name,
+        detached_set,
         r.name_field_name,
         r.ref_field_name
     );
-    call a_log_debug(result.msg, ctx.is_debug, '                           ' || sql_cmd);
+    IF ctx.is_debug THEN
+        publication_messages := array_append(publication_messages, a_message_wire('d', '                           ' || sql_cmd));
+    END IF;
     EXECUTE sql_cmd USING r.predefined_values;
 END LOOP;
+DELETE FROM a_accounting_predefined_defaults d WHERE NOT EXISTS (
+    SELECT FROM jsonb_to_recordset(in_json->'types') t(id text, predefined_values jsonb)
+    CROSS JOIN LATERAL jsonb_array_elements(t.predefined_values) p
+    WHERE t.id=d.type_id AND (p->>'ref')::uuid=d.ref
+);
 
-call a_log_debug(result.msg, ctx.is_debug, '24.0) create compiled register-query functions');
+conf_phase := 'accounting-bindings-and-publish-accounting-auxiliary-tables';
+call a_log_debug(publication_messages, ctx.is_debug, '23.9) store accounting bindings and publish accounting auxiliary tables ['
+    || round(extract(epoch FROM clock_timestamp() - conf_started) * 1000) || ' ms]');
+INSERT INTO a_accounting_binding_store (id, bindings)
+VALUES (1, coalesce(in_json -> 'accounting_bindings', '{"coa":{},"register":{}}'::jsonb))
+ON CONFLICT (id) DO UPDATE SET bindings = EXCLUDED.bindings;
+CALL a_call_conf_publish_accounting_tables(in_json->'types');
+
+conf_phase := 'compiled-register-query-functions';
+call a_log_debug(publication_messages, ctx.is_debug, '24.0) create compiled register-query functions ['
+    || round(extract(epoch FROM clock_timestamp() - conf_started) * 1000) || ' ms]');
 CREATE TABLE a_generated_register_function_map (
     function_oid oid NOT NULL,
     function_identity text NOT NULL,
@@ -1677,11 +1902,17 @@ CREATE TABLE a_generated_register_function_map (
 );
 ALTER TABLE a_generated_register_function_map ENABLE ROW LEVEL SECURITY;
 REVOKE SELECT ON TABLE a_generated_register_function_map FROM r1_runtime;
-CREATE TABLE a_generated_register_domain_map (domain_name text PRIMARY KEY);
+CREATE TABLE a_generated_register_domain_map (domain_name text PRIMARY KEY, access_oid oid UNIQUE);
 ALTER TABLE a_generated_register_domain_map ENABLE ROW LEVEL SECURITY;
 REVOKE SELECT ON TABLE a_generated_register_domain_map FROM r1_runtime;
 FOR r IN
-    SELECT DISTINCT function_json.value ->> 'discriminatorName' AS domain_name
+    -- Both the configuration API and dynamic views may publish overloads
+    -- distinguished by a query-shape domain. Install each domain only once.
+    SELECT function_json.value ->> 'discriminatorName' AS domain_name
+    FROM jsonb_array_elements(coalesce(in_json -> 'register_functions', '[]'::jsonb)) AS function_json(value)
+    WHERE function_json.value ? 'discriminatorName'
+    UNION
+    SELECT function_json.value ->> 'discriminatorName' AS domain_name
     FROM jsonb_array_elements(in_json -> 'dynamic_views') AS view_json(value)
     CROSS JOIN LATERAL jsonb_array_elements(coalesce(view_json.value -> 'register_functions', '[]'::jsonb))
         AS function_json(value)
@@ -1700,6 +1931,8 @@ FOR r IN
            generated.function_json ->> 'name' AS function_name,
            generated.function_json ->> 'signature' AS function_signature,
            generated.function_json ->> 'sql' AS function_sql,
+           generated.function_json ->> 'discriminatorName' AS shape,
+           generated.function_json ->> 'accessQuery' AS access_query,
            generated.function_json ->> 'sourceTypeId' AS source_type_id,
            generated.function_json ->> 'resultTypeId' AS result_type_id
     FROM (
@@ -1711,8 +1944,9 @@ FOR r IN
         CROSS JOIN LATERAL jsonb_array_elements(coalesce(view_json.value -> 'register_functions', '[]'::jsonb))
             AS function_json(value)
     ) generated
+    ORDER BY (generated.function_json ->> 'signature') COLLATE "C", generated.view_ref
 LOOP
-    IF r.function_name NOT IN ('balance', 'balance_and_turnovers', 'turnovers', 'slice_last', 'slice_first')
+    IF r.function_name NOT IN ('balance', 'balance_and_turnovers', 'turnovers', 'drcr_turnovers', 'records_with_ext_dimensions', 'slice_last', 'slice_first')
        OR r.function_signature IS NULL OR r.function_sql IS NULL
        OR r.source_type_id IS NULL OR r.result_type_id IS NULL THEN
         RAISE EXCEPTION 'Malformed generated register function for View %', r.view_ref;
@@ -1720,7 +1954,19 @@ LOOP
     slice_function_sql := a_conf_rewrite_register_function_sql(
         r.function_name, r.view_ref, r.source_type_id, r.result_type_id, r.function_sql
     );
-    EXECUTE slice_function_sql;
+    -- Identical SQL can be required by multiple views and by a programmatic
+    -- query. Validate and register every consumer, but create the overload once.
+    IF last_register_signature IS DISTINCT FROM r.function_signature THEN
+        IF r.access_query IS NOT NULL THEN
+            CALL a_accounting_define_scope(r.shape,r.access_query);
+        END IF;
+        EXECUTE slice_function_sql;
+        last_access_query := r.access_query;
+        last_register_signature := r.function_signature;
+        last_register_sql := slice_function_sql;
+    ELSIF last_register_sql IS DISTINCT FROM slice_function_sql OR last_access_query IS DISTINCT FROM r.access_query THEN
+        RAISE EXCEPTION 'Conflicting generated register overload %', r.function_signature;
+    END IF;
     SELECT p.oid, p.prosecdef, p.proretset, p.prorettype, p.provolatile, p.prolang,
            p.proargtypes[0] AS first_argument_type, n.nspname AS function_schema, p.proname AS actual_name
       INTO r2
@@ -1734,12 +1980,14 @@ LOOP
             JOIN pg_class source_class ON source_class.oid = source_type.class_oid
             WHERE source_type.id = r.source_type_id AND source_type.t_typ = 't'
               AND CASE r.function_name
-                  WHEN 'balance' THEN source_type.typ = 'md_accumulation_register'
-                  WHEN 'balance_and_turnovers' THEN source_type.typ = 'md_accumulation_register'
-                  WHEN 'turnovers' THEN source_type.typ IN ('md_turnover_register','md_accumulation_register')
+                  WHEN 'balance' THEN source_type.typ IN ('md_accumulation_register', 'md_accounting_register')
+                  WHEN 'balance_and_turnovers' THEN source_type.typ IN ('md_accumulation_register', 'md_accounting_register')
+                  WHEN 'turnovers' THEN source_type.typ IN ('md_turnover_register','md_accumulation_register','md_accounting_register')
+                  WHEN 'drcr_turnovers' THEN source_type.typ = 'md_accounting_register'
+                  WHEN 'records_with_ext_dimensions' THEN source_type.typ = 'md_accounting_register'
                   ELSE source_type.typ IN ('md_info_register','md_independent_info_register')
                       AND source_type.register_periodicity <> 'nonperiodic' END)
-       OR NOT (r.function_name IN ('turnovers','balance_and_turnovers') AND r.source_type_id = r.result_type_id
+       OR NOT (r.function_name IN ('turnovers','balance_and_turnovers','balance','drcr_turnovers','records_with_ext_dimensions') AND r.source_type_id = r.result_type_id
                AND r2.prorettype = 'record'::regtype AND EXISTS (SELECT FROM pg_proc p WHERE p.oid = r2.oid AND 't' = ANY(p.proargmodes)))
           AND r2.prorettype IS DISTINCT FROM
            (SELECT result_class.reltype FROM a_type_map result_type
@@ -1759,7 +2007,9 @@ LOOP
     EXECUTE format('GRANT EXECUTE ON FUNCTION %s TO r1_runtime', r2.oid::regprocedure);
 END LOOP;
 
-call a_log_debug(result.msg, ctx.is_debug, '24.1) create custom-query security-invoker views');
+conf_phase := 'custom-query-security-invoker-views';
+call a_log_debug(publication_messages, ctx.is_debug, '24.1) create custom-query security-invoker views ['
+    || round(extract(epoch FROM clock_timestamp() - conf_started) * 1000) || ' ms]');
 IF EXISTS (
     (
         SELECT query_view.ref, query_view.view_name, query_view.main_type_id
@@ -1855,7 +2105,9 @@ LOOP
         r.view_name,
         a_dynamic_query_shape_sql(r.query_text)
     );
-    call a_log_debug(result.msg, ctx.is_debug, '                           create ' || r.view_name);
+    IF ctx.is_debug THEN
+        publication_messages := array_append(publication_messages, a_message_wire('d', '                           create ' || r.view_name));
+    END IF;
     EXECUTE sql_cmd;
 
     IF dynamic_view_main_ref_field_name IS NOT NULL THEN
@@ -1984,18 +2236,26 @@ LOOP
     ));
 
     sql_cmd := format('REVOKE ALL ON TABLE %I.%I FROM PUBLIC', current_schema(), r.view_name);
-    call a_log_debug(result.msg, ctx.is_debug, '                           ' || sql_cmd);
+    IF ctx.is_debug THEN
+        publication_messages := array_append(publication_messages, a_message_wire('d', '                           ' || sql_cmd));
+    END IF;
     EXECUTE sql_cmd;
     sql_cmd := format('GRANT SELECT ON TABLE %I.%I TO r1_runtime', current_schema(), r.view_name);
-    call a_log_debug(result.msg, ctx.is_debug, '                           ' || sql_cmd);
+    IF ctx.is_debug THEN
+        publication_messages := array_append(publication_messages, a_message_wire('d', '                           ' || sql_cmd));
+    END IF;
     EXECUTE sql_cmd;
     sql_cmd := format('COMMENT ON VIEW %I.%I IS %L', current_schema(), r.view_name,
         'R1 custom Dynamic View ' || value_ref::text);
-    call a_log_debug(result.msg, ctx.is_debug, '                           ' || sql_cmd);
+    IF ctx.is_debug THEN
+        publication_messages := array_append(publication_messages, a_message_wire('d', '                           ' || sql_cmd));
+    END IF;
     EXECUTE sql_cmd;
 END LOOP;
 
-call a_log_debug(result.msg, ctx.is_debug, '24.2) publish active Dynamic View map');
+conf_phase := 'active-dynamic-view-map';
+call a_log_debug(publication_messages, ctx.is_debug, '24.2) publish active Dynamic View map ['
+    || round(extract(epoch FROM clock_timestamp() - conf_started) * 1000) || ' ms]');
 FOR r IN
     SELECT active_view.ref AS view_ref,
            active_view.view_name,
@@ -2046,10 +2306,13 @@ LOOP
        OR (r.register_source_type_id IS NULL) <> (r.register_operation IS NULL)
        OR r.register_source_type_id IS NOT NULL AND
           (r.main_type_id IS NOT NULL OR NOT r.custom_query OR r.required_recorder OR
-           r.register_operation NOT IN ('balance', 'balance_and_turnovers','turnovers', 'slice_last', 'slice_first') OR
+           r.register_operation NOT IN ('balance', 'balance_and_turnovers', 'turnovers', 'drcr_turnovers', 'records_with_ext_dimensions', 'slice_last', 'slice_first') OR
            r.register_source_type_id !~ '^1[0-9a-f]{4}$' OR
            r.register_result_type_id IS DISTINCT FROM
-             (CASE r.register_operation WHEN 'balance' THEN '5' WHEN 'turnovers' THEN CASE WHEN EXISTS (SELECT FROM a_type_map t WHERE t.id=r.register_source_type_id AND t.typ='md_turnover_register') THEN '6' ELSE '1' END ELSE '1' END || right(r.register_source_type_id, 4))) THEN
+             (CASE WHEN EXISTS (SELECT FROM a_type_map t WHERE t.id=r.register_source_type_id AND t.typ='md_accounting_register') THEN '1'
+                   WHEN r.register_operation = 'balance' THEN '5'
+                   WHEN r.register_operation = 'turnovers' THEN CASE WHEN EXISTS (SELECT FROM a_type_map t WHERE t.id=r.register_source_type_id AND t.typ='md_turnover_register') THEN '6' ELSE '1' END
+                   ELSE '1' END || right(r.register_source_type_id, 4))) THEN
         RAISE EXCEPTION 'Active Dynamic View register source publication is invalid: %', r.view_name;
     END IF;
     IF jsonb_typeof(r.parameter_schema) IS DISTINCT FROM 'array' THEN
@@ -2069,7 +2332,7 @@ LOOP
                    WHERE parameter_type.id = r2.value ->> 'type_id'
                      AND (parameter_type.t_typ IN ('f','u') OR parameter_type.t_typ='d' AND parameter_type.typ<>'md_blob' OR
                           parameter_type.t_typ = 'c' AND parameter_type.typ = 'md_memory_object'
-                            AND parameter_type.type_name IN ('sys_register_document_position', 'sys_register_boundary')
+                            AND parameter_type.type_name IN ('sys_register_document_position', 'sys_register_boundary', 'sys_accounting_position', 'sys_accounting_boundary')
                             AND r2.value ? 'register_sources' AND NOT coalesce((r2.value ->> 'is_list')::boolean,false))) THEN
                 RAISE EXCEPTION 'Custom-query parameter schema has an unsupported typed value: %', r.view_name;
             END IF;
@@ -2082,7 +2345,7 @@ LOOP
                     WHERE jsonb_typeof(source) <> 'string' OR NOT EXISTS (
                         SELECT 1 FROM a_type_map source_type WHERE source_type.id = source #>> '{}'
                         AND source_type.t_typ = 't' AND source_type.pg_object_kind = 'table'
-                        AND (source_type.typ IN ('md_info_register', 'md_accumulation_register', 'md_turnover_register')
+                        AND (source_type.typ IN ('md_info_register', 'md_accumulation_register', 'md_turnover_register', 'md_accounting_register')
                             OR source_type.typ = 'md_independent_info_register' AND source_type.register_periodicity IS NOT NULL))) THEN
                     RAISE EXCEPTION 'Custom-query boundary source is unpublished: %', r.view_name;
                 END IF;
@@ -2097,8 +2360,9 @@ LOOP
         SELECT 1 FROM a_type_map source_type
         WHERE source_type.id = r.register_source_type_id AND source_type.t_typ = 't'
           AND source_type.pg_object_kind = 'table'
-          AND (r.register_operation IN ('balance','balance_and_turnovers') AND source_type.typ = 'md_accumulation_register'
-            OR r.register_operation = 'turnovers' AND source_type.typ IN ('md_turnover_register','md_accumulation_register')
+          AND (r.register_operation IN ('balance','balance_and_turnovers') AND source_type.typ IN ('md_accumulation_register','md_accounting_register')
+            OR r.register_operation = 'turnovers' AND source_type.typ IN ('md_turnover_register','md_accumulation_register','md_accounting_register')
+            OR r.register_operation IN ('drcr_turnovers','records_with_ext_dimensions') AND source_type.typ = 'md_accounting_register'
             OR r.register_operation IN ('slice_last', 'slice_first') AND source_type.typ IN ('md_info_register','md_independent_info_register')
                 AND source_type.register_periodicity <> 'nonperiodic')
     ) THEN
@@ -2251,7 +2515,9 @@ LOOP
     END IF;
 END LOOP;
 
-call a_log_debug(result.msg, ctx.is_debug, '24.3) validate custom-query dependencies');
+conf_phase := 'validate-custom-query-dependencies';
+call a_log_debug(publication_messages, ctx.is_debug, '24.3) validate custom-query dependencies ['
+    || round(extract(epoch FROM clock_timestamp() - conf_started) * 1000) || ' ms]');
 SELECT published.view_ref,
        source_class.relname AS source_name,
        dependency_namespace.nspname AS dependency_schema,
@@ -2378,21 +2644,54 @@ IF FOUND THEN
         r.source_name, r.dependency_schema, r.dependency_name;
 END IF;
 
-call a_log_debug(result.msg, ctx.is_debug, '25) create trigger procedures');
+-- A compose function must be installed by this publication. CREATE OR REPLACE
+-- retains the function OID, but writes a new pg_proc tuple even on a resave.
+SELECT array_agg(p.ctid) INTO previous_compose_hooks
+  FROM pg_catalog.pg_proc p
+ WHERE p.pronamespace=current_schema()::regnamespace
+   AND p.proname IN (SELECT entry#>>'{default_settings,onComposeResultHook}'
+                       FROM jsonb_array_elements(in_json->'reports') AS reports(entry));
+
+conf_phase := 'trigger-procedures';
+call a_log_debug(publication_messages, ctx.is_debug, '25) create trigger procedures ['
+    || round(extract(epoch FROM clock_timestamp() - conf_started) * 1000) || ' ms]');
 FOR r IN
     SELECT trigger_json.value ->> 'file_name' AS file_name,
            trigger_json.value ->> 'sql' AS trigger_sql
     FROM jsonb_array_elements(in_json -> 'triggers') WITH ORDINALITY AS trigger_json(value, ordinal)
     ORDER BY trigger_json.ordinal
 LOOP
-    IF coalesce(r.file_name, '') !~ '^[a-z][a-z0-9_$]*-(before_write|on_write|before_delete|on_delete|on_client_application_start|on_user_request|custom_trigger|api|before_view)[.]sql$' THEN
+    IF coalesce(r.file_name, '') !~ '^[a-z][a-z0-9_$]*-(before_write|on_write|before_delete|on_delete|posting|undo_posting|on_client_application_start|on_user_request|custom_trigger|api|before_view)[.]sql$' THEN
         RAISE EXCEPTION 'Trigger SQL file name is invalid: %', r.file_name;
     END IF;
     IF coalesce(r.trigger_sql, '') = '' THEN
         RAISE EXCEPTION 'Trigger SQL file % is empty', r.file_name;
     END IF;
-    call a_log_debug(result.msg, ctx.is_debug, '                           execute ' || r.file_name);
+    IF ctx.is_debug THEN
+        publication_messages := array_append(publication_messages, a_message_wire('d', '                           execute ' || r.file_name));
+    END IF;
     EXECUTE r.trigger_sql;
+END LOOP;
+
+-- A posting handler must be declared in this publication, belong to this
+-- phase and be callable exactly once per document and phase. Resolving an
+-- old procedure left over from an earlier version is insufficient.
+FOR r IN
+    SELECT b.type_id, k.phase, h.handler, count(*) AS uses
+    FROM a_accounting_document_binding b
+    CROSS JOIN (VALUES ('posting'),('undo_posting')) k(phase)
+    CROSS JOIN LATERAL jsonb_array_elements_text(b.rules->k.phase) h(handler)
+    GROUP BY b.type_id, k.phase, h.handler
+LOOP
+    IF r.uses <> 1 OR (SELECT count(*) FROM jsonb_array_elements(in_json->'triggers') e
+                       WHERE e->>'file_name' = substr(r.handler,7)||'-'||r.phase||'.sql') <> 1
+       OR NOT EXISTS (
+           SELECT FROM pg_proc p
+           WHERE p.oid=to_regprocedure(format('%I.%I(a_ctx,a_result,a_document_post_ctx,anyelement)',current_schema(),r.handler))
+             AND p.prokind='p' AND p.proargmodes=ARRAY['i','b','b','i']::"char"[]
+       ) THEN
+        RAISE EXCEPTION 'Invalid accounting % handler % for document %',r.phase,r.handler,r.type_id;
+    END IF;
 END LOOP;
 
 -- Publication and policy replacement share the configuration-save transaction.
@@ -2406,7 +2705,9 @@ INSERT INTO a_capability_command(site,code,modifies_data)
         AS commands(site uuid,code integer,modifies_data boolean);
 PERFORM a_invalidate_capabilities();
 CALL a_reset_capability_hooks();
-call a_log_debug(result.msg, ctx.is_debug, '25.5) execute configuration pre-policy SQL');
+conf_phase := 'configuration-pre-policy-sql';
+call a_log_debug(publication_messages, ctx.is_debug, '25.5) execute configuration pre-policy SQL ['
+    || round(extract(epoch FROM clock_timestamp() - conf_started) * 1000) || ' ms]');
 FOR r IN
     SELECT item.value ->> 'file_name' AS file_name,
            item.value ->> 'sql' AS command_sql
@@ -2419,11 +2720,15 @@ LOOP
     IF coalesce(r.command_sql, '') = '' THEN
         RAISE EXCEPTION 'Configuration pre-policy SQL file % is empty', r.file_name;
     END IF;
-    call a_log_debug(result.msg, ctx.is_debug, '                           execute ' || r.file_name);
+    IF ctx.is_debug THEN
+        publication_messages := array_append(publication_messages, a_message_wire('d', '                           execute ' || r.file_name));
+    END IF;
     EXECUTE r.command_sql;
 END LOOP;
 
-call a_log_debug(result.msg, ctx.is_debug, '25.6) rebuild affected register auxiliary tables');
+conf_phase := 'affected-register-auxiliary-tables';
+call a_log_debug(publication_messages, ctx.is_debug, '25.6) rebuild affected register auxiliary tables ['
+    || round(extract(epoch FROM clock_timestamp() - conf_started) * 1000) || ' ms]');
 FOR r IN SELECT type_id FROM tmp_conf_shadow_register_rebuild ORDER BY type_id
 LOOP
     CALL a_call_rebuild_register_auxiliary(r.type_id);
@@ -2432,11 +2737,14 @@ LOOP
      WHERE type_id = r.type_id OR right(type_id, 4) = right(r.type_id, 4);
 END LOOP;
 
-call a_log_debug(result.msg, ctx.is_debug, '26) create RLS policies');
+conf_phase := 'rls-policies';
+call a_log_debug(publication_messages, ctx.is_debug, '26) create RLS policies ['
+    || round(extract(epoch FROM clock_timestamp() - conf_started) * 1000) || ' ms]');
 FOR r IN
     SELECT policy_json.value ->> 'file_name' AS file_name,
-           policy_json.value ->> 'sql' AS policy_sql
+           policy_json.value ->> 'sql' AS policy_sql, kept.class_oid, kept.old_name, kept.policy_name
     FROM jsonb_array_elements(in_json -> 'rls_policies') WITH ORDINALITY AS policy_json(value, ordinal)
+    LEFT JOIN pg_temp.tmp_kept_read_policies kept ON kept.ordinal = policy_json.ordinal
     ORDER BY policy_json.ordinal
 LOOP
     IF coalesce(r.file_name, '') !~ '^[a-z][a-z0-9_$]*-rls_(select|insert|update|delete)_(permissive|restrictive)[.]sql$' THEN
@@ -2445,12 +2753,21 @@ LOOP
     IF coalesce(r.policy_sql, '') = '' THEN
         RAISE EXCEPTION 'RLS policy SQL file % is empty', r.file_name;
     END IF;
-    call a_log_debug(result.msg, ctx.is_debug, '                           execute ' || r.file_name);
+    -- The pre-policy hook and preceding scripts may have changed the policy.
+    IF r.class_oid IS NOT NULL AND a_conf_has_plain_read(r.class_oid, r.old_name, r.policy_name) THEN
+        CONTINUE;
+    END IF;
+    IF ctx.is_debug THEN
+        publication_messages := array_append(publication_messages, a_message_wire('d', '                           execute ' || r.file_name));
+    END IF;
     EXECUTE r.policy_sql;
 END LOOP;
 
-call a_log_debug(result.msg, ctx.is_debug, '27) create trigger lookup and dispatch functions');
+conf_phase := 'trigger-lookup-and-dispatch-functions';
+call a_log_debug(publication_messages, ctx.is_debug, '27) create trigger lookup and dispatch functions ['
+    || round(extract(epoch FROM clock_timestamp() - conf_started) * 1000) || ' ms]');
 CALL a_call_conf_publish_balance_policies();
+CALL a_call_conf_publish_accounting_policies_and_rebuild();
 EXECUTE in_json ->> 'trigger_dispatch_sql';
 CALL a_exchange_publish(in_json);
 
@@ -2483,11 +2800,93 @@ END IF;
 
 -- The existing DBA entry point owns derivation, validation and catalog storage.
 -- No Java helper call or second metadata authority participates in this phase.
+conf_phase := 'view-fields';
 CALL a_call_conf_set_dynamic_view_fields(dynamic_view_shapes, in_json -> 'dynamic_views');
 
+conf_phase := 'reports';
+DELETE FROM a_capability_report;
+IF in_json ? 'reports' AND jsonb_typeof(in_json -> 'reports') = 'array' THEN
+    PERFORM a_skd_validate_publication(entry), a_skd_check_compose_hook(entry#>>'{default_settings,onComposeResultHook}')
+      FROM jsonb_array_elements(in_json->'reports') AS reports(entry);
+    IF EXISTS (
+        SELECT FROM jsonb_array_elements(in_json->'reports') AS reports(entry)
+        JOIN pg_catalog.pg_proc p ON p.pronamespace=current_schema()::regnamespace
+          AND p.proname=entry#>>'{default_settings,onComposeResultHook}'
+          AND p.oid=to_regprocedure(format('%I.%I(%I.a_ctx,jsonb)',current_schema(),p.proname,current_schema()))
+        WHERE p.ctid=ANY(previous_compose_hooks)
+    ) THEN
+        RAISE SQLSTATE 'P2001' USING MESSAGE='Report compose hook was not installed by this configuration.';
+    END IF;
+    DELETE FROM a_skd_report_map m
+     WHERE NOT EXISTS (
+         SELECT 1
+           FROM jsonb_array_elements(in_json -> 'reports') AS rep(val)
+          WHERE (rep.val->>'site')::uuid = m.site
+            AND rep.val->>'report_code' = m.report_code
+     );
+    INSERT INTO a_skd_report_map (
+        site, report_code, type_code, report_name, schema_version, query_sql,
+        public_fields, parameters, fixed_settings, drilldown_targets,
+        templates, template_defs,
+        row_limit, ttl_seconds, enabled, variants, default_settings, hidden_fields, schema_hash, updated_at
+    )
+    SELECT (rep.val->>'site')::a_site_ref,
+           rep.val->>'report_code',
+           NULLIF(rep.val->>'type_code', '')::integer,
+           coalesce(rep.val->>'report_name', rep.val->>'report_code'),
+           coalesce((SELECT pg_version FROM a_runtime_publication WHERE singleton), 0) + 1,
+           rep.val->>'query_sql',
+           coalesce(rep.val->'public_fields', '[]'::jsonb),
+           coalesce(rep.val->'parameters', '[]'::jsonb),
+           coalesce(rep.val->'fixed_settings', '{}'::jsonb),
+           coalesce(rep.val->'drilldown_targets', '[]'::jsonb),
+           coalesce(rep.val->'templates', '[]'::jsonb),
+           coalesce(rep.val->'template_defs', '[]'::jsonb),
+           greatest(least(coalesce((rep.val->>'row_limit')::integer, 10000), 1000000), 1),
+           greatest(least(coalesce((rep.val->>'ttl_seconds')::integer, 3600), 86400), 60),
+           coalesce((rep.val->>'enabled')::boolean, true),
+           coalesce(rep.val->'variants', '[]'::jsonb),
+           coalesce(rep.val->'default_settings', '{}'::jsonb),
+           coalesce(rep.val->'hidden_fields', '[]'::jsonb),
+           coalesce(rep.val->>'schema_hash', ''),
+           clock_timestamp()
+      FROM jsonb_array_elements(in_json -> 'reports') AS rep(val)
+    ON CONFLICT (site, report_code) DO UPDATE SET
+        type_code = EXCLUDED.type_code,
+        report_name = EXCLUDED.report_name,
+        schema_version = EXCLUDED.schema_version,
+        query_sql = EXCLUDED.query_sql,
+        public_fields = EXCLUDED.public_fields,
+        parameters = EXCLUDED.parameters,
+        fixed_settings = EXCLUDED.fixed_settings,
+        drilldown_targets = EXCLUDED.drilldown_targets,
+        templates = EXCLUDED.templates,
+        template_defs = EXCLUDED.template_defs,
+        row_limit = EXCLUDED.row_limit,
+        ttl_seconds = EXCLUDED.ttl_seconds,
+        enabled = EXCLUDED.enabled,
+        variants = EXCLUDED.variants,
+        default_settings = EXCLUDED.default_settings,
+        hidden_fields = EXCLUDED.hidden_fields,
+        schema_hash = EXCLUDED.schema_hash,
+        updated_at = clock_timestamp();
+    INSERT INTO a_capability_report (site, code, report_code)
+    SELECT m.site, m.type_code, m.report_code
+      FROM a_skd_report_map m
+     WHERE m.enabled AND m.type_code IS NOT NULL
+    ON CONFLICT (site, code) DO UPDATE SET report_code = EXCLUDED.report_code;
+ELSE
+    DELETE FROM a_skd_report_map;
+END IF;
+
+conf_phase := 'object-numbers';
 CALL a_rebuild_object_numbers();
+conf_phase := 'result';
+call a_log_debug(publication_messages, ctx.is_debug, '27.1) build publication result ['
+    || round(extract(epoch FROM clock_timestamp() - conf_started) * 1000) || ' ms]');
 out_json := jsonb_build_object(
     'dynamic_views', dynamic_view_shapes,
+    'pending_representation_indexes', (SELECT count(*) FROM a_pending_representation_index),
     'restructure', jsonb_build_object(
         'protocol', 1,
         'source_revision', (SELECT publication_revision FROM pg_temp.tmp_conf_restructure_snapshot),
@@ -2507,11 +2906,16 @@ out_json := jsonb_build_object(
         ), '[]'::jsonb)
     )
 );
+result.msg := publication_messages;
 
 EXCEPTION
     WHEN others THEN
+        result.msg := coalesce(publication_messages, result.msg);
         call a_log_debug(result.msg, ctx.is_debug, 'SQL Error:' || SQLSTATE || '-' || SQLERRM);
-        call a_log_error(result.msg, result.failed, 'Configuration SQL Error:' || SQLSTATE || '-' || SQLERRM);
+        GET STACKED DIAGNOSTICS error_hint = PG_EXCEPTION_HINT,
+            error_detail = PG_EXCEPTION_DETAIL, error_context = PG_EXCEPTION_CONTEXT;
+        call a_log_error(result.msg, result.failed, 'Configuration SQL Error:' || SQLSTATE || '-' || SQLERRM
+            || a_conf_error_location(conf_phase, error_hint, error_detail, error_context));
 END;
 
 END;
@@ -2529,6 +2933,12 @@ CREATE PROCEDURE a_call_conf_finalize(
 $$
 DECLARE
     r record;
+    conf_phase text := 'configuration-saved';
+    previous_finalize text := coalesce(current_setting('r1.configuration_finalize',true),'');
+    conf_started timestamptz := clock_timestamp();
+    error_hint text;
+    error_detail text;
+    error_context text;
 BEGIN
     IF ctx.proc IS DISTINCT FROM 'conf-save-finalize' THEN
         RAISE EXCEPTION 'Unsupported internal DBA procedure: %', ctx.proc;
@@ -2542,6 +2952,8 @@ BEGIN
 
     call a_log_debug(result.msg, ctx.is_debug,
         '28) execute OnConfigurationSaved commands after Dynamic View fields synchronization');
+    -- Transaction-local changes also unwind on an exception in this block.
+    PERFORM set_config('r1.configuration_finalize',current_schema(),true);
     FOR r IN
         SELECT trigger_json.value ->> 'file_name' AS file_name,
                trigger_json.value ->> 'sql' AS trigger_sql
@@ -2559,15 +2971,25 @@ BEGIN
             EXECUTE r.trigger_sql;
         END IF;
     END LOOP;
+    PERFORM set_config('r1.configuration_finalize',previous_finalize,true);
+    conf_phase := 'accounting-reads';
+    CALL a_accounting_verify_unconditional_reads();
+    conf_phase := 'object-numbers';
     CALL a_rebuild_object_numbers();
+    conf_phase := 'exchange-finalize';
     CALL a_exchange_finalize_publication();
+    call a_log_debug(result.msg, ctx.is_debug, '28.1) finalize completed ['
+        || round(extract(epoch FROM clock_timestamp() - conf_started) * 1000) || ' ms]');
     out_json := '{}'::jsonb;
 
 EXCEPTION
     WHEN others THEN
         call a_log_debug(result.msg, ctx.is_debug, 'SQL Error:' || SQLSTATE || '-' || SQLERRM);
+        GET STACKED DIAGNOSTICS error_hint = PG_EXCEPTION_HINT,
+            error_detail = PG_EXCEPTION_DETAIL, error_context = PG_EXCEPTION_CONTEXT;
         call a_log_error(result.msg, result.failed,
-            'Configuration finalize SQL Error:' || SQLSTATE || '-' || SQLERRM);
+            'Configuration finalize SQL Error:' || SQLSTATE || '-' || SQLERRM
+            || a_conf_error_location(conf_phase, error_hint, error_detail, error_context));
 END;
 $$ LANGUAGE PLPGSQL;
 

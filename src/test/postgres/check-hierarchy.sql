@@ -10,7 +10,7 @@ DECLARE
     folder jsonb; child jsonb; grandchild jsonb; leaf jsonb; peer jsonb; typed_rows jsonb := '[{}]';
     actor a_ctx := pg_temp.hch_actor(); result a_result; answer jsonb; mode text; actual text[]; wanted text[];
     f record; invalid text; grouping record; headers text[]; null_key jsonb; empty_key jsonb;
-    applicable jsonb; inapplicable jsonb; choice record; original_sites uuid[]; candidate_version bigint;
+    applicable jsonb; inapplicable jsonb; choice record; original_sites uuid[]; candidate hch_catalog;
     positional jsonb; item_text_position integer; folder_filter jsonb; request jsonb; rows jsonb;
 BEGIN
     folder := pg_temp.hch_save(jsonb_build_object('-2','HCH-test root','-7',true,'62','folder','63','shared','65',typed_rows,'66',typed_rows));
@@ -171,22 +171,19 @@ BEGIN
         'Optional folder-only fields must render for folders and disappear on items';
 
     -- Exercise the actual registered dispatcher and both hierarchy checks around BeforeWrite.
-    CREATE OR REPLACE PROCEDURE event_demo_practice_write(IN ctx a_ctx, INOUT result a_result, IN write_ctx a_before_write_ctx)
+    CREATE OR REPLACE PROCEDURE event_demo_practice_write(IN ctx a_ctx, INOUT result a_result, INOUT write_ctx a_before_write_ctx, INOUT object_row anyelement)
     LANGUAGE plpgsql AS $hook$ BEGIN
-        EXECUTE format('UPDATE %s SET item_text$=%L',write_ctx.candidate_data_rel,'from hook');
+        object_row := jsonb_populate_record(object_row,'{"item_text$":"from hook"}'::jsonb);
     END $hook$;
     UPDATE a_type_map SET before_write=ARRAY['event_demo_practice_write'] WHERE id='1396c';
-    TRUNCATE hnu_candidate;
-    INSERT INTO hnu_candidate SELECT * FROM hch_catalog WHERE ref$=(folder->>'-1')::uuid;
+    SELECT * INTO STRICT candidate FROM hch_catalog WHERE ref$=(folder->>'-1')::uuid;
     result:=NULL; result.failed:=false;
-    CALL a_call_save_obj_rel(actor,result,'1396c',false,(folder->>'-1')::uuid,(folder->>'-16')::bigint,'hnu_candidate');
+    CALL a_call_save_obj(actor,result,candidate);
     ASSERT result.failed AND result.msg::text LIKE '%item_text$ is unavailable%' AND
         (SELECT item_text$ IS NULL FROM hch_catalog WHERE ref$=(folder->>'-1')::uuid),result.msg::text;
-    TRUNCATE hnu_candidate;
-    INSERT INTO hnu_candidate SELECT * FROM hch_catalog WHERE ref$=(leaf->>'-1')::uuid;
+    SELECT * INTO STRICT candidate FROM hch_catalog WHERE ref$=(leaf->>'-1')::uuid;
     result:=NULL; result.failed:=false;
-    SELECT version$ INTO STRICT candidate_version FROM hnu_candidate;
-    CALL a_call_save_obj_rel(actor,result,'1396c',false,(leaf->>'-1')::uuid,candidate_version,'hnu_candidate');
+    CALL a_call_save_obj(actor,result,candidate);
     ASSERT NOT result.failed AND (SELECT item_text$='from hook' FROM hch_catalog WHERE ref$=(leaf->>'-1')::uuid),result.msg::text;
 END $hierarchy$;
 

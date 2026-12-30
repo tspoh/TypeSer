@@ -1,9 +1,8 @@
 -- Refresh the configuration type map from published metadata.
 DROP PROCEDURE IF EXISTS a_call_conf_refresh_type_map CASCADE;
 
-CREATE PROCEDURE a_call_conf_refresh_type_map()
-AS
-$$
+-- Only the runtime installer replaces the physical maps, policies and indexes.
+DO $install_maps$
 DECLARE
     platform_role name;
 BEGIN
@@ -21,10 +20,6 @@ BEGIN
     IF platform_role IS NULL THEN
         RAISE EXCEPTION 'Cannot resolve the platform database role from a_call_dba owner';
     END IF;
-
-    /* ============================================================
-       1. Recreate target tables
-       ============================================================ */
 
     DROP TABLE IF EXISTS a_type_field_map CASCADE;
     DROP TABLE IF EXISTS a_type_map CASCADE;
@@ -85,6 +80,10 @@ BEGIN
         indexing text,
         use_for text CHECK (use_for IN ('for_item', 'for_folder', 'for_folder_and_item')),
         is_master boolean NOT NULL DEFAULT false,
+        deny_incomplete_values boolean NOT NULL DEFAULT false,
+        CONSTRAINT a_type_field_map_dimension_check_ck CHECK (NOT deny_incomplete_values OR
+            field_typ='d' AND owner_typ IN ('md_independent_info_register','md_info_register',
+                'md_accumulation_register','md_turnover_register')),
 
         pg_object_kind    text            NOT NULL, -- type / table
 
@@ -113,9 +112,7 @@ BEGIN
         platform_role
     );
 
-    /* ============================================================
-       2. Indexes for lookup by id/name
-       ============================================================ */
+    -- Indexes for lookup by id/name.
 
     CREATE INDEX a_type_map_typ_id_idx
         ON a_type_map (typ, id);
@@ -144,11 +141,18 @@ BEGIN
     CREATE INDEX a_type_field_map_owner_attnum_idx
         ON a_type_field_map (owner_id, attnum);
 
-    /* ============================================================
-       3. Fill a_type_map
-       ============================================================ */
+END $install_maps$;
 
-    INSERT INTO a_type_map (
+CREATE PROCEDURE a_call_conf_refresh_type_map()
+LANGUAGE plpgsql AS $refresh$
+BEGIN
+    -- Reconcile against the physical catalog, including comments repaired by
+    -- this publication. A source checksum alone cannot detect a stale mapping.
+    LOCK TABLE a_type_map, a_type_field_map IN SHARE ROW EXCLUSIVE MODE;
+    CREATE TEMP TABLE conf_next_types (LIKE a_type_map INCLUDING DEFAULTS) ON COMMIT DROP;
+    CREATE TEMP TABLE conf_next_fields (LIKE a_type_field_map INCLUDING DEFAULTS) ON COMMIT DROP;
+
+    INSERT INTO pg_temp.conf_next_types (
         t_typ,
         typ,
         id,
@@ -156,6 +160,7 @@ BEGIN
         pg_object_kind,
         type_oid,
         class_oid,
+        presentation_function_oid, reference_type_ids, reference_family,
         sites,
         before_write,
         on_write,
@@ -237,10 +242,16 @@ BEGIN
         c[4]::text            AS id,
 
         pg_name               AS type_name,
-        pg_object_kind,
+        raw_types.pg_object_kind,
 
-        type_oid,
-        class_oid,
+        raw_types.type_oid,
+        raw_types.class_oid,
+
+        -- These bindings come from the presentation pass, not the comments.
+        -- Preserve them until that pass checks the current publication.
+        CASE WHEN c[2] = 't' THEN previous.presentation_function_oid END,
+        CASE WHEN c[2] IN ('f','u') THEN coalesce(previous.reference_type_ids, '{}') ELSE '{}' END,
+        c[2] IN ('f','u') AND coalesce(previous.reference_family, false),
 
         CASE
             WHEN coalesce(c[5], '') = '' THEN '{}'::a_site_ref[]
@@ -265,24 +276,22 @@ BEGIN
         nullif(c[13], '')::boolean AS auto_numbering, nullif(c[14], '')::boolean AS check_unique
 
     FROM raw_types
-    ORDER BY
-        c[2],
-        c[3],
-        c[4]::text;
+    LEFT JOIN a_type_map previous ON previous.id = c[4] AND previous.t_typ::text = c[2];
 
     IF EXISTS (SELECT FROM a_solution_scalar WHERE published_sites IS NOT NULL) THEN
-        INSERT INTO a_type_map(t_typ,typ,id,type_name,pg_object_kind,type_oid,sites)
+        INSERT INTO pg_temp.conf_next_types(t_typ,typ,id,type_name,pg_object_kind,type_oid,sites)
         SELECT 'd', 'md_shared_scalar', s.type_id, s.domain_name, 'domain', d.oid, s.published_sites::a_site_ref[]
         FROM a_solution_scalar s JOIN pg_catalog.pg_type d ON d.typnamespace = 'app'::regnamespace
             AND d.typname = s.domain_name AND d.typtype = 'd'
         WHERE s.published_sites IS NOT NULL;
     END IF;
 
-    /* ============================================================
-       4. Fill a_type_field_map
-       ============================================================ */
-
-    INSERT INTO a_type_field_map (
+    -- After large publications pg_description may still estimate one match.
+    -- Both joins need indexed lookups even before the next catalog ANALYZE.
+    CREATE UNIQUE INDEX ON pg_temp.conf_next_types (id);
+    CREATE INDEX ON pg_temp.conf_next_types (class_oid) WHERE class_oid IS NOT NULL;
+    ANALYZE pg_temp.conf_next_types(id, t_typ, class_oid);
+    INSERT INTO pg_temp.conf_next_fields (
         owner_t_typ,
         owner_typ,
         owner_id,
@@ -298,7 +307,7 @@ BEGIN
         field_type_name,
         included_in_representation,
         included_in_search_representation,
-        indexing, use_for, is_master,
+        indexing, use_for, is_master, deny_incomplete_values,
 
         pg_object_kind,
 
@@ -306,93 +315,7 @@ BEGIN
         class_oid,
         attnum
     )
-    WITH type_map AS (
-
-        /* ============================================================
-           DOMAINS
-           ============================================================ */
-        SELECT
-            'domain'::text       AS pg_object_kind,
-            t.oid                AS type_oid,
-            NULL::oid            AS class_oid,
-            t.typname::text      AS pg_name,
-            string_to_array(d.description, ':') AS c
-        FROM pg_type t
-        JOIN pg_namespace n
-          ON n.oid = t.typnamespace
-        JOIN pg_description d
-          ON d.objoid = t.oid
-         AND d.classoid = 'pg_type'::regclass
-         AND d.objsubid = 0
-        WHERE t.typtype = 'd'
-          AND n.nspname = current_schema()
-          AND d.description LIKE '$:%'
-
-        UNION ALL
-
-        /* ============================================================
-           COMPOSITE TYPES
-           ============================================================ */
-        SELECT
-            'type'::text         AS pg_object_kind,
-            t.oid                AS type_oid,
-            t.typrelid           AS class_oid,
-            t.typname::text      AS pg_name,
-            string_to_array(d.description, ':') AS c
-        FROM pg_type t
-        JOIN pg_namespace n
-          ON n.oid = t.typnamespace
-        JOIN pg_description d
-          ON d.objoid = t.oid
-         AND d.classoid = 'pg_type'::regclass
-         AND d.objsubid = 0
-        WHERE t.typtype = 'c'
-          AND n.nspname = current_schema()
-          AND d.description LIKE '$:%'
-
-        UNION ALL
-
-        /* ============================================================
-           TABLES
-           ============================================================ */
-        SELECT
-            'table'::text        AS pg_object_kind,
-            NULL::oid            AS type_oid,
-            c.oid                AS class_oid,
-            c.relname::text      AS pg_name,
-            string_to_array(d.description, ':') AS c
-        FROM pg_class c
-        JOIN pg_namespace n
-          ON n.oid = c.relnamespace
-        JOIN pg_description d
-          ON d.objoid = c.oid
-         AND d.classoid = 'pg_class'::regclass
-         AND d.objsubid = 0
-        WHERE c.relkind = 'r'
-          AND n.nspname = current_schema()
-          AND d.description LIKE '$:%'
-    ),
-
-    parsed_type_map AS (
-        SELECT
-            c[2]::a_t_typ     AS t_typ,
-            c[3]::a_type_typ  AS typ,
-            c[4]::text            AS id,
-
-            pg_name               AS type_name,
-            pg_object_kind,
-
-            type_oid,
-            class_oid,
-
-            CASE
-                WHEN coalesce(c[5], '') = '' THEN '{}'::text[]
-                ELSE string_to_array(c[5], ',')
-            END                   AS sites
-        FROM type_map
-    ),
-
-    raw_fields AS (
+    WITH raw_fields AS (
         SELECT
             tm.t_typ      AS owner_t_typ,
             tm.typ        AS owner_typ,
@@ -408,7 +331,7 @@ BEGIN
 
             string_to_array(ad.description, ':') AS fc
 
-        FROM parsed_type_map tm
+        FROM pg_temp.conf_next_types tm
         JOIN pg_attribute a
           ON a.attrelid = tm.class_oid
         JOIN pg_description ad
@@ -443,7 +366,8 @@ BEGIN
             CASE fc[6] WHEN 'true' THEN true WHEN 'false' THEN false ELSE NULL END AS included_in_search_representation,
             coalesce(nullif(fc[7], ''), 'Auto') AS indexing,
             nullif(fc[8], '') AS use_for,
-            coalesce(fc[9] = 'true', false) AS is_master
+            coalesce(fc[9] = 'true', false) AS is_master,
+            coalesce(fc[10] = 'true', false) AS deny_incomplete_values
 
         FROM raw_fields
     )
@@ -464,7 +388,7 @@ BEGIN
         ft.type_name   AS field_type_name,
         f.included_in_representation,
         f.included_in_search_representation,
-        f.indexing, f.use_for, f.is_master,
+        f.indexing, f.use_for, f.is_master, f.deny_incomplete_values,
 
         f.pg_object_kind,
 
@@ -473,22 +397,51 @@ BEGIN
         f.attnum
 
     FROM parsed_fields f
-    LEFT JOIN a_type_map ft
-      ON ft.id = f.field_type_id
-    ORDER BY
-        f.owner_t_typ,
-        f.owner_typ,
-        f.owner_id,
-        f.attnum;
+    LEFT JOIN pg_temp.conf_next_types ft ON ft.id = f.field_type_id;
 
-    -- Fresh schema bootstrap has no published metadata domains yet (including sys_string).
-    -- Register the journal read model with the configuration types, not with empty storage.
-    IF EXISTS (SELECT 1 FROM a_type_map) THEN
+    -- The journal has synthetic metadata and a presentation of its own.
+    -- An empty bootstrap does not have the required system domains yet.
+    IF EXISTS (SELECT FROM pg_temp.conf_next_types) THEN
         PERFORM a_event_log_publish_read_model();
     END IF;
 
-END;
-$$ LANGUAGE plpgsql;
+    -- Reject duplicate source keys before discarding matching rows. Otherwise
+    -- an existing match can hide a second, conflicting definition in the diff.
+    IF EXISTS (SELECT FROM pg_temp.conf_next_fields GROUP BY owner_id, field_id HAVING count(*) > 1) THEN
+        RAISE unique_violation USING MESSAGE = 'Duplicate published field ID for owner', CONSTRAINT = 'a_type_field_map_pk';
+    END IF;
+
+    -- Remove obsolete versions before inserting replacements. A pair of
+    -- renames can exchange unique names or OIDs. Compare the whole record
+    -- (including NULLs), so a newly added map column participates as well.
+    ANALYZE pg_temp.conf_next_fields(owner_id, field_id);
+    CREATE TEMP TABLE conf_type_delta ON COMMIT DROP AS
+    SELECT m.id AS old_id, n AS desired
+    FROM a_type_map m FULL JOIN pg_temp.conf_next_types n ON n.id = m.id
+    WHERE m IS DISTINCT FROM n;
+    IF EXISTS (SELECT FROM pg_temp.conf_type_delta) THEN
+        DELETE FROM a_type_map m USING pg_temp.conf_type_delta d WHERE m.id = d.old_id;
+        INSERT INTO a_type_map SELECT (d.desired).* FROM pg_temp.conf_type_delta d
+        WHERE (d.desired).id IS NOT NULL;
+        ANALYZE a_type_map;
+    END IF;
+
+    CREATE TEMP TABLE conf_field_delta ON COMMIT DROP AS
+    SELECT m.owner_id AS old_owner, m.field_id AS old_id, n AS desired
+    FROM a_type_field_map m FULL JOIN pg_temp.conf_next_fields n
+      ON n.owner_id = m.owner_id AND n.field_id = m.field_id
+    WHERE m IS DISTINCT FROM n;
+    IF EXISTS (SELECT FROM pg_temp.conf_field_delta) THEN
+        DELETE FROM a_type_field_map m USING pg_temp.conf_field_delta d
+        WHERE m.owner_id = d.old_owner AND m.field_id = d.old_id;
+        INSERT INTO a_type_field_map SELECT (d.desired).* FROM pg_temp.conf_field_delta d
+        WHERE (d.desired).owner_id IS NOT NULL;
+        ANALYZE a_type_field_map;
+    END IF;
+
+    DROP TABLE pg_temp.conf_field_delta, pg_temp.conf_type_delta,
+        pg_temp.conf_next_fields, pg_temp.conf_next_types;
+END $refresh$;
 
 -- Rebind restored catalog identities without removing application tables, views, grants or policies.
 CREATE OR REPLACE PROCEDURE a_refresh_restored_type_map()

@@ -363,7 +363,17 @@ class SelectedSqlAdmissionTests {
                 when(statement.execute()).thenAnswer(c->{if(sql.contains("pg_advisory_xact_lock"))publicationLock.run();executed.add(sql);return false;});
                 when(statement.executeQuery()).thenAnswer(c->{var rows=mock(ResultSet.class);when(rows.next()).thenReturn(true,false);when(rows.getString(1)).thenReturn("empty_template");var wasNull=new AtomicBoolean();when(rows.getLong(anyInt())).thenAnswer(r->{int column=r.getArgument(0);wasNull.set(column!=2);return column==2?42L:0L;});when(rows.wasNull()).thenAnswer(r->wasNull.get());return rows;});return statement;
             });
-            when(connection.createStatement()).thenAnswer(call->{var statement=mock(Statement.class);when(statement.execute(anyString())).thenAnswer(c->{executed.add(c.getArgument(0));return false;});when(statement.executeQuery(anyString())).thenAnswer(c->{var rows=mock(ResultSet.class);when(rows.next()).thenReturn(true);return rows;});return statement;});
+            when(connection.createStatement()).thenAnswer(call->{
+                var statement=mock(Statement.class);
+                when(statement.execute(anyString())).thenAnswer(c->{executed.add(c.getArgument(0));return false;});
+                when(statement.executeUpdate(startsWith("UPDATE a_runtime_installation SET published_version="))).thenAnswer(c->{
+                    assertThat(auto.get()).isFalse();
+                    executed.add(c.getArgument(0));
+                    return 1;
+                });
+                when(statement.executeQuery(anyString())).thenAnswer(c->{var rows=mock(ResultSet.class);when(rows.next()).thenReturn(true);return rows;});
+                return statement;
+            });
             when(connection.prepareCall(anyString())).thenAnswer(call->{var statement=mock(CallableStatement.class);when(statement.getObject(9)).thenAnswer(c->admitted?"{\"ok\":1}":"{\"ok\":0}");when(statement.getObject(3)).thenReturn("{\"ok\":1}");return statement;});
             doAnswer(call->((ConnectionCallback<?>)call.getArgument(0)).doInConnection(connection)).when(jdbc).execute(any(ConnectionCallback.class));
             service=new CServicePgDba(jdbc,new tools.jackson.databind.ObjectMapper(),snapshots,mock(EventJournal.class));
@@ -402,6 +412,7 @@ class SelectedSqlAdmissionTests {
             call.commitUnknown=kind.equals("commitUnknown");if(kind.equals("postCommitDrift"))call.commit=()->{try{f.addSql();}catch(Exception e){throw new AssertionError(e);}};
             if(call.commitUnknown){var failure=catchThrowable(call::call);assertThat(failure).isInstanceOf(SQLException.class);assertThat(ConfigurationPublicationFailure.find(failure).response().get("publication_outcome")).isEqualTo("commit_unknown");assertThat(f.pending()).isRegularFile();}
             else{var result=call.call();assertThat(result.get("ok")).isEqualTo(1);assertThat(result.get("publication_outcome")).isEqualTo(kind.equals("success")?"committed":"committed_snapshot_failed");verify(call.connection,never()).rollback();if(kind.equals("postCommitDrift"))assertThat(f.pending()).isRegularFile();else assertThat(f.pending()).doesNotExist();}
+            assertThat(call.executed).anyMatch(s->s.startsWith("UPDATE a_runtime_installation SET published_version="));
             verify(call.connection).commit();assertThat(call.executed).anyMatch(s->s.contains("DO $routines$"));assertThat(call.executed).contains("\uFEFFSELECT 'synthetic';\r\n");
         }
     }

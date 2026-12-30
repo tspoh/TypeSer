@@ -315,17 +315,17 @@ function replacementEvents(b,bc,original,final,offset) {
         assert.equal(e.operation,final.length?'write':'delete');
         assert.equal(e.recorder,null);
         assert.deepEqual(e.original_keys,keys(original));
-        assert.deepEqual(e.snapshots.old_data_rel,original);
+        assert.deepEqual(e.snapshots.old_rows,original);
         assert.equal(e.initial.sender,b.address);
         assert.equal(e.current.sender,b.address);
         assert.equal(e.initial.sender_plan,b.plan);
         assert(e.current.load_mode&&e.current.replacement);
         assert.deepEqual(e.current.filter,{1:'A'});
     }
-    assert.deepEqual(before.snapshots.candidate_data_rel,final);
+    assert.deepEqual(before.snapshots.new_rows,final);
     assert(!('stored_data_rel' in before||'final_keys' in before));
     assert(!('candidate_data_rel' in after));
-    assert.deepEqual(after.snapshots.stored_data_rel,final);
+    assert.deepEqual(after.snapshots.stored_rows,final);
     assert.deepEqual(after.final_keys,keys(final));
     assert.deepEqual([...before.initial.recipients].sort(),[b.address,bc.address].sort());
     assert.deepEqual(before.current.recipients,[b.address]);
@@ -376,8 +376,8 @@ export async function replacements(t) {
         assert.equal(outside.operation,'delete');
         assert.equal(outside.current.replacement,false);
         assert.equal(outside.load_mode,false);
-        assert.equal(outside.candidate_data_rel,null);
-        assert.equal(outside.snapshots.candidate_data_rel,null);
+        assert(!('candidate_data_rel' in outside));
+        assert.equal(outside.snapshots.new_rows,null);
         const last=a.export();
         checked(first(last),rates,byOrg('A'),[]);
         assert.equal(b.import(last).applied,1);
@@ -596,7 +596,7 @@ export async function registerSender(t) {
             assert.deepEqual(rest,[]);
             assert.equal(enter.event,'before_write');
             assert.equal(enter.initial.sender,b.address);
-            assert.deepEqual(leave.snapshots.stored_data_rel.toSorted((u,v)=>u.key_code$.localeCompare(v.key_code$)),expected);
+            assert.deepEqual(leave.snapshots.stored_rows.toSorted((u,v)=>u.key_code$.localeCompare(v.key_code$)),expected);
             assert.equal(leave.event,'on_write');
             assert.deepEqual(changes(b),[firstB]);
             const [pending]=changes(bc);
